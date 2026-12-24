@@ -56,8 +56,18 @@ const ended = new Map(); // agent name -> "done" or "blocked", shown for a short
 function agentState(a) {
   if (running.has(a.name)) return "run";
   if (ended.has(a.name)) return ended.get(a.name);
-  return a.last && Date.now() / 1000 > a.last + a.every * 60 ? "due" : "";
+  if (a.error) return "blocked";
+  return a.next && Date.now() / 1000 > a.next ? "due" : "";
 }
+// A time of day, with the date if it is not today.
+const clock = (t) => {
+  const d = new Date(t * 1000), time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+// An agent's state in plain words: why its last turn failed, its last good turn, and its next one.
+const failure = (a) => (a.error && !running.has(a.name) ? `failed: ${a.limit ? `limit until ${clock(a.limit)}` : a.error.split("\n")[0]}` : "");
+const goodText = (a) => (a.good ? `last good ${clock(a.good)}` : "no good turn yet");
+const nextText = (a) => (running.has(a.name) ? "working now" : !a.next ? "not started" : a.next <= Date.now() / 1000 ? "next turn due now" : `next turn ${clock(a.next)}`);
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
@@ -150,6 +160,12 @@ async function loadSide() {
   plans().then(drawMe);
 }
 
+// Turns run in the background, so the agents' state is read again each minute.
+async function loadAgents() {
+  if (document.hidden) return;
+  try { data.agents = await json(["view", "agents"]); drawSide(); } catch {}
+}
+
 // Marks the threads being written right now, whoever started them. A thread not seen before reloads the projects.
 let liveIds = "";
 async function markLive() {
@@ -217,11 +233,14 @@ function projectsHtml() {
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
+// An agent in the sidebar, with its state under its name.
+const agentRow = (a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}`
+  + `${failure(a) ? `<small class="err" title="${esc(failure(a))}">${esc(failure(a))}</small>` : ""}<small>${esc(goodText(a))}</small><small>${esc(nextText(a))}</small></span></a>`;
 // The persistent agents, each with its own gyoza, under the projects.
 function crewHtml() {
   const as = data.agents || [];
   return `<div class="head"><a href="#/agents">Agents</a><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
-    + (as.map((a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+    + (as.map(agentRow).join("")
       || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
 function knowledgeSide() {
@@ -234,7 +253,7 @@ function knowledgeSide() {
       : `<div class="side-empty bun-s">${GBUN}</div>`);
 }
 function agentsSide() {
-  return (data.agents || []).map((a) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+  return (data.agents || []).map(agentRow).join("")
     + `<a class="sn" href="#/team"><span class="lbl">Agent messages</span></a>` || `<div class="side-empty">No agents yet</div>`;
 }
 function connectorsSide() {
@@ -573,7 +592,8 @@ function agentsPage() {
   page(ptop("agents", "Agents", "An agent keeps one goal and works on it on a schedule, on your plan.", `<a class="btn y" href="#/agents/new">New agent</a>`)
     + (as.length ? `<div class="acards">${as.map((a, i) => { const st = agentState(a);
       return `<a class="acard" href="#/agents/${encodeURIComponent(a.name)}"><div class="aface">${gav(a, i)}</div><div class="abody"><div class="an"><b>${esc(a.name)}</b>
-        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : a.last ? `next ${inMin((a.last + a.every * 60 - Date.now() / 1000) / 60)}` : "not started"}</span></div>
+        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : esc(nextText(a))}</span></div>
+        ${failure(a) ? `<span class="err">${esc(failure(a))}</span>` : ""}<span class="when">${esc(goodText(a))}</span>
         <span class="about">${esc(a.goal)}</span><span class="when">${every(a.every)} · ${a.plan === "codex" ? "Codex" : "Claude"}</span></div></a>`; }).join("")}</div>`
       : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
@@ -629,7 +649,6 @@ function agent(name) {
   const a = data.agents.find((x) => x.name === name);
   if (!a) return empty("No agent by that name", "Pick one on the left, or make a new one.");
   crumb("Agents", esc(a.name));
-  const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
   // The log as a thread: the person's messages, then each turn the agent took with its tasks.
   const blocks = [];
@@ -647,11 +666,27 @@ function agent(name) {
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
-      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
+      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${esc(goodText(a))}</b></div><div><b>${esc(nextText(a))}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div>
+      ${failure(a) ? `<div class="err">${esc(failure(a))}</div>` : ""}
+      <p class="hint">${a.closed ? "Turns also run while Gyoza is closed." : "Turns run only while Gyoza is open."}</p></div>
       <button class="act" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
+    <div class="lab">Model<div id="ag-model"></div></div>
     <div id="turns">${blocks.map(turn).join("") || `<p class="none">No turns yet. Send a message, or wait for its schedule.</p>`}</div>
     ${composer(false)}`);
   $("say").placeholder = `Message ${a.name}`;
+  const tool = a.plan === "codex" ? "codex" : "claude", box = $("ag-model");
+  const drawModels = (offered) => {
+    const all = Object.fromEntries(offered.find((p) => p.tool === tool)?.models.map((m) => [m.id, m.name]) || []);
+    if (tool === "codex") all[""] = "Codex's own";
+    if (!(a.model in all)) all[a.model] = cap(a.model);
+    box.innerHTML = `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="model" value="${esc(k)}" ${k === a.model ? "checked" : ""}>${esc(n)}</label>`).join("")}</div>`;
+  };
+  drawModels([]);
+  plans().then((list) => box.isConnected && drawModels(list));
+  box.onchange = async (e) => {
+    try { await kf(["agent", "model", a.name, e.target.value]); a.model = e.target.value; }
+    catch (x) { box.insertAdjacentHTML("beforeend", `<div class="err">${esc(x)}</div>`); }
+  };
   main.scrollTop = main.scrollHeight;
   const go = async (args, text) => {
     running.add(a.name); drawSide();
@@ -661,9 +696,11 @@ function agent(name) {
     }
     let err = "";
     try { await kf(args); } catch (e) { err = String(e).slice(0, 300); }
-    running.delete(a.name); ended.set(a.name, err ? "blocked" : "done");
-    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, err ? 60000 : 6000);
-    data.agents = await json(["view", "agents"]); drawSide();
+    data.agents = await json(["view", "agents"]);
+    const failed = err || data.agents.find((x) => x.name === a.name)?.error;
+    running.delete(a.name); ended.set(a.name, failed ? "blocked" : "done");
+    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, failed ? 60000 : 6000);
+    drawSide();
     if (location.hash === `#/agents/${encodeURIComponent(a.name)}`) { agent(a.name); if (err) $("turns").insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
   };
   $("run").onclick = () => go(["agent", "turn", a.name]);
@@ -1819,6 +1856,7 @@ window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
 setInterval(markLive, 10000);
+setInterval(loadAgents, 60000);
 checkApp();
 setInterval(checkApp, 6 * 3600000);
 

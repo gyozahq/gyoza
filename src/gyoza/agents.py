@@ -6,14 +6,18 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from pathlib import Path
 
 from knowledge_factory import subscription
 
-from .chat import without_own_env
+from .chat import limit_event, without_own_env
+from .tickets import model_for
 
 WORKERS = 3
+RETRY = 300  # seconds before the one early retry of a failed turn
+AFTER_RESET = 60  # seconds past a plan's reset before the next turn
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
@@ -28,12 +32,13 @@ def root() -> Path:
     return Path.home() / ".gyoza" / "agents"
 
 
-def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "") -> Path:
+def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "",
+        model: str = "") -> Path:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
         raise ValueError("name: lowercase letters, digits and dashes")
     d = root() / name
     (d / "workspace").mkdir(parents=True, exist_ok=True)
-    (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan,
+    (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan, "model": model,
                                               "template": str(Path(template).expanduser()) if template else "",
                                               "created": time.time()}, indent=2))
     return d
@@ -41,6 +46,44 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
 
 def load(name: str) -> dict:
     return json.loads((root() / name / "agent.json").read_text())
+
+
+def _save(name: str, **fields) -> None:
+    """Changes only these fields, so an edit made while a turn runs is kept."""
+    path = root() / name / "agent.json"
+    path.with_suffix(".tmp").write_text(json.dumps({**load(name), **fields}, indent=2))
+    path.with_suffix(".tmp").replace(path)
+
+
+def _tool(cfg: dict) -> str:
+    return "codex" if cfg["plan"] == "codex" else "claude"
+
+
+def model(cfg: dict) -> str:
+    """The model the lead and workers use: the agent's own, else the same default as tickets."""
+    return model_for(cfg, _tool(cfg))
+
+
+def set_model(name: str, value: str) -> None:
+    _save(name, model=value)
+
+
+def _finish(name: str, error: str = "") -> None:
+    """Records how a turn ended and when the next one is: after the reset for a plan limit, soon for
+    a first other failure, else after the usual interval."""
+    cfg, now = load(name), time.time()
+    every = cfg["every"] * 60
+    if not error:
+        return _save(name, good=now, next=now + every, error="", limit=0, fails=0)
+    found = limit_event(_tool(cfg), error)
+    resets = found["resets"] if found else 0
+    fails = 0 if resets else cfg.get("fails", 0) + 1
+    wait = max(resets - now, 0) + AFTER_RESET if resets else min(RETRY, every) if fails == 1 else every
+    _save(name, next=now + wait, error=error, limit=resets, fails=fails)
+
+
+def _why(e: Exception) -> str:
+    return "took too long and was stopped" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:300]
 
 
 def log(name: str, limit: int | None = None) -> list[dict]:
@@ -64,16 +107,16 @@ def _instructions(cfg: dict) -> str:
 
 
 @without_own_env()
-def _lead(plan: str, system: str, prompt: str, cwd: Path) -> str:
-    return subscription.ask(plan, prompt, system=system, cwd=str(cwd))["result"]
+def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> str:
+    return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
 
 
 @without_own_env()
-def _worker(plan: str, prompt: str, cwd: Path) -> str:
+def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
     """One worker on the person's plan, able to change files only inside the workspace."""
     if plan == "codex":
-        return subscription.codex(prompt, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
-    out = subscription.claude(prompt, cwd=str(cwd), timeout=1200,
+        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
+    out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
                               extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--permission-mode", "acceptEdits"])
     return str(out.get("result", ""))[-4000:]
 
@@ -91,11 +134,14 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
     cfg, d = load(name), root() / name
     ws = d / "workspace"
     if refresh:
-        refresh(ws, cfg["plan"])
+        try:  # a turn still runs if the knowledge hub can't be reached
+            refresh(ws, cfg["plan"])
+        except Exception as e:  # noqa: BLE001
+            print(f"{name}: could not load knowledge: {e}"[:300])
     rows = log(name, 30)
     past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
                      for r in rows if r["kind"] != "person") or "(nothing yet)"
-    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead"), default=-1)
+    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"), default=-1)
     said = [(f"{r['from']} (agent): " if r.get("from") else "") + r["text"]
             for r in rows[last_lead + 1:] if r["kind"] == "person"]
     others = "\n".join(f"- {c['name']}: {c['goal'][:160]} | last note: {next((r.get('note', '') for r in reversed(log(c['name'], 10)) if r['kind'] == 'lead'), '')[:200]}"
@@ -106,14 +152,16 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
     prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}"
     if said:  # the person's messages come first; answer them in the note and act on them in the tasks
         prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
-    (d / "agent.json").write_text(json.dumps({**cfg, "last": time.time()}, indent=2))  # a failed turn waits too
+    _save(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
-        plan = _plan_json(lead(cfg["plan"], system, prompt, ws))
-    except Exception as e:  # noqa: BLE001 - a failed turn is logged, and the next turn tries again
-        _write(name, {"kind": "lead", "status": "failed", "note": str(e)[:300]})
-        return {"note": str(e)[:300], "tasks": []}
+        plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
+    except Exception as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
+        _write(name, {"kind": "lead", "status": "failed", "note": _why(e)})
+        _finish(name, _why(e))
+        return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
     _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks)})
+    limited = ""
     for t in tasks:
         if t.get("agent"):  # a message to another agent, read on its next turn
             ok = t["agent"] != name and (root() / t["agent"] / "agent.json").exists()
@@ -124,11 +172,15 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
             continue
         start = time.time()
         try:
-            out, status = worker(cfg["plan"], t["prompt"], ws), "done"
+            out, status = worker(cfg["plan"], t["prompt"], ws, model(cfg)), "done"
         except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
-            out, status = str(e)[:500], "failed"
+            out, status = _why(e), "failed"
+            limited = out if limit_event(_tool(cfg), out) else ""
         _write(name, {"kind": "worker", "title": t.get("title", ""), "prompt": t["prompt"], "status": status,
                       "result": out, "seconds": round(time.time() - start)})
+        if limited:  # the rest would fail the same way; the next turn picks them up
+            break
+    _finish(name, limited)
     return {"note": plan.get("note", ""), "tasks": [t.get("title", "") for t in tasks]}
 
 
@@ -144,10 +196,25 @@ def _all() -> list[dict]:
 
 
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due: `every` minutes after their last turn."""
+    """Agents whose next turn is due."""
     now = now or time.time()
-    return [c["name"] for c in _all() if now - c.get("last", 0) >= c["every"] * 60]
+    return [c["name"] for c in _all() if now >= _next(c)]
+
+
+def _next(cfg: dict) -> float:
+    return cfg.get("next", cfg.get("last", 0) + cfg["every"] * 60)
 
 
 def overview() -> list[dict]:
-    return [{**c, "workspace": str(root() / c["name"] / "workspace"), "log": log(c["name"], 40)} for c in _all()]
+    """Each agent for the app, with its state. `closed` says turns also run while the app is closed."""
+    closed = (Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist").exists()
+    out = []
+    for c in _all():
+        rows = log(c["name"])
+        leads = [r for r in rows if r["kind"] == "lead"]
+        good = next((r["at"] for r in reversed(leads) if r["status"] == "ok"), 0)
+        error = leads[-1]["note"] if leads and leads[-1]["status"] == "failed" else ""
+        out.append({"good": good, "error": error, "limit": 0, **c, "next": _next(c) if c.get("last") else 0,
+                    "model": model(c), "closed": closed, "workspace": str(root() / c["name"] / "workspace"),
+                    "log": rows[-40:]})
+    return out

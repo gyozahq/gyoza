@@ -31,16 +31,20 @@ def _refresh(folder: Path, plan: str) -> str:
 
 def agent(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
-    p.add_argument("action", choices=["new", "turn", "say"])
-    p.add_argument("text", nargs="?", default="", help="for say: the message")
+    p.add_argument("action", choices=["new", "turn", "say", "model"])
     p.add_argument("name", nargs="?", default=None)
+    p.add_argument("text", nargs="?", default="", help="for say: the message; for model: the model")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
+    p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
     a = p.parse_args(argv)
     if a.action == "new":
-        print(f"made {agents.new(a.name, a.goal, a.every, a.plan, a.template)}")
+        print(f"made {agents.new(a.name, a.goal, a.every, a.plan, a.template, a.model)}")
+        return 0
+    if a.action == "model":
+        agents.set_model(a.name, a.text)
         return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
