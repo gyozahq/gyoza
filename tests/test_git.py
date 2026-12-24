@@ -102,7 +102,8 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     def agent(tool, *events, work="true", code=0):
         """A stand-in CLI that keeps the message it was given, does some work and prints these events."""
         lines = "\n".join(json.dumps(e) for e in events)
-        (bins / tool).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\n{work}\ncat <<'END'\n{lines}\nEND\nexit {code}\n")
+        first, rest = lines.partition("\n")[::2]  # the session id comes first, then the work
+        (bins / tool).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
         (bins / tool).chmod(0o755)
 
     def run(tool, say=""):
@@ -111,6 +112,20 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         t = tickets.all_tickets()[0]
         return [json.loads(x) for x in out.getvalue().splitlines()], t, (tmp_path / f"{tool}.args").read_text()
 
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    claude_file = tmp_path / "claude" / "app" / "cl.jsonl"
+    codex_file = tmp_path / "codex" / "2026" / "01" / "01" / "rollout-cx.jsonl"
+
+    def chat_file(path, context, at):
+        """The session as its tool saves it: one reply, with the session's size and time."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [{"type": "user", "message": {"content": "go"}}, {"type": "assistant", "timestamp": at, "message": {
+            "content": [{"type": "text", "text": "Title is half done"}], "usage": {"input_tokens": context}}}]
+        path.write_text("\n".join(json.dumps(r) for r in rows))
+
+    chat_file(claude_file, 1000, "2000-01-01T00:00:00Z")
+    chat_file(codex_file, 1000, "2000-01-01T00:00:00Z")
     tickets.add(str(repo), "Fix the title")
     spent = "You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 4:05 AM."
     stopped = [{"type": "thread.started", "thread_id": "cx"}, {"type": "error", "message": spent},
@@ -143,3 +158,14 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     events, t, asked = run("claude")
     assert [e["t"] for e in events] == ["limit", "done"] and events[0]["resets"] == soon
     assert "--resume\ncl\n" in asked and t["status"] == "review" and t["note"] == chat.limits()["claude"]["text"]
+
+    # An expired session that has grown large costs more to resume than a new thread with a summary.
+    chat_file(claude_file, 200_000, "2000-01-01T00:00:00Z")
+    seen = tmp_path / "seen.json"
+    agent("claude", {"type": "system", "subtype": "init", "session_id": "new"},
+          {"type": "result", "subtype": "success", "usage": {"cache_creation_input_tokens": 7, "output_tokens": 2}},
+          work=f"sleep 1; cp '{tickets.FILE}' '{seen}'")
+    _, t, asked = run("claude")
+    assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
+    assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
+    assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
