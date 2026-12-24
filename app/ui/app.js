@@ -493,7 +493,9 @@ function stream(tool, folder, text, resume, box) {
       }
       follow();
     };
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : [])], onEvent: ch })
+    const run = crypto.randomUUID();
+    if ($("composer")) $("composer").dataset.run = run;
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : [])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
@@ -506,7 +508,7 @@ function wire(go) {
   t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };
   f.onsubmit = async (e) => {
     e.preventDefault();
-    if (f.dataset.busy) { b.textContent = "Stopping"; window.__TAURI__.core.invoke("stop"); return; }
+    if (f.dataset.busy) { b.textContent = "Stopping"; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
     const text = t.value.trim();
     if (!text) return;
     const tool = new FormData(f).get("tool");

@@ -16,7 +16,7 @@ UI = Path(__file__).resolve().parents[2] / "app" / "ui"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 
-RUNNING: set = set()  # chat messages in progress, so Stop can end them
+RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
 
 # Stands in for the desktop bridge: same invoke("gyoza") and invoke("chat") calls, over HTTP.
 SHIM = """<script>(() => {
@@ -24,9 +24,9 @@ SHIM = """<script>(() => {
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
   class Channel { onmessage() {} }
-  async function invoke(cmd, { args, onEvent } = {}) {
-    if (cmd === "stop") return call("/stop", []);
-    const r = await call(cmd === "chat" ? "/chat" : "/api", args);
+  async function invoke(cmd, { args, onEvent, id } = {}) {
+    if (cmd === "stop") return call("/stop", [id || ""]);
+    const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : args);
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
     if (cmd !== "chat") return r.text();
     const read = r.body.getReader(), dec = new TextDecoder();
@@ -99,18 +99,18 @@ def handler(token: str, port: int):
                 if p.returncode == 0:
                     return self.send(200, out)
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
-            if self.path == "/chat" and isinstance(args, list) and all(isinstance(a, str) for a in args):
-                return self.chat(args)
-            if self.path == "/stop":
-                for p in list(RUNNING):
-                    p.terminate()
+            if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
+                return self.chat(args[0], args[1:])
+            if self.path == "/stop" and isinstance(args, list) and args:
+                if RUNNING.get(args[0]):
+                    RUNNING[args[0]].terminate()
                 return self.send(200, b"")
             self.send(403, b"command not allowed")
 
-        def chat(self, args: list[str]):
+        def chat(self, run: str, args: list[str]):
             """Passes each line `gyoza chat` prints to the page as it arrives."""
             p = gyoza(["chat", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            RUNNING.add(p)
+            RUNNING[run] = p
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -122,7 +122,7 @@ def handler(token: str, port: int):
             except (BrokenPipeError, ConnectionResetError):
                 p.terminate()  # the page closed; the chat process ends its agent too
             p.wait()
-            RUNNING.discard(p)
+            RUNNING.pop(run, None)
 
     return Handler
 
