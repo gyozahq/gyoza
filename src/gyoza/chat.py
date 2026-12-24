@@ -50,12 +50,20 @@ ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-writ
           "full": ("bypassPermissions", "danger-full-access")}
 
 
+IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
-            access: str = "edit") -> list[str]:
-    """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run."""
+            access: str = "edit", attach: list[str] | None = None) -> list[str]:
+    """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
+    Attached files are named in the message so the agent reads them; Codex also gets images directly."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
+    attach = [str(Path(a).expanduser()) for a in attach or []]
+    if attach:
+        text += "\n\nAttached files (read them):\n" + "\n".join(f"- {a}" for a in attach)
     if tool == "codex":
         head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", codex_box, "-C", folder]
+        head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
     return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode] + (
@@ -150,7 +158,7 @@ def saved(tool: str, session: str) -> str:
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit") -> int:
+         access: str = "edit", attach: list[str] | None = None) -> int:
     """Run one message and print its events as they happen."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -158,7 +166,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     start, session, done = time.time(), resume, None
     env = _env()
-    cmd = command(tool, folder, text, resume, model, effort, access)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

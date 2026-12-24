@@ -846,6 +846,9 @@ function home() {
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
 }
+const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+// Files dropped anywhere on the window go to the chat box on screen.
+window.__TAURI__?.event?.listen("tauri://drag-drop", (e) => $("composer")?.addFiles?.(e.payload?.paths));
 const BRANCH = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M5 6.5c0 2 6 1 6 4.5M11 3v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/></svg>`;
 const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
@@ -911,7 +914,8 @@ document.addEventListener("click", () => document.querySelectorAll(".mpop").forE
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
-    <div class="crow"><span></span><button type="button" class="mpick" aria-label="Model"></button>
+    <div class="atts" hidden></div>
+    <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
 
@@ -928,7 +932,8 @@ async function doneNotice(title, body) {
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude";
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}</div></div>
+  const sending = $("composer")?.sending || [];
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -981,7 +986,8 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : [])], id: run, onEvent: ch })
+    const files = $("composer")?.sending || [];
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
@@ -1007,8 +1013,22 @@ function wire(go) {
     if (!f.dataset.busy) return f.requestSubmit();
     if (t.value.trim()) { queue.push(t.value.trim()); t.value = ""; grow(); drawQueue(); }
   };
+  // Files to send with the next message: picked with the clip, or dropped on the window.
+  f.attached = [];
+  const abox = f.querySelector(".atts");
+  const drawAtts = () => {
+    abox.hidden = !f.attached.length;
+    abox.innerHTML = f.attached.map((p, i) => `<span class="att">${esc(p.split("/").pop())}<button type="button" data-i="${i}" aria-label="Remove">×</button></span>`).join("");
+  };
+  f.addFiles = (paths) => { for (const p of paths || []) if (!f.attached.includes(p)) f.attached.push(p); drawAtts(); t.focus(); };
+  abox.onclick = (e) => { const x = e.target.closest("button"); if (x) { f.attached.splice(+x.dataset.i, 1); drawAtts(); } };
+  const clip = f.querySelector(".attach");
+  if (clip) clip.onclick = async () => {
+    try { const got = await window.__TAURI__.core.invoke("plugin:dialog|open", { options: { multiple: true } }); f.addFiles(Array.isArray(got) ? got : got ? [got] : []); } catch {}
+  };
   const run = async (text) => {
     const tool = new FormData(f).get("tool");
+    f.sending = f.attached.splice(0); drawAtts();
     b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop";
     f.dataset.busy = "1";
     try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; }

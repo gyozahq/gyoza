@@ -583,3 +583,8 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .qi .ql { font: 500 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim-text); }
 .qi .qt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qi button { border: 0; background: none; color: var(--dim-text); cursor: pointer; font-size: 15px; } .qi button:hover { color: var(--text); }
+.attach { height: 28px; width: 30px; display: inline-grid; place-items: center; margin-right: 6px; border: 1px solid var(--line-2); background: none; color: var(--dim-text); cursor: pointer; }
+.attach svg { width: 14px; height: 14px; } .attach:hover { color: var(--text); }
+.atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; } .atts.sent { padding: 8px 0 0; }
+.att { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); font: 11.5px var(--mono); color: var(--text-2); }
+.att button { border: 0; background: none; color: var(--dim-text); cursor: pointer; padding: 0; } .att button:hover { color: var(--text); }

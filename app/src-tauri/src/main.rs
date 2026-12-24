@@ -132,6 +132,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![gyoza, chat, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
