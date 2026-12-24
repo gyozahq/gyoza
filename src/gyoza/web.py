@@ -16,13 +16,16 @@ UI = Path(__file__).resolve().parents[2] / "app" / "ui"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 
+RUNNING: set = set()  # chat messages in progress, so Stop can end them
+
 # Stands in for the desktop bridge: same invoke("gyoza") and invoke("chat") calls, over HTTP.
 SHIM = """<script>(() => {
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
   class Channel { onmessage() {} }
-  async function invoke(cmd, { args, onEvent }) {
+  async function invoke(cmd, { args, onEvent } = {}) {
+    if (cmd === "stop") return call("/stop", []);
     const r = await call(cmd === "chat" ? "/chat" : "/api", args);
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
     if (cmd !== "chat") return r.text();
@@ -97,11 +100,16 @@ def handler(token: str, port: int):
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and all(isinstance(a, str) for a in args):
                 return self.chat(args)
+            if self.path == "/stop":
+                for p in list(RUNNING):
+                    p.terminate()
+                return self.send(200, b"")
             self.send(403, b"command not allowed")
 
         def chat(self, args: list[str]):
             """Passes each line `gyoza chat` prints to the page as it arrives."""
             p = gyoza(["chat", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            RUNNING.add(p)
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -111,8 +119,9 @@ def handler(token: str, port: int):
                     self.wfile.write(line)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
-                p.kill()
+                p.terminate()  # the page closed; the chat process ends its agent too
             p.wait()
+            RUNNING.discard(p)
 
     return Handler
 
