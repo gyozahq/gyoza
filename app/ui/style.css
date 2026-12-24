@@ -645,3 +645,10 @@ canvas.terrain { position: absolute; inset: 0; width: 100%; height: 100%; z-inde
 main.art::after { z-index: 0; background: linear-gradient(90deg, rgba(10,10,10,.5) 0%, rgba(10,10,10,.1) 50%, transparent 70%), linear-gradient(180deg, transparent 45%, rgba(10,10,10,.55) 100%); }
 body.fs .drag.top { padding-left: 18px; }
 .hero .lead h1, .hero .knows { text-shadow: 0 1px 12px rgba(0,0,0,.8); }
+/* Still terrain, centred heading, nothing fading over it. */
+canvas.terrain { image-rendering: auto; }
+main.art::after { background: linear-gradient(180deg, transparent 55%, rgba(10,10,10,.5) 100%); }
+.hero { max-width: 760px; }
+.hero .lead { text-align: center; }
+.hero h1 { text-align: center; font-size: 48px; font-weight: 600; letter-spacing: -.03em; }
+.hero .knows { text-align: center; }

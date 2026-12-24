@@ -706,14 +706,12 @@ function home() {
     const bits = [me && `${me} notes about you`, here && `${here} notes for ${esc(p.name)}`, team && `${team} from your workspace`].filter(Boolean);
     $("knows").innerHTML = bits.length ? `Starts with what Gyoza knows: ${bits.join(", ")}.${waiting ? ` <a href="#/levels">${waiting} wait for your OK</a>` : ""}` : "Gyoza learns from this chat and brings it to the next one.";
   };
-  $("say").addEventListener("input", () => window.terrain?.type());
   $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else knows(); };
   knows();
   wire(async (text, tool) => {
     const p = ps[+$("proj").value];
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
-    window.terrain?.send(); await new Promise((r) => setTimeout(r, 450));
     startChat(p.path, p.name); $("say").value = text;
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
