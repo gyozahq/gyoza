@@ -93,6 +93,7 @@ async function loadSide() {
   const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), json(["view", "projects"]), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
   ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
+  plans().then(drawMe);
 }
 
 // What waits on the person: messages agents sent them, and changes that need their yes.
@@ -115,28 +116,51 @@ function currentProject() {
 
 // Every thread across projects, newest first, with its project.
 const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
-const trow = (c) => `<a class="trow" href="#/chat/${encodeURIComponent(c.id)}"><span class="tt"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></span>
-  <span class="tp"><span class="tile">${esc(c.project.slice(0, 2).toUpperCase())}</span>${esc(c.project)}${MARK[c.tool] ? ` · ${MARK[c.tool]}` : ""}</span></a>`;
+const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const shut = new Set(); // projects closed by hand in this window
 
+// Sidebar: counts on the main places, then each project folding open to its newest threads.
 function drawSide() {
   drawNeeds();
-  $("agents").innerHTML = data.agents.map((a) => {
-    const st = agentState(a);
-    return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "")}
-      <span class="lbl">${esc(a.name)}</span>${st ? dither(st) : `<span class="meta">${ago(a.last)}</span>`}</a>`;
-  }).join("") || `<div class="side-empty">None yet</div>`;
-  const all = threadList();
-  $("threads").innerHTML = all.slice(0, 30).map(trow).join("") + (all.length > 30 ? `<a class="trow more" href="#/threads">All ${all.length} threads</a>` : "")
-    || `<div class="side-empty">No threads yet</div>`;
+  const all = threadList(), cur = currentProject();
+  $("n-threads").textContent = all.length || "";
+  const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0), notes = (data.lessons || []).reduce((n, l) => n + l.lessons.length, 0);
+  $("n-know").textContent = waiting || notes || "";
+  $("n-know").className = waiting ? "y" : "";
+  const live = (data.agents || []).some((a) => agentState(a) === "run");
+  $("n-agents").className = live ? "dot run" : "";
+  $("n-agents").textContent = live ? "" : (data.agents || []).length || "";
+  $("projects").innerHTML = (data.projects || []).map((p, i) => {
+    const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = [...p.chats].sort((x, y) => y.time - x.time);
+    return `<div class="proj ${isOpen ? "open" : ""}" data-path="${esc(p.path)}"><div class="prow"><button class="tw" aria-label="Show threads">${CHEVI}</button>
+      <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${p.chats.length || ""}</span></div>
+      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")
+        || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length} threads</a>` : ""}</div>` : ""}</div>`;
+  }).join("") || `<div class="side-empty">No projects yet</div>`;
+  $("projects").querySelectorAll(".tw").forEach((b) => (b.onclick = () => {
+    const path = b.closest(".proj").dataset.path;
+    if (b.closest(".proj").classList.contains("open")) { shut.add(path); opened.delete(path); } else { shut.delete(path); opened.add(path); }
+    keepOpened(); drawSide();
+  }));
   mark();
 }
 
 function mark() {
-  const h = location.hash || "#/new";
-  document.querySelectorAll("aside a.row, aside a.nav, aside a.trow").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")
-    || (a.classList.contains("nav") && a.getAttribute("href") !== "#/new" && h.startsWith(a.getAttribute("href") + "/"))));
-  document.querySelector('aside a.ic[href="#/levels"]')?.classList.toggle("on", /^#\/(levels|curator)/.test(h));
+  const h = location.hash || "#/new", sec = "#/" + (h.split("/")[1] || "new");
+  const on = { "#/levels": "#/knowledge", "#/curator": "#/knowledge", "#/shared": "#/threads", "#/": "#/new" }[sec] || sec;
+  document.querySelectorAll(".mnav .nav").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === on));
+  document.querySelectorAll("#projects .pt, #projects .pn").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
 }
+
+// The person, bottom left: name and the plans they brought.
+async function drawMe() {
+  const ps = (await plans()).filter((p) => p.signed_in);
+  $("me-plans").textContent = ps.map((p) => `${p.name.replace(/ Code$/, "")}${p.plan ? " " + cap(p.plan) : ""}`).join(" · ") || "No plan connected";
+}
+
+// A page header: the title, actions on the right.
+const ptop = (cmd, title, sub = "", acts = "") => `<header class="top"><div class="grow"><h1>${title}</h1></div>${acts ? `<div class="tacts">${acts}</div>` : ""}</header>`;
+
 function chatProjectHref(h) {
   const id = decodeURIComponent(h.slice(7));
   const i = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
@@ -144,7 +168,7 @@ function chatProjectHref(h) {
 }
 
 // The knowledge pages share one header: a tab per view.
-const KTABS = [["levels", "Levels"], ["curator", "Curator"], ["data", "Data"]];
+const KTABS = [["knowledge", "Levels"], ["curator", "What it learned"]];
 const ktabs = (on, ...rest) => ($("crumb").innerHTML = `<span class="ktabs">${KTABS.map(([k, n]) => `<a href="#/${k}" class="${k === on ? "on" : ""}">${n}</a>`).join("")}</span>${rest.map((r) => `<span class="sep">/</span><b>${r}</b>`).join("")}`);
 const crumb = (...parts) => ($("crumb").innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${p}</b>` : p)).join(`<span class="sep">/</span>`));
 const page = (html, wide) => (main.innerHTML = `<div class="page ${wide ? "wide" : ""}">${html}</div>`);
@@ -154,7 +178,7 @@ const clearEmpty = () => document.querySelector("main > .empty")?.remove();
 // ---------- Knowledge factory: levels, the curator, raw data ----------
 // Levels, top to bottom. Every agent reads its own level and every level above it.
 const LEVEL_ORDER = (s) => (s === "org" ? 0 : s.startsWith("team:") ? 1 : s.startsWith("project:") ? 2 : s.startsWith("person:") ? 3 : 4);
-const levelName = (l) => (l.scope === "org" ? "Company" : l.scope.startsWith("team:") ? `Team ${l.scope.slice(5)}` : l.scope.startsWith("project:") ? l.scope.slice(8)
+const levelName = (l) => (l.scope === "org" ? "Workspace" : l.scope.startsWith("team:") ? `Team ${l.scope.slice(5)}` : l.scope.startsWith("project:") ? l.scope.slice(8)
   : l.scope.startsWith("person:") ? "You" : l.label);
 const KINDS = [
   ["goals", "Goals", (p) => p === "goals.md"],
@@ -178,24 +202,24 @@ function reads(l, L) {
 }
 let lvl = "", tab = "knowledge", open = "";
 async function levels(arg) {
-  ktabs("levels");
+  ktabs("knowledge");
   if (arg) lvl = decodeURIComponent(arg);
   if (!data.knowledge) page(`<div class="loading">Loading levels…</div>`);
   const [k, w] = await Promise.allSettled([json(["view", "knowledge"]), json(["view", "waiting"])]);
   if (k.status === "fulfilled") data.knowledge = k.value;
   if (w.status === "fulfilled") data.waiting = w.value;
   if (!data.knowledge) return page(`<p class="sub">Could not load levels: ${esc(k.reason)}</p>`);
-  if (location.hash.startsWith("#/levels")) drawLevels();
+  if (/^#\/(levels|knowledge)/.test(location.hash)) drawLevels();
 }
 function drawLevels() {
   const L = [...data.knowledge].sort((a, b) => LEVEL_ORDER(a.scope) - LEVEL_ORDER(b.scope));
   if (!L.length) return empty("No levels yet", "Set up the knowledge factory, then chat as usual.");
   const cur = L.find((l) => l.scope === lvl) || L.find((l) => l.scope.startsWith("person:")) || L[0];
   lvl = cur.scope;
-  ktabs("levels", esc(levelName(cur)));
+  ktabs("knowledge", esc(levelName(cur)));
   const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
   const kn = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path)));
-  const item = (l) => `<a class="lv ${l === cur ? "on" : ""} d${LEVEL_ORDER(l.scope)}" href="#/levels/${encodeURIComponent(l.scope)}">
+  const item = (l) => `<a class="lv ${l === cur ? "on" : ""} d${LEVEL_ORDER(l.scope)}" href="#/knowledge/${encodeURIComponent(l.scope)}">
       <span class="n">${esc(levelName(l))}</span><span class="c">${kn(l).length} · ${mem(l)}</span></a>`;
   const group = (name, ls) => ls.length ? `<div class="lvh">${name}</div>${ls.map(item).join("")}` : "";
   const tree = group("Shared", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2))
@@ -227,11 +251,11 @@ function drawLevels() {
     body = `<p class="hint">Raw data: what you and your agents said and did. The curator reads it; nothing here is given to agents directly.</p>
       ${chats.slice(0, 40).map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}<span class="about">${esc(c.project)}</span></span><span class="when">${ago(c.time)}</span></a>`).join("") || `<p class="none">No chats at this level.</p>`}`;
   }
-  page(`<div class="lvpage"><nav class="lvtree">${tree}</nav><section class="lvmain">
+  page(ptop("knowledge", "Knowledge", "What your agents start with. The curator writes it from your chats; you say yes before it is shared.") + `<div class="lvpage"><nav class="lvtree">${tree}</nav><section class="lvmain">
       <h1>${esc(levelName(cur))}</h1>
       <p class="reads">Agents here read ${reads(cur, L).map((x) => `<b>${esc(levelName(x))}</b>`).join(" › ")}</p>
       ${wait ? `<a class="waitline" href="#/curator">${wait.kind === "test" ? `A test waits for your OK (${wait.files.length} files)` : wait.kind === "untested" ? `${wait.files.length} changes are untested until tonight` : `${wait.files.length} tested changes are ready to go live`} →</a>` : ""}
-      <div class="ktop"><div class="ptabs">${[["knowledge", `Knowledge ${files.length}`], ["memory", `Memory ${mem(cur)}`], ["data", `Data ${chats.length}`]].map(([k, n]) => `<label class="ptab"><input type="radio" name="tab" value="${k}" ${tab === k ? "checked" : ""}>${n}</label>`).join("")}</div>
+      <div class="ktop"><div class="ptabs">${[["knowledge", `Knowledge ${files.length}`], ["memory", `Memory ${mem(cur)}`], ["data", `Chats ${chats.length}`]].map(([k, n]) => `<label class="ptab"><input type="radio" name="tab" value="${k}" ${tab === k ? "checked" : ""}>${n}</label>`).join("")}</div>
         <button class="copybtn sm" id="export">Export all levels</button></div>
       <div class="exported" id="exported" hidden></div>
       ${body}</section></div>`, true);
@@ -271,7 +295,7 @@ async function curatorPage() {
   if (!location.hash.startsWith("#/curator")) return;
   data.waiting = d.waiting;
   const lv = (s) => (data.knowledge || []).find((l) => l.scope === s);
-  const where = (s) => (lv(s) ? levelName(lv(s)) : s === "org" ? "Company" : s.startsWith("person:") ? "You" : s);
+  const where = (s) => (lv(s) ? levelName(lv(s)) : s === "org" ? "Workspace" : s.startsWith("person:") ? "You" : s);
   const VERB = { saved: "Changed", proposed: "Proposed", deleted: "Removed", remembered: "Remembered" };
   const kindOf = (item) => (item.startsWith("domain/") ? "domain" : item === "skills/standard-work/SKILL.md" ? "standard work" : item.startsWith("skills/") ? "workflow" : item === "goals.md" ? "goals" : "");
   const waits = (d.waiting || []).map((w) => `<div class="wait" data-scope="${esc(w.scope)}" data-kind="${w.kind}"><div class="grow"><b>${esc(where(w.scope))}</b> · ${w.kind === "test"
@@ -288,8 +312,7 @@ async function curatorPage() {
       <div>${chatLink(n.chat)} <span class="lvl">${n.count} moment${n.count === 1 ? "" : "s"}</span> ${Object.entries(n.kinds).map(([k, v]) => `<span class="chip">${esc(k)} ${v}</span>`).join("")}</div>
       <div class="about">${esc(n.first)}</div></div></div>`).join("") || `<p class="none">Nothing noticed yet.</p>`;
   const runs = d.runs.slice().reverse().map((r) => `<div class="feed"><span class="when">${esc(r.kind)}</span><div class="grow"><div>${esc(r.when)}</div><div class="about">${esc(r.last)}</div></div></div>`).join("");
-  page(`<h1>Curator</h1>
-    <p class="sub">Reads your chats, spots what keeps going wrong, and writes it down as knowledge or memory at the smallest level it is true for. Changes are tested at night against past chats before they count.</p>
+  page(ptop("knowledge --learned", "What it learned", "Reads your chats, spots what keeps going wrong, and writes it down as knowledge or memory at the smallest level it is true for. Changes are tested at night against past chats before they count.") + `
     <div class="loop"><span>Chats</span><i>→</i><span>Patterns</span><i>→</i><span>Knowledge and memory</span><i>→</i><span>Tested at night</span><i>→</i><span>Live</span></div>
     ${waits ? `<div class="section">Waiting</div><div class="waits">${waits}</div>` : ""}
     <div class="section">What it changed</div>${changes}
@@ -383,20 +406,45 @@ async function connections() {
   }));
 }
 
-// ---------- Connectors: every connector on this Mac, once, with which plan has it ----------
+// ---------- Connectors: one section per plan, what it has and how to add more ----------
+const HOW = {
+  claude: [["Add", "claude mcp add <name> <command or url>"], ["Sign in", "type /mcp in Claude Code"]],
+  codex: [["Add", "codex mcp add <name> --url <url>"], ["Sign in", "codex mcp login <name>"]],
+};
 async function connectorsPage(fresh = false) {
   crumb("Connectors");
-  page(`<div class="loading">Checking connectors…</div>`);
-  const cs = await connectorList(fresh);
+  page(`<div class="loading"></div>`);
+  const [cs, ps, ms] = await Promise.all([connectorList(fresh), plans(), json(["team"]).catch(() => [])]);
   if (!location.hash.startsWith("#/connectors")) return;
-  const WHO = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]];
-  const signin = cs.filter((c) => WHO.some(([k]) => c[k] === "sign-in")).length;
-  page(`<div class="hrow"><h1>Connectors</h1><button class="copybtn sm" id="recheck">Check again</button></div>
-    <p class="sub">${cs.length} connectors across your plans${signin ? ` · ${signin} need a sign-in` : ""}. Each tool keeps its own logins; Gyoza only reads names and states.</p>
-    <div class="cgrid">${cs.map((c) => `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>
-      <div class="cw">${WHO.filter(([k]) => c[k]).map(([k, n]) => `<span class="cs ${c[k]}">${n}${c[k] === "on" ? "" : ` · ${STATE[c[k]]}`}</span>`).join("")}</div></div>`).join("")}</div>
-    ${signin ? `<p class="hint">To sign in: in Claude Code type <code>/mcp</code>, in Codex run <code>codex mcp login &lt;name&gt;</code>.</p>` : ""}`);
+  const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
+  const P = [...ps.map((p) => ({ k: p.tool, logo: p.tool, name: p.name, ok: p.signed_in, plan: p.plan })), { k: "cloud", logo: "grok", name: "Grok Bot", ok: !!grok.seen }];
+  const sec = (p) => {
+    const mine = cs.filter((c) => c[p.k] && c[p.k] !== "off");
+    const how = p.k === "cloud"
+      ? `<div class="hs"><span>Connect</span>In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.</div><div class="hs"><span></span><button class="btn" data-link="${esc(grok.name)}">Copy connect link</button></div>`
+      : (p.ok ? "" : `<div class="hs"><span>Log in</span><code>${p.k === "codex" ? "codex login" : "claude"}</code></div>`) + HOW[p.k].map(([t, c]) => `<div class="hs"><span>${t}</span><code>${esc(c)}</code></div>`).join("");
+    return `<section class="csec"><div class="ch">${PLANLOGO[p.logo]}<div class="grow"><b>${esc(p.name)}</b><span class="about">${p.ok ? `${plural(mine.length, "connector")}${p.plan ? ` · ${esc(cap(p.plan))}` : ""}` : "Not connected yet"}</span></div>
+      <span class="cs ${p.ok ? "on" : ""}">${p.ok ? "Connected" : "Not connected"}</span></div>
+      ${mine.length ? `<div class="cgrid">${mine.map((c) => `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>${c[p.k] === "sign-in" ? `<span class="cs sign-in">Sign in</span>` : ""}</div>`).join("")}</div>` : ""}
+      <div class="how">${how}</div>${p.k === "cloud" ? `<p class="hint">Grok Bot keeps its other connectors in its own cloud, so only Gyoza shows here.</p>` : ""}</section>`;
+  };
+  page(ptop("connectors", "Connectors", "Each plan keeps its own connectors and logins. Gyoza reads only their names.", `<button class="btn" id="recheck">Check again</button>`) + P.map(sec).join(""));
   $("recheck").onclick = () => connectorsPage(true);
+  main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
+    const url = String(await kf(["team", "link", b.dataset.link])).trim();
+    await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
+  }));
+}
+
+// ---------- Agents: every agent with its goal and when it runs ----------
+function agentsPage() {
+  crumb("Agents");
+  const as = data.agents || [];
+  page(ptop("agents", "Agents", "An agent keeps one goal and works on it on a schedule, on your plan.", `<a class="btn y" href="#/agents/new">New agent</a>`)
+    + (as.length ? `<div class="alist">${as.map((a) => { const st = agentState(a);
+      return `<a class="arow" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "av")}<span class="grow"><b>${esc(a.name)}</b><span class="about">${esc(a.goal)}</span></span>
+        <span class="when">${st === "run" ? `<span class="dot run"></span> working` : `${every(a.every)} · ${a.last ? ago(a.last) : "not started"}`}</span></a>`; }).join("")}</div>`
+      : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
 
 // ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
@@ -416,16 +464,15 @@ function bars(rows, keys, colors, label, h = 150) {
     <text x="0" y="${h + 16}" class="ax">${esc(label(rows[0]))}</text><text x="${W}" y="${h + 16}" class="ax" text-anchor="end">${esc(label(rows.at(-1)))}</text></svg>`;
 }
 
-async function activity() {
-  ktabs("data");
-  if (!data.activity) page(`<div class="loading">Loading activity…</div>`);
-  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return page(`<p class="sub">Could not load activity: ${esc(e)}</p>`); }
-  if (!/^#\/(activity|data)/.test(location.hash)) return;
+async function activity(into) {
+  const out = (h) => (into.innerHTML = h);
+  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return out(`<p class="sub">Could not load usage: ${esc(e)}</p>`); }
+  if (!location.hash.startsWith("#/settings/usage")) return;
   const a = data.activity, days = a.days, weeks = a.weeks || [];
   const sum = (k) => days.reduce((n, d) => n + d[k], 0);
   const ls = (data.connections || []).find((c) => c.name === "LangSmith");
   const day = (r) => new Date(r.day + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  page(`<h1>Activity</h1><p class="sub">How much you work with agents, and how often a chat runs into a problem the factory can learn from.</p>
+  out(`
     ${ls && !ls.ok ? `<div class="warn"><span class="s"></span>LangSmith: ${esc(ls.detail)}.</div>` : ""}
     <div class="section">Chats per day, last 30 days<span class="n">${sum("claude") + sum("codex")}</span></div>
     <div class="legend"><span><i style="background:var(--text)"></i>Claude Code ${sum("claude")}</span><span><i style="background:#5a5a55"></i>Codex ${sum("codex")}</span></div>
@@ -437,7 +484,7 @@ async function activity() {
       ${weeks.map((w) => `<tr><td>${esc(w.week.replace(/^\d+-W/, "week "))}</td><td>${w.conversations}</td><td>${w.with_signals}${w.conversations ? ` (${Math.round((100 * w.with_signals) / w.conversations)}%)` : ""}</td><td>${kilo(w.chat_tokens)}</td><td>${kilo(w.factory_tokens)}</td></tr>`).join("")}</table>
       <p class="none">Updated ${ago(a.at)} ago from LangSmith.</p>`
     : `<p class="none">Reading the weekly numbers from LangSmith. This takes a few minutes the first time.</p>`}`);
-  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => location.hash === "#/activity" && activity(), 60000);
+  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => into.isConnected && activity(into), 60000);
 }
 
 const title = (path) => {
@@ -493,7 +540,7 @@ function agent(name) {
 
 function newAgent() {
   crumb("Agents", "New agent");
-  page(`<h1>New agent</h1><p class="sub">An agent keeps one goal. Each turn its lead picks the next tasks and small workers do them on your plan.</p>
+  page(ptop("agents new", "New agent", "Each turn its lead picks the next tasks and small workers do them on your plan.") + `
     <form class="new" id="new">
       <label>Name<input name="name" placeholder="repo-watch" required pattern="[a-z0-9][a-z0-9-]*" autocomplete="off"></label>
       <label>Goal<textarea name="goal" rows="5" placeholder="What should it keep doing?" required></textarea></label>
@@ -685,33 +732,24 @@ async function chat(id) {
 
 // ---------- Home: start a thread in any project ----------
 function home() {
-  crumb("New thread");
+  crumb("");
+  main.parentElement.classList.add("home");
   const ps = data.projects || [];
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
-  main.parentElement.classList.add("art");
-  const cv = Object.assign(document.createElement("canvas"), { className: "terrain" });
-  main.parentElement.prepend(cv); window.terrain?.mount(cv);
-  page(`<div class="hero"><div class="lead"><h1>What should we work on?</h1><p class="knows" id="knows"></p></div>${composer(true)}</div>`);
+  page(`<div class="hm"><h1>What should we work on?</h1>${composer(true)}</div>`);
   const f = $("composer");
   f.classList.add("top");
   // The project is picked inside the box, beside the model.
   f.querySelector(".crow > span").outerHTML = `<label class="ppick" title="Project">${FOLDER}<span id="pname"></span>${DOWN}
     <select id="proj">${ps.map((p, i) => `<option value="${i}" ${i === last ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">Add a folder or GitHub repo…</option></select></label>`;
-  const knows = () => {
-    const p = ps[+$("proj").value];
-    $("pname").textContent = p ? p.name : "Pick a project";
-    const count = (scope) => (data.lessons || []).filter((l) => scope(l.scope)).reduce((n, l) => n + l.lessons.length, 0);
-    const me = count((x) => x.startsWith("person:")), here = p ? count((x) => x === `project:${p.name.toLowerCase()}`) : 0, team = count((x) => x === "org" || x.startsWith("team:"));
-    const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
-    const bits = [me && `${me} notes about you`, here && `${here} notes for ${esc(p.name)}`, team && `${team} from your workspace`].filter(Boolean);
-    $("knows").innerHTML = bits.length ? `Starts with what Gyoza knows: ${bits.join(", ")}.${waiting ? ` <a href="#/levels">${waiting} wait for your OK</a>` : ""}` : "Gyoza learns from this chat and brings it to the next one.";
-  };
-  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else knows(); };
-  knows();
+  const name = () => ($("pname").textContent = ps[+$("proj").value]?.name || "Pick a project");
+  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else name(); };
+  name();
   wire(async (text, tool) => {
     const p = ps[+$("proj").value];
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
+    main.parentElement.classList.remove("home");
     startChat(p.path, p.name); $("say").value = text;
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
@@ -745,7 +783,7 @@ async function fillModels(f) {
     btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : "Default")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
-    pop.innerHTML = `<div class="mg">Effort</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Auto"}</button>`).join("")}</div>`
+    pop.innerHTML = `<div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
       ${[{ id: "", name: "Default" }, ...g.models].map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -875,7 +913,7 @@ function startChat(folder, name) {
 
 function newProject() {
   crumb("Projects", "New project");
-  page(`<h1>New project</h1><p class="sub">A folder on this Mac, or a GitHub repo to copy here. Chats in it run Claude Code or Codex on your plan.</p>
+  page(ptop("projects add", "New project", "A folder on this Mac, or a GitHub repo to copy here.") + `
     <form class="new" id="new"><label>Folder or GitHub link<input name="where" placeholder="~/Projects/app  or  https://github.com/you/repo" required autocomplete="off"></label>
       <div><button class="pill">Open</button></div><div class="err" id="err"></div></form>`);
   $("new").onsubmit = async (ev) => {
@@ -922,24 +960,25 @@ async function showChanges(folder) {
 }
 
 // ---------- Empty state ----------
-const HERO = `<canvas class="band" aria-hidden="true"></canvas>`;
 
 function empty(big, small) {
   main.innerHTML = "";
   clearEmpty();
   const e = document.createElement("div");
   e.className = "empty";
-  e.innerHTML = `${HERO}<div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
+  e.innerHTML = `<div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
   document.querySelector("main").appendChild(e);
 }
 
 // ---------- Threads: every thread, searchable; the ones shared with the workspace ----------
 async function threadsPage(tab = "") {
   crumb("Threads");
+  const pf = tab.startsWith("p/") ? +tab.slice(2) : -1;
+  if (pf >= 0) tab = "";
   let shared = null;
   if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
-  const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList();
-  page(`<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
+  const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
+  page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
     <div id="tl"></div>`);
   const draw = (q = "") => ($("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) =>
@@ -955,19 +994,19 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 // ---------- Router: #/new, #/levels/<scope>, #/curator, #/data, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
-  main.parentElement.classList.remove("art"); document.querySelector("canvas.terrain")?.remove();
+  main.parentElement.classList.remove("home");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   mark();
   main.scrollTop = 0;
   if (kind === "agents" && arg === "new") return newAgent();
-  if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : empty("Pick an agent", "Agents keep working on one goal, on a schedule.");
+  if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : agentsPage();
   if (kind === "projects" && arg === "new") return newProject();
   if (kind === "folder") { const f = decodeURIComponent(arg); return startChat(f, f.split("/").filter(Boolean).pop() || f); }
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
-  if (kind === "activity" || kind === "data") return activity();
-  if (kind === "levels" || kind === "you") return levels(kind === "levels" ? arg : "");
+  if (kind === "activity" || kind === "data") return (location.hash = "#/settings/usage");
+  if (kind === "levels" || kind === "knowledge" || kind === "you") return levels(kind === "you" ? "" : arg);
   if (kind === "curator") return curatorPage();
   if (kind === "team") return teamPage();
   if (kind === "settings") return window.settingsPage(arg || "general");
@@ -1014,8 +1053,12 @@ $("me").onclick = (e) => { e.stopPropagation(); $("menu").hidden = !$("menu").hi
 $("menu").onclick = (e) => { e.stopPropagation(); if (e.target.closest("a")) $("menu").hidden = true; };
 document.addEventListener("click", () => ($("menu").hidden = true));
 document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; } });
-json(["view", "workspace"]).then((w) => { $("me").textContent = (w.me?.name || "?")[0].toUpperCase(); $("menu-who").innerHTML = `<b>${esc(w.me?.name || "")}</b><span>${esc(w.name || "")}</span>`; })
-  .catch(() => { $("me").textContent = "Y"; $("menu-who").innerHTML = `<b>You</b><span>This Mac</span>`; });
+const drawWho = (name, wsName, people) => {
+  $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
+  $("ws-line").textContent = `${wsName}${people ? ` · ${plural(people, "person")}`.replace("persons", "people") : ""}`;
+  $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;
+};
+json(["view", "workspace"]).then((w) => drawWho(w.me?.name || "You", w.name || "Your workspace", (w.members || []).length)).catch(() => drawWho("You", "This Mac", 0));
 
 // Full screen has no window buttons, so the sidebar drops the space kept for them.
 const fs = () => document.body.classList.toggle("fs", innerHeight >= screen.height - 2);

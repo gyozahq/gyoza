@@ -1,6 +1,6 @@
 /* Settings: the sidebar becomes a section list; the page is a title and grouped cards of rows. */
-body.insettings #side { grid-template-rows: 58px 1fr; }
-body.insettings #side > .scroll, body.insettings #side > .dock, body.insettings #side > .update { display: none; }
+body.insettings #side > :not(.drag):not(.ws):not(#setnav) { display: none; }
+
 #setnav { display: none; }
 body.insettings #setnav { display: flex; flex-direction: column; min-height: 0; padding: 0 10px 10px; }
 #setnav .back { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--text-2); font-size: 13px; font-weight: 500; }
