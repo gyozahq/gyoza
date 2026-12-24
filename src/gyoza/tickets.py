@@ -51,7 +51,7 @@ def add(project: str, title: str, body: str = "") -> dict:
     n = d.setdefault("counts", {}).get(code, 0) + 1
     d["counts"][code] = n
     t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
-         "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "created": time.time(), "updated": time.time()}
+         "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "created": time.time(), "updated": time.time()}
     d["items"].append(t)
     _save(d)
     return t
@@ -62,7 +62,7 @@ def update(tid: str, **fields) -> dict:
     t = _find(d, tid)
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
-    t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat")}, updated=time.time())
+    t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session")}, updated=time.time())
     _save(d)
     return t
 
@@ -91,15 +91,39 @@ def merged(copy: str) -> None:
     _save(d)
 
 
-def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout) -> int:
+def _old_session(chat_id: str) -> str:
+    """Read the session from the transcript for tickets that only stored a chat path."""
+    tool, _, path = chat_id.partition(":")
+    try:
+        with Path(path).open(errors="replace") as transcript:
+            for line in transcript:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if tool == "codex" and event.get("type") == "session_meta":
+                    return event["payload"]["id"]
+                if tool == "claude" and event.get("sessionId"):
+                    return event["sessionId"]
+    except OSError:
+        pass
+    raise SystemExit("Cannot recover the ticket's session from its chat. Set its session id with tickets set.")
+
+
+def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "") -> int:
     """Starts (or continues) the ticket's thread without the app, streaming events like `gyoza chat`."""
     from . import chat
 
+    t = _find(_load(), tid)
+    resume = t.get("session") or (_old_session(t["chat"]) if t["chat"] else "")
+    if resume:
+        tool = t["agent"] or t["chat"].partition(":")[0] or tool
     t = begin(tid)
     update(tid, agent=tool)
 
     class Tee(io.TextIOBase):
         last: dict = {}
+        session = resume
 
         def write(self, s: str) -> int:
             out.write(s)
@@ -108,16 +132,20 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("t") == "done":
-                    Tee.last = e
+                if e.get("t") == "session" and e.get("id"):
+                    self.session = e["id"]
+                elif e.get("t") == "done":
+                    self.last = e
             return len(s)
 
         def flush(self) -> None:
             out.flush()
 
-    resume = t["chat"].rsplit("/", 1)[-1].replace(".jsonl", "")[-36:] if t["chat"] else ""
-    text = t["prompt"] if not resume else "Continue this ticket."
-    code = chat.send(tool, t["copy"], text, resume, out=Tee(), model=model, access=access)
-    end = Tee.last
-    update(tid, chat=end.get("chat") or t["chat"], status="review" if end.get("ok") else "todo")
+    text = say or "Continue this ticket."
+    if not resume:
+        text = t["prompt"] + ("\n\n" + say if say else "")
+    stream = Tee()
+    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model, access=access)
+    end = stream.last
+    update(tid, session=stream.session, chat=end.get("chat") or t["chat"], status="review" if end.get("ok") else "todo")
     return code
