@@ -68,7 +68,8 @@ def levels(agent_names: list[str]) -> list[dict]:
     """Each level: its files as they are in the hub (marked tested or new today), and its memory."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from knowledge_factory.hub import PRODUCTION
+    from knowledge_factory import config
+    from knowledge_factory.hub import PRODUCTION, Snapshot
     from knowledge_factory.views import lessons
 
     if not os.environ.get("KF_PERSON"):
@@ -83,14 +84,26 @@ def levels(agent_names: list[str]) -> list[dict]:
         except Exception:  # noqa: BLE001
             return {}
 
-    # Every hub read starts at once; the code below picks up the answers instead of asking one by one.
+    # Every level's reads start at once; `lessons` then picks up the answers instead of asking one by one.
     with ThreadPoolExecutor(16) as pool:
-        for scope in dict.fromkeys([*shared, *own]):
+        mems = {}
+
+        def start(scope):
             kb = store.kb(scope)
-            pulls = {v: pool.submit(kb.pull, v) for v in ((None, PRODUCTION) if scope in shared else (None,))}
-            kb.pull = lambda version=None, pulls=pulls: pulls[version].result()
-        mems = {scope: pool.submit(load, store.mem(scope)) for scope in dict.fromkeys([*shared, *own])}
-    scopes = {s["scope"]: s for s in lessons(org, store, who)}
+            pull, latest = kb.pull, pool.submit(kb.pull)
+            mems[scope] = pool.submit(load, store.mem(scope))
+
+            def ready(version=None):
+                if version == PRODUCTION and latest.result().commit is None:
+                    return Snapshot(None, {})  # an empty level has no production version to ask for
+                return pull(version) if version else latest.result()
+            kb.pull = ready
+
+        for scope in dict.fromkeys([*shared, *own]):
+            start(scope)
+        for project in getattr(config, "synced_projects", list)():  # older knowledge factories have no projects
+            start(f"project:{project}")
+        scopes = {s["scope"]: s for s in lessons(org, store, who)}
     for scope in own:
         if scope not in scopes:
             try:
@@ -102,7 +115,7 @@ def levels(agent_names: list[str]) -> list[dict]:
                 continue
     out = []
     for scope, s in scopes.items():
-        mem = mems[scope].result()
+        mem = mems[scope].result() if scope in mems else load(store.mem(scope))
         mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
         out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
                     "memory_md": memory_md(_label(scope), mem)})
