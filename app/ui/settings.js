@@ -1,0 +1,171 @@
+// Settings: one full page with its own section list in the sidebar. Uses app.js helpers.
+(() => {
+  const I = {
+    general: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>',
+    you: '<circle cx="8" cy="5.6" r="2.6"/><path d="M2.8 14c.6-2.8 2.6-4.2 5.2-4.2s4.6 1.4 5.2 4.2"/>',
+    learning: '<path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z"/>',
+    levels: '<path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/>',
+    workspace: '<circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13.5c.5-2.4 2.2-3.7 4.2-3.7s3.7 1.3 4.2 3.7M10.6 3.4a2.3 2.3 0 010 4.3M12 9.9c1.2.5 2 1.7 2.3 3.6"/>',
+    privacy: '<path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z"/>',
+  };
+  const NAV = [["general", "General"], ["you", "You"], ["learning", "Learning"], ["levels", "Knowledge levels"], ["workspace", "Workspace"], ["privacy", "Privacy"]];
+  const icon = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+  const DEFAULT_WS = { name: "Your workspace", local_only: true, me: { name: "You" }, members: [{ name: "You", role: "owner", joined: 0, you: true }], invites: [],
+    sharing: { chats: "private", skills: "ask", knowledge: "ask" } };
+  let ws = null, wsLive = false;
+
+  // Building blocks: a titled group of rows, each row a title, a grey line and a control.
+  const group = (title, rows) => `<div class="sg">${title ? `<div class="sgt">${title}</div>` : ""}<div class="sgc">${rows.join("")}</div></div>`;
+  const row = (t, d, ctl = "") => `<div class="sr"><div class="srt"><b>${t}</b>${d ? `<span>${d}</span>` : ""}</div><div class="src">${ctl}</div></div>`;
+  const soon = (ctl) => `<span class="soon">Coming soon</span>${ctl || ""}`;
+  const toggle = (on, attrs = "disabled") => `<label class="stg"><input type="checkbox" ${on ? "checked" : ""} ${attrs}><i></i></label>`;
+  const select = (name, value, opts, live) => `<select class="ss" data-set="${name}" ${live ? "" : "disabled"}>${opts.map(([v, n]) => `<option value="${v}" ${v === value ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+  const btn = (label, attrs = "") => `<button class="sb" ${attrs}>${label}</button>`;
+  const engineNote = () => (wsLive ? "" : `<p class="snote">Engine not connected yet. These are the defaults; changes will work once the workspace engine is in.</p>`);
+  const head = (t, sub) => `<h1>${t}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}`;
+
+  async function loadWs() {
+    const w = await json(["view", "workspace"]).catch(() => null);
+    wsLive = !!w;
+    ws = w || DEFAULT_WS;
+    return ws;
+  }
+
+  const ASK = [["ask", "Ask me each time"], ["workspace", "Share with the workspace"], ["private", "Keep to me"]];
+  const CHATS = [["private", "Only me"], ["workspace", "Everyone in the workspace"]];
+  const k = (x) => `<kbd>${x}</kbd>`;
+  const S = {
+    async general() {
+      return head("General") + group("Appearance", [
+        row("Theme", "Gyoza is dark only for now.", select("theme", "dark", [["dark", "Dark"], ["light", "Light"]], false)),
+        row("Text size", "Size of chat text.", soon()),
+      ]) + group("Shortcuts", [
+        row("Send", "", k("Enter")), row("New line", "", k("⇧") + k("Enter")), row("Your own shortcuts", "Set your own keys.", soon()),
+      ]) + group("Updates", [
+        row("Gyoza updates", "The engine and the app update together.", btn("Check for updates", 'id="s-upd"')),
+      ]);
+    },
+    async you(fresh) {
+      await loadWs();
+      const [ps, ms, cs] = await Promise.all([plans(), json(["team"]).catch(() => []), connectorList(fresh)]);
+      const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
+      const planRow = (p) => row(`${PLANLOGO[p.tool]}${esc(p.name)}`, p.signed_in ? `${esc(cap(p.plan || "signed in"))} · ${p.models.map((m) => esc(m.name)).join(", ")}`
+        : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`, `<span class="sst ${p.signed_in ? "on" : ""}">${p.signed_in ? "Connected" : "Not connected"}</span>`);
+      const W = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]], ST = { on: "On", "sign-in": "Sign in", off: "Off" };
+      return head("You") + engineNote() + group("", [
+        row("Name", "How teammates see you in the workspace.", `<input class="si" data-set="me" value="${esc(ws.me.name)}" ${wsLive ? "" : "disabled"}>`),
+      ]) + group("Plans and models", [...ps.map(planRow),
+        row(`${PLANLOGO.grok}Grok Bot`, grok.seen ? `Cloud agent · last here ${ago(grok.seen)}` : "In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.", btn("Copy connect link", `data-link="${esc(grok.name)}"`)),
+      ]) + `<p class="hint">Gyoza runs each tool on your own login and never sees it.</p>`
+        + `<div class="shead sgt2"><div class="sgt">Connectors</div>${btn("Check again", 'id="s-recheck"')}</div>`
+        + `<div class="sgc">${cs.map((c) => row(`${logo(c.name)}${esc(c.name)}`, "", W.filter(([x]) => c[x]).map(([x, n]) => `<span class="sst ${c[x]}">${n}${c[x] === "on" ? "" : ` · ${ST[c[x]]}`}</span>`).join(""))).join("")}</div>`
+        + `<p class="hint">Each tool keeps its own connector logins. To sign in: in Claude Code type <code>/mcp</code>, in Codex run <code>codex mcp login &lt;name&gt;</code>.</p>`;
+    },
+    async learning() {
+      const [ps, c, a] = await Promise.all([plans(), json(["view", "curator"]).catch(() => null), json(["view", "activity"]).catch(() => null)]);
+      const wk = a?.weeks.at(-1), run = c?.runs?.[0];
+      return head("Learning", "The curator reads your chats, notices corrections and repeats, and writes what it learns as knowledge your agents load next time.")
+        + group("What it learns from", [
+          row("Chats on this Mac", wk ? `${wk.conversations} this week, ${wk.with_signals} with something to learn` : "The chat files Claude Code and Codex already write.", `<span class="sv">Always on</span>`),
+          row("Files and folders", "Reading project files, not only chats.", soon()),
+        ]) + group("Agents that feed it", ps.map((p) => row(`${PLANLOGO[p.tool]}${esc(p.name)}`, p.signed_in ? "Its chats are read by the curator." : "Not signed in, so nothing to read.",
+          `<span class="sst ${p.signed_in ? "on" : ""}">${p.signed_in ? "On" : "Off"}</span>`)))
+        + group("How it saves", [
+          row("Last run", run ? esc(run.when) : "Not run yet.", `<a class="sb" href="#/curator">Open curator</a>`),
+          row("Review before saving", "Show each change to you before it is saved.", soon(toggle(false))),
+        ]);
+    },
+    async levels() {
+      await loadWs();
+      const L = await json(["view", "knowledge"]).catch(() => []);
+      const count = (f) => L.filter(f).reduce((n, l) => n + l.files.length, 0);
+      const ws_ = count((l) => l.scope === "org" || l.scope.startsWith("team:")), pr = count((l) => l.scope.startsWith("project:")), me = count((l) => /^(person|agent):/.test(l.scope));
+      return head("Knowledge levels", "Every item lives at one level. Agents load all the levels that apply to them.") + engineNote() + group("", [
+        row("Workspace", `${ws_} item${ws_ === 1 ? "" : "s"} · gets items only when someone says yes to sharing.`, `<a class="sb" href="#/levels/org">Open</a>`),
+        row("Project", `${pr} item${pr === 1 ? "" : "s"} · the curator writes here from chats in that folder.`, `<a class="sb" href="#/levels">Open</a>`),
+        row("Me", `${me} item${me === 1 ? "" : "s"} · the curator writes here from your own chats.`, `<a class="sb" href="#/levels">Open</a>`),
+      ]) + group("Defaults", [
+        row("Skills", "Where new workflows go when the curator suggests sharing.", select("skills", ws.sharing.skills, ASK, wsLive)),
+        row("Knowledge", "Where new domain notes, goals and standard work go.", select("knowledge", ws.sharing.knowledge, ASK, wsLive)),
+      ]);
+    },
+    async workspace() {
+      await loadWs();
+      const you = (m) => (m.you ? ` <span class="sv">you</span>` : "");
+      return head("Workspace", esc(ws.name)) + engineNote()
+        + group("Members", ws.members.map((m) => row(`<i class="sav">${esc((m.name || "?")[0].toUpperCase())}</i>${esc(m.name)}${you(m)}`, `${m.role === "owner" ? "Owner" : "Member"}${m.joined ? ` · joined ${ago(m.joined)}` : ""}`,
+          m.you || !wsLive ? "" : btn("Remove", `data-remove="${esc(m.name)}"`))))
+        + group("Invites", [
+          ...ws.invites.map((v) => row(`Invite <code>${esc(v.code)}</code>`, `Made ${ago(v.created)}`, btn("Revoke", `data-revoke="${esc(v.code)}"`))),
+          row("Invite someone", "Make a link and send it to a teammate. They join with their own plan.", btn("Copy invite link", `id="s-invite" ${wsLive ? "" : "disabled"}`)),
+        ]) + group("Sharing defaults", [
+          row("Chats", "Who sees a chat when you start it. You can share any chat later.", select("chats", ws.sharing.chats, CHATS, wsLive)),
+          row("Skills", "Workflows the curator suggests sharing.", select("skills", ws.sharing.skills, ASK, wsLive)),
+          row("Knowledge", "Domain notes, goals and standard work.", select("knowledge", ws.sharing.knowledge, ASK, wsLive)),
+        ]) + (ws.local_only ? `<p class="snote">Local only for now: the workspace lives on this Mac. Syncing with teammates comes next.</p>` : "");
+    },
+    async privacy() {
+      return head("Privacy", "Nothing leaves this Mac today, unless you connect a cloud agent.") + group("", [
+        row("Plan logins", "Gyoza never reads them.", `<span class="sv">Stays here</span>`),
+        row("Chats", "Stay in the files Claude Code and Codex already write.", `<span class="sv">Stays here</span>`),
+        row("Knowledge and workspace", "Kept on this Mac. Nothing is synced yet.", `<span class="sv">Stays here</span>`),
+        row("Cloud agents", "An agent you connect by link can read your knowledge and messages.", `<a class="sb" href="#/settings/you">Manage</a>`),
+      ]);
+    },
+  };
+
+  // The sidebar turns into the section list while settings are open.
+  function drawNav(on) {
+    let nav = $("setnav");
+    if (!nav) {
+      $("side").insertAdjacentHTML("beforeend", `<div id="setnav"><a class="back" href="#/new"><span class="ar">←</span>Settings</a>
+        <input class="ssearch" id="ssearch" placeholder="Search settings"><div class="slist" id="slist"></div><div class="sacct" id="sacct"></div></div>`);
+      nav = $("setnav");
+      $("ssearch").oninput = (e) => { const q = e.target.value.toLowerCase(); nav.querySelectorAll(".sn").forEach((a) => (a.hidden = !a.textContent.toLowerCase().includes(q))); };
+    }
+    document.body.classList.add("insettings");
+    $("slist").innerHTML = NAV.map(([key, n]) => `<a class="sn ${key === on ? "on" : ""}" href="#/settings/${key}">${icon(key)}${n}</a>`).join("");
+    const w = ws || DEFAULT_WS;
+    $("sacct").innerHTML = `<i class="sav">${esc((w.me.name || "?")[0].toUpperCase())}</i><div><b>${esc(w.me.name)}</b><span>${esc(w.name)}</span></div>`;
+  }
+  window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/settings")) document.body.classList.remove("insettings"); });
+
+  // Controls that the engine already supports.
+  function wire(sec) {
+    const set = async (args) => { await kf(args).catch((e) => alertLine(String(e))); await render(sec); };
+    main.querySelectorAll("select[data-set]").forEach((s) => (s.onchange = () => set(["workspace", "sharing", s.dataset.set, s.value])));
+    const me = main.querySelector('input[data-set="me"]');
+    if (me) me.onchange = () => set(["workspace", "me", me.value.trim()]);
+    main.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => set(["workspace", "remove", b.dataset.remove])));
+    main.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = () => set(["workspace", "revoke", b.dataset.revoke])));
+    const inv = $("s-invite");
+    if (inv) inv.onclick = async () => { const r = await json(["workspace", "invite"]).catch(() => null); if (r?.link) { await navigator.clipboard.writeText(r.link); inv.textContent = "Copied"; } await loadWs(); };
+    main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
+      const url = String(await kf(["team", "link", b.dataset.link])).trim();
+      await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
+    }));
+    if ($("s-upd")) $("s-upd").onclick = () => runUpdate();
+    if ($("s-recheck")) $("s-recheck").onclick = () => render("you", true);
+  }
+  const alertLine = (t) => main.querySelector(".page")?.insertAdjacentHTML("afterbegin", `<p class="snote err">${esc(t)}</p>`);
+
+  async function render(sec, fresh) {
+    const html = await S[sec](fresh);
+    const cur = location.hash.replace(/^#\/settings\/?/, "").split("/")[0] || "general";
+    if (!location.hash.startsWith("#/settings") || (S[cur] ? cur : "general") !== sec) return;
+    page(`<div class="spage">${html}</div>`);
+    drawNav(sec);
+    wire(sec);
+  }
+
+  window.settingsPage = async (section) => {
+    const sec = S[section] ? section : "general";
+    crumb("Settings");
+    drawNav(sec);
+    page(`<div class="loading">Loading…</div>`);
+    if (!ws) await loadWs();
+    await render(sec);
+  };
+  // app.js routes before this file loads, so open the page here when the app starts on it.
+  if (location.hash.startsWith("#/settings")) window.settingsPage(location.hash.split("/")[2] || "general");
+})();
