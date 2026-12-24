@@ -3,7 +3,7 @@ import subprocess
 from gyoza import git
 
 
-def test_thread_copy_undo_commit_merge(tmp_path, monkeypatch):
+def test_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
     monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
     repo = tmp_path / "app"
     repo.mkdir()
@@ -18,6 +18,12 @@ def test_thread_copy_undo_commit_merge(tmp_path, monkeypatch):
     copy = git.isolate(str(repo), "Fix the title")
     w = tmp_path / "copies" / "app" / "fix-the-title"
     assert copy["path"] == str(w) and copy["branch"] == "gyoza/fix-the-title" and copy["base"] == "main"
+
+    snap = git.checkpoint(str(w))["id"]
+    (w / "a.txt").write_text("bad\n")
+    (w / "stray.txt").write_text("x\n")
+    git.rewind(str(w), snap)
+    assert (w / "a.txt").read_text() == "one\n" and not (w / "stray.txt").exists()
 
     (w / "a.txt").write_text("two\n")
     (w / "junk.txt").write_text("x\n")

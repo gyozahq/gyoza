@@ -317,9 +317,11 @@ def main(argv: list[str] | None = None) -> int:
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
-              "merge": lambda: git.merge_back(argv[2])}.get(argv[1])
+              "merge": lambda: git.merge_back(argv[2]),
+              "checkpoint": lambda: git.checkpoint(argv[2]),
+              "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|pr|merge <folder> ...", file=sys.stderr)
+            print("gyoza git copy|undo|commit|pr|merge|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

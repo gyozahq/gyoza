@@ -870,6 +870,15 @@ document.addEventListener("click", (e) => {
     catch (err) { f.querySelector(".tmsg").textContent = String(err).replace(/^Error: /, ""); f.querySelector("button").disabled = false; }
   };
 });
+// Puts the folder's files back to how they were before that message was sent.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".rewind");
+  if (!b) return;
+  if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Undo every file change since this message? Click again"; return; }
+  b.disabled = true;
+  try { const r = await json(["git", "rewind", b.dataset.folder, b.dataset.id]); b.textContent = `Rewound: ${plural(r.restored, "file")} restored, ${r.removed} removed`; if (!$("changes")?.hidden) showChanges(b.dataset.folder); }
+  catch (err) { b.textContent = String(err).replace(/^Error: /, ""); b.disabled = false; delete b.dataset.armed; }
+});
 const BRANCH = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M5 6.5c0 2 6 1 6 4.5M11 3v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/></svg>`;
 const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
@@ -1008,8 +1017,12 @@ function stream(tool, folder, text, resume, box) {
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
     const files = $("composer")?.sending || [];
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+    // Snapshot the folder first, so this turn can be undone with "Rewind to here".
+    json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
+      if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
+    });
   });
 }
 
