@@ -4,7 +4,11 @@
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use tauri::ipc::Channel;
+
+/// The chat message running now, so Stop can end it.
+static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 use std::{thread, time::Duration};
 
 /// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
@@ -46,15 +50,26 @@ async fn chat(args: Vec<String>, on_event: Channel<String>) -> Result<(), String
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("could not start gyoza: {e}"))?;
+        *RUNNING.lock().unwrap() = Some(child.id());
         if let Some(out) = child.stdout.take() {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let _ = on_event.send(line);
             }
         }
-        child.wait().map(|_| ()).map_err(|e| e.to_string())
+        let done = child.wait().map(|_| ()).map_err(|e| e.to_string());
+        *RUNNING.lock().unwrap() = None;
+        done
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Ends the running chat message; the agent keeps what it already did.
+#[tauri::command]
+fn stop() {
+    if let Some(pid) = *RUNNING.lock().unwrap() {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
 }
 
 fn main() {
@@ -75,7 +90,7 @@ fn main() {
         }
     });
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![gyoza, chat])
+        .invoke_handler(tauri::generate_handler![gyoza, chat, stop])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

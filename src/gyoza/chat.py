@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -120,6 +121,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout) ->
     except FileNotFoundError:
         print(json.dumps({"t": "error", "text": f"{tool} is not installed on this Mac"}), file=out, flush=True)
         return 1
+    # Stop from the window ends this process; take the agent down with it.
+    signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
     parse = _codex if tool == "codex" else _claude
     for line in p.stdout:
         try:
@@ -142,3 +145,20 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout) ->
     done["chat"] = saved(tool, session)
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
     return 0 if code == 0 else 1
+
+
+def changes(folder: str, limit: int = 400_000) -> dict:
+    """What the agent changed in a folder: git's list of changed files and the diff, new files included."""
+    f = Path(folder).expanduser()
+    git = lambda *a: subprocess.run(["git", "-C", str(f), *a], capture_output=True, text=True, timeout=20)  # noqa: E731
+    if git("rev-parse", "--is-inside-work-tree").returncode:
+        return {"git": False, "files": [], "diff": ""}
+    files = []
+    for line in git("status", "--porcelain=v1", "-uall").stdout.splitlines():
+        files.append({"status": line[:2].strip() or "?", "path": line[3:]})
+    diff = git("diff", "HEAD", "--no-color", "--no-ext-diff").stdout if git("rev-parse", "HEAD").returncode == 0 else ""
+    for x in files:  # new files, shown without touching git's index
+        if x["status"] == "??" and len(diff) < limit:
+            diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
+    return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
+            "diff": diff[:limit], "cut": len(diff) > limit}

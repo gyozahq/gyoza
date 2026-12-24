@@ -76,6 +76,16 @@ async function loadSide() {
   drawSide();
 }
 
+// Projects open in the sidebar, kept across launches.
+const opened = new Set(JSON.parse(localStorage.getItem("opened") || "[]"));
+const keepOpened = () => localStorage.setItem("opened", JSON.stringify([...opened]));
+function currentProject() {
+  const h = location.hash;
+  if (h.startsWith("#/projects/")) return +h.slice(11);
+  if (h.startsWith("#/chat/")) { const id = decodeURIComponent(h.slice(7)); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
+  return -1;
+}
+
 function drawSide() {
   const lessons = data.lessons.flatMap((s) => s.lessons);
   $("you-count").textContent = lessons.length || "";
@@ -84,8 +94,20 @@ function drawSide() {
     return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "")}
       <span class="lbl">${esc(a.name)}</span>${st ? dither(st) : `<span class="meta">${ago(a.last)}</span>`}</a>`;
   }).join("") || `<div class="side-empty">None yet</div>`;
-  $("projects").innerHTML = data.projects.map((p, i) => `<a class="row" href="#/projects/${i}"><span class="tile">${esc(p.name[0].toUpperCase())}</span>
-      <span class="lbl">${esc(p.name)}</span><span class="meta">${ago(p.time)}</span></a>`).join("") || `<div class="side-empty">No chats found</div>`;
+  const here = currentProject();
+  $("projects").innerHTML = data.projects.map((p, i) => {
+    const show = opened.has(p.path) || i === here;
+    return `<div class="proj ${show ? "open" : ""}"><a class="row" href="#/projects/${i}" data-path="${esc(p.path)}"><span class="tile">${esc(p.name[0].toUpperCase())}</span>
+      <span class="lbl">${esc(p.name)}</span><span class="meta">${ago(p.time)}</span><span class="newt" title="New thread">+</span></a>
+      ${show ? `<div class="threads">${p.chats.slice(0, 6).map((c) => `<a class="thread" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")}
+        ${p.chats.length > 6 ? `<a class="thread more" href="#/projects/${i}">All ${p.chats.length} threads</a>` : ""}</div>` : ""}</div>`;
+  }).join("") || `<div class="side-empty">No chats found</div>`;
+  $("projects").querySelectorAll(".proj > a.row").forEach((a) => (a.onclick = (e) => {
+    const path = a.dataset.path;
+    if (e.target.classList.contains("newt")) return; // the + opens the new thread screen
+    if (location.hash === a.getAttribute("href")) { e.preventDefault(); opened.has(path) ? opened.delete(path) : opened.add(path); keepOpened(); drawSide(); return; }
+    opened.add(path); keepOpened();
+  }));
   const plans = data.connections.filter((c) => c.name === "Claude Code" || c.name === "Codex");
   $("plans").innerHTML = plans.map((c) => `<button class="plan">${MARK[c.name === "Codex" ? "codex" : "claude"]}${c.name === "Codex" ? "Codex" : "Claude"}
       <span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "–"}</span></button>`).join("") +
@@ -98,7 +120,7 @@ document.addEventListener("click", () => $("pop") && ($("pop").hidden = true));
 
 function mark() {
   const h = location.hash || "#/you";
-  document.querySelectorAll("aside a.row, aside a.nav").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href") || (h.startsWith("#/chat/") && a.getAttribute("href") === chatProjectHref(h))));
+  document.querySelectorAll("aside a.row, aside a.nav, aside a.thread").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")));
 }
 function chatProjectHref(h) {
   const id = decodeURIComponent(h.slice(7));
@@ -272,13 +294,15 @@ function newAgent() {
 // ---------- Projects and chats ----------
 function project(i) {
   const p = data.projects[i];
-  if (!p) return empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.");
-  crumb(esc(p.name));
-  page(`<h1>${esc(p.name)}</h1><div class="path" style="margin-top:6px">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
-    <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "This folder does not get your knowledge yet."}</div>
-    <div style="margin-top:26px">${composer(true)}</div>
-    <div class="section" style="margin-top:30px">${p.chats.length} chat${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("") || HERO}`);
+  if (!p) return empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its threads.");
+  crumb(esc(p.name), "New thread");
+  acts(p.path);
+  page(`<div class="start"><h1>What should we do in ${esc(p.name)}?</h1>
+    <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
+    <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
+    ${composer(true)}</div>
+    <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
   $("composer").classList.add("top");
   wire(async (text, tool) => { startChat(p.path, p.name); $("say").value = text; $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit(); });
 }
@@ -298,6 +322,7 @@ async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
+  if (p) acts(p.path);
   page(`<div class="loading">Loading chat…</div>`);
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
@@ -389,6 +414,7 @@ function stream(tool, folder, text, resume, box) {
         fold.classList.remove("live");
         if (calls.innerHTML) wl.textContent = `Worked · ${n} tool call${n === 1 ? "" : "s"}`; else fold.remove();
         s.querySelector(".foot").textContent = footer(e);
+        if (!$("changes").hidden) showChanges(folder);
         done(e);
       }
       follow();
@@ -403,21 +429,24 @@ function wire(go) {
   const f = $("composer"), t = $("say"), b = $("send");
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
-  t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); } };
+  t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (f.dataset.busy) { b.textContent = "Stopping"; window.__TAURI__.core.invoke("stop"); return; }
     const text = t.value.trim();
-    if (!text || b.disabled) return;
+    if (!text) return;
     const tool = new FormData(f).get("tool");
-    b.disabled = true; b.textContent = "Working"; t.value = ""; grow();
-    try { await go(text, tool); } finally { b.disabled = false; b.textContent = "Send"; t.focus(); }
+    b.classList.add("stop"); b.textContent = "Stop"; t.value = ""; grow();
+    f.dataset.busy = "1";
+    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.textContent = "Send"; t.focus(); }
   };
   t.focus();
 }
 
 // A new chat in a folder: streams in place, then becomes a normal chat that can be continued.
 function startChat(folder, name) {
-  crumb(esc(name), "New chat");
+  crumb(esc(name), "New thread");
+  acts(folder);
   page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div id="turns" class="fresh"></div>${composer(true)}`);
   let tool = "", resume = "";
@@ -449,6 +478,38 @@ function newProject() {
   };
 }
 
+// ---------- Changes: the folder's git diff beside the thread ----------
+function acts(folder) {
+  $("acts").innerHTML = `<button class="act" id="act-changes">Changes</button>`;
+  $("act-changes").classList.toggle("on", !$("changes").hidden);
+  $("act-changes").onclick = () => {
+    const c = $("changes");
+    c.hidden = !c.hidden;
+    main.parentElement.classList.toggle("split", !c.hidden);
+    $("act-changes").classList.toggle("on", !c.hidden);
+    if (!c.hidden) showChanges(folder);
+  };
+  if (!$("changes").hidden) showChanges(folder);
+}
+
+async function showChanges(folder) {
+  const c = $("changes");
+  c.innerHTML = `<div class="loading">Reading changes…</div>`;
+  let d;
+  try { d = await json(["view", "changes", folder]); } catch (e) { c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
+  if (!d.git) { c.innerHTML = `<div class="ch-head">Changes</div><p class="none">This folder is not a git repo, so there is nothing to compare.</p>`; return; }
+  if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>`; return; }
+  const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
+    const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1];
+    const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
+    const body = chunk.split("\n").filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(l))
+      .map((l) => `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</div>`).join("");
+    return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span></summary><div class="diff">${body}</div></details>`;
+  });
+  c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-re">Refresh</button></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
+  $("ch-re").onclick = () => showChanges(folder);
+}
+
 // ---------- Empty state ----------
 const HERO = `<canvas class="band" aria-hidden="true"></canvas>`;
 
@@ -464,6 +525,7 @@ function empty(big, small) {
 // ---------- Router: #/you, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
+  if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
   const [, kind, arg] = (location.hash || "#/you").match(/^#\/([^/]*)\/?(.*)$/) || [];
   mark();
   main.scrollTop = 0;

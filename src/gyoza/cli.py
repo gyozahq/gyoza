@@ -121,6 +121,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
+    if argv[:2] == ["view", "changes"] and len(argv) == 3:
+        from . import chat
+
+        print(json.dumps(chat.changes(argv[2])))
+        return 0
     if argv[:2] == ["view", "knowledge"]:
         from . import knowledge
 
