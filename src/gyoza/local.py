@@ -91,7 +91,7 @@ OUT = 4000  # characters of one tool's input text or output kept for the chat vi
 def trim(v, n: int = OUT):
     """A tool input or output made safe and small enough to show: secrets removed, long text cut."""
     if isinstance(v, str):
-        return importer.clean(v[: n * 2])[:n]
+        return (v[: len(v) - len(v.lstrip())] + importer.clean(v[: n * 2]))[:n]  # keeps indentation
     if isinstance(v, dict):
         return {k: trim(x, n) for k, x in list(v.items())[:40]}
     if isinstance(v, list):

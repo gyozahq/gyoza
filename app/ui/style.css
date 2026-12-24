@@ -352,7 +352,7 @@ main.split > .scroll { margin-right: min(46%, 520px); }
 .reply .who .mark { width: 13px; height: 13px; color: var(--text-2); }
 .reply > .md { color: var(--text); }
 .reply .foot { margin-top: 12px; }
-.reply .worked .calls { margin: 10px 0 14px; padding: 0 0 0 14px; border-left: 1px solid var(--line); }
+.reply .worked .calls { margin: 10px 0 14px 4px; padding: 0 0 0 14px; border-radius: 0; background: none; box-shadow: inset 1px 0 0 var(--line); }
 .reply .note-r { font-size: 13.5px; margin: 10px 0; }
 .tools { margin: 8px 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: #0d0d0d; overflow: hidden; }
 .tool + .tool { border-top: 1px solid var(--line); }
