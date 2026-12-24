@@ -212,6 +212,21 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
         return 0
+    if argv[:2] == ["view", "models"]:
+        from . import chat
+
+        print(json.dumps(chat.models()))
+        return 0
+    if argv[:2] == ["view", "people"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.people()))
+        return 0
+    if argv[:1] == ["teams"] and len(argv) >= 2:
+        from . import knowledge
+
+        print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
 
@@ -250,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
+        c.add_argument("--model", default="", help="a model from `gyoza view models`")
+        c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -257,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume)
+        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

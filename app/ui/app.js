@@ -547,7 +547,7 @@ async function chat(id) {
       ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
       ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
     </div>` : "";
-  page(`${summary}<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false) : ""}`);
+  page(`${summary}<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
   const one = (t, i) => {
@@ -618,9 +618,29 @@ const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
 const footer = (e) => [e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
-function composer(pick) {
-  return `<form class="composer" id="composer"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything in this folder" : "Reply"}"></textarea>
+// Models each signed-in plan offers, read once from the tools themselves. The last pick per tool is kept.
+let modelsP;
+const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+function modelOptions(tool, list) {
+  const p = list.find((x) => x.tool === tool);
+  if (!p || !p.models.length) return `<option value="">Default model</option>`;
+  const kept = localStorage.getItem(`model:${tool}`) || "";
+  return `<option value="">Default model</option>` + p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === kept ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+}
+async function fillModels(f) {
+  const sel = f.querySelector('select[name="model"]');
+  if (!sel) return;
+  const list = await plans();
+  const tool = () => new FormData(f).get("tool") || f.dataset.tool;
+  const fill = () => { sel.innerHTML = modelOptions(tool(), list); const p = list.find((x) => x.tool === tool()); sel.title = p ? `${p.name}: ${p.signed_in ? p.plan || "signed in" : "not signed in"}` : ""; };
+  fill();
+  f.querySelectorAll('input[name="tool"]').forEach((r) => (r.onchange = fill));
+  sel.onchange = () => localStorage.setItem(`model:${tool()}`, sel.value);
+}
+function composer(pick, tool = "") {
+  return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything in this folder" : "Reply"}"></textarea>
     <div class="crow">${pick ? `<div class="ptabs sm"><label class="ptab"><input type="radio" name="tool" value="claude" checked>Claude</label><label class="ptab"><input type="radio" name="tool" value="codex">Codex</label></div>` : "<span></span>"}
+    ${pick || tool ? `<select class="model" name="model" aria-label="Model"><option value="">Default model</option></select>` : ""}
     <button class="pill" id="send">Send</button></div></form>`;
 }
 
@@ -676,7 +696,8 @@ function stream(tool, folder, text, resume, box) {
     };
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : [])], id: run, onEvent: ch })
+    const model = $("composer")?.querySelector('select[name="model"]')?.value;
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : [])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
@@ -684,6 +705,7 @@ function stream(tool, folder, text, resume, box) {
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
 function wire(go) {
   const f = $("composer"), t = $("say"), b = $("send");
+  fillModels(f);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
   t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };

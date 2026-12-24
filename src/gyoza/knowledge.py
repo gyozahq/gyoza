@@ -280,3 +280,40 @@ def curator(days: int = 14) -> dict:
         wait = []
     return {"changes": sorted(changes, key=lambda d: -d["at"]), "noticed": sorted(noticed, key=lambda d: -d["at"]),
             "runs": runs, "waiting": wait}
+
+
+def people() -> list[dict]:
+    """People in the company file and the teams each is in."""
+    import tomllib
+
+    from knowledge_factory.config import HOME
+
+    f = HOME / "kf.toml"
+    data = tomllib.loads(f.read_text()) if f.exists() else {}
+    return [{"name": n, "teams": list(ts)} for n, ts in data.get("people", {}).items()]
+
+
+def set_teams(name: str, teams: list[str]) -> str:
+    """Put a person in these teams (an empty list leaves them in none), keeping the rest of the file."""
+    import json
+    import re
+    import shutil
+    import time
+
+    from knowledge_factory.config import HOME
+
+    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
+        raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
+    f = HOME / "kf.toml"
+    text = f.read_text() if f.exists() else ""
+    shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}") if f.exists() else None
+    line = f"{json.dumps(name)} = {json.dumps(teams)}"
+    if "[people]" not in text:
+        text = text.rstrip() + f"\n\n[people]\n{line}\n"
+    else:
+        head, _, rest = text.partition("[people]\n")
+        body, sep, tail = rest.partition("\n[")
+        rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(name)}"?\s*=', r)]
+        text = head + "[people]\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
+    f.write_text(text)
+    return f"{name}: {', '.join(teams) or 'no team'}"

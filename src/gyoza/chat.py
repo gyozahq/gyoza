@@ -45,13 +45,47 @@ def _short(v) -> str:
     return s if len(s) <= SHORT else s[:SHORT] + " …"
 
 
-def command(tool: str, folder: str, text: str, resume: str = "") -> list[str]:
+def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "") -> list[str]:
     """The CLI call for one message. Edits inside the folder are allowed; nothing asks for approval mid-run."""
     if tool == "codex":
         head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "workspace-write", "-C", folder]
+        head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
     return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"] + (
-        ["--resume", resume] if resume else [])
+        ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+
+
+def models() -> list[dict]:
+    """Each plan this Mac is signed in to, read from the tools' own status commands, with the models it can pick."""
+    import subprocess
+
+    def run(*a: str) -> str:
+        try:
+            r = subprocess.run(a, capture_output=True, text=True, timeout=30)
+            return r.stdout + r.stderr if a[1] == "login" else r.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    out = []
+    try:
+        st = json.loads(run("claude", "auth", "status") or "{}")
+    except json.JSONDecodeError:
+        st = {}
+    out.append({"tool": "claude", "name": "Claude", "signed_in": bool(st.get("loggedIn")),
+                "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
+                "models": [{"id": m, "name": m.title()} for m in ("opus", "sonnet", "haiku", "fable")],
+                "efforts": ["low", "medium", "high", "xhigh", "max"]})
+    status = run("codex", "login", "status")
+    try:
+        ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
+    except json.JSONDecodeError:
+        ms = []
+    out.append({"tool": "codex", "name": "Codex", "signed_in": "Logged in" in status,
+                "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if "Logged in" in status else ""),
+                "models": [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
+                            "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms],
+                "efforts": []})
+    return out
 
 
 def _claude(d: dict):
@@ -108,7 +142,7 @@ def saved(tool: str, session: str) -> str:
     return f"{tool}:{hits[0]}" if hits else ""
 
 
-def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout) -> int:
+def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "") -> int:
     """Run one message and print its events as they happen."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -116,7 +150,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout) ->
         return 1
     start, session, done = time.time(), resume, None
     env = _env()
-    cmd = command(tool, folder, text, resume)
+    cmd = command(tool, folder, text, resume, model, effort)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
