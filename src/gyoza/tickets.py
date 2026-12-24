@@ -3,10 +3,14 @@ the ticket follows that thread: doing while it runs, review when it has finished
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
+import os
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 FILE = Path.home() / ".gyoza" / "tickets.json"
@@ -20,11 +24,17 @@ def _load() -> dict:
         return {"counts": {}, "items": []}
 
 
-def _save(d: dict) -> None:
+@contextmanager
+def _change():
+    """Gives the tickets to edit and saves them after, one process at a time."""
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1))
-    tmp.replace(FILE)
+    with FILE.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = _load()
+        yield d
+        with tempfile.NamedTemporaryFile("w", dir=FILE.parent, prefix="tickets-", suffix=".tmp", delete=False) as tmp:
+            tmp.write(json.dumps(d, indent=1))
+        os.replace(tmp.name, FILE)
 
 
 def _find(d: dict, tid: str) -> dict:
@@ -46,24 +56,22 @@ def _code(project: str) -> str:
 
 
 def add(project: str, title: str, body: str = "") -> dict:
-    d = _load()
     code = _code(project)
-    n = d.setdefault("counts", {}).get(code, 0) + 1
-    d["counts"][code] = n
-    t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
-         "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "created": time.time(), "updated": time.time()}
-    d["items"].append(t)
-    _save(d)
+    with _change() as d:
+        n = d.setdefault("counts", {}).get(code, 0) + 1
+        d["counts"][code] = n
+        t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
+             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "created": time.time(), "updated": time.time()}
+        d["items"].append(t)
     return t
 
 
 def update(tid: str, **fields) -> dict:
-    d = _load()
-    t = _find(d, tid)
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
-    t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session")}, updated=time.time())
-    _save(d)
+    with _change() as d:
+        t = _find(d, tid)
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session")}, updated=time.time())
     return t
 
 
@@ -84,11 +92,10 @@ def begin(tid: str) -> dict:
 
 def merged(copy: str) -> None:
     """Called after a copy is merged back: its tickets are done."""
-    d = _load()
-    for t in d["items"]:
-        if t["copy"] == copy:
-            t.update(status="done", updated=time.time())
-    _save(d)
+    with _change() as d:
+        for t in d["items"]:
+            if t["copy"] == copy:
+                t.update(status="done", updated=time.time())
 
 
 def _old_session(chat_id: str) -> str:
