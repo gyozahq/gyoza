@@ -13,8 +13,11 @@
         "title": "Gyoza",
         "width": 1180,
         "height": 760,
-        "minWidth": 860,
-        "minHeight": 560
+        "minWidth": 900,
+        "minHeight": 580,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "backgroundColor": "#0f0f10"
       }
     ],
     "security": {
