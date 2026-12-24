@@ -118,7 +118,7 @@ function you() {
   const fresh = all.filter((l) => l.status === "untested").length;
   const synced = data.projects.filter((p) => p.synced).length;
   const name = (s) => (s.startsWith("person:") ? "About you" : s === "org" ? "Your team" : s.replace(/^agent:/, "For one agent: "));
-  page(`<h1>What Gyoza knows about you</h1>
+  page(`<canvas class="band" aria-hidden="true"></canvas><h1>What Gyoza knows about you</h1>
     <p class="sub">Learned from your Claude Code and Codex chats, across every project.</p>
     <div class="counts">
       <div class="count"><div class="n">${all.length}</div><div class="k">lessons</div></div>
@@ -268,7 +268,7 @@ async function chat(id) {
 }
 
 // ---------- Empty state ----------
-const HERO = "";
+const HERO = `<canvas class="band" aria-hidden="true"></canvas>`;
 
 function empty(big, small) {
   main.innerHTML = "";
