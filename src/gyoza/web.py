@@ -1,0 +1,133 @@
+"""`gyoza web`: the app's screens in a normal browser. A local server that serves app/ui and runs the
+same `gyoza` commands the desktop app runs. Bound to 127.0.0.1, and every call needs the start token.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import subprocess
+import sys
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+UI = Path(__file__).resolve().parents[2] / "app" / "ui"
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+         ".woff2": "font/woff2", ".png": "image/png"}
+
+# Stands in for the desktop bridge: same invoke("gyoza") and invoke("chat") calls, over HTTP.
+SHIM = """<script>(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
+  const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
+  class Channel { onmessage() {} }
+  async function invoke(cmd, { args, onEvent }) {
+    const r = await call(cmd === "chat" ? "/chat" : "/api", args);
+    if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
+    if (cmd !== "chat") return r.text();
+    const read = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await read.read();
+      buf += dec.decode(value || new Uint8Array(), { stream: !done });
+      const lines = buf.split("\\n");
+      buf = lines.pop();
+      lines.forEach((l) => l && onEvent.onmessage(l));
+      if (done) { if (buf) onEvent.onmessage(buf); return; }
+    }
+  }
+  window.__TAURI__ = { core: { invoke, Channel } };
+})();</script>
+"""
+
+
+def allowed(args: list) -> bool:
+    """Only the commands the screens use."""
+    if not args or not all(isinstance(a, str) for a in args):
+        return False
+    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"]
+            or args[:2] in (["agent", "new"], ["agent", "turn"]))
+
+
+def gyoza(args: list[str], **kw) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-m", "gyoza.cli", *args], **kw)
+
+
+def handler(token: str, port: int):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send(self, code: int, body: bytes = b"", kind: str = "text/plain; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.headers.get("Host") not in hosts:
+                return self.send(403, b"forbidden")
+            path = (UI / self.path.split("?")[0].lstrip("/")).resolve()
+            if path == UI:
+                path = UI / "index.html"
+            if not path.is_relative_to(UI) or not path.is_file():
+                return self.send(404, b"not found")
+            body = path.read_bytes()
+            if path.name == "index.html":
+                body = body.replace(b'<script src="app.js">', SHIM.encode() + b'  <script src="app.js">', 1)
+            self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
+
+        def do_POST(self):
+            if self.headers.get("Host") not in hosts or not secrets.compare_digest(self.headers.get("X-Gyoza-Token", ""), token):
+                return self.send(403, b"forbidden")
+            try:
+                args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
+            except ValueError:
+                return self.send(400, b"bad request")
+            if self.path == "/api" and allowed(args):
+                p = gyoza(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                out, err = p.communicate()
+                if p.returncode == 0:
+                    return self.send(200, out)
+                return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
+            if self.path == "/chat" and isinstance(args, list) and all(isinstance(a, str) for a in args):
+                return self.chat(args)
+            self.send(403, b"command not allowed")
+
+        def chat(self, args: list[str]):
+            """Passes each line `gyoza chat` prints to the page as it arrives."""
+            p = gyoza(["chat", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for line in p.stdout:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                p.kill()
+            p.wait()
+
+    return Handler
+
+
+def serve(port: int = 8790, open_browser: bool = True) -> int:
+    if not (UI / "index.html").is_file():
+        raise SystemExit(f"gyoza web needs the app's screens at {UI}. Run it from a copy of the gyoza repo.")
+    token = secrets.token_urlsafe(24)
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(token, port))
+    url = f"http://127.0.0.1:{port}/?t={token}"
+    print(f"Gyoza is at {url}  (Ctrl+C to stop)", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
