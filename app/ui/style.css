@@ -625,3 +625,17 @@ a.trow .tt .meta { text-transform: none; letter-spacing: 0; font-family: inherit
 .hero .knows { margin: 14px 4px 0; text-align: center; color: var(--dim-text); font-size: 12.5px; }
 .hero .knows a { color: var(--text-2); border-bottom: 1px solid #333; }
 .hero .knows a:hover { color: var(--yuzu); border-color: var(--yuzu); }
+/* New thread sits on the contour art: each ring is one lesson. The box is glass, at the bottom. */
+main.art { background: #0a0a0a; overflow: hidden; }
+main.art::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: radial-gradient(38% 46% at 79% 44%, rgba(217,255,61,.16), transparent 70%), url(art/contour.png) right center / cover no-repeat; opacity: .9; }
+main.art::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background: linear-gradient(180deg, rgba(10,10,10,.2) 0%, transparent 35%, rgba(10,10,10,.75) 100%); }
+main.art > .bar { background: transparent; }
+.hero { min-height: calc(100vh - 110px); justify-content: space-between; padding: 0 0 18px; max-width: 720px; }
+.hero .lead { margin: auto 0; padding-bottom: 6vh; text-align: left; }
+.hero h1 { text-align: left; font-size: 40px; font-weight: 500; letter-spacing: -.02em; margin: 0 0 12px; }
+.hero .knows { text-align: left; margin: 0; font-size: 13.5px; color: var(--text-2); }
+main.art .hero .composer { background: rgba(255,255,255,.06); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+main.art .hero .composer:focus-within { box-shadow: inset 0 0 0 1px rgba(255,255,255,.24); }
+main.art .composer.top .mpop { top: auto; bottom: calc(100% + 6px); }
+main.art::after { background: linear-gradient(90deg, rgba(10,10,10,.55) 0%, rgba(10,10,10,.15) 45%, transparent 70%), linear-gradient(180deg, transparent 40%, rgba(10,10,10,.7) 100%); }

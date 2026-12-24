@@ -688,7 +688,8 @@ function home() {
   crumb("New thread");
   const ps = data.projects || [];
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
-  page(`<div class="hero"><h1>What should we work on?</h1>${composer(true)}<p class="knows" id="knows"></p></div>`);
+  main.parentElement.classList.add("art");
+  page(`<div class="hero"><div class="lead"><h1>What should we work on?</h1><p class="knows" id="knows"></p></div>${composer(true)}</div>`);
   const f = $("composer");
   f.classList.add("top");
   // The project is picked inside the box, beside the model.
@@ -952,6 +953,7 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 // ---------- Router: #/new, #/levels/<scope>, #/curator, #/data, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
+  main.parentElement.classList.remove("art");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   mark();
