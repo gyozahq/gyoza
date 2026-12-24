@@ -133,7 +133,7 @@ const page = (html, wide) => (main.innerHTML = `<div class="page ${wide ? "wide"
 const clearEmpty = () => document.querySelector("main > .empty")?.remove();
 
 // ---------- Knowledge: every level, split into goals, skills, domain knowledge and memory ----------
-let level = "You";
+let level = "You", file = "";
 
 async function you() {
   crumb("Knowledge");
@@ -142,58 +142,73 @@ async function you() {
   if (act.status === "fulfilled") data.activity = act.value;
   if (k.status === "fulfilled") data.knowledge = k.value;
   else if (!data.knowledge) return page(`<p class="sub">Could not load knowledge: ${esc(k.reason)}</p>`);
-  if (location.hash !== "#/you") return;
+  if (location.hash === "#/you") drawKnowledge();
+}
+
+function drawKnowledge() {
   const L = data.knowledge, cur = L.find((l) => l.label === level) || L.find((l) => l.label === "You") || L[0];
   if (!cur) return empty("No knowledge yet", "Set up the knowledge factory, then chat as usual.");
   level = cur.label;
-  const count = (l) => l.goals.length + l.skills.length + l.domain.length;
+  const lessons = (l) => l.files.filter((f) => !f.path.startsWith("skills/") || f.path.endsWith("/SKILL.md"));
   const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length;
-  const all = L.flatMap((l) => [...l.goals, ...l.skills, ...l.domain]);
+  const all = L.flatMap(lessons);
   const fresh = all.filter((x) => x.status === "untested").length;
   const chats = (data.activity?.days || []).reduce((n, d) => n + d.claude + d.codex, 0);
-  const row = (l) => `<div class="item" data-path="${esc(l.path)}">
-      <div class="line">${CHEV}<span class="t">${esc(l.path === "goals.md" ? "Goals" : title(l.path))}${l.about ? `<span class="about">${esc(l.about)}</span>` : ""}</span>
-        ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
-      <div class="body" hidden></div></div>`;
-  const block = (name, list, none) => `<div class="section">${name}<span class="n">${list.length || ""}</span></div>${list.map(row).join("") || `<p class="none">${none}</p>`}`;
-  const prof = Object.entries(cur.profile || {}).filter(([, v]) => v && (typeof v === "string" ? v.trim() : Object.keys(v).length));
+  // The level as the files it really is: goals.md, domain/*.md, skills/<name>/SKILL.md, and memory.md.
+  const files = [...cur.files, { path: "memory.md", status: "memory", content: cur.memory_md }];
+  const rank = (p) => (p === "goals.md" ? 0 : p === "memory.md" ? 2 : 1);
+  files.sort((x, y) => rank(x.path) - rank(y.path) || x.path.localeCompare(y.path));
+  if (!files.some((f) => f.path === file)) file = files[0].path;
+  const seen = new Set(), pad = (d) => `style="padding-left:${10 + d * 14}px"`;
+  const tree = files.map((f) => {
+    const parts = f.path.split("/"), heads = parts.slice(0, -1).map((p, i) => {
+      const dir = parts.slice(0, i + 1).join("/");
+      return seen.has(dir) ? "" : (seen.add(dir), `<div class="dir" ${pad(i)}>${esc(p)}/</div>`);
+    }).join("");
+    return heads + `<button class="leaf ${f.path === file ? "on" : ""}" data-path="${esc(f.path)}" ${pad(parts.length - 1)}>${esc(parts.at(-1))}${f.status === "untested" ? `<span class="new">new</span>` : ""}</button>`;
+  }).join("");
+  const f = files.find((x) => x.path === file);
+  const shown = f.content.replace(/^---\n([\s\S]*?)\n---\n/, "```\n---\n$1\n---\n```\n");
   page(`<canvas class="band" aria-hidden="true"></canvas><h1>Knowledge</h1>
-    <p class="sub">What Gyoza learned from your chats and gives your agents before they start.</p>
+    <p class="sub">What Gyoza learned from your chats and gives your agents before they start. Plain markdown files, the same ones your agents read.</p>
     <div class="counts">
       <div class="count"><div class="n">${chats}</div><div class="k">chats, last 30 days</div><div class="d">Raw data: what you and your agents said and did.</div></div>
       <div class="count"><div class="n">${L.reduce((n, l) => n + mem(l), 0)}</div><div class="k">memories</div><div class="d">Memory: facts and moments one level kept.</div></div>
       <div class="count"><div class="n">${all.length}</div><div class="k">pieces of knowledge</div><div class="d">Knowledge: goals, skills and domain lessons agents use.</div></div>
       <div class="count"><div class="n ${fresh ? "accent" : ""}">${fresh}</div><div class="k">new today</div><div class="d">Used now, tested tonight, dropped if it fails.</div></div>
     </div>
-    <div class="ptabs levels">${L.map((l) => `<label class="ptab"><input type="radio" name="level" value="${esc(l.label)}" ${l === cur ? "checked" : ""}>${esc(l.label)}<span class="c">${count(l) + mem(l) || ""}</span></label>`).join("")}</div>
-    <p class="who-reads">${cur.label === "Team" ? "Everyone on the team and all their agents read this level." : cur.label === "You" ? "Every agent you use reads this level, in every project." : `Only your ${esc(cur.label)} sessions read this level.`}</p>
-    ${block("Goals", cur.goals, "No goals at this level yet.")}
-    ${block("Skills and workflows", cur.skills, "No skills at this level yet.")}
-    ${block("Domain knowledge", cur.domain, "No domain lessons at this level yet.")}
-    <div class="section">Memory<span class="n">${mem(cur) || ""}</span></div>
-    ${cur.memory.facts.map((f) => `<div class="mem"><span class="k">Fact</span>${esc(f.content)}</div>`).join("")}
-    ${cur.memory.episodes.map((e) => `<div class="mem"><span class="k">Moment</span>${esc(e.situation)}${e.outcome ? ` <span class="arrow">→</span> ${esc(e.outcome)}` : ""}</div>`).join("")}
-    ${cur.memory.notes.map((n) => `<div class="mem"><span class="k">Note</span>${esc(n.content || n.text || JSON.stringify(n))}</div>`).join("")}
-    ${mem(cur) ? "" : `<p class="none">Nothing remembered at this level yet.</p>`}
-    ${prof.map(([k, v]) => `<div class="mem"><span class="k">${esc(k)}</span>${esc(typeof v === "string" ? v : Object.entries(v).map(([a, b]) => `${a}: ${b}`).join(" · "))}</div>`).join("")}`);
-  main.querySelectorAll('input[name="level"]').forEach((r) => (r.onchange = () => { level = r.value; you(); }));
-  const items = [...cur.goals, ...cur.skills, ...cur.domain];
-  main.querySelectorAll(".item").forEach((it) => {
-    const l = items.find((x) => x.path === it.dataset.path);
-    it.querySelector(".line").onclick = (e) => {
-      if (e.target.classList.contains("drop")) return;
-      const b = it.querySelector(".body");
-      if (!b.innerHTML) b.innerHTML = md(l.content.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, ""));
-      b.hidden = !b.hidden;
-      it.querySelector(".chev").style.transform = b.hidden ? "" : "rotate(90deg)";
-    };
-    const drop = it.querySelector(".drop");
-    if (drop) drop.onclick = async () => {
-      drop.disabled = true; drop.textContent = "Dropping…";
-      try { await kf(["drop", "--scope", cur.scope, "--path", l.path]); } catch (e) { drop.textContent = "Could not drop"; return; }
-      data.lessons = await json(["view", "lessons"]); drawSide(); you();
-    };
-  });
+    <div class="ktop"><div class="ptabs levels">${L.map((l) => `<label class="ptab"><input type="radio" name="level" value="${esc(l.label)}" ${l === cur ? "checked" : ""}>${esc(l.label)}<span class="c">${lessons(l).length + mem(l) || ""}</span></label>`).join("")}</div>
+      <button class="copybtn sm" id="export">Export</button></div>
+    <p class="who-reads">${cur.label === "Team" ? "Everyone on the team and all their agents read this level." : cur.label === "You" ? "Every agent you use reads this level, in every project." : cur.scope.startsWith("project:") ? `Agents working in ${esc(cur.scope.slice(8))} read this level.` : `Only your ${esc(cur.label)} sessions read this level.`}</p>
+    <div class="exported" id="exported" hidden></div>
+    <div class="files">
+      <nav class="tree">${tree}</nav>
+      <section class="viewer">
+        <div class="vhead"><span class="fpath">${esc(f.path)}</span>
+          ${f.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm" id="drop">Drop</button>` : f.status === "memory" ? `<span class="tag">from memory</span>` : `<span class="tag">tested</span>`}
+          <button class="copybtn sm" id="copy">Copy</button></div>
+        ${f.content.trim() ? md(shown) : `<p class="none">Empty file.</p>`}
+      </section>
+    </div>`, true);
+  main.querySelectorAll('input[name="level"]').forEach((r) => (r.onchange = () => { level = r.value; drawKnowledge(); }));
+  main.querySelectorAll(".leaf").forEach((b) => (b.onclick = () => { file = b.dataset.path; drawKnowledge(); }));
+  $("copy").onclick = async () => { await navigator.clipboard.writeText(f.content); $("copy").textContent = "Copied"; };
+  if ($("drop")) $("drop").onclick = async () => {
+    const drop = $("drop");
+    drop.disabled = true; drop.textContent = "Dropping…";
+    try { await kf(["drop", "--scope", cur.scope, "--path", f.path]); } catch (e) { drop.textContent = "Could not drop"; return; }
+    data.lessons = await json(["view", "lessons"]); drawSide(); you();
+  };
+  $("export").onclick = async () => {
+    const b = $("export"), out = $("exported");
+    b.disabled = true; b.textContent = "Exporting…";
+    try {
+      const { path } = await json(["export"]);
+      out.innerHTML = `Saved every level to <span class="fpath">${esc(path)}</span> <button class="copybtn sm" id="reveal">Open folder</button>`;
+      $("reveal").onclick = () => kf(["export", "--reveal", path]);
+    } catch (e) { out.textContent = `Could not export: ${e}`; }
+    out.hidden = false; b.disabled = false; b.textContent = "Export";
+  };
 }
 
 // ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
