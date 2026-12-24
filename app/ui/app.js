@@ -97,11 +97,10 @@ async function loadSide() {
 }
 
 // What waits on the person: messages agents sent them, and changes that need their yes.
-function drawNeeds() {
+function needsHtml() {
   const you = (data.team || []).find((m) => m.name === "you"), asks = (data.waiting || []).filter((w) => w.kind !== "untested");
-  const rows = [you?.unread && `<a class="nav need" href="#/team"><span class="dot"></span><span class="lbl">${you.unread} message${you.unread === 1 ? "" : "s"} from your agents</span></a>`,
-    ...asks.map((w) => `<a class="nav need" href="#/curator"><span class="dot"></span><span class="lbl">${w.kind === "test" ? "A test waits for your yes" : "Tested changes ready to go live"}</span></a>`)].filter(Boolean);
-  $("needs").innerHTML = rows.length ? `<div class="head"><span>Needs you</span></div>${rows.join("")}` : "";
+  return [you?.unread && `<a class="need" href="#/team"><i></i>${plural(you.unread, "message")} from your agents</a>`,
+    ...asks.map((w) => `<a class="need" href="#/curator"><i></i>${w.kind === "test" ? "A test waits for your yes" : "Changes ready to go live"}</a>`)].filter(Boolean).join("");
 }
 
 // Projects open in the sidebar, kept across launches.
@@ -119,37 +118,68 @@ const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c)
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
-// Sidebar: counts on the main places, then each project folding open to its newest threads.
-function drawSide() {
-  drawNeeds();
-  const all = threadList(), cur = currentProject();
-  $("n-threads").textContent = all.length || "";
-  const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0), notes = (data.lessons || []).reduce((n, l) => n + l.lessons.length, 0);
-  $("n-know").textContent = waiting || notes || "";
-  $("n-know").className = waiting ? "y" : "";
-  const live = (data.agents || []).some((a) => agentState(a) === "run");
-  $("n-agents").className = live ? "dot run" : "";
-  $("n-agents").textContent = live ? "" : (data.agents || []).length || "";
-  $("projects").innerHTML = (data.projects || []).map((p, i) => {
+// The rail picks a section; the sidebar shows what is inside it.
+const SECTION = () => { const k = (location.hash || "#/new").split("/")[1] || "new";
+  return { levels: "knowledge", curator: "knowledge", you: "knowledge", shared: "threads", chat: "new", projects: "new", folder: "new", team: "agents" }[k] || k; };
+const PLUS = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
+const gav = (a) => `<span class="gav ${agentState(a)}"><i></i></span>`;
+const knN = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path))).length;
+const memN = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
+
+function projectsHtml() {
+  const cur = currentProject();
+  return (data.projects || []).map((p, i) => {
     const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = [...p.chats].sort((x, y) => y.time - x.time);
     return `<div class="proj ${isOpen ? "open" : ""}" data-path="${esc(p.path)}"><div class="prow"><button class="tw" aria-label="Show threads">${CHEVI}</button>
       <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${p.chats.length || ""}</span></div>
       ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")
-        || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length} threads</a>` : ""}</div>` : ""}</div>`;
+        || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
-  $("projects").querySelectorAll(".tw").forEach((b) => (b.onclick = () => {
-    const path = b.closest(".proj").dataset.path;
-    if (b.closest(".proj").classList.contains("open")) { shut.add(path); opened.delete(path); } else { shut.delete(path); opened.add(path); }
-    keepOpened(); drawSide();
-  }));
+}
+function knowledgeSide() {
+  if (!data.knowledge && !knowledgeSide.busy) { knowledgeSide.busy = json(["view", "knowledge"]).then((k) => { data.knowledge = k; if (SECTION() === "knowledge") drawSide(); }).catch(() => {}); }
+  const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
+  const L = [...(data.knowledge || [])].sort((a, b) => LEVEL_ORDER(a.scope) - LEVEL_ORDER(b.scope));
+  const row = (l) => `<a class="sn d${LEVEL_ORDER(l.scope)} ${location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/levels") ? (l.scope === lvl ? "on" : "") : ""}" href="#/knowledge/${encodeURIComponent(l.scope)}"><span class="lbl">${esc(levelName(l))}</span><span class="meta">${knN(l) + memN(l) || ""}</span></a>`;
+  const group = (name, ls) => (ls.length ? `<div class="head"><span>${name}</span></div>${ls.map(row).join("")}` : "");
+  return `<a class="sn ${location.hash.startsWith("#/curator") ? "on" : ""}" href="#/curator"><span class="lbl">What it learned</span>${waiting ? `<em class="y">${waiting}</em>` : ""}</a>`
+    + (L.length ? group("Workspace", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2)) + group("You", L.filter((l) => LEVEL_ORDER(l.scope) > 2))
+      : `<div class="side-empty">Loading levels…</div>`);
+}
+function agentsSide() {
+  return (data.agents || []).map((a) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+    + `<a class="sn" href="#/team"><span class="lbl">Agent messages</span></a>` || `<div class="side-empty">No agents yet</div>`;
+}
+function connectorsSide() {
+  plans().then((ps) => { if (SECTION() !== "connectors") return;
+    $("ctx").innerHTML = ps.map((p) => `<a class="sn" href="#/connectors"><i class="st ${p.signed_in ? "on" : ""}"></i><span class="lbl">${esc(p.name)}</span><span class="meta">${p.signed_in ? esc(cap(p.plan || "on")) : "off"}</span></a>`).join("")
+      + `<a class="sn" href="#/connectors"><i class="st"></i><span class="lbl">Grok Bot</span><span class="meta">link</span></a>`; });
+  return "";
+}
+function drawSide() {
+  const sec = SECTION(), set = (t, act, html) => { $("side-title").textContent = t; $("side-act").innerHTML = act; $("ctx").innerHTML = html; };
+  const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
+  $("n-know").className = waiting ? "y" : "";
+  $("n-agents").className = (data.agents || []).some((a) => agentState(a) === "run") ? "y run" : "";
+  if (sec === "settings") return mark();
+  if (sec === "knowledge") set("Knowledge", "", knowledgeSide());
+  else if (sec === "agents") set("Agents", `<a class="plus" href="#/agents/new" title="New agent">+</a>`, agentsSide());
+  else if (sec === "connectors") set("Connectors", "", connectorsSide());
+  else {
+    set("Projects", `<a class="plus" href="#/projects/new" title="Add a project">+</a>`, `<a class="newt" href="#/new">${PLUS}New thread</a>${needsHtml()}${projectsHtml()}`);
+    $("ctx").querySelectorAll(".tw").forEach((b) => (b.onclick = () => {
+      const proj = b.closest(".proj"), path = proj.dataset.path;
+      if (proj.classList.contains("open")) { shut.add(path); opened.delete(path); } else { shut.delete(path); opened.add(path); }
+      keepOpened(); drawSide();
+    }));
+  }
   mark();
 }
 
 function mark() {
-  const h = location.hash || "#/new", sec = "#/" + (h.split("/")[1] || "new");
-  const on = { "#/levels": "#/knowledge", "#/curator": "#/knowledge", "#/shared": "#/threads", "#/": "#/new" }[sec] || sec;
-  document.querySelectorAll(".mnav .nav").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === on));
-  document.querySelectorAll("#projects .pt, #projects .pn").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
+  const h = location.hash || "#/new", sec = SECTION();
+  document.querySelectorAll("#rail .rl").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === `#/${sec}`));
+  document.querySelectorAll("#ctx .pt, #ctx .pn, #ctx .ag, #ctx .newt").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
 }
 
 // The person, bottom left: name and the plans they brought.
@@ -202,7 +232,7 @@ function reads(l, L) {
 }
 let lvl = "", tab = "knowledge", open = "";
 async function levels(arg) {
-  ktabs("knowledge");
+  crumb("Knowledge");
   if (arg) lvl = decodeURIComponent(arg);
   if (!data.knowledge) page(`<div class="loading">Loading levels…</div>`);
   const [k, w] = await Promise.allSettled([json(["view", "knowledge"]), json(["view", "waiting"])]);
@@ -216,15 +246,9 @@ function drawLevels() {
   if (!L.length) return empty("No levels yet", "Set up the knowledge factory, then chat as usual.");
   const cur = L.find((l) => l.scope === lvl) || L.find((l) => l.scope.startsWith("person:")) || L[0];
   lvl = cur.scope;
-  ktabs("knowledge", esc(levelName(cur)));
+  crumb("Knowledge", esc(levelName(cur)));
   const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
   const kn = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path)));
-  const item = (l) => `<a class="lv ${l === cur ? "on" : ""} d${LEVEL_ORDER(l.scope)}" href="#/knowledge/${encodeURIComponent(l.scope)}">
-      <span class="n">${esc(levelName(l))}</span><span class="c">${kn(l).length + mem(l) || ""}</span></a>`;
-  const group = (name, ls) => ls.length ? `<div class="lvh">${name}</div>${ls.map(item).join("")}` : "";
-  const tree = group("Shared", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2))
-    + group("You and your agents", L.filter((l) => LEVEL_ORDER(l.scope) > 2))
-    + (L.some((l) => l.scope.startsWith("team:")) ? "" : `<p class="lvnote">No teams yet. Teams come from the people in your factory settings.</p>`);
   const files = kn(cur);
   const chats = levelChats(cur);
   const wait = (data.waiting || []).find((w) => w.scope === cur.scope);
@@ -251,14 +275,14 @@ function drawLevels() {
     body = `<p class="hint">Raw data: what you and your agents said and did. The curator reads it; nothing here is given to agents directly.</p>
       ${chats.slice(0, 40).map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}<span class="about">${esc(c.project)}</span></span><span class="when">${ago(c.time)}</span></a>`).join("") || `<p class="none">No chats at this level.</p>`}`;
   }
-  page(ptop("knowledge", "Knowledge", "What your agents start with. The curator writes it from your chats; you say yes before it is shared.") + `<div class="lvpage"><nav class="lvtree">${tree}</nav><section class="lvmain">
-      <h1>${esc(levelName(cur))}</h1>
+  page(ptop("knowledge", esc(levelName(cur))) + `<div class="lvpage"><section class="lvmain">
       <p class="reads">Agents here read ${reads(cur, L).map((x) => `<b>${esc(levelName(x))}</b>`).join(" › ")}</p>
       ${wait ? `<a class="waitline" href="#/curator">${wait.kind === "test" ? `A test waits for your OK (${wait.files.length} files)` : wait.kind === "untested" ? `${wait.files.length} changes are untested until tonight` : `${wait.files.length} tested changes are ready to go live`} →</a>` : ""}
       <div class="ktop"><div class="ptabs">${[["knowledge", `Knowledge ${files.length}`], ["memory", `Memory ${mem(cur)}`], ["data", `Chats ${chats.length}`]].map(([k, n]) => `<label class="ptab"><input type="radio" name="tab" value="${k}" ${tab === k ? "checked" : ""}>${n}</label>`).join("")}</div>
         <button class="copybtn sm" id="export">Export all levels</button></div>
       <div class="exported" id="exported" hidden></div>
       ${body}</section></div>`, true);
+  drawSide();
   main.querySelectorAll('input[name="tab"]').forEach((r) => (r.onchange = () => { tab = r.value; open = ""; drawLevels(); }));
   main.querySelectorAll(".krow").forEach((b) => (b.onclick = () => { open = b.dataset.path; drawLevels(); main.scrollTop = 0; }));
   if ($("back")) $("back").onclick = () => { open = ""; drawLevels(); };
@@ -288,7 +312,7 @@ function chatLink(key) {
 
 // The curator: reads chats, spots patterns that repeat, writes knowledge and memory, tests them at night.
 async function curatorPage() {
-  ktabs("curator");
+  crumb("Knowledge", "What it learned");
   page(`<div class="loading">Loading the curator's work…</div>`);
   let d;
   try { d = await json(["view", "curator"]); } catch (e) { return page(`<p class="sub">Could not load: ${esc(e)}</p>`); }
@@ -997,7 +1021,7 @@ function route() {
   main.parentElement.classList.remove("home");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
-  mark();
+  drawSide();
   main.scrollTop = 0;
   if (kind === "agents" && arg === "new") return newAgent();
   if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : agentsPage();
@@ -1054,8 +1078,7 @@ $("menu").onclick = (e) => { e.stopPropagation(); if (e.target.closest("a")) $("
 document.addEventListener("click", () => ($("menu").hidden = true));
 document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; } });
 const drawWho = (name, wsName, people) => {
-  $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
-  $("ws-line").textContent = people > 1 ? `${people} people` : "Just you";
+  $("me-av").textContent = (name || "?")[0].toUpperCase();
   $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;
 };
 json(["view", "workspace"]).then((w) => drawWho(w.me?.name || "You", w.name || "Your workspace", (w.members || []).length)).catch(() => drawWho("You", "This Mac", 0));

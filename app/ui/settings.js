@@ -118,21 +118,12 @@
     },
   };
 
-  // The sidebar turns into the section list while settings are open.
+  // In settings the sidebar lists the sections.
   function drawNav(on) {
-    let nav = $("setnav");
-    if (!nav) {
-      $("side").insertAdjacentHTML("beforeend", `<div id="setnav"><a class="back" href="#/new"><span class="ar">←</span>Settings</a>
-        <input class="ssearch" id="ssearch" placeholder="Search settings"><div class="slist" id="slist"></div><div class="sacct" id="sacct"></div></div>`);
-      nav = $("setnav");
-      $("ssearch").oninput = (e) => { const q = e.target.value.toLowerCase(); nav.querySelectorAll(".sn").forEach((a) => (a.hidden = !a.textContent.toLowerCase().includes(q))); };
-    }
-    document.body.classList.add("insettings");
-    $("slist").innerHTML = NAV.map(([key, n]) => `<a class="sn ${key === on ? "on" : ""}" href="#/settings/${key}">${icon(key)}${n}</a>`).join("");
-    const w = ws || DEFAULT_WS;
-    $("sacct").innerHTML = `<i class="sav">${esc((w.me.name || "?")[0].toUpperCase())}</i><div><b>${esc(w.me.name)}</b><span>${esc(w.name)}</span></div>`;
+    $("side-title").textContent = "Settings"; $("side-act").innerHTML = "";
+    $("ctx").innerHTML = `<input class="ssearch" id="ssearch" placeholder="Search settings">${NAV.map(([key, n]) => `<a class="sn ${key === on ? "on" : ""}" href="#/settings/${key}">${icon(key)}<span class="lbl">${n}</span></a>`).join("")}`;
+    $("ssearch").oninput = (e) => { const q = e.target.value.toLowerCase(); $("ctx").querySelectorAll(".sn").forEach((a) => (a.hidden = !a.textContent.toLowerCase().includes(q))); };
   }
-  window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/settings")) document.body.classList.remove("insettings"); });
 
   // Controls that the engine already supports.
   function wire(sec) {

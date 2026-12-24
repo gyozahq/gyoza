@@ -10,33 +10,25 @@
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
+  <nav id="rail" data-tauri-drag-region>
+    <a class="mk" href="#/new" title="Gyoza"><img src="mark.svg" alt=""></a>
+    <a class="rl" href="#/new" title="Home"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.2L8 2.8l5.5 4.4V13a.6.6 0 01-.6.6H3.1a.6.6 0 01-.6-.6z"/></svg></a>
+    <a class="rl" href="#/threads" title="Threads"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 3.5h10.4v7H7.5l-3 2.4v-2.4H2.8z"/></svg></a>
+    <a class="rl" href="#/knowledge" title="Knowledge"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/></svg><i id="n-know"></i></a>
+    <a class="rl" href="#/agents" title="Agents"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/></svg><i id="n-agents"></i></a>
+    <a class="rl" href="#/connectors" title="Connectors"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.6a3.8 3.8 0 01-7.6 0zM8 11.2v3"/></svg></a>
+    <span class="sp" data-tauri-drag-region></span>
+    <a class="rl" href="#/settings" title="Settings"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></svg></a>
+    <button class="me" id="me" title="You"><i id="me-av">·</i></button>
+    <div class="menu" id="menu" hidden>
+      <div class="who" id="menu-who"></div><div class="plans-line" id="me-plans"></div>
+      <a href="#/settings">Settings<span>⌘,</span></a><a href="#/settings/usage">Usage</a><a href="#/team">Agent messages</a>
+      <div class="update" id="update"></div>
+    </div>
+  </nav>
   <aside id="side">
-    <div class="drag top" data-tauri-drag-region></div>
-    <a class="ws" href="#/settings/workspace"><img src="mark.svg" alt=""><span><b>gyoza</b><small id="ws-line">This Mac</small></span></a>
-    <div class="newrow"><a class="newt" href="#/new"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9M3.5 8h9"/></svg>New thread</a><a class="srch" href="#/threads" title="Search threads"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></svg></a></div>
-    <nav class="mnav">
-      <a class="nav" href="#/new"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.2L8 2.8l5.5 4.4V13a.6.6 0 01-.6.6H3.1a.6.6 0 01-.6-.6z"/></svg><span class="lbl">Home</span></a>
-      <a class="nav" href="#/threads"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 3.5h10.4v7H7.5l-3 2.4v-2.4H2.8z"/></svg><span class="lbl">Threads</span><em id="n-threads"></em></a>
-      <a class="nav" href="#/knowledge"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span class="lbl">Knowledge</span><em id="n-know"></em></a>
-      <a class="nav" href="#/agents"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/></svg><span class="lbl">Agents</span><em id="n-agents"></em></a>
-      <a class="nav" href="#/connectors"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.6a3.8 3.8 0 01-7.6 0zM8 11.2v3"/></svg><span class="lbl">Connectors</span></a>
-    </nav>
-    <div class="scroll">
-      <div id="needs"></div>
-      <div class="head"><span>Projects</span><a class="plus" href="#/projects/new" title="Add a project">+</a></div>
-      <div id="projects"></div>
-    </div>
-    <div class="bottom">
-      <button class="me" id="me"><i id="me-av">·</i><span><b id="me-name">You</b><small id="me-plans"></small></span></button>
-      <a class="gear" href="#/settings" title="Settings"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></svg></a>
-      <div class="menu" id="menu" hidden>
-        <div class="who" id="menu-who"></div>
-        <a href="#/settings">Settings<span>⌘,</span></a>
-        <a href="#/settings/usage">Usage</a>
-        <a href="#/team">Agent messages</a>
-        <div class="update" id="update"></div>
-      </div>
-    </div>
+    <div class="sh" data-tauri-drag-region><b id="side-title"></b><span id="side-act"></span></div>
+    <div class="scroll" id="ctx"></div>
   </aside>
   <main>
     <div class="drag bar" data-tauri-drag-region><div class="crumb" id="crumb"></div><div class="acts" id="acts"></div></div>
