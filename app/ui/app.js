@@ -212,8 +212,11 @@ function project(i) {
   crumb(esc(p.name));
   page(`<h1>${esc(p.name)}</h1><div class="path" style="margin-top:6px">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "This folder does not get your knowledge yet."}</div>
+    <div style="margin-top:26px">${composer(true)}</div>
     <div class="section" style="margin-top:30px">${p.chats.length} chat${p.chats.length === 1 ? "" : "s"}</div>
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("") || HERO}`);
+  $("composer").classList.add("top");
+  wire(async (text, tool) => { startChat(p.path, p.name); $("say").value = text; $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit(); });
 }
 
 const shortArgs = (raw) => {
@@ -236,7 +239,7 @@ async function chat(id) {
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
-  page(`<div id="turns"></div><div class="more" id="more"></div>`);
+  page(`<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false) : ""}`);
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
   const one = (t) => {
@@ -265,6 +268,117 @@ async function chat(id) {
   }, true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  if (p) wire(async (text) => {
+    while (n < c.turns.length) more(); // the new message goes after every earlier one
+    await stream(meta?.tool || "claude", p.path, text, sessionOf(id), box);
+    loadSide();
+  });
+}
+
+// ---------- Talking to Claude Code or Codex ----------
+// A chat file's session id: Claude names the file after it, Codex ends the file name with it.
+const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
+const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
+const footer = (e) => [e.ms && `${(e.ms / 1000).toFixed(1)}s`, e.tokens?.in != null && `${kilo(e.tokens.in)} tokens in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+  e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
+
+function composer(pick) {
+  return `<form class="composer" id="composer"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything in this folder" : "Reply"}"></textarea>
+    <div class="crow">${pick ? `<div class="ptabs sm"><label class="ptab"><input type="radio" name="tool" value="claude" checked>Claude</label><label class="ptab"><input type="radio" name="tool" value="codex">Codex</label></div>` : "<span></span>"}
+    <button class="pill" id="send">Send</button></div></form>`;
+}
+
+// Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
+function stream(tool, folder, text, resume, box) {
+  const who = tool === "codex" ? "Codex" : "Claude";
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}</div></div>
+    <div class="smsg">${icon(who, "av")}<div><b class="who">${who}</b>
+    <details class="worked live"><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
+    <div class="out"></div><div class="foot"></div></div></div></section>`);
+  const s = box.lastElementChild, fold = s.querySelector(".worked"), calls = s.querySelector(".calls"), out = s.querySelector(".out"), wl = s.querySelector(".wl");
+  const follow = () => { if (main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
+  let n = 0, said = "";
+  follow();
+  return new Promise((done) => {
+    const ch = new window.__TAURI__.core.Channel();
+    ch.onmessage = (line) => {
+      let e;
+      try { e = JSON.parse(line); } catch { return; }
+      if (e.t === "tool") {
+        n++;
+        calls.insertAdjacentHTML("beforeend", `<div class="call"><b>${esc(e.name)}</b>${esc(shortArgs(e.input))}</div>`);
+        wl.textContent = `Working · ${n} tool call${n === 1 ? "" : "s"}`;
+      } else if (e.t === "output") {
+        const last = calls.lastElementChild;
+        if (last) last.title = e.text;
+      } else if (e.t === "text") {
+        if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said)}</div>`);
+        said = e.text;
+        out.innerHTML = md(said);
+      } else if (e.t === "error") {
+        out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
+      } else if (e.t === "done") {
+        fold.classList.remove("live");
+        if (calls.innerHTML) wl.textContent = `Worked · ${n} tool call${n === 1 ? "" : "s"}`; else fold.remove();
+        s.querySelector(".foot").textContent = footer(e);
+        done(e);
+      }
+      follow();
+    };
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : [])], onEvent: ch })
+      .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
+  });
+}
+
+// Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
+function wire(go) {
+  const f = $("composer"), t = $("say"), b = $("send");
+  const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
+  t.oninput = grow;
+  t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); } };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = t.value.trim();
+    if (!text || b.disabled) return;
+    const tool = new FormData(f).get("tool");
+    b.disabled = true; b.textContent = "Working"; t.value = ""; grow();
+    try { await go(text, tool); } finally { b.disabled = false; b.textContent = "Send"; t.focus(); }
+  };
+  t.focus();
+}
+
+// A new chat in a folder: streams in place, then becomes a normal chat that can be continued.
+function startChat(folder, name) {
+  crumb(esc(name), "New chat");
+  page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
+    <div id="turns" class="fresh"></div>${composer(true)}`);
+  let tool = "", resume = "";
+  wire(async (text, picked) => {
+    tool = tool || picked || "claude";
+    if (!resume) { const tabs = document.querySelector("#composer .ptabs"); if (tabs) tabs.replaceWith(document.createElement("span")); $("say").placeholder = "Reply"; }
+    const e = await stream(tool, folder, text, resume, $("turns"));
+    if (e.chat) {
+      resume = sessionOf(e.chat);
+      history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
+      loadSide();
+    }
+  });
+}
+
+function newProject() {
+  crumb("Projects", "New project");
+  page(`<h1>New project</h1><p class="sub">A folder on this Mac, or a GitHub repo to copy here. Chats in it run Claude Code or Codex on your plan.</p>
+    <form class="new" id="new"><label>Folder or GitHub link<input name="where" placeholder="~/Projects/app  or  https://github.com/you/repo" required autocomplete="off"></label>
+      <div><button class="pill">Open</button></div><div class="err" id="err"></div></form>`);
+  $("new").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "Opening";
+    let p;
+    try { p = await json(["project", "add", new FormData(ev.target).get("where").trim()]); }
+    catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
+    location.hash = `#/folder/${encodeURIComponent(p.path)}`;
+  };
 }
 
 // ---------- Empty state ----------
@@ -279,7 +393,7 @@ function empty(big, small) {
   document.querySelector("main").appendChild(e);
 }
 
-// ---------- Router: #/you, #/agents/<name>, #/agents/new, #/projects/<i>, #/chat/<id> ----------
+// ---------- Router: #/you, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
   const [, kind, arg] = (location.hash || "#/you").match(/^#\/([^/]*)\/?(.*)$/) || [];
@@ -287,6 +401,8 @@ function route() {
   main.scrollTop = 0;
   if (kind === "agents" && arg === "new") return newAgent();
   if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : empty("Pick an agent", "Agents keep working on one goal, on a schedule.");
+  if (kind === "projects" && arg === "new") return newProject();
+  if (kind === "folder") { const f = decodeURIComponent(arg); return startChat(f, f.split("/").filter(Boolean).pop() || f); }
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
   return you();

@@ -231,3 +231,18 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 /* The one themed spot: dithered contours, top of the You page and behind empty states */
 canvas.band { display: block; width: 100%; height: 132px; border-radius: 10px; margin: 0 0 28px; image-rendering: pixelated; }
 .empty canvas.band { width: 420px; height: 120px; margin: 0 0 26px; }
+
+/* Message box */
+.composer { position: sticky; bottom: 14px; margin-top: 30px; padding: 10px 10px 10px 16px; border-radius: 12px; background: #161616; box-shadow: inset 0 0 0 1px #262626, 0 -18px 30px #111; z-index: 2; }
+.composer.top { position: static; margin-top: 0; box-shadow: inset 0 0 0 1px #262626; }
+.composer:focus-within { box-shadow: inset 0 0 0 1px #d9ff3d66, 0 -18px 30px #111; }
+.composer.top:focus-within { box-shadow: inset 0 0 0 1px #d9ff3d66; }
+.composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; color: var(--text); font: 14.5px/1.5 var(--font); padding: 6px 0 10px; max-height: 220px; }
+.composer textarea::placeholder { color: var(--dim-text); }
+.composer .crow { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.composer .pill { min-height: 32px; padding: 0 14px; }
+.ptabs.sm { padding: 3px; }
+.ptabs.sm .ptab { padding: 5px 12px; font-size: 12.5px; }
+.worked.live .wl::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; background: var(--yuzu); animation: blink 1s steps(2) infinite; }
+#turns.fresh { margin-top: 10px; }
+.out .err, .smsg .err { color: #ff8a7a; font-size: 13px; margin-top: 6px; }

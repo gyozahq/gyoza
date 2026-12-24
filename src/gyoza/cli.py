@@ -90,6 +90,26 @@ def daytime(dry: bool) -> str:
     return f"cron: {line}"
 
 
+def add_project(where: str) -> Path:
+    """A folder to chat in: an existing folder, or a git repo copied into ~/Projects (or home) the first time."""
+    import re
+    import subprocess
+
+    if re.match(r"^(https?://|git@)", where):
+        name = re.sub(r"\.git$", "", where.rstrip("/").split("/")[-1].split(":")[-1])
+        base = Path.home() / "Projects"
+        folder = (base if base.is_dir() else Path.home()) / name
+        if not folder.exists():
+            done = subprocess.run(["git", "clone", where, str(folder)], capture_output=True, text=True)
+            if done.returncode:
+                raise SystemExit((done.stderr.strip().splitlines() or ["git clone failed"])[-1])
+        return folder
+    folder = Path(where).expanduser().resolve()
+    if not folder.is_dir():
+        raise SystemExit(f"no such folder: {folder}")
+    return folder
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
@@ -105,6 +125,19 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:2] == ["project", "add"] and len(argv) == 3:
+        print(json.dumps({"path": str(add_project(argv[2]))}))
+        return 0
+    if argv[:1] == ["chat"]:
+        from . import chat
+
+        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
+        c.add_argument("tool", choices=["claude", "codex"])
+        c.add_argument("folder")
+        c.add_argument("text")
+        c.add_argument("--resume", default="", help="the session id to continue")
+        a = c.parse_args(argv[1:])
+        return chat.send(a.tool, a.folder, a.text, a.resume)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

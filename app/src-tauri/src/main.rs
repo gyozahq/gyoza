@@ -2,7 +2,9 @@
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use tauri::ipc::Channel;
 use std::{thread, time::Duration};
 
 /// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
@@ -33,6 +35,28 @@ async fn gyoza(args: Vec<String>) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
+#[tauri::command]
+async fn chat(args: Vec<String>, on_event: Channel<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut child = Command::new(bin())
+            .arg("chat")
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start gyoza: {e}"))?;
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = on_event.send(line);
+            }
+        }
+        child.wait().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
@@ -51,7 +75,7 @@ fn main() {
         }
     });
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![gyoza])
+        .invoke_handler(tauri::generate_handler![gyoza, chat])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }
