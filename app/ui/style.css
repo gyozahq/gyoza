@@ -198,8 +198,8 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 #turns section { padding: 4px 0 8px; }
 .msg { display: flex; justify-content: flex-end; margin: 34px 0 20px; }
 #turns section:first-child .msg { margin-top: 8px; }
-.msg > div { max-width: 78%; border-radius: 12px; padding: 11px 16px; font-size: 14.5px; line-height: 1.5; color: var(--bg);
-  background: var(--text); 
+.msg > div { max-width: 78%; border-radius: 12px; padding: 10px 14px; font-size: 14.5px; line-height: 1.5; color: var(--text);
+  background: #1a1a1a; box-shadow: inset 0 0 0 1px #262626;
   white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; max-height: 320px; overflow: auto; }
 .smsg { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
 .smsg > div:last-child { border-radius: 12px; padding: 14px 18px 16px; }
@@ -345,3 +345,48 @@ main.split > .scroll { margin-right: min(46%, 520px); }
 .agent-head .sub { max-width: 560px; }
 .smsg .note { font-size: 14px; }
 .smsg .note.failed { color: var(--text-2); }
+
+/* Reading a chat: the reply as plain text, each tool call one line that opens to its output */
+.reply { margin: 0 0 6px; }
+.reply .who { display: flex; align-items: center; gap: 7px; font: 500 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--label); margin: 0 0 12px; }
+.reply .who .mark { width: 13px; height: 13px; color: var(--text-2); }
+.reply > .md { color: var(--text); }
+.reply .foot { margin-top: 12px; }
+.reply .worked .calls { margin: 10px 0 14px; padding: 0 0 0 14px; border-left: 1px solid var(--line); }
+.reply .note-r { font-size: 13.5px; margin: 10px 0; }
+.tools { margin: 8px 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: #0d0d0d; overflow: hidden; }
+.tool + .tool { border-top: 1px solid var(--line); }
+.tool > summary, .tool > .sm { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 12px; font-size: 13px; }
+.tool > summary { cursor: default; }
+.tool > summary::-webkit-details-marker { display: none; }
+.tool > summary:hover, .tool[open] > summary { background: #141414; }
+.tool .v { flex: none; color: var(--text); font-weight: 500; }
+.tool .tg { flex: 1; min-width: 0; font: 12px var(--mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool .ds { flex: none; font: 11.5px var(--mono); }
+.tool .ds i { font-style: normal; color: #e8ffa0; } .tool .ds u { text-decoration: none; color: #ffb3a8; }
+.tool .fail { flex: none; font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: #ff8a7a; }
+.tool.think .v, .tool.think .tg { color: var(--dim-text); font-family: var(--font); font-style: italic; }
+.tool .tb { padding: 2px 12px 12px; }
+.tool .tb .md { font-size: 13.5px; }
+.tb pre { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font: 11.5px/1.6 var(--mono); color: var(--text-2);
+  white-space: pre; overflow: auto; max-height: 520px; user-select: text; -webkit-user-select: text; }
+.tb pre.cmd { color: var(--text); }
+.tb pre.capped { max-height: calc(14 * 1.6em + 16px); overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); }
+.tb pre.dl { padding: 6px 0; }
+.dl > span { display: block; padding: 0 10px; min-height: 1.6em; }
+.dl .add { background: #d9ff3d14; color: #e8ffa0; } .dl .del { background: #ff8a7a14; color: #ffb3a8; } .dl .hunk { color: var(--dim-text); }
+.showall { margin-top: 6px; padding: 0; border: 0; background: none; font: 11px var(--mono); color: var(--dim-text); cursor: default; }
+.showall:hover { color: var(--text); }
+
+/* Markdown extras: code blocks with a language label and copy, headings, quotes */
+.md .code { margin: 0 0 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: var(--bg); overflow: hidden; }
+.md .code-h { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); font: 10.5px var(--mono); text-transform: lowercase; color: var(--dim-text); }
+.md .code pre { margin: 0; border-radius: 0; box-shadow: none; background: none; }
+.copy { border: 0; background: none; padding: 0; font: 10.5px var(--mono); color: var(--dim-text); cursor: default; }
+.copy:hover { color: var(--text); }
+.md h4.h1 { font-size: 20px; margin-top: 22px; } .md h4.h2 { font-size: 17px; margin-top: 20px; } .md h4.h3 { font-size: 15px; }
+.md > h4:first-child { margin-top: 0; }
+.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 14px; border-left: 2px solid #2a2a2a; color: var(--text-2); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.md .tbl { overflow-x: auto; margin: 4px 0 14px; } .md .tbl table { display: table; margin: 0; }
+.md s { color: var(--dim-text); }

@@ -20,7 +20,9 @@ from pathlib import Path
 
 from knowledge_factory import importer
 
-SHORT = 600  # characters of tool input or output shown live; the full chat is read from its file afterwards
+from .local import trim
+
+SHORT = 600  # characters of an error message shown live
 
 
 def _env() -> dict:
@@ -63,10 +65,10 @@ def _claude(d: dict):
             if b.get("type") == "text" and t == "assistant" and b.get("text", "").strip():
                 yield {"t": "text", "text": b["text"]}
             elif b.get("type") == "tool_use":
-                yield {"t": "tool", "name": b.get("name", ""), "input": _short(b.get("input", {}))}
+                yield {"t": "tool", "name": b.get("name", ""), "input": trim(b.get("input") or {})}
             elif b.get("type") == "tool_result":
                 c = b.get("content")
-                yield {"t": "output", "text": _short(importer._text(c) if not isinstance(c, str) else c)}
+                yield {"t": "output", "text": trim(importer._text(c) if not isinstance(c, str) else c), "error": bool(b.get("is_error"))}
     elif t == "result":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": d.get("subtype") == "success", "ms": d.get("duration_ms", 0),
@@ -81,13 +83,14 @@ def _codex(d: dict):
     if t == "thread.started":
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":
-        yield {"t": "tool", "name": "shell", "input": _short(it.get("command", ""))}
+        yield {"t": "tool", "name": "shell", "input": {"command": trim(it.get("command", ""))}}
     elif t == "item.completed" and kind == "command_execution":
-        yield {"t": "output", "text": _short(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}")}
+        yield {"t": "output", "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
+               "error": it.get("exit_code") not in (0, None)}
     elif t == "item.completed" and kind == "agent_message" and it.get("text", "").strip():
         yield {"t": "text", "text": it["text"]}
     elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
-        yield {"t": "tool", "name": kind.replace("_", " "), "input": _short({k: v for k, v in it.items() if k not in ("id", "type")})}
+        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")})}
     elif t == "turn.completed":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
