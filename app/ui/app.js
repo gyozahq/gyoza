@@ -1407,7 +1407,51 @@ document.addEventListener("click", () => ($("menu").hidden = true));
 document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; }
   if (e.metaKey && e.key === "n") { e.preventDefault(); location.hash = "#/new"; }
+  if (e.metaKey && e.key === "k") { e.preventDefault(); switcher(); }
+  if (e.metaKey && e.key === "[") { e.preventDefault(); history.back(); }
+  if (e.metaKey && e.key === "]") { e.preventDefault(); history.forward(); }
 });
+
+// Cmd+K: jump to any page, project or thread by name, or find a chat by what was said in it.
+const PAGES = [["New thread", "#/new", "⌘N"], ["Threads", "#/threads"], ["What it learned", "#/curator"], ["Knowledge & memory", "#/knowledge"],
+  ["Agents", "#/agents"], ["Connectors", "#/connectors"], ["Agent messages", "#/team"], ["Settings", "#/settings", "⌘,"], ["Usage", "#/settings/usage"]];
+function switcher() {
+  if ($("sw")) return $("sw").querySelector("input").focus();
+  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search inside chats" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
+  const bg = $("sw"), inp = bg.querySelector("input"), list = bg.querySelector(".sw-list");
+  const projects = data.projects || [];
+  const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).sort((a, b) => b.time - a.time);
+  let rows = [], at = 0, found = [], timer = 0, asked = "";
+  const close = () => bg.remove();
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
+    rows = [
+      ...PAGES.filter(([n]) => has(n)).map(([n, h, k]) => ({ kind: "Page", label: n, href: h, key: k || "" })),
+      ...projects.filter((p) => has(p.name)).slice(0, 6).map((p) => ({ kind: "Project", label: p.name, href: `#/folder/${encodeURIComponent(p.path)}`, key: "" })),
+      ...threads.filter((c) => has(chatTitle(c.title)) || has(c.project)).slice(0, q ? 12 : 8).map((c) => ({ kind: c.project, label: chatTitle(c.title), href: `#/chat/${encodeURIComponent(c.id)}`, key: ago(c.time) })),
+      ...found.filter((c) => !threads.slice(0, 12).some((t) => t.id === c.id && has(chatTitle(t.title)))).map((c) => ({ kind: "Said in chat", label: chatTitle(c.title), href: `#/chat/${encodeURIComponent(c.id)}`, key: ago(c.time), note: c.snippet })),
+    ];
+    at = Math.min(at, Math.max(rows.length - 1, 0));
+    list.innerHTML = rows.map((r, i) => `<a class="sw-row ${i === at ? "on" : ""}" href="${r.href}" data-i="${i}"><span class="k">${esc(r.kind)}</span><span class="t">${esc(r.label)}${r.note ? `<span class="about">${esc(r.note)}</span>` : ""}</span><span class="when">${esc(r.key)}</span></a>`).join("")
+      + (q.length >= 3 && asked !== q ? `<div class="sw-wait">Searching inside chats…</div>` : !rows.length ? `<div class="sw-wait">Nothing found.</div>` : "");
+    list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+  inp.oninput = () => {
+    at = 0; found = []; draw();
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length >= 3) timer = setTimeout(() => json(["search", q]).catch(() => []).then((x) => { if (inp.value.trim() === q) { found = x; asked = q.toLowerCase(); draw(); } }), 250);
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Escape") return close();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % Math.max(rows.length, 1); draw(); }
+    if (e.key === "Enter" && rows[at]) { e.preventDefault(); location.hash = rows[at].href; close(); }
+  };
+  list.onclick = () => close();
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  draw();
+  inp.focus();
+}
 const drawWho = (name, wsName, people) => {
   $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
   $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;

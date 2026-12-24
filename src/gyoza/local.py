@@ -284,3 +284,43 @@ def noticed(session: str) -> dict:
             if key in d.get("evidence", []):
                 taught.append(d)
     return {"moments": moments, "taught": taught}
+
+
+def _said(o: dict) -> list[str]:
+    """What the person or the agent wrote in one chat-file line (Claude Code or Codex), without
+    injected instructions, tool calls or tool output."""
+    if o.get("isMeta") or o.get("type") not in ("user", "assistant", "response_item"):
+        return []
+    m = o.get("message") or o.get("payload") or {}
+    content = m.get("content")
+    items = [content] if isinstance(content, str) else [
+        x.get("text", "") for x in content or [] if isinstance(x, dict) and x.get("type") in ("text", "input_text", "output_text")]
+    return [t for t in items if t and not t.lstrip().startswith("<")]
+
+
+def search(query: str, days: int = 60, limit: int = 30) -> list[dict]:
+    """Chats whose words contain the query, newest first, each with the matching passage."""
+    q = query.strip().lower()
+    if len(q) < 2:
+        return []
+    found = []
+    for c in chats(days):
+        path = Path(c["id"].split(":", 1)[1])
+        try:
+            with path.open(errors="replace") as fh:
+                for line in fh:
+                    if q not in line.lower():
+                        continue
+                    try:
+                        hit = next((t for t in _said(json.loads(line)) if q in t.lower()), "")
+                    except ValueError:
+                        continue
+                    if hit:
+                        i = hit.lower().index(q)
+                        found.append({**c, "snippet": " ".join(hit[max(0, i - 60): i + 90].split())})
+                        break
+        except OSError:
+            continue
+        if len(found) >= limit:
+            break
+    return found

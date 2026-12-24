@@ -304,6 +304,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:1] == ["search"] and len(argv) == 2:
+        from . import local
+
+        print(json.dumps(local.search(argv[1])))
+        return 0
     if argv[:1] == ["scripts"] and len(argv) == 2:
         from . import run
 
