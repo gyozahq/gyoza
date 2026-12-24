@@ -61,6 +61,13 @@ def _env() -> dict:
     return env
 
 
+def _project_env(folder: str) -> dict:
+    """Lets `uv run` work inside an agent's sandbox: it uses the folder's .venv as it is, with a cache
+    inside it, because the shared cache is closed to agents."""
+    venv = Path(folder) / ".venv"
+    return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": str(venv / ".uv-cache")} if venv.is_dir() else {}
+
+
 def _short(v) -> str:
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
     return s if len(s) <= SHORT else s[:SHORT] + " …"
@@ -72,7 +79,9 @@ ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-writ
 
 CLAUDE_EDIT_SETTINGS = {
     "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
-                "allowUnsandboxedCommands": False, "failIfUnavailable": True},
+                "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+                # uv itself and the Pythons it installs, which a project's .venv points to.
+                "filesystem": {"allowRead": ["~/.local/bin/uv", "~/.local/share/uv/python"]}},
     "permissions": {"blockReadsOutsideWorkingDirectories": True},
 }
 
@@ -270,6 +279,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     start, session, done = time.time(), resume, None
     limit, resets, error = None, 0, ""
     env = _env()
+    if access == "edit":
+        env |= _project_env(folder)
     cmd = command(tool, folder, text, resume, model, effort, access, attach)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:

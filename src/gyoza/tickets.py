@@ -62,7 +62,7 @@ def add(project: str, title: str, body: str = "") -> dict:
         n = d.setdefault("counts", {}).get(code, 0) + 1
         d["counts"][code] = n
         t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
-             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "created": time.time(), "updated": time.time()}
+             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "created": time.time(), "updated": time.time()}
         d["items"].append(t)
     return t
 

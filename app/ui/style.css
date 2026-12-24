@@ -292,7 +292,7 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .mpop { position: absolute; right: 10px; bottom: calc(100% + 8px); width: 280px; max-height: 420px; overflow: auto; padding: 6px; z-index: 6; }
 .composer.top .mpop { bottom: auto; top: calc(100% + 8px); }
 .mpop .mg { display: flex; align-items: center; gap: 7px; padding: 10px 8px 6px; color: var(--dim); }
-.mpop .mg span { margin-left: auto; }
+.mpop .mg span { margin-left: auto; text-align: right; }
 .mpop .mg .mark { width: 12px; height: 12px; }
 .mpop .mo { display: flex; width: 100%; padding: 8px 10px 8px 27px; font-size: 13px; color: var(--text-2); text-align: left; }
 .mpop .mo:hover { background: var(--hover); color: var(--text); }

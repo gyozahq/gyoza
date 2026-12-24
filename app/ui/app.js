@@ -1,5 +1,7 @@
-// Every screen reads through one call: kf(args) runs `gyoza <args>` and returns its output.
+// Screens read through one call: kf(args) runs `gyoza <args>` and returns its output.
 const kf = (args, input) => window.__TAURI__.core.invoke("gyoza", { args, input });
+// Tickets are read and changed by the app itself, in the same file `gyoza tickets` uses.
+const tk = (what, args) => window.__TAURI__.core.invoke(`tickets_${what}`, args);
 // Views that read from the hub or start every connector are slow, so each shows its last copy at
 // once and refreshes behind it; the page redraws in place if the fresh copy differs.
 const SLOW = new Set(["knowledge", "waiting", "lessons", "curator", "connectors", "models"]);
@@ -724,7 +726,7 @@ function tickets(folder) {
     const title = add.elements.title.value.trim(), btn = add.querySelector("button");
     if (!title) return;
     btn.disabled = true; err("");
-    try { await json(["tickets", "add", folder, title, add.elements.body.value.trim()]); add.reset(); add.hidden = true; box.redraw(); }
+    try { await tk("add", { folder, title, body: add.elements.body.value.trim() }); add.reset(); add.hidden = true; box.redraw(); }
     catch (x) { err(x); }
     btn.disabled = false;
   };
@@ -740,7 +742,7 @@ function tickets(folder) {
 }
 
 async function drawTickets(folder) {
-  const list = await json(["tickets", "list", folder]);
+  const list = await tk("list", { folder });
   // Read the chats again when a started ticket's thread is not among them yet.
   if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await json(["view", "projects"]); drawSide(); }
   if (!$("tk-list")) return;
@@ -758,7 +760,7 @@ async function drawTickets(folder) {
 
 // Gives the ticket its copy of the repo and sends it to its agent in a new thread.
 async function startTicket(id) {
-  const t = await json(["tickets", "begin", id]);
+  const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
   await openThread(t.copy, t.id, t.prompt, t.agent);
@@ -770,7 +772,7 @@ async function ticketPage(id) {
   crumb("Ticket", esc(id));
   page(BUN);
   let t;
-  try { t = (await json(["tickets", "list"])).find((x) => x.id === id); }
+  try { t = (await tk("list", { folder: "" })).find((x) => x.id === id); }
   catch (e) { if (location.hash === hash) page(`<p class="sub">Could not open this ticket: ${esc(e)}</p>`); return; }
   if (location.hash !== hash) return;
   if (!t) return empty("No ticket by that id", "Open one from its project's page.");
@@ -800,7 +802,7 @@ async function ticketPage(id) {
     const changed = Object.keys(now).filter((k) => now[k] !== t[k]);
     err("");
     if (!changed.length) return true;
-    try { t = await json(["tickets", "set", t.id, ...changed.map((k) => `${k}=${now[k]}`)]); saved.textContent = "Saved"; return true; }
+    try { t = await tk("set", { id: t.id, fields: Object.fromEntries(changed.map((k) => [k, now[k]])) }); saved.textContent = "Saved"; return true; }
     catch (x) { err(x); return false; }
   }));
   f.oninput = () => { saved.textContent = ""; fit(); };
@@ -822,8 +824,8 @@ async function runTurn(tool, folder, text, resume, box) {
   const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
   liveCopies.add(folder);
   try {
-    const t = await json(["tickets", "list"]).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
-    if (t) await json(["tickets", "set", t.id, "status=doing", `agent=${tool}`, "note="]).catch(problem);
+    const t = await tk("list", { folder: "" }).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
+    if (t) await tk("set", { id: t.id, fields: { status: "doing", agent: tool, note: "" } }).catch(problem);
     const e = await turn;
     if (t) await json(["tickets", "end", t.id, `ok=${e.ok === false ? "" : 1}`, `agent=${tool}`, `chat=${e.chat || ""}`, `limit=${e.limit || ""}`]).catch(problem);
     return e;

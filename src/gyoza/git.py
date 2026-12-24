@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -35,8 +36,26 @@ def is_copy(folder: str | Path) -> bool:
     return ROOT in f.parents
 
 
+def _install(copy: Path) -> None:
+    """Gives a copy of a uv project its own .venv, so an agent can run the tests from inside its sandbox.
+    A copy whose packages can't be installed is still usable."""
+    from .chat import _env
+
+    if not (copy / "uv.lock").is_file():
+        return
+    env = _env()
+    try:
+        p = subprocess.run([shutil.which("uv", path=env["PATH"]) or "uv", "sync", "--frozen"], cwd=copy, env=env,
+                           capture_output=True, text=True, timeout=600)
+        problem = p.stderr.strip() if p.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        problem = str(e)
+    if problem:
+        print(f"Could not install the copy's packages: {problem}", file=sys.stderr)
+
+
 def isolate(folder: str, name: str = "") -> dict:
-    """A new worktree of `folder`'s repo on its own branch, made from the current commit."""
+    """A new worktree of `folder`'s repo on its own branch, made from the current commit, ready to run."""
     repo = main_repo(Path(folder).expanduser())
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
@@ -50,6 +69,7 @@ def isolate(folder: str, name: str = "") -> dict:
     base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
     _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
     _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
+    _install(dest)
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
 
 
