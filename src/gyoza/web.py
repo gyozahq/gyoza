@@ -51,7 +51,8 @@ def allowed(args: list) -> bool:
         return False
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args == ["export"]
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
-            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"]))
+            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
+            or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:

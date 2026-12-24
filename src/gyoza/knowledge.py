@@ -211,3 +211,21 @@ def activity() -> dict:
 
 if __name__ == "__main__":
     refresh()
+
+
+def waiting() -> list[dict]:
+    """What waits for the person's OK: costly tests to run tonight, tested changes to make live."""
+    from knowledge_factory import people
+
+    if not os.environ.get("KF_PERSON"):
+        return []
+    org, store, _, me = _setup()
+    return people.waiting(org, store, me)
+
+
+def approve(scope: str, test: bool) -> str:
+    """Say yes to one scope's test, or make its tested changes live."""
+    from knowledge_factory import people
+
+    org, store, _, me = _setup()
+    return (people.approve_test if test else people.approve)(org, store, me, scope)

@@ -212,6 +212,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
         return 0
+    if argv[:2] == ["view", "waiting"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.waiting()))
+        return 0
+    if argv[:1] == ["approve"] and len(argv) == 3 and argv[1] in ("test", "live"):
+        from . import knowledge
+
+        print(knowledge.approve(argv[2], argv[1] == "test"))
+        return 0
     if argv[:1] in (["export"], ["import"]):
         return transfer(argv)
     if argv[:2] == ["view", "activity"]:

@@ -157,8 +157,9 @@ let level = "You", file = "";
 async function you() {
   crumb("Knowledge");
   if (!data.knowledge) page(`<div class="loading">Loading knowledge…</div>`);
-  const [k, act] = await Promise.allSettled([json(["view", "knowledge"]), data.activity ? Promise.resolve(data.activity) : json(["view", "activity"])]);
+  const [k, act, w] = await Promise.allSettled([json(["view", "knowledge"]), data.activity ? Promise.resolve(data.activity) : json(["view", "activity"]), json(["view", "waiting"])]);
   if (act.status === "fulfilled") data.activity = act.value;
+  if (w.status === "fulfilled") data.waiting = w.value;
   if (k.status === "fulfilled") data.knowledge = k.value;
   else if (!data.knowledge) return page(`<p class="sub">Could not load knowledge: ${esc(k.reason)}</p>`);
   if (location.hash === "#/you") drawKnowledge();
@@ -188,8 +189,19 @@ function drawKnowledge() {
   }).join("");
   const f = files.find((x) => x.path === file);
   const shown = f.content.replace(/^---\n([\s\S]*?)\n---\n/, "```\n---\n$1\n---\n```\n");
+  const scopeName = (sc) => L.find((l) => l.scope === sc)?.label || sc;
+  // Changes that need the person's OK: a costly test to run tonight, or tested changes to make live.
+  const waits = (data.waiting || []).map((w) => `<div class="wait" data-scope="${esc(w.scope)}" data-kind="${w.kind}">
+      <div class="grow"><b>${esc(scopeName(w.scope))}</b> · ${w.kind === "test"
+        ? `${w.files.length} new file${w.files.length === 1 ? "" : "s"} wait for tonight's test. It replays ${w.cases} past chats and uses about ${(w.tokens / 1e6).toFixed(1)}M tokens of your plan.`
+        : w.kind === "untested"
+          ? `${w.files.length} new change${w.files.length === 1 ? "" : "s"}, not tested yet. Tonight's test checks ${w.files.length === 1 ? "it" : "them"} first. Agents already read ${w.files.length === 1 ? "it" : "them"} as untested.`
+          : `${w.files.length} tested change${w.files.length === 1 ? "" : "s"} ready to go live.${w.unjudged ? ` The test could not judge it: ${esc(w.unjudged)}` : ""}`}
+        <div class="wf">${w.files.slice(0, 6).map((x) => `<code>${esc(x)}</code>`).join(" ")}${w.files.length > 6 ? ` +${w.files.length - 6}` : ""}</div></div>
+      ${w.kind === "untested" ? "" : `<button class="pill">${w.kind === "test" ? "Run the test tonight" : "Make live"}</button>`}</div>`).join("");
   page(`<canvas class="band" aria-hidden="true"></canvas><h1>Knowledge</h1>
     <p class="sub">What Gyoza learned from your chats and gives your agents before they start. Plain markdown files, the same ones your agents read.</p>
+    ${waits ? `<div class="section">Not live yet</div><div class="waits">${waits}</div>` : ""}
     <div class="counts">
       <div class="count"><div class="n">${chats}</div><div class="k">chats, last 30 days</div><div class="d">Raw data: what you and your agents said and did.</div></div>
       <div class="count"><div class="n">${L.reduce((n, l) => n + mem(l), 0)}</div><div class="k">memories</div><div class="d">Memory: facts and moments one level kept.</div></div>
@@ -211,6 +223,15 @@ function drawKnowledge() {
     </div>`, true);
   main.querySelectorAll('input[name="level"]').forEach((r) => (r.onchange = () => { level = r.value; drawKnowledge(); }));
   main.querySelectorAll(".leaf").forEach((b) => (b.onclick = () => { file = b.dataset.path; drawKnowledge(); }));
+  main.querySelectorAll(".wait:has(button)").forEach((w) => (w.querySelector("button").onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true; b.textContent = "Saving…";
+    try {
+      const msg = await kf(["approve", w.dataset.kind === "test" ? "test" : "live", w.dataset.scope]);
+      w.outerHTML = `<div class="wait done">${esc(String(msg).trim())}</div>`;
+      data.waiting = await json(["view", "waiting"]); data.knowledge = await json(["view", "knowledge"]);
+    } catch (err) { b.disabled = false; b.textContent = "Try again"; w.insertAdjacentHTML("beforeend", `<div class="err">${esc(String(err).slice(0, 200))}</div>`); }
+  }));
   $("copy").onclick = async () => { await navigator.clipboard.writeText(f.content); $("copy").textContent = "Copied"; };
   if ($("drop")) $("drop").onclick = async () => {
     const drop = $("drop");
