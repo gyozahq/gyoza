@@ -136,7 +136,7 @@ function you() {
         <div class="line">${CHEV}<span class="t">${l.path.startsWith("domain/") ? esc(l.about || title(l.path)) : `${esc(title(l.path))}<span class="about">${esc(l.about)}</span>`}</span>
           ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
         <div class="body" hidden></div></div>`).join("")}`).join("")
-    || `<div class="hero-slot" aria-hidden="true"></div><p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
+    || `${HERO}<p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
   main.querySelectorAll(".item").forEach((it) => {
     const l = all.find((x) => x.path === it.dataset.path);
     it.querySelector(".line").onclick = (e) => {
@@ -218,7 +218,7 @@ function project(i) {
   page(`<h1>${esc(p.name)}</h1><div class="path" style="margin-top:6px">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "This folder does not get your knowledge yet."}</div>
     <div class="section" style="margin-top:30px">${p.chats.length} chat${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("") || HERO}`);
 }
 
 const shortArgs = (raw) => {
@@ -273,12 +273,14 @@ async function chat(id) {
 }
 
 // ---------- Empty state ----------
+const HERO = `<img class="hero" src="art/statue.png" alt="" aria-hidden="true" draggable="false">`;
+
 function empty(big, small) {
   main.innerHTML = "";
   clearEmpty();
   const e = document.createElement("div");
   e.className = "empty";
-  e.innerHTML = `<div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
+  e.innerHTML = `${HERO}<div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
   document.querySelector("main").appendChild(e);
 }
 

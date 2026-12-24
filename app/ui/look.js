@@ -1,4 +1,4 @@
-// Yuzu Press, the app's look: dither, grain, sigil corners and a short slice-shift
+// Yuzu Press, the app's look: the running pulse dither, sigil corners and a short slice-shift
 // between screens. Data code never calls this; it only reads the DOM it renders.
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -23,22 +23,6 @@
   });
   const yuzu = rgb('--yuzu'), white = rgb('--text');
   root.setProperty('--dither-yuzu', dither(16, 56, (u, v) => v ** 2 * .9, yuzu, 150));
-  root.setProperty('--dither-white', dither(16, 48, (u, v) => v ** 2.2 * .8, white, 70));
-  root.setProperty('--dither-top', dither(16, 32, (u, v) => (1 - v) ** 2 * .7, [0, 0, 0], 200));
-  root.setProperty('--dither-field', dither(320, 220, (u, v) => {
-    const dx = (u - .5) * 1.6, dy = (v - .55) * 2.1;
-    return Math.max(0, .75 - Math.sqrt(dx * dx + dy * dy)) * (.75 + .25 * Math.sin(u * 19 + v * 7));
-  }, white, 60));
-  // Photocopy grain over the whole window.
-  let seed = 9;
-  root.setProperty('--grain', png(160, 160, (d) => {
-    for (let k = 0; k < d.length; k += 4) {
-      seed = (seed * 16807) % 2147483647;
-      const r = seed / 2147483647;
-      if (r < .09) d.set(r < .045 ? [0, 0, 0, 255] : [255, 255, 255, 255], k);
-    }
-  }));
-
   // Sigil corners: one flourish (an arm along each edge ending in a thorn, a spike
   // into the corner), drawn once and turned to fit each corner.
   const FLOURISH = '<path d="M1.5 34V10Q1.5 1.5 10 1.5H34" /><path d="M34 1.5l6-1.2-6 3.2M1.5 34l-1.2 6 3.2-6" /><path d="M6 6l7 7M9 4.2l2.8 5.6M4.2 9l5.6 2.8" />';
