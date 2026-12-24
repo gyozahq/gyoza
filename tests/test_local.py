@@ -1,14 +1,16 @@
 """The app's projects come from the person's own Claude Code and Codex session files, grouped by folder."""
 
+import base64
+import io
 import json
 import os
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, local, tickets
+from gyoza import chat, cli, local, tickets, web
 
 
-def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp_path):
+def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp_path, capsys):
     claude, codex = tmp_path / "claude", tmp_path / "codex"
     (claude / "-site").mkdir(parents=True)
     (codex / "2026/12/24").mkdir(parents=True)
@@ -41,6 +43,18 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
     assert json.loads(edit[edit.index("--settings") + 1])["sandbox"]["enabled"] is True
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
+
+    # A pasted image is saved, Codex gets it directly, and Claude may read its folder and no other attachment's.
+    monkeypatch.setattr(chat, "PASTED", tmp_path / ".gyoza" / "attachments")
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 2_000_000
+    monkeypatch.setattr("sys.stdin", io.StringIO(base64.b64encode(png).decode()))
+    capsys.readouterr()
+    assert web.allowed(["attach-image"]) and cli.main(["attach-image"]) == 0
+    shot = json.loads(capsys.readouterr().out)["path"]
+    assert open(shot, "rb").read() == png
+    claude_cmd = chat.command("claude", site["path"], "look", attach=[shot, "/other/a.png"])
+    assert claude_cmd.count("--add-dir") == 1 and claude_cmd[claude_cmd.index("--add-dir") + 1] == os.path.dirname(shot)
+    assert f"--image={shot}" in chat.command("codex", site["path"], "look", attach=[shot])
 
     # A chat is live while its file is being written, and is read again only once the file has changed.
     first, second = site["chats"]

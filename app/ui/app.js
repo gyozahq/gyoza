@@ -1,5 +1,5 @@
 // Every screen reads through one call: kf(args) runs `gyoza <args>` and returns its output.
-const kf = (args) => window.__TAURI__.core.invoke("gyoza", { args });
+const kf = (args, input) => window.__TAURI__.core.invoke("gyoza", { args, input });
 // Views that read from the hub or start every connector are slow, so each shows its last copy at
 // once and refreshes behind it; the page redraws in place if the fresh copy differs.
 const SLOW = new Set(["knowledge", "waiting", "lessons", "curator", "connectors", "models"]);
@@ -1231,7 +1231,7 @@ function wire(go) {
     if (!f.dataset.busy) return f.requestSubmit();
     if (t.value.trim()) { queue.push(t.value.trim()); t.value = ""; grow(); drawQueue(); }
   };
-  // Files to send with the next message: picked with the clip, or dropped on the window.
+  // Files to send with the next message: picked with the clip, dropped on the window, or pasted.
   f.attached = [];
   const abox = f.querySelector(".atts");
   const drawAtts = () => {
@@ -1240,6 +1240,27 @@ function wire(go) {
   };
   f.addFiles = (paths) => { for (const p of paths || []) if (!f.attached.includes(p)) f.attached.push(p); drawAtts(); t.focus(); };
   abox.onclick = (e) => { const x = e.target.closest("button"); if (x) { f.attached.splice(+x.dataset.i, 1); drawAtts(); } };
+  // A pasted image is saved as a PNG and attached; pasted text is left to the browser.
+  const attachImage = async (file) => {
+    try {
+      const bmp = await createImageBitmap(file), c = document.createElement("canvas");
+      c.width = bmp.width; c.height = bmp.height;
+      c.getContext("2d").drawImage(bmp, 0, 0);
+      f.addFiles([JSON.parse(await kf(["attach-image"], c.toDataURL("image/png").split(",")[1])).path]);
+      return true;
+    } catch {
+      abox.hidden = false;
+      abox.insertAdjacentHTML("beforeend", `<span class="att">Could not add the image</span>`);
+      return false;
+    }
+  };
+  t.onpaste = (e) => {
+    const images = [...e.clipboardData.files].filter((x) => x.type.startsWith("image/"));
+    if (!images.length || e.clipboardData.getData("text/plain")) return;
+    e.preventDefault();
+    const saving = (f.saving = Promise.all([f.saving, ...images.map(attachImage)]).then((ok) => !ok.includes(false))
+      .finally(() => { if (f.saving === saving) f.saving = null; }));
+  };
   const clip = f.querySelector(".attach");
   if (clip) clip.onclick = async () => {
     try { const got = await window.__TAURI__.core.invoke("plugin:dialog|open", { options: { multiple: true } }); f.addFiles(Array.isArray(got) ? got : got ? [got] : []); } catch {}
@@ -1256,6 +1277,7 @@ function wire(go) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
+    if (f.saving && !(await f.saving)) return; // a pasted image goes with this message, or the message waits
     const text = t.value.trim();
     if (!text) return;
     t.value = ""; grow();

@@ -2,7 +2,7 @@
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
 use std::path::PathBuf;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -22,11 +22,19 @@ fn bin() -> PathBuf {
     if link.exists() { link } else { PathBuf::from("gyoza") }
 }
 
-fn run(args: &[String]) -> Result<String, String> {
-    let out = Command::new(bin())
+/// Runs one command. `input` goes to its stdin, for data too big to be an argument.
+fn run(args: &[String], input: Option<String>) -> Result<String, String> {
+    let mut child = Command::new(bin())
         .args(args)
-        .output()
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("could not start gyoza: {e}"))?;
+    if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
+        let _ = pipe.write_all(text.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -35,8 +43,8 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn gyoza(args: Vec<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || run(&args))
+async fn gyoza(args: Vec<String>, input: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || run(&args, input))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -133,9 +141,9 @@ fn main() {
             if job.exists() {
                 continue;
             }
-            let _ = run(&["agent".into(), "turn".into()]);
+            let _ = run(&["agent".into(), "turn".into()], None);
             if tick % 3 == 0 {
-                let _ = run(&["watch".into()]);
+                let _ = run(&["watch".into()], None);
             }
         }
     });

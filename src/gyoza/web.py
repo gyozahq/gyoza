@@ -24,9 +24,9 @@ SHIM = """<script>(() => {
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
   class Channel { onmessage() {} }
-  async function invoke(cmd, { args, onEvent, id } = {}) {
+  async function invoke(cmd, { args, input, onEvent, id } = {}) {
     if (cmd === "stop") return call("/stop", [id || ""]);
-    const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : args);
+    const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : { args, input });
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
     if (cmd !== "chat") return r.text();
     const read = r.body.getReader(), dec = new TextDecoder();
@@ -49,7 +49,7 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args == ["export"]
+    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
@@ -102,9 +102,12 @@ def handler(token: str, port: int):
                 args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
             except ValueError:
                 return self.send(400, b"bad request")
-            if self.path == "/api" and allowed(args):
-                p = gyoza(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                out, err = p.communicate()
+            data = ""
+            if self.path == "/api" and isinstance(args, dict):
+                args, data = args.get("args"), str(args.get("input") or "")
+            if self.path == "/api" and isinstance(args, list) and allowed(args):
+                p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                out, err = p.communicate(data.encode())
                 if p.returncode == 0:
                     return self.send(200, out)
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
