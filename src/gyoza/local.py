@@ -12,6 +12,13 @@ from knowledge_factory.sync import START
 
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
 OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
+TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
+
+
+def _project(cwd: str) -> bool:
+    """A folder the person works in: it still exists and is not a temporary or agent folder."""
+    f = Path(cwd)
+    return f.is_dir() and not any(o == f or o in f.parents for o in OWN + TEMP)
 
 
 def _synced(folder: Path) -> bool:
@@ -52,7 +59,7 @@ def _head(path: Path, tool: str) -> dict | None:
 def chats(days: int = 60) -> list[dict]:
     """Every Claude Code and Codex chat from the last `days`, newest first."""
     found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
-    out = [h for p, tool in found if (h := _head(p, tool)) and not any(o in Path(h["cwd"]).parents for o in OWN)]
+    out = [h for p, tool in found if (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
 
 

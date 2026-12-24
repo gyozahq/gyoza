@@ -12,10 +12,12 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     (claude / "-site").mkdir(parents=True)
     (codex / "2026/12/24").mkdir(parents=True)
     (claude / "-site/a.jsonl").write_text(json.dumps(
-        {"type": "user", "cwd": "/w/site", "message": {"content": "fix the header"}}) + "\n")
+        {"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "fix the header"}}) + "\n")
     (codex / "2026/12/24/b.jsonl").write_text("\n".join(json.dumps(d) for d in [
-        {"type": "session_meta", "payload": {"cwd": "/w/site"}},
+        {"type": "session_meta", "payload": {"cwd": str(tmp_path / "site")}},
         {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": "add a footer"}]}}]) + "\n")
+    (tmp_path / "site").mkdir()
+    monkeypatch.setattr(local, "TEMP", ())  # pytest folders live in a temp folder
     monkeypatch.setattr(importer, "ROOT", claude)
     monkeypatch.setattr(importer, "CODEX_ROOT", codex)
     [site] = local.projects()
