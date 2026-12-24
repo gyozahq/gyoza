@@ -77,10 +77,14 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
-def chats(days: int = 60, since: float = 0) -> list[dict]:
-    """Every Claude Code and Codex chat from the last `days`, newest first.
+def chats(days: int | None = 60, since: float = 0) -> list[dict]:
+    """Every Claude Code and Codex chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
-    found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    if days is None:
+        found = ([(p, "claude") for p in importer.ROOT.glob("*/*.jsonl")]
+                 + [(p, "codex") for p in importer.CODEX_ROOT.glob("*/*/*/*.jsonl")])
+    else:
+        found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
 
@@ -107,7 +111,7 @@ def live() -> list[dict]:
     return chats(1, time.time() - LIVE)
 
 
-def projects(days: int = 60) -> list[dict]:
+def projects(days: int | None = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
     by: dict[str, list] = {}
     for c in chats(days):
@@ -400,7 +404,7 @@ def _said(o: dict) -> list[str]:
     return [t for t in items if t and not t.lstrip().startswith("<")]
 
 
-def search(query: str, days: int = 60, limit: int = 30) -> list[dict]:
+def search(query: str, days: int | None = None, limit: int = 30) -> list[dict]:
     """Chats whose words contain the query, newest first, each with the matching passage."""
     q = query.strip().lower()
     if len(q) < 2:

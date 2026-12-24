@@ -371,7 +371,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 
-        print(json.dumps(local.projects() if argv[1] == "projects" else local.live(), default=str))
+        if argv[1] == "projects":
+            result = local.projects(None) if "--all" in argv[2:] else local.projects()
+        else:
+            result = local.live()
+        print(json.dumps(result, default=str))
         return 0
     if argv[:2] == ["view", "chat"]:
         from . import local
