@@ -24,6 +24,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
@@ -201,12 +202,34 @@ LIMITS = Path.home() / ".gyoza" / "limits.json"
 LIMIT = re.compile(r"hit your [^.]*\blimit|usage limit reached|out of (usage )?credits", re.I)
 AGAIN = re.compile(r"try again at (?:(\w{3} \d+)\w\w, (\d{4}) )?(\d+:\d\d [AP]M)", re.I)
 
+RESETS = re.compile(r"resets (?:(\w{3}) (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d\d))? ?([ap]m)(?: \(([\w/+-]+)\))?", re.I)
+
+
+def _claude_resets(m: re.Match) -> float:
+    """Claude's "resets 5:30am (Asia/Calcutta)", with a date such as "Oct 9, 10am" if not today."""
+    month, day, hour, minute, half, zone = m.groups()
+    try:
+        tz = ZoneInfo(zone) if zone else None
+    except (KeyError, ValueError):
+        tz = None
+    now = datetime.now(tz)
+    at = now.replace(hour=int(hour) % 12 + (12 if half.lower() == "pm" else 0), minute=int(minute or 0),
+                     second=0, microsecond=0)
+    if month:
+        at = at.replace(month=datetime.strptime(month, "%b").month, day=int(day))
+        if at < now - timedelta(days=1):
+            at = at.replace(year=at.year + 1)
+    elif at <= now - timedelta(minutes=1):
+        at += timedelta(days=1)
+    return at.timestamp()
+
 
 def _resets(text: str) -> float:
-    """The reset time in Codex's message as a timestamp. It is a clock time, with a date if not today."""
+    """The reset time in a limit message as a timestamp. It is a clock time, with a date if not today."""
     m = AGAIN.search(text)
     if not m:
-        return 0
+        claude = RESETS.search(text)
+        return _claude_resets(claude) if claude else 0
     if m[1]:
         return datetime.strptime(f"{m[1]} {m[2]} {m[3]}", "%b %d %Y %I:%M %p").timestamp()
     now = datetime.now()

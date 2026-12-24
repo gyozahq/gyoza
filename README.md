@@ -30,6 +30,8 @@ Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md 
 |---|---|
 | `gyoza agent new repo-watch --goal "..." --every 180` | makes a persistent agent |
 | `gyoza agent turn` | gives every agent that is due its turn |
+| `gyoza agent turn repo-watch` | runs that agent now |
+| `gyoza agent model repo-watch opus` | changes its model (Claude agents use Sonnet unless set) |
 | `gyoza watch` | learns from today's chats, the same day |
 | `gyoza view lessons` | what your agents have learned |
 
