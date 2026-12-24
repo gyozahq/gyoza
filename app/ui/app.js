@@ -689,6 +689,8 @@ function home() {
   const ps = data.projects || [];
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
   main.parentElement.classList.add("art");
+  const cv = Object.assign(document.createElement("canvas"), { className: "terrain" });
+  main.parentElement.prepend(cv); window.terrain?.mount(cv);
   page(`<div class="hero"><div class="lead"><h1>What should we work on?</h1><p class="knows" id="knows"></p></div>${composer(true)}</div>`);
   const f = $("composer");
   f.classList.add("top");
@@ -704,12 +706,14 @@ function home() {
     const bits = [me && `${me} notes about you`, here && `${here} notes for ${esc(p.name)}`, team && `${team} from your workspace`].filter(Boolean);
     $("knows").innerHTML = bits.length ? `Starts with what Gyoza knows: ${bits.join(", ")}.${waiting ? ` <a href="#/levels">${waiting} wait for your OK</a>` : ""}` : "Gyoza learns from this chat and brings it to the next one.";
   };
+  $("say").addEventListener("input", () => window.terrain?.type());
   $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else knows(); };
   knows();
   wire(async (text, tool) => {
     const p = ps[+$("proj").value];
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
+    window.terrain?.send(); await new Promise((r) => setTimeout(r, 450));
     startChat(p.path, p.name); $("say").value = text;
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
@@ -953,7 +957,7 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 // ---------- Router: #/new, #/levels/<scope>, #/curator, #/data, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
-  main.parentElement.classList.remove("art");
+  main.parentElement.classList.remove("art"); document.querySelector("canvas.terrain")?.remove();
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   mark();
@@ -1015,6 +1019,9 @@ document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { 
 json(["view", "workspace"]).then((w) => { $("me").textContent = (w.me?.name || "?")[0].toUpperCase(); $("menu-who").innerHTML = `<b>${esc(w.me?.name || "")}</b><span>${esc(w.name || "")}</span>`; })
   .catch(() => { $("me").textContent = "Y"; $("menu-who").innerHTML = `<b>You</b><span>This Mac</span>`; });
 
+// Full screen has no window buttons, so the sidebar drops the space kept for them.
+const fs = () => document.body.classList.toggle("fs", innerHeight >= screen.height - 2);
+addEventListener("resize", fs); fs();
 window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
