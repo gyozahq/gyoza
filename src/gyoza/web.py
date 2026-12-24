@@ -18,13 +18,20 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".s
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
 
-# Stands in for the desktop bridge: same invoke("gyoza") and invoke("chat") calls, over HTTP.
+# Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
   class Channel { onmessage() {} }
-  async function invoke(cmd, { args, input, onEvent, id } = {}) {
+  const own = {
+    tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
+    tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
+    threads_projects: () => ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
+  };
+  async function invoke(cmd, opts = {}) {
+    if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
+    const { args, input, onEvent, id } = opts;
     if (cmd === "stop") return call("/stop", [id || ""]);
     const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : { args, input });
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
@@ -58,7 +65,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["team", "send"] and len(args) >= 4)
             or args[:1] == ["workspace"] or (args[:1] == ["share"] and len(args) >= 4)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
-            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"]))
+            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"], ["end"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong"))
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge", "update", "checkpoint", "rewind")))
 

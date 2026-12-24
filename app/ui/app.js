@@ -1,5 +1,9 @@
-// Every screen reads through one call: kf(args) runs `gyoza <args>` and returns its output.
+// Screens read through one call: kf(args) runs `gyoza <args>` and returns its output.
 const kf = (args, input) => window.__TAURI__.core.invoke("gyoza", { args, input });
+// Tickets are read and changed by the app itself, in the same file `gyoza tickets` uses.
+const tk = (what, args) => window.__TAURI__.core.invoke(`tickets_${what}`, args);
+// So are the projects with their chats, and each chat.
+const th = (what, args) => window.__TAURI__.core.invoke(`threads_${what}`, args);
 // Views that read from the hub or start every connector are slow, so each shows its last copy at
 // once and refreshes behind it; the page redraws in place if the fresh copy differs.
 const SLOW = new Set(["knowledge", "waiting", "lessons", "curator", "connectors", "models"]);
@@ -140,7 +144,7 @@ document.addEventListener("click", (e) => {
 
 // ---------- Sidebar ----------
 async function loadSide() {
-  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), json(["view", "projects"]), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
+  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), th("projects"), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
   ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
   plans().then(drawMe);
@@ -152,9 +156,9 @@ async function markLive() {
   if (document.hidden || !data.projects) return;
   const byId = () => new Map(data.projects.flatMap((p) => p.chats.map((c) => [c.id, c])));
   try {
-    const now = await json(["view", "live"]);
+    const now = await th("live");
     let known = byId();
-    if (now.some((c) => !known.has(c.id))) { data.projects = await json(["view", "projects"]); known = byId(); }
+    if (now.some((c) => !known.has(c.id))) { data.projects = await th("projects"); known = byId(); }
     for (const c of now) if (known.has(c.id)) known.get(c.id).time = c.time;
     const ids = now.map((c) => c.id).sort().join();
     if (ids !== liveIds) { liveIds = ids; drawSide(); }
@@ -724,7 +728,7 @@ function tickets(folder) {
     const title = add.elements.title.value.trim(), btn = add.querySelector("button");
     if (!title) return;
     btn.disabled = true; err("");
-    try { await json(["tickets", "add", folder, title, add.elements.body.value.trim()]); add.reset(); add.hidden = true; box.redraw(); }
+    try { await tk("add", { folder, title, body: add.elements.body.value.trim() }); add.reset(); add.hidden = true; box.redraw(); }
     catch (x) { err(x); }
     btn.disabled = false;
   };
@@ -740,15 +744,20 @@ function tickets(folder) {
 }
 
 async function drawTickets(folder) {
-  const list = await json(["tickets", "list", folder]);
+  const list = await tk("list", { folder });
   // Read the chats again when a started ticket's thread is not among them yet.
-  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await json(["view", "projects"]); drawSide(); }
+  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
   const line = (t) => {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
     return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
-      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+      <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+  };
+  // What the ticket's runs used so far: cache writes are what a restart costs most.
+  const used = (t) => {
+    const sum = (k) => (t.runs || []).reduce((n, r) => n + (r[k] || 0), 0);
+    return t.runs ? `<span class="when" title="${t.runs.length} runs · ${kilo(sum("cached"))} read from cache · ${kilo(sum("out"))} out">${kilo(sum("in"))} in · ${kilo(sum("cache_write"))} cache write · ${dur(sum("ms"))}</span>` : "";
   };
   const of = (s) => list.filter((t) => t.status === s), done = of("done");
   $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
@@ -758,7 +767,7 @@ async function drawTickets(folder) {
 
 // Gives the ticket its copy of the repo and sends it to its agent in a new thread.
 async function startTicket(id) {
-  const t = await json(["tickets", "begin", id]);
+  const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
   await openThread(t.copy, t.id, t.prompt, t.agent);
@@ -770,7 +779,7 @@ async function ticketPage(id) {
   crumb("Ticket", esc(id));
   page(BUN);
   let t;
-  try { t = (await json(["tickets", "list"])).find((x) => x.id === id); }
+  try { t = (await tk("list", { folder: "" })).find((x) => x.id === id); }
   catch (e) { if (location.hash === hash) page(`<p class="sub">Could not open this ticket: ${esc(e)}</p>`); return; }
   if (location.hash !== hash) return;
   if (!t) return empty("No ticket by that id", "Open one from its project's page.");
@@ -800,7 +809,7 @@ async function ticketPage(id) {
     const changed = Object.keys(now).filter((k) => now[k] !== t[k]);
     err("");
     if (!changed.length) return true;
-    try { t = await json(["tickets", "set", t.id, ...changed.map((k) => `${k}=${now[k]}`)]); saved.textContent = "Saved"; return true; }
+    try { t = await tk("set", { id: t.id, fields: Object.fromEntries(changed.map((k) => [k, now[k]])) }); saved.textContent = "Saved"; return true; }
     catch (x) { err(x); return false; }
   }));
   f.oninput = () => { saved.textContent = ""; fit(); };
@@ -815,17 +824,17 @@ async function ticketPage(id) {
   fit(); showStart();
 }
 
-// Sends one message. In a ticket's copy the ticket follows the run: doing, then review (back to do if it failed).
+// Sends one message. In a ticket's copy the ticket follows the run: doing, then how the run ended.
 async function runTurn(tool, folder, text, resume, box) {
   const turn = stream(tool, folder, text, resume, box);
   if (!isCopy(folder)) return turn;
   const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
   liveCopies.add(folder);
   try {
-    const t = await json(["tickets", "list"]).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
-    if (t) await json(["tickets", "set", t.id, "status=doing", `agent=${tool}`]).catch(problem);
+    const t = await tk("list", { folder: "" }).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
+    if (t) await tk("set", { id: t.id, fields: { status: "doing", agent: tool, note: "" } }).catch(problem);
     const e = await turn;
-    if (t) await json(["tickets", "set", t.id, `status=${e.ok === false ? "todo" : "review"}`, ...(e.chat ? [`chat=${e.chat}`] : [])]).catch(problem);
+    if (t) await json(["tickets", "end", t.id, `ok=${e.ok === false ? "" : 1}`, `agent=${tool}`, `chat=${e.chat || ""}`, `limit=${e.limit || ""}`]).catch(problem);
     return e;
   } finally { liveCopies.delete(folder); $("tickets")?.redraw?.(); }
 }
@@ -965,7 +974,7 @@ async function chat(id) {
   page(BUN);
   pics.clear();
   let c;
-  try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
+  try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
@@ -1053,7 +1062,7 @@ async function chat(id) {
   const watch = async () => {
     if (!box.isConnected) return;
     if (!document.hidden && !busy()) {
-      const next = await json(["view", "chat", id, String(c.time)]).catch(() => null);
+      const next = await th("read", { id, since: c.time }).catch(() => null);
       if (next?.time && box.isConnected && !busy()) update(next.same ? c : next);
     }
     setTimeout(watch, live ? 2000 : 10000);
@@ -1064,7 +1073,7 @@ async function chat(id) {
     await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
     // The message just streamed is in the file too, so take it as shown.
     settled = Date.now() / 1000 + 5; live = false;
-    c = await json(["view", "chat", id]).catch(() => c);
+    c = await th("read", { id, since: 0 }).catch(() => c);
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   });
@@ -1150,6 +1159,8 @@ const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+let limits = {}; // tool -> { resets, text } for the plans at their usage limit
+const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
 const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
@@ -1172,7 +1183,7 @@ async function fillModels(f) {
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
-      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
+      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
   };
@@ -1190,7 +1201,7 @@ async function fillModels(f) {
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
   f.pickTool = (tool) => { const k = kept(tool); set(tool, k.model || "", k.effort || ""); };
-  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
+  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) readLimits().then(draw); };
   pop.onclick = (e) => {
     e.stopPropagation();
     const b = e.target.closest("button");
@@ -1264,7 +1275,7 @@ function stream(tool, folder, text, resume, box) {
         park();
         said = e.text;
         out.innerHTML = md(said, folder) + thumbs(e.images);
-      } else if (e.t === "error") {
+      } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
         const ms = e.ms || Date.now() - t0;
@@ -1425,7 +1436,7 @@ function newProject() {
     let p;
     try {
       p = await json(["project", "add", new FormData(ev.target).get("where").trim()]);
-      data.projects = await json(["view", "projects"]);
+      data.projects = await th("projects");
     }
     catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
     const i = data.projects.findIndex((project) => project.path === p.path);

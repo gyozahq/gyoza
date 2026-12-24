@@ -322,6 +322,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.models()))
         return 0
+    if argv[:2] == ["view", "limits"]:
+        from . import chat
+
+        print(json.dumps(chat.limits()))
+        return 0
     if argv[:2] == ["view", "people"]:
         from . import knowledge
 
@@ -372,15 +377,16 @@ def main(argv: list[str] | None = None) -> int:
             p = argparse.ArgumentParser(prog="gyoza tickets run")
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
-            p.add_argument("--say", default="", help="send a note to the ticket's agent")
+            p.add_argument("--say", default="", help="send a note to the agent")
             a = p.parse_args(rest)
             return tk.run(a.id, a.tool, a.access, a.model, say=a.say)
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
-              "begin": lambda: tk.begin(rest[0])}.get(sub)
+              "begin": lambda: tk.begin(rest[0]),
+              "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

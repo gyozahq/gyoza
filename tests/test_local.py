@@ -42,7 +42,8 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert local.chat("claude:/etc/passwd")["turns"] == []
 
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
-    assert json.loads(edit[edit.index("--settings") + 1])["sandbox"]["enabled"] is True
+    box = json.loads(edit[edit.index("--settings") + 1])["sandbox"]
+    assert box["enabled"] is True and "~/.local/share/uv/python" in box["filesystem"]["allowRead"]
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
 
     # A pasted image is saved, Codex gets it directly, and Claude may read its folder and no other attachment's.

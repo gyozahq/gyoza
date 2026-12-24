@@ -6,6 +6,7 @@ Prints one JSON event per line while the agent works:
   {"t": "session", "id"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
   (text, tool and output also carry "images": paths of the pictures to show with them)
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
+  {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
 """
 
 from __future__ import annotations
@@ -13,12 +14,15 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from knowledge_factory import importer
@@ -29,10 +33,25 @@ from .local import trim
 SHORT = 600  # characters of an error message shown live
 
 
+def _own(name: str) -> bool:
+    """Whether a variable is for Gyoza's own process. An agent that got it would import Gyoza's code."""
+    return name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV") or name.startswith("GYOZA_")
+
+
+@contextmanager
+def without_own_env():
+    """Takes Gyoza's own variables out of this process while an agent runs, then puts them back."""
+    kept = {k: os.environ.pop(k) for k in list(os.environ) if _own(k)}
+    try:
+        yield
+    finally:
+        os.environ.update(kept)
+
+
 def _env() -> dict:
-    """This process's environment with the person's login-shell PATH, since an app opened from the Dock
-    starts with a bare PATH that does not find claude or codex."""
-    env = dict(os.environ)
+    """The person's environment without Gyoza's own variables, and with their login-shell PATH, since an app
+    opened from the Dock starts with a bare PATH that does not find claude or codex."""
+    env = {k: v for k, v in os.environ.items() if not _own(k)}
     try:
         path = subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lc", "printf %s \"$PATH\""], capture_output=True,
                               text=True, timeout=10).stdout.strip()
@@ -42,6 +61,13 @@ def _env() -> dict:
     usual = [home / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), home / ".npm-global/bin", home / ".bun/bin"]
     env["PATH"] = os.pathsep.join([path, *map(str, usual), env.get("PATH", "")])
     return env
+
+
+def _project_env(folder: str) -> dict:
+    """Lets `uv run` work inside an agent's sandbox: it uses the folder's .venv as it is, with a cache
+    inside it, because the shared cache is closed to agents."""
+    venv = Path(folder) / ".venv"
+    return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": str(venv / ".uv-cache")} if venv.is_dir() else {}
 
 
 def _short(v) -> str:
@@ -55,7 +81,9 @@ ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-writ
 
 CLAUDE_EDIT_SETTINGS = {
     "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
-                "allowUnsandboxedCommands": False, "failIfUnavailable": True},
+                "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+                # uv itself and the Pythons it installs, which a project's .venv points to.
+                "filesystem": {"allowRead": ["~/.local/bin/uv", "~/.local/share/uv/python"]}},
     "permissions": {"blockReadsOutsideWorkingDirectories": True},
 }
 
@@ -131,8 +159,63 @@ def models() -> list[dict]:
     return out
 
 
+LIMITS = Path.home() / ".gyoza" / "limits.json"
+LIMIT = re.compile(r"hit your [^.]*\blimit|usage limit reached|out of (usage )?credits", re.I)
+AGAIN = re.compile(r"try again at (?:(\w{3} \d+)\w\w, (\d{4}) )?(\d+:\d\d [AP]M)", re.I)
+
+
+def _resets(text: str) -> float:
+    """The reset time in Codex's message as a timestamp. It is a clock time, with a date if not today."""
+    m = AGAIN.search(text)
+    if not m:
+        return 0
+    if m[1]:
+        return datetime.strptime(f"{m[1]} {m[2]} {m[3]}", "%b %d %Y %I:%M %p").timestamp()
+    now = datetime.now()
+    at = datetime.combine(now, datetime.strptime(m[3], "%I:%M %p").time())
+    return (at if at > now - timedelta(minutes=1) else at + timedelta(days=1)).timestamp()
+
+
+def limit_event(tool: str, error: str, resets: float = 0) -> dict | None:
+    """The event for an error that says the plan's usage limit is reached, or None for any other error."""
+    if not LIMIT.search(error):
+        return None
+    resets, when = resets or _resets(error), ""
+    if resets:
+        at = datetime.fromtimestamp(resets)
+        day = "" if at.date() == datetime.now().date() else f"{at:%b} {at.day}, "
+        when = f", resets {day}{at.hour % 12 or 12}:{at:%M %p}"
+    return {"t": "limit", "tool": tool, "resets": resets, "text": f"{tool.title()}: limit reached{when}"}
+
+
+def _saved_limits() -> dict:
+    try:
+        return json.loads(LIMITS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def limits() -> dict:
+    """The plans at their limit now, by tool. One without a known reset time stays until a run works again."""
+    return {k: v for k, v in _saved_limits().items() if not v["resets"] or v["resets"] > time.time()}
+
+
+def _keep_limit(tool: str, ev: dict | None) -> None:
+    """Remembers a plan's limit, or forgets it after a run that worked."""
+    d = _saved_limits()
+    if ev or tool in d:
+        d.pop(tool, None)
+        if ev:
+            d[tool] = {"resets": ev["resets"], "text": ev["text"]}
+        LIMITS.parent.mkdir(parents=True, exist_ok=True)
+        LIMITS.write_text(json.dumps(d))
+
+
 def _claude(d: dict):
     t = d.get("type")
+    if t == "assistant" and d.get("error"):  # the CLI's own message about a failed request
+        yield {"t": "error", "text": _short(importer._text((d.get("message") or {}).get("content")) or d["error"])}
+        return
     if t == "system" and d.get("subtype") == "init":
         yield {"t": "session", "id": d.get("session_id", "")}
     elif t in ("assistant", "user"):
@@ -149,9 +232,12 @@ def _claude(d: dict):
                        "error": bool(b.get("is_error")), "result": c}
     elif t == "result":
         u = d.get("usage") or {}
-        yield {"t": "done", "ok": d.get("subtype") == "success", "ms": d.get("duration_ms", 0),
+        if d.get("is_error") and d.get("result"):
+            yield {"t": "error", "text": _short(d["result"])}
+        yield {"t": "done", "ok": d.get("subtype") == "success" and not d.get("is_error"), "ms": d.get("duration_ms", 0),
                "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
-                          "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0)},
+                          "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0),
+                          "cache_write": u.get("cache_creation_input_tokens", 0)},
                "value_usd": round(d.get("total_cost_usd") or 0, 4), "model": next(iter(d.get("modelUsage") or {}), "")}
 
 
@@ -175,7 +261,8 @@ def _codex(d: dict):
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
                                                    "cached": u.get("cached_input_tokens", 0)}, "value_usd": None}
     elif t in ("turn.failed", "error"):
-        yield {"t": "error", "text": _short(d.get("error") or d.get("message") or d)}
+        e = d.get("error") or d.get("message") or d
+        yield {"t": "error", "text": _short(e.get("message") or e if isinstance(e, dict) else e)}
 
 
 def saved(tool: str, session: str) -> str:
@@ -199,6 +286,32 @@ def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> 
         ev["images"] = images.of_step(said, result, folder, start, time.time(), shown)
 
 
+def context(path: str) -> tuple[int, float]:
+    """A Claude session's size in tokens and the time of its last reply, from its chat file."""
+    size, at = 0, 0.0
+    with Path(path).open(errors="replace") as lines:
+        for line in lines:
+            try:
+                d = json.loads(line)
+                u = d["message"]["usage"]
+                n = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                if n and not d.get("isSidechain"):
+                    size, at = n, datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+    return size, at
+
+
+def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None:
+    """Keeps the run on its ticket, if the folder is a ticket's copy. A failed write never stops a run."""
+    from . import tickets
+
+    try:
+        tickets.note(folder, tool, session, run)
+    except OSError as e:
+        print(f"The ticket was not updated: {e}", file=sys.stderr)
+
+
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None) -> int:
     """Run one message and print its events as they happen."""
@@ -207,7 +320,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
         return 1
     start, session, done = time.time(), resume, None
+    limit, resets, error = None, 0, ""
     env = _env()
+    if access == "edit":
+        env |= _project_env(folder)
     cmd = command(tool, folder, text, resume, model, effort, access, attach)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
@@ -226,22 +342,40 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
+        info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
+        if info.get("status") == "rejected":
+            resets = info.get("resetsAt") or 0
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
+                _note(folder, tool, session)
             if ev["t"] == "done":
                 done = ev
                 continue
+            if ev["t"] == "error":
+                if ev["text"] == error:
+                    continue  # both tools report one failure twice
+                error = ev["text"]
+                if found := limit_event(tool, error, resets):
+                    limit = ev = found
             if ev["t"] in ("text", "tool", "output"):
                 add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
-    if code and not done:
+    if code and not done and not error:
         err = (p.stderr.read() or "").strip().splitlines()
         print(json.dumps({"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}), file=out, flush=True)
-    done = done or {"t": "done", "ok": code == 0, "tokens": {}, "value_usd": None}
+    done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
+    if done["ok"]:
+        _keep_limit(tool, None)
+    elif limit:
+        done["limit"] = limit["text"]
+        _keep_limit(tool, limit)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    used = done.get("tokens") or {}
+    _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
+                                  **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
     return 0 if code == 0 else 1
 
@@ -285,7 +419,6 @@ def changes(folder: str, limit: int = 400_000) -> dict:
 def connectors() -> list[dict]:
     """Every connector (MCP server) each agent on this Mac has, by name, with its state. Names and
     states only: commands, keys and headers are never read out."""
-    import re
     import subprocess
 
     def run(*a: str) -> str:  # from home: Claude skips its check in folders it was not told to trust

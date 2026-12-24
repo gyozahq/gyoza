@@ -1,16 +1,23 @@
 """Tickets: work items for a project. Starting one gives it a thread in its own copy of the repo;
-the ticket follows that thread: doing while it runs, review when it has finished, done once merged."""
+the ticket follows that thread: doing while it runs, review when it has finished, done once merged.
+Another agent can take a ticket over: it gets its own thread in the same copy, and the ticket keeps both."""
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
+import os
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
+WARM = 3600  # seconds Claude Code keeps a session's cache
+SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
 
 
 def _load() -> dict:
@@ -20,11 +27,17 @@ def _load() -> dict:
         return {"counts": {}, "items": []}
 
 
-def _save(d: dict) -> None:
+@contextmanager
+def _change():
+    """Gives the tickets to edit and saves them after, one process at a time."""
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1))
-    tmp.replace(FILE)
+    with FILE.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = _load()
+        yield d
+        with tempfile.NamedTemporaryFile("w", dir=FILE.parent, prefix="tickets-", suffix=".tmp", delete=False) as tmp:
+            tmp.write(json.dumps(d, indent=1))
+        os.replace(tmp.name, FILE)
 
 
 def _find(d: dict, tid: str) -> dict:
@@ -46,24 +59,22 @@ def _code(project: str) -> str:
 
 
 def add(project: str, title: str, body: str = "") -> dict:
-    d = _load()
     code = _code(project)
-    n = d.setdefault("counts", {}).get(code, 0) + 1
-    d["counts"][code] = n
-    t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
-         "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "created": time.time(), "updated": time.time()}
-    d["items"].append(t)
-    _save(d)
+    with _change() as d:
+        n = d.setdefault("counts", {}).get(code, 0) + 1
+        d["counts"][code] = n
+        t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
+             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "created": time.time(), "updated": time.time()}
+        d["items"].append(t)
     return t
 
 
 def update(tid: str, **fields) -> dict:
-    d = _load()
-    t = _find(d, tid)
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
-    t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session")}, updated=time.time())
-    _save(d)
+    with _change() as d:
+        t = _find(d, tid)
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note")}, updated=time.time())
     return t
 
 
@@ -79,16 +90,97 @@ def begin(tid: str) -> dict:
     if not t["copy"] or not Path(t["copy"]).exists():
         c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
-    return {**update(tid, status="doing"), "prompt": prompt(t)}
+    return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
+
+
+def _threads(t: dict) -> dict:
+    """The ticket's thread with each agent that worked on it: {agent: {"session", "chat"}}."""
+    threads = dict(t.get("threads") or {})
+    if t["chat"] or t.get("session"):
+        threads.setdefault(t["chat"].partition(":")[0] or t["agent"], {"session": t.get("session", ""), "chat": t["chat"]})
+    return threads
+
+
+def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
+    """Records how a run ended. A failed run leaves a note, and only a ticket without any work goes back to todo."""
+    from . import git
+
+    with _change() as d:
+        t = _find(d, tid)
+        agent, threads = agent or t["agent"], _threads(t)
+        if chat or session:
+            old = threads.get(agent, {"session": "", "chat": ""})
+            kept = old["session"] if chat in ("", old["chat"]) else ""
+            threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
+        worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(),
+                 status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
+    return t
+
+
+def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
+    """Keeps a run on the ticket of this copy: its session as soon as it starts, so a run that is
+    killed can still be continued, and what it used once it ends."""
+    from . import chat
+
+    mine = lambda d: next((t for t in d["items"] if t["copy"] == copy and t["status"] != "done"), None)
+    if not session or not mine(_load()):
+        return
+    with _change() as d:
+        if t := mine(d):
+            threads = _threads(t)
+            threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
+            t.update(threads[tool], agent=tool, threads=threads, updated=time.time())
+            if run:
+                t.setdefault("runs", []).append(run)
+
+
+def _last_reply(t: dict) -> str:
+    """The last thing an agent said in the ticket's thread, leaving out plan limit messages."""
+    from knowledge_factory import importer
+
+    from .chat import LIMIT
+
+    tool, _, path = t["chat"].partition(":")
+    try:
+        turns = (importer.codex_turns if tool == "codex" else importer.turns)(Path(path))
+    except OSError:
+        return ""
+    replies = (r for turn in reversed(turns) for r in reversed(turn["replies"]))
+    return next((r[-2000:] for r in replies if not LIMIT.search(r)), "")
+
+
+def _handover(t: dict, tool: str) -> str:
+    """What a new thread needs to carry a ticket on: the ticket and the work so far."""
+    from . import git
+
+    others = " and ".join(a.title() for a in _threads(t) if a != tool) or "An earlier run"
+    said = _last_reply(t)
+    return (f"{prompt(t)}\n\n{others} already worked on this ticket in this folder. Continue from that work; "
+            f"do not start over.\n\n{git.work(t['copy']) or 'No files have changed yet.'}"
+            + (f"\n\nLast reply:\n{said}" if said else ""))
+
+
+def _cheap_to_resume(tool: str, session: str) -> bool:
+    """Whether continuing this session costs less than a new thread with a summary. A Claude session
+    whose cache has expired writes its whole history again, so only a small one is worth it."""
+    from . import chat
+
+    path = chat.saved(tool, session).partition(":")[2]
+    if not path:
+        return False
+    if tool != "claude":
+        return True
+    size, at = chat.context(path)
+    return time.time() - at < WARM or size <= SMALL
 
 
 def merged(copy: str) -> None:
     """Called after a copy is merged back: its tickets are done."""
-    d = _load()
-    for t in d["items"]:
-        if t["copy"] == copy:
-            t.update(status="done", updated=time.time())
-    _save(d)
+    with _change() as d:
+        for t in d["items"]:
+            if t["copy"] == copy:
+                t.update(status="done", updated=time.time())
 
 
 def _old_session(chat_id: str) -> str:
@@ -107,19 +199,27 @@ def _old_session(chat_id: str) -> str:
                     return event["sessionId"]
     except OSError:
         pass
-    raise SystemExit("Cannot recover the ticket's session from its chat. Set its session id with tickets set.")
+    return ""
 
 
 def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "") -> int:
-    """Starts (or continues) the ticket's thread without the app, streaming events like `gyoza chat`."""
+    """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
+    `gyoza chat`. It resumes the stored session when that is the cheaper way. A new thread on a ticket
+    with earlier work, by another agent or the same one, gets the ticket and the work so far."""
     from . import chat
 
     t = _find(_load(), tid)
-    resume = t.get("session") or (_old_session(t["chat"]) if t["chat"] else "")
-    if resume:
-        tool = t["agent"] or t["chat"].partition(":")[0] or tool
+    threads = _threads(t)
+    mine = threads.get(tool, {"session": "", "chat": ""})
+    resume = mine["session"] or (_old_session(mine["chat"]) if mine["chat"] else "")
+    takes_over = bool(threads.keys() - {tool}) and (not resume or t["agent"] != tool)
+    if resume and not _cheap_to_resume(tool, resume):
+        resume = ""
     t = begin(tid)
-    update(tid, agent=tool)
+    worked = bool(threads)
+    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
+    with _change() as d:
+        _find(d, tid).update(mine, agent=tool, threads=threads)
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -141,11 +241,9 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         def flush(self) -> None:
             out.flush()
 
-    text = say or "Continue this ticket."
-    if not resume:
-        text = t["prompt"] + ("\n\n" + say if say else "")
+    text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model, access=access)
-    end = stream.last
-    update(tid, session=stream.session, chat=end.get("chat") or t["chat"], status="review" if end.get("ok") else "todo")
+    last = stream.last
+    end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code
