@@ -304,6 +304,19 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:1] == ["git"] and len(argv) >= 3:
+        from . import git
+
+        do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
+              "undo": lambda: git.undo(argv[2], argv[3]),
+              "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
+              "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
+              "merge": lambda: git.merge_back(argv[2])}.get(argv[1])
+        if not do:
+            print("gyoza git copy|undo|commit|pr|merge <folder> ...", file=sys.stderr)
+            return 2
+        print(json.dumps(do()))
+        return 0
     if argv[:2] == ["project", "add"] and len(argv) == 3:
         print(json.dumps({"path": str(add_project(argv[2]))}))
         return 0

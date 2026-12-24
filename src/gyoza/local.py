@@ -17,10 +17,25 @@ OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent work
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
 
 
+COPIES = Path.home() / ".gyoza" / "worktrees"  # threads that work in their own copy of a repo
+
+
 def _project(cwd: str) -> bool:
     """A folder the person works in: it still exists and is not a temporary or agent folder."""
     f = Path(cwd)
+    if COPIES in f.parents:
+        return f.is_dir()
     return f.is_dir() and not any(o == f or o in f.parents for o in OWN + TEMP)
+
+
+def _home_of(cwd: str) -> str:
+    """The project a chat belongs to: a thread's copy counts as the repo it was copied from."""
+    if COPIES not in Path(cwd).parents:
+        return cwd
+    from .git import main_repo
+
+    repo = main_repo(cwd)
+    return str(repo) if repo else cwd
 
 
 def _synced(folder: Path) -> bool:
@@ -69,8 +84,9 @@ def projects(days: int = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
     by: dict[str, dict] = {}
     for c in chats(days):
-        p = by.setdefault(c["cwd"], {"path": c["cwd"], "name": Path(c["cwd"]).name, "time": c["time"], "chats": [],
-                                      "synced": _synced(Path(c["cwd"]))})
+        home = _home_of(c["cwd"])
+        p = by.setdefault(home, {"path": home, "name": Path(home).name, "time": c["time"], "chats": [],
+                                 "synced": _synced(Path(home))})
         p["chats"].append(c)
     return list(by.values())
 

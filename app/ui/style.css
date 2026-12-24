@@ -562,3 +562,15 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .mpop .mo .pc { margin-left: auto; font: 11px var(--mono); color: var(--dim); }
 .mpop .mo.on .pc { margin-right: 10px; }
 .mpop .mo.add { color: var(--dim-text); border-top: 1px solid var(--line); margin-top: 4px; padding-left: 10px; }
+
+/* Own copy switch on a new thread, and the do-bar in the changes pane */
+.owncopy { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); background: none; color: var(--dim-text); font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.owncopy svg { width: 13px; height: 13px; } .owncopy.on { color: var(--text); border-color: rgba(255,255,255,.35); }
+.owncopy.on svg { color: var(--yuzu); } .owncopy[disabled] { opacity: .5; cursor: default; }
+.sysnote { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; font-size: 12.5px; color: var(--dim-text); } .sysnote svg { width: 13px; height: 13px; }
+.ch-do { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ch-do input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; background: none; border: 1px solid var(--line-2); color: var(--text); font: 13px var(--font); outline: 0; }
+.ch-do input:focus { border-color: rgba(255,255,255,.3); }
+.ch-err { color: var(--red); font-size: 12.5px; padding: 0 14px; } .ch-err:empty { display: none; }
+.cf summary .undo { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line-2); background: none; color: var(--dim-text); font: 10.5px var(--mono); cursor: pointer; opacity: 0; }
+.cf summary:hover .undo, .cf summary .undo:focus { opacity: 1; } .cf summary .undo:hover { color: var(--text); }
