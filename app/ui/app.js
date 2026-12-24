@@ -220,7 +220,7 @@ function drawLevels() {
   const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
   const kn = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path)));
   const item = (l) => `<a class="lv ${l === cur ? "on" : ""} d${LEVEL_ORDER(l.scope)}" href="#/knowledge/${encodeURIComponent(l.scope)}">
-      <span class="n">${esc(levelName(l))}</span><span class="c">${kn(l).length} · ${mem(l)}</span></a>`;
+      <span class="n">${esc(levelName(l))}</span><span class="c">${kn(l).length + mem(l) || ""}</span></a>`;
   const group = (name, ls) => ls.length ? `<div class="lvh">${name}</div>${ls.map(item).join("")}` : "";
   const tree = group("Shared", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2))
     + group("You and your agents", L.filter((l) => LEVEL_ORDER(l.scope) > 2))
@@ -1055,7 +1055,7 @@ document.addEventListener("click", () => ($("menu").hidden = true));
 document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; } });
 const drawWho = (name, wsName, people) => {
   $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
-  $("ws-line").textContent = `${wsName}${people ? ` · ${plural(people, "person")}`.replace("persons", "people") : ""}`;
+  $("ws-line").textContent = people > 1 ? `${people} people` : "Just you";
   $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;
 };
 json(["view", "workspace"]).then((w) => drawWho(w.me?.name || "You", w.name || "Your workspace", (w.members || []).length)).catch(() => drawWho("You", "This Mac", 0));
