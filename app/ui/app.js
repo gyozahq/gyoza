@@ -859,6 +859,7 @@ const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
 const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
 const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -873,10 +874,13 @@ async function fillModels(f) {
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
+    const acc = f.elements.access.value;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
-    pop.innerHTML = `<div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+    const access = f.elements.access.value;
+    pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
+      <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -889,6 +893,7 @@ async function fillModels(f) {
     if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
     draw();
   };
+  f.elements.access.value = localStorage.getItem("pick:access") || "edit";
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
   set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
@@ -897,6 +902,7 @@ async function fillModels(f) {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); pop.hidden = true; }
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
   };
@@ -904,7 +910,7 @@ async function fillModels(f) {
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
-    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort">
+    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
     <div class="crow"><span></span><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
@@ -961,8 +967,8 @@ function stream(tool, folder, text, resume, box) {
     };
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
-    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value;
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])], id: run, onEvent: ch })
+    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : [])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
