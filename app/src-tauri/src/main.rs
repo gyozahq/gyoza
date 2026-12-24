@@ -1,5 +1,7 @@
-// The Gyoza window: plain web pages in ../ui that read everything through the `gyoza` command.
+// The Gyoza window: plain web pages in ../ui. Tickets are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
+
+mod tickets;
 
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
@@ -8,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri_plugin_updater::UpdaterExt;
+use tickets::{Begun, Fields, Ticket, Tickets};
 
 /// Chat messages running now, by the id the window gave each, so Stop ends the right one.
 static RUNNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
@@ -47,6 +50,30 @@ async fn gyoza(args: Vec<String>, input: Option<String>) -> Result<String, Strin
     tauri::async_runtime::spawn_blocking(move || run(&args, input))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
+fn tickets_list(folder: String) -> Result<Vec<Ticket>, String> {
+    Tickets::open()?.list(&folder)
+}
+
+#[tauri::command(async)]
+fn tickets_add(folder: String, title: String, body: String) -> Result<Ticket, String> {
+    Tickets::open()?.add(&folder, &title, &body)
+}
+
+#[tauri::command(async)]
+fn tickets_set(id: String, fields: Fields) -> Result<Ticket, String> {
+    Tickets::open()?.set(&id, fields)
+}
+
+/// Starts a ticket. Its copy of the repo, made the first time, still comes from `gyoza git copy`.
+#[tauri::command(async)]
+fn tickets_begin(id: String) -> Result<Begun, String> {
+    Tickets::open()?.begin(&id, |folder, name| {
+        let made = run(&["git".into(), "copy".into(), folder.into(), name.into()], None)?;
+        serde_json::from_str(&made).map_err(|e| e.to_string())
+    })
 }
 
 /// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
@@ -151,7 +178,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, chat, exec, stop, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, chat, exec, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }
