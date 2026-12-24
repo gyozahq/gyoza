@@ -212,6 +212,21 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
         return 0
+    if argv[:1] == ["team"]:
+        from . import team
+
+        sub = argv[1:2]
+        if sub == ["serve"]:
+            team.serve_http(int(argv[2]) if len(argv) > 2 else 8807)
+        elif sub == ["mcp"]:
+            team.serve_local()
+        elif sub == ["add"] and len(argv) >= 3:
+            print(team.add_cloud(argv[2], " ".join(argv[3:])))
+        elif sub == ["send"] and len(argv) >= 4:
+            print(team.send("you", argv[2], " ".join(argv[3:])))
+        else:
+            print(json.dumps(team.members()))
+        return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
 
