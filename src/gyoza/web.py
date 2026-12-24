@@ -59,7 +59,8 @@ def allowed(args: list) -> bool:
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
-            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "pause"], ["agent", "resume"], ["agent", "set"])
+            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
+                            ["agent", "resume"], ["agent", "set"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
             or (args[:2] == ["team", "send"] and len(args) >= 4)

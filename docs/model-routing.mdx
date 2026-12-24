@@ -1,0 +1,31 @@
+---
+title: Model routing
+description: Which model each kind of work uses.
+---
+
+There is no automatic routing. Each kind of work has its own setting.
+
+| Work | Model |
+| --- | --- |
+| App thread | The one you pick, with a thinking level. The pick is remembered per tool |
+| `gyoza chat` | `--model` and `--effort`, else the tool's default |
+| Ticket | The ticket's model, else `sonnet` for Claude and Codex's default |
+| Persistent agent | Its plan's default. No model is passed |
+| Curator, tests, judge | `KF_MODEL` (setup sets your agent's plan, for example `claude-code`). `gyoza run --judge` changes the judge |
+| Chat reader | `KF_READER_MODEL`, else the run's model |
+| Memory folding | `KF_DREAM_MODEL`, else `KF_MODEL` |
+| Screening chats first (optional) | `raven-1`, when `OPENROUTER_API_KEY` is set |
+
+`KF_MODEL` also accepts `claude-code:sonnet` style names, or a provider's model that uses an API key.
+
+## Where it lives
+
+- `src/gyoza/tickets.py`: `model_for`. `app/ui/app.js`: `TICKET_MODEL` and the model menu.
+- `src/gyoza/chat.py`: `models` and `command`.
+- knowledge-factory `src/knowledge_factory/models.py` and `loop.py`.
+
+## How to check it
+
+```bash
+uv run gyoza view models   # plans you are signed in to and their models
+```

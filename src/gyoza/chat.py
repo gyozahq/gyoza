@@ -3,7 +3,8 @@
 Each message runs the real CLI, so the chat is saved where that tool always saves it, the knowledge
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
-  {"t": "session", "id"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  (text, tool and output also carry "images": paths of the pictures to show with them)
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
 """
@@ -23,10 +24,12 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from .local import trim
+from . import images
+from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
 
@@ -85,6 +88,13 @@ CLAUDE_EDIT_SETTINGS = {
     "permissions": {"blockReadsOutsideWorkingDirectories": True},
 }
 
+# What a new Claude thread can start without: the person's own rule files (~/.claude/rules), and every
+# connector but Gyoza's two. Project files, hooks and skills always load.
+SKIPS = ("rules", "connectors")
+OWN_SERVERS = ("knowledge-factory", "gyoza-team")
+OWN_MCP = Path.home() / ".gyoza" / "own-mcp.json"
+SKIPPED = Path.home() / ".gyoza" / "skipped.json"  # by session, so a resume starts the same way
+
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 PASTED = Path.home() / ".gyoza" / "attachments"
 
@@ -100,22 +110,53 @@ def save_image(data: str) -> Path:
     return path
 
 
+def _own_servers() -> str:
+    """A connector file with only Gyoza's own two, copied from the person's Claude setup. It can hold keys,
+    so only they can read it."""
+    try:
+        servers = json.loads((Path.home() / ".claude.json").read_text()).get("mcpServers", {})
+    except (OSError, ValueError):
+        servers = {}
+    OWN_MCP.parent.mkdir(parents=True, exist_ok=True)
+    OWN_MCP.touch(mode=0o600)
+    OWN_MCP.write_text(json.dumps({"mcpServers": {k: v for k, v in servers.items() if k in OWN_SERVERS}}))
+    return str(OWN_MCP)
+
+
+def _skipped() -> dict:
+    try:
+        return json.loads(SKIPPED.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def loads() -> dict:
+    """What a new Claude thread loads that it can start without: the size of the person's rule files."""
+    files = list((Path.home() / ".claude" / "rules").rglob("*.md"))
+    return {"rules": {"files": len(files), "kb": round(sum(f.stat().st_size for f in files) / 1000)}}
+
+
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
-            access: str = "edit", attach: list[str] | None = None) -> list[str]:
+            access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
-        text += "\n\nAttached files (read them):\n" + "\n".join(f"- {a}" for a in attach)
+        text += images.ATTACHED + "\n".join(f"- {a}" for a in attach)
     if tool == "codex":
         head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", codex_box, "-C", folder]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
-    if claude_mode == "acceptEdits":
-        head += ["--settings", json.dumps(CLAUDE_EDIT_SETTINGS)]
+    settings = dict(CLAUDE_EDIT_SETTINGS) if claude_mode == "acceptEdits" else {}
+    if "rules" in (without or []):
+        settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
+    if settings:
+        head += ["--settings", json.dumps(settings)]
+    if "connectors" in (without or []):
+        head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
         if Path(a).parent.parent == PASTED:
@@ -161,12 +202,34 @@ LIMITS = Path.home() / ".gyoza" / "limits.json"
 LIMIT = re.compile(r"hit your [^.]*\blimit|usage limit reached|out of (usage )?credits", re.I)
 AGAIN = re.compile(r"try again at (?:(\w{3} \d+)\w\w, (\d{4}) )?(\d+:\d\d [AP]M)", re.I)
 
+RESETS = re.compile(r"resets (?:(\w{3}) (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d\d))? ?([ap]m)(?: \(([\w/+-]+)\))?", re.I)
+
+
+def _claude_resets(m: re.Match) -> float:
+    """Claude's "resets 5:30am (Asia/Calcutta)", with a date such as "Oct 9, 10am" if not today."""
+    month, day, hour, minute, half, zone = m.groups()
+    try:
+        tz = ZoneInfo(zone) if zone else None
+    except (KeyError, ValueError):
+        tz = None
+    now = datetime.now(tz)
+    at = now.replace(hour=int(hour) % 12 + (12 if half.lower() == "pm" else 0), minute=int(minute or 0),
+                     second=0, microsecond=0)
+    if month:
+        at = at.replace(month=datetime.strptime(month, "%b").month, day=int(day))
+        if at < now - timedelta(days=1):
+            at = at.replace(year=at.year + 1)
+    elif at <= now - timedelta(minutes=1):
+        at += timedelta(days=1)
+    return at.timestamp()
+
 
 def _resets(text: str) -> float:
-    """The reset time in Codex's message as a timestamp. It is a clock time, with a date if not today."""
+    """The reset time in a limit message as a timestamp. It is a clock time, with a date if not today."""
     m = AGAIN.search(text)
     if not m:
-        return 0
+        claude = RESETS.search(text)
+        return _claude_resets(claude) if claude else 0
     if m[1]:
         return datetime.strptime(f"{m[1]} {m[2]} {m[3]}", "%b %d %Y %I:%M %p").timestamp()
     now = datetime.now()
@@ -209,24 +272,33 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
         LIMITS.write_text(json.dumps(d))
 
 
-def _claude(d: dict):
+def _claude(d: dict, hooked: set[str]):
+    """Events for one line of Claude's output. `hooked` holds session-start hook lines until the first reply."""
     t = d.get("type")
     if t == "assistant" and d.get("error"):  # the CLI's own message about a failed request
         yield {"t": "error", "text": _short(importer._text((d.get("message") or {}).get("content")) or d["error"])}
         return
     if t == "system" and d.get("subtype") == "init":
         yield {"t": "session", "id": d.get("session_id", "")}
+    elif t == "system" and d.get("subtype") == "hook_response" and d.get("hook_event") == "SessionStart":
+        hooked |= hook_lines(d.get("output") or "")
     elif t in ("assistant", "user"):
         for b in (d.get("message") or {}).get("content") or []:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "text" and t == "assistant" and b.get("text", "").strip():
-                yield {"t": "text", "text": b["text"]}
+                setup, text = split_setup(b["text"], hooked)
+                hooked.clear()
+                if setup:
+                    yield {"t": "setup", "text": setup}
+                if text:
+                    yield {"t": "text", "text": text}
             elif b.get("type") == "tool_use":
-                yield {"t": "tool", "name": b.get("name", ""), "input": trim(b.get("input") or {})}
+                yield {"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}
             elif b.get("type") == "tool_result":
                 c = b.get("content")
-                yield {"t": "output", "text": trim(importer._text(c) if not isinstance(c, str) else c), "error": bool(b.get("is_error"))}
+                yield {"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
+                       "error": bool(b.get("is_error")), "result": c}
     elif t == "result":
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
@@ -244,14 +316,15 @@ def _codex(d: dict):
     if t == "thread.started":
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":
-        yield {"t": "tool", "name": "shell", "input": {"command": trim(it.get("command", ""))}}
+        yield {"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}
     elif t == "item.completed" and kind == "command_execution":
-        yield {"t": "output", "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
+        yield {"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
                "error": it.get("exit_code") not in (0, None)}
     elif t == "item.completed" and kind == "agent_message" and it.get("text", "").strip():
         yield {"t": "text", "text": it["text"]}
     elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
-        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")})}
+        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
+               "result": it.get("result")}
     elif t == "turn.completed":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
@@ -268,6 +341,18 @@ def saved(tool: str, session: str) -> str:
     hits = (list(importer.CODEX_ROOT.glob(f"*/*/*/*{session}.jsonl")) if tool == "codex"
             else list(importer.ROOT.glob(f"*/{session}.jsonl")))
     return f"{tool}:{hits[0]}" if hits else ""
+
+
+def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> None:
+    """Puts the images to show on one live event. `calls` keeps each tool call's input until its output comes."""
+    call, result = ev.pop("id", None), ev.pop("result", None)
+    if ev["t"] == "text":
+        ev["images"] = images.written(ev["text"], folder, start, time.time())
+    elif ev["t"] == "tool" and call:
+        calls[call] = ev["input"]
+    elif ev["t"] in ("tool", "output"):
+        said = [calls.pop(call, None), ev.get("input"), ev.get("text")]
+        ev["images"] = images.of_step(said, result, folder, start, time.time(), shown)
 
 
 def context(path: str) -> tuple[int, float]:
@@ -297,7 +382,8 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None, ticket: bool = True) -> int:
+         access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
+         ticket: bool = True) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -305,10 +391,13 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     start, session, done = time.time(), resume, None
     limit, resets, error = None, 0, ""
+    started = 0  # tokens a new thread's first call read, before any work
+    without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
+    without = without if tool == "claude" else []
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
-    cmd = command(tool, folder, text, resume, model, effort, access, attach)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -318,7 +407,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     # Stop from the window ends this process; take the agent down with it.
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
-    parse = _codex if tool == "codex" else _claude
+    hooked: set[str] = set()
+    parse = _codex if tool == "codex" else lambda d: _claude(d, hooked)
+    calls: dict = {}
+    shown = images.known(attach or [])
     for line in p.stdout:
         try:
             d = json.loads(line)
@@ -327,11 +419,17 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
+        if tool == "claude" and not resume and not started and d.get("type") == "assistant" and not d.get("parent_tool_use_id"):
+            u = (d.get("message") or {}).get("usage") or {}
+            started = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
                 if ticket:
                     _note(folder, tool, session)
+                if without and session:
+                    SKIPPED.parent.mkdir(parents=True, exist_ok=True)
+                    SKIPPED.write_text(json.dumps({**_skipped(), session: without}))
             if ev["t"] == "done":
                 done = ev
                 continue
@@ -341,6 +439,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 error = ev["text"]
                 if found := limit_event(tool, error, resets):
                     limit = ev = found
+            if ev["t"] in ("text", "tool", "output"):
+                add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
     if code and not done and not error:
@@ -354,6 +454,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         _keep_limit(tool, limit)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],

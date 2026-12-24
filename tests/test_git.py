@@ -131,7 +131,8 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     stopped = [{"type": "thread.started", "thread_id": "cx"}, {"type": "error", "message": spent},
                {"type": "turn.failed", "error": {"message": spent}}]
     agent("codex", *stopped, code=1)
-    events, t, _ = run("codex")
+    events, t, asked = run("codex")
+    assert "-m\n" not in asked  # Codex keeps its own default
     assert [e["t"] for e in events] == ["session", "limit", "done"] and events[1]["text"].endswith("4:05 AM")
     assert t["status"] == "todo" and t["note"].startswith("Codex: limit reached, resets ")  # no work yet
     assert chat.limits()["codex"]["text"] == t["note"]
@@ -144,11 +145,13 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
-    assert "--resume" not in asked
+    assert "--resume" not in asked and "--model\nsonnet\n" in asked  # the cheap model unless the ticket says
+    tickets.update("APP-1", model="opus")
 
     agent("codex", {"type": "thread.started", "thread_id": "cx"}, {"type": "turn.completed"})
     _, t, asked = run("codex", "Your turn")
     assert "resume\ncx\n" in asked and "Claude already worked" in asked and chat.limits() == {}
+    assert "-m\n" not in asked  # a Claude model is not passed to Codex
 
     soon = int(time.time()) + 3600
     text = "You've hit your 5-hour limit \u00b7 resets 5:30am (Asia/Calcutta)"
@@ -157,6 +160,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
           {"type": "result", "subtype": "success", "is_error": True, "result": text}, code=1)
     events, t, asked = run("claude")
     assert [e["t"] for e in events] == ["limit", "done"] and events[0]["resets"] == soon
+    assert "--model\nopus\n" in asked
     assert "--resume\ncl\n" in asked and t["status"] == "review" and t["note"] == chat.limits()["claude"]["text"]
 
     # An expired session that has grown large costs more to resume than a new thread with a summary.
@@ -169,3 +173,14 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
+
+    # A thread started without the person's rules and connectors says so, and a resume starts the same way.
+    agent("claude", {"type": "system", "subtype": "init", "session_id": "lean"},
+          {"type": "assistant", "message": {"content": [], "usage": {"input_tokens": 9}}}, {"type": "result", "subtype": "success"})
+    for resume, asked_for, start in (("", ["rules", "connectors"], 9), ("lean", [], 0)):
+        out = io.StringIO()
+        chat.send("claude", str(repo), "go", resume, out=out, without=asked_for)
+        done = json.loads(out.getvalue().splitlines()[-1])
+        asked = (tmp_path / "claude.args").read_text()
+        assert done["without"] == ["rules", "connectors"] and done["start"] == start
+        assert "claudeMdExcludes" in asked and "--strict-mcp-config" in asked

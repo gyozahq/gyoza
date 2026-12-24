@@ -1,0 +1,61 @@
+---
+title: Persistent agents
+description: One goal, a lead agent, small workers and a schedule.
+---
+
+## A turn
+
+1. Your latest knowledge is written into the agent's workspace.
+2. A **lead** reads the goal, the last 30 log entries, the list of files, the other agents, and your messages since its last turn.
+3. It replies with a one line note and at most 3 tasks.
+4. A fresh **worker** does each task, one after another. A task can instead be a message to another agent, which reads it on its next turn.
+5. Everything is added to the agent's log.
+
+Each agent has a folder, `~/.gyoza/agents/NAME/`, with `agent.json`, `log.jsonl` and `workspace/`. A template folder can add `instructions.md` and skills to the lead.
+
+## Schedule
+
+An agent is due when its interval (default 60 minutes) has passed since its last turn started. A failed turn waits the same time.
+
+- After `gyoza setup`, a job runs `gyoza agent turn` every 15 minutes, with the app closed. Its output is in `~/.gyoza/daytime.log`.
+- Without that job, the open app does it every 5 minutes.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Tasks per turn | 3 |
+| Time for the lead / each worker | 30 / 20 minutes |
+| Kept from a worker's result | last 4,000 characters |
+| Claude worker tools | read, write, edit, search files, web search and fetch. No shell |
+| Codex worker | can write only inside the workspace |
+| Token budget | none. Your plan's limit is the only cap |
+
+The lead and workers are not saved as chats and are not traced, so the knowledge factory does not learn from them.
+
+## Project lead
+
+An agent with a project (`gyoza agent new NAME --project FOLDER`, or **Add a lead** on the project page) works that project's [tickets](/tickets). A project has one lead. There is no workspace lead.
+
+A turn reads the queue and your messages, then does what the model picks:
+
+1. **Review** one finished ticket: commit, bring the base branch in, run a reviewer that runs the tests and the real flow, and merge if it passes. If not, the notes go back to the ticket's agent.
+2. **Extend** an open ticket, or **file** a new one. It checks for overlap first.
+3. **Run** tickets, up to 2 at once (`--runs`). It is told not to start two that are likely to change the same files, using the files each open copy has changed.
+
+It never pushes unless you turn that on (`--push on`, or the button on the project page). `gyoza agent pause NAME` and `resume` stop and start its schedule.
+
+## Where it lives
+
+- `src/gyoza/agents.py`: turns, workers, due list.
+- `src/gyoza/lead.py`: the project lead's turn.
+- `src/gyoza/cli.py`: `agent`, and `daytime` for the schedule.
+- `app/src-tauri/src/main.rs`: the loop while the app is open.
+
+## How to check it
+
+```bash
+uv run gyoza view agents
+uv run gyoza agent turn                 # every due agent; uses your plan
+uv run pytest -q tests/test_agents.py   # a full turn with stand-in lead and workers
+```

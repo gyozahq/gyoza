@@ -31,9 +31,9 @@ def _refresh(folder: Path, plan: str) -> str:
 
 def agent(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
-    p.add_argument("action", choices=["new", "turn", "say", "pause", "resume", "set"])
+    p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
-    p.add_argument("text", nargs="?", default="", help="for say: the message")
+    p.add_argument("text", nargs="?", default="", help="for say: the message; for model: the model")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
@@ -41,21 +41,26 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
+    p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
     a = p.parse_args(argv)
     if a.action in ("pause", "resume"):
         agents.update(a.name, paused=a.action == "pause")
         print(f"{a.name}: {a.action}d")
         return 0
+    if a.action == "model":
+        agents.set_model(a.name, a.text)
+        return 0
     if a.action in ("new", "set"):
         if a.action == "new":
             goal = a.goal or (agents.LEAD_GOAL if a.project else "")
             try:
-                print(f"made {agents.new(a.name, goal, a.every, a.plan, a.template, a.project)}")
+                print(f"made {agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)}")
             except ValueError as e:
                 raise SystemExit(str(e)) from e
         settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {})}
         if settings:
             agents.update(a.name, **settings)
+        return 0
         return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
@@ -268,6 +273,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2])))
         return 0
+    if argv[:2] == ["view", "image"] and len(argv) == 3:
+        from . import images
+
+        try:
+            print(json.dumps({"src": images.data_url(argv[2])}))
+        except (ValueError, OSError) as e:
+            print(f"Could not show the image: {e}", file=sys.stderr)
+            return 1
+        return 0
     if argv[:2] == ["view", "knowledge"]:
         from . import knowledge
 
@@ -322,6 +336,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import chat
 
         print(json.dumps(chat.connectors()))
+        return 0
+    if argv[:2] == ["view", "loads"]:
+        from . import chat
+
+        print(json.dumps(chat.loads()))
         return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
@@ -384,8 +403,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
+            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
             a = p.parse_args(rest)
-            return tk.run(a.id, a.tool, a.access, a.model, say=a.say)
+            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
@@ -456,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
+        c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -463,7 +484,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach)
+        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
+                         without=a.without.split(","))
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

@@ -1,6 +1,7 @@
 // The Gyoza window: plain web pages in ../ui. Tickets and chats are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
+mod images;
 mod threads;
 mod tickets;
 
@@ -175,18 +176,18 @@ fn fix_path() {
 
 fn main() {
     fix_path();
-    // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
+    // one loop: due agents get their turn each minute, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join("Library/LaunchAgents/dev.gyoza.daytime.plist");
     thread::spawn(move || {
         for tick in 1u64.. {
-            thread::sleep(Duration::from_secs(5 * 60));
+            thread::sleep(Duration::from_secs(60));
             if job.exists() {
                 continue;
             }
             let _ = run(&["agent".into(), "turn".into()], None);
-            if tick % 3 == 0 {
+            if tick % 15 == 0 {
                 let _ = run(&["watch".into()], None);
             }
         }
