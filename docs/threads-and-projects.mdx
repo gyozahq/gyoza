@@ -7,6 +7,8 @@ description: How your chats are found, grouped, run and undone.
 
 - A **thread** is one Claude Code or Codex chat. Gyoza reads the files those tools already write. It keeps no second copy of the chat.
 - A **project** is a folder. It appears when it has a chat from the last 60 days, has a ticket, or you added it. A chat in a ticket's copy counts under the original repo.
+- **My threads** starts with the last 60 days. Choose **Show older** to include all dates, including projects with only older threads. In a project’s thread list, it shows older threads for that project.
+- Press **⌘K** and type at least three characters to search what was said across all dates. Open a matching thread from the results.
 - Temporary folders and Gyoza's own folders are left out, except ticket and thread copies.
 - A chat file written in the last 30 seconds shows as **live**.
 
@@ -39,6 +41,7 @@ You pick how much the thread may do:
 
 ```bash
 uv run gyoza view projects
+uv run gyoza view projects --all
 uv run gyoza chat claude . "Say hello" --access plan   # uses your plan
 uv run pytest -q tests/test_local.py
 ```
