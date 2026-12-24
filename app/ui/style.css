@@ -781,3 +781,24 @@ header.top { padding: 26px 0 30px; }
 .pt:hover { background: #ffffff08; color: var(--text); }
 .pt.on { background: #ffffff12; color: var(--text); }
 .pt.more, .pt.none { color: var(--dim-text); font-size: 12px; }
+
+/* Rail: every place has its name under its icon */
+body { grid-template-columns: 68px 244px minmax(0, 1fr); }
+#rail .rl { width: 60px; height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+#rail .rl span { font-size: 10px; letter-spacing: .01em; line-height: 1; }
+#rail .rl > i { top: 7px; right: 16px; }
+#rail .rl[title="Settings"] { height: 40px; } #rail .rl[title="Settings"] span { display: none; }
+
+/* Threads: grouped by day, one clean line each */
+.tlh { padding: 22px 12px 6px; font: normal 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim-text); }
+.tlh:first-child { padding-top: 8px; }
+a.tlr { height: 42px; border-radius: 10px; }
+a.tlr .tt { flex: 1 1 auto; }
+a.tlr .pj { padding: 3px 8px; border-radius: 6px; background: #ffffff0a; color: var(--text-2); font-size: 11.5px; }
+a.tlr:hover { background: #ffffff0a; }
+#tl { margin-top: 6px; }
+
+/* Chats: a calm reading column */
+#turns { max-width: 700px; }
+#turns .md, #turns .md p, #turns .md li { font-size: 14.5px; line-height: 1.7; }
+#turns > section { margin-bottom: 30px; }

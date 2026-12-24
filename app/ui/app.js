@@ -1005,10 +1005,14 @@ async function threadsPage(tab = "") {
   page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
     <div id="tl"></div>`);
-  const draw = (q = "") => ($("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) =>
-    `<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      ${tab ? "" : `<span class="lock" title="Only you">${LOCK}</span>`}<span class="pj">${esc(c.project)}</span><span class="wh">${ago(c.time)}</span></a>`).join("")
-    || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`);
+  const day = (t) => { const d = Math.floor((new Date().setHours(24, 0, 0, 0) - (t < 1e12 ? t * 1000 : t)) / 864e5);
+    return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "This week" : d < 30 ? "This month" : "Earlier"; };
+  const draw = (q = "") => { let last = "";
+    $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
+      const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
+      return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
+      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}<span class="wh">${ago(c.time)}</span></a>`; }).join("")
+      || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
   draw();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
   if (!tab) $("q").focus();
