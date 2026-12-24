@@ -245,6 +245,7 @@ form.new .ptab:has(input:checked)::after { display: none; }
 .chat-row .about, .krow .about, .mrow .about, .feed .about, .member .about { display: block; color: var(--dim-text); font-size: 12.5px; margin-top: 2px; }
 .when { color: var(--dim); }
 .when.y { color: var(--yuzu); }
+.tk-end { display: flex; align-items: center; gap: 12px; }
 .mark { width: 14px; height: 14px; color: var(--text-2); }
 .mark.claude { color: #d97757; }
 
