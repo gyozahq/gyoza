@@ -75,7 +75,7 @@ main { border-radius: 14px; }
 .plan:hover { color: var(--text); }
 .plan .ok { color: var(--yuzu); font-size: 11px; }
 .plan .no { color: var(--dim-text); }
-.pop { position: absolute; left: 8px; bottom: 50px; width: 310px; padding: 8px; border-radius: 18px; z-index: 5; }
+.pop { position: absolute; left: 8px; right: 8px; bottom: 50px; padding: 8px; border-radius: 18px; z-index: 5; }
 .pop .c { display: grid; grid-template-columns: 14px 1fr; gap: 2px 8px; padding: 8px 10px; }
 .pop .c b { font-weight: 500; }
 .pop .c span:not(.s) { grid-column: 2; color: var(--text-2); font-size: 12px; }
