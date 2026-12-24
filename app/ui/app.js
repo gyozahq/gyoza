@@ -16,19 +16,14 @@ const ago = (t) => {
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
-// Each agent gets a small terrace tile: contour rings centred and sized by its name.
-const icon = (name, size = "") => {
-  const h = hue(name), k = (h % 3) + 1, x = (h * 7) % 23 - 11, y = (h * 13) % 19 - 9;
-  const base = { 1: [30, 10], 2: [70, 8], 3: [24, 20] }[k];
-  return `<span class="icon i${k} ${size}" aria-hidden="true" style="--x:${base[0] + x}%;--y:${base[1] + y}%;--h:${140 + (h % 61)}deg"></span>`;
-};
+// Each agent gets a letter tile.
+const icon = (name, size = "") => `<span class="tile ${size}" aria-hidden="true">${esc((name || "?")[0].toUpperCase())}</span>`;
 const CHEV = `<span class="chev">›</span>`;
 const MARK = {
   claude: `<svg class="mark claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${[0, 45, 90, 135].map((a) => `<line x1="8" y1="2" x2="8" y2="14" transform="rotate(${a} 8 8)"/>`).join("")}</g></svg>`,
   codex: `<svg class="mark codex" viewBox="0 0 16 16"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 6.6l1.6 1.4L6 9.4M8.6 9.6h1.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
 };
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const dither = (kind) => `<span class="dither ${kind}">${BAYER.map((b) => `<i style="--o:${b < 8 ? 0.75 : 0.2};--d:-${(b / 16) * 1.6}s"></i>`).join("")}</span>`;
+const dither = (kind) => `<span class="dot ${kind}"></span>`;
 
 function agentState(a) {
   if (running.has(a.name)) return "run";
@@ -86,7 +81,7 @@ function drawSide() {
   $("you-count").textContent = lessons.length || "";
   $("agents").innerHTML = data.agents.map((a) => {
     const st = agentState(a);
-    return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, st === "run" ? "mosh" : "")}
+    return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "")}
       <span class="lbl">${esc(a.name)}</span>${st ? dither(st) : `<span class="meta">${ago(a.last)}</span>`}</a>`;
   }).join("") || `<div class="side-empty">None yet</div>`;
   $("projects").innerHTML = data.projects.map((p, i) => `<a class="row" href="#/projects/${i}"><span class="tile">${esc(p.name[0].toUpperCase())}</span>
@@ -171,7 +166,7 @@ function agent(name) {
   for (const r of a.log) r.kind === "lead" ? turns.push({ lead: r, tasks: [] }) : (turns.at(-1) || turns[turns.push({ lead: null, tasks: [] }) - 1]).tasks.push(r);
   const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
-  page(`<div class="agent-head">${icon(a.name, st === "run" ? "big mosh" : "big")}
+  page(`<div class="agent-head">${icon(a.name, "big")}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${a.plan === "codex" ? "Runs on your Codex plan" : "Runs on your Claude plan"}${a.workers ? `, up to ${a.workers} workers a turn` : ""}</div></div>
       <button class="pill" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
     <p class="goal">${esc(a.goal)}</p>
@@ -273,7 +268,7 @@ async function chat(id) {
 }
 
 // ---------- Empty state ----------
-const HERO = `<img class="hero" src="art/statue.png" alt="" aria-hidden="true" draggable="false">`;
+const HERO = "";
 
 function empty(big, small) {
   main.innerHTML = "";
