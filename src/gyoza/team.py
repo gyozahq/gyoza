@@ -39,9 +39,31 @@ def add_cloud(name: str, about: str = "") -> str:
     return key
 
 
+ADDRESS = "https://team.example.com/mcp"
+
+
+def seen() -> dict:
+    p = root() / "seen.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def link(name: str) -> str:
+    """The address a cloud agent connects to, with its key. Shown only to the person, to paste into that agent."""
+    key = next((k for k, v in keys().items() if v["name"] == name), "") or add_cloud(name)
+    return f"{os.environ.get('GYOZA_TEAM_URL', ADDRESS)}?key={key}"
+
+
+def messages(limit: int = 50) -> list[dict]:
+    """Every message between members, newest last."""
+    rows = []
+    for f in root().glob("*.jsonl"):
+        rows += [{**json.loads(ln), "to": f.stem} for ln in f.read_text().splitlines() if ln.strip()]
+    return sorted(rows, key=lambda r: r["at"])[-limit:]
+
+
 def members() -> list[dict]:
     out = [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
-    out += [{"name": v["name"], "about": v["about"], "where": "cloud"} for v in keys().values()]
+    out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0)} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
     for m in out:
         m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] != "always-on agent" else 0
@@ -133,6 +155,9 @@ def http_app():
             who = keys().get(key) if key else None
             if not who:
                 return await PlainTextResponse("A team key is needed.", status_code=401)(scope, receive, send_)
+            last = seen()
+            if time.time() - last.get(who["name"], 0) > 60:  # when each cloud agent last reached the team
+                (root() / "seen.json").write_text(json.dumps({**last, who["name"]: time.time()}))
             app = self.apps.get(key)
             if not app:  # one MCP app per member, started on first use
                 app = self.apps[key] = server(who["name"], cloud=True).streamable_http_app(stateless_http=True, json_response=True,

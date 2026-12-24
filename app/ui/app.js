@@ -305,6 +305,64 @@ async function curatorPage() {
   }));
 }
 
+// ---------- Team: every agent, on this Mac or in the cloud, and the messages between them ----------
+const WHERE = { "this Mac": "On this Mac", cloud: "Cloud", "always-on agent": "Always-on" };
+async function teamPage() {
+  crumb("Team");
+  page(`<div class="loading">Loading the team…</div>`);
+  let ms, msgs;
+  try { [ms, msgs] = await Promise.all([json(["team"]), json(["team", "messages"])]); } catch (e) { return page(`<p class="sub">Could not load the team: ${esc(e)}</p>`); }
+  if (!location.hash.startsWith("#/team")) return;
+  const who = (n) => (n === "you" ? "You" : n);
+  page(`<h1>Team</h1>
+    <p class="sub">Your agents work as one team. Each can see who is here, message another and read its inbox, and all of them read the same knowledge.</p>
+    <div class="section">Members</div>
+    ${ms.map((m) => `<div class="feed"><span class="when">${WHERE[m.where] || esc(m.where)}</span><div class="grow">
+      <div><b>${esc(m.name)}</b>${m.unread ? ` <span class="chip">${m.unread} unread</span>` : ""}${m.where === "cloud" ? ` <span class="lvl">${m.seen ? `last here ${ago(m.seen)}` : "not connected yet"}</span>` : ""}</div>
+      <div class="about">${esc(m.about)}</div></div></div>`).join("")}
+    <div class="section">Messages</div>
+    <div id="msgs">${msgs.slice().reverse().map((r) => `<div class="feed"><span class="when">${ago(r.at)}</span><div class="grow">
+      <div><b>${esc(who(r.from))}</b> <span class="lvl">to</span> <b>${esc(r.to)}</b></div><div class="about">${esc(r.text)}</div></div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
+    <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea>
+      <div class="crow"><select class="model" name="to">${ms.map((m) => `<option>${esc(m.name)}</option>`).join("")}</select><button class="pill">Send</button></div></form>`);
+  $("tsend").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $("tsay").value.trim(), to = new FormData(e.target).get("to");
+    if (!text) return;
+    await kf(["team", "send", to, text]).catch(() => {});
+    teamPage();
+  };
+}
+
+// ---------- Connections: the plans this Mac is signed in to, and agents that connect from the cloud ----------
+async function connections() {
+  crumb("Settings", "Connections");
+  page(`<div class="loading">Checking your plans…</div>`);
+  const [ps, ms, cs] = await Promise.all([plans(), json(["team"]).catch(() => []), json(["view", "connectors"]).catch(() => [])]);
+  if (!location.hash.startsWith("#/settings")) return;
+  const cloud = ms.filter((m) => m.where === "cloud");
+  page(`<h1>Connections</h1>
+    <p class="sub">Gyoza runs the official Claude Code and Codex on your own plans. It never sees your login.</p>
+    <div class="section">Your plans</div>
+    ${ps.map((p) => `<div class="feed"><span class="when"><span class="s ${p.signed_in ? "ok" : ""}"></span></span><div class="grow">
+      <div><b>${esc(p.name)}</b> <span class="lvl">${p.signed_in ? esc(p.plan || "signed in") : "not signed in"}</span></div>
+      <div class="about">${p.signed_in ? `${p.models.length} models to pick from: ${p.models.slice(0, 5).map((m) => esc(m.name)).join(", ")}${p.models.length > 5 ? "…" : ""}`
+        : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`}</div></div></div>`).join("")}
+    <div class="section">Connectors</div>
+    <p class="hint">Every connector your agents can use, and which agent has it.</p>
+    <table class="grid"><tr><th></th><th>Claude Code</th><th>Codex</th><th>Cloud agents</th></tr>
+      ${cs.map((c) => `<tr><td>${esc(c.name)}</td>${["claude", "codex", "cloud"].map((k) => `<td><span class="cs ${c[k] || "none"}">${{ on: "On", off: "Off", "sign-in": "Sign in" }[c[k]] || "–"}</span></td>`).join("")}</tr>`).join("")}</table>
+    <div class="section">Cloud agents</div>
+    ${(cloud.length ? cloud : [{ name: "grok", about: "Grok Bot", seen: 0 }]).map((m) => `<div class="feed"><span class="when"><span class="s ${m.seen ? "ok" : ""}"></span></span><div class="grow">
+      <div><b>${esc(m.name === "grok" ? "Grok Bot" : m.name)}</b> <span class="lvl">${m.seen ? `last here ${ago(m.seen)}` : "not connected yet"}</span></div>
+      <div class="about">In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link. Its key only reads knowledge and messages; it can't approve changes or touch files.</div>
+      <div class="froms"><button class="copybtn sm" data-link="${esc(m.name)}">Copy connect link</button></div></div></div>`).join("")}`);
+  main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
+    const url = String(await kf(["team", "link", b.dataset.link])).trim();
+    await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
+  }));
+}
+
 // ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
 function bars(rows, keys, colors, label, h = 150) {
   const W = 700, max = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + r[k], 0))), bw = W / rows.length;
@@ -817,6 +875,8 @@ function route() {
   if (kind === "activity" || kind === "data") return activity();
   if (kind === "levels" || kind === "you") return levels(kind === "levels" ? arg : "");
   if (kind === "curator") return curatorPage();
+  if (kind === "team") return teamPage();
+  if (kind === "settings") return connections();
   return home();
 }
 // ---------- Updates: the engine (`gyoza update`) and the app itself, from one control ----------

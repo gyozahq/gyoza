@@ -224,8 +224,17 @@ def main(argv: list[str] | None = None) -> int:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
             print(team.send("you", argv[2], " ".join(argv[3:])))
+        elif sub == ["link"] and len(argv) == 3:
+            print(team.link(argv[2]))
+        elif sub == ["messages"]:
+            print(json.dumps(team.messages()))
         else:
             print(json.dumps(team.members()))
+        return 0
+    if argv[:2] == ["view", "connectors"]:
+        from . import chat
+
+        print(json.dumps(chat.connectors()))
         return 0
     if argv[:2] == ["view", "models"]:
         from . import chat

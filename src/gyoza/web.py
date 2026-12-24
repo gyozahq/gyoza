@@ -53,7 +53,8 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
-            or args[:1] == ["teams"])
+            or args[:1] == ["teams"] or args in (["team"], ["team", "messages"])
+            or (args[:2] == ["team", "send"] and len(args) >= 4))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:

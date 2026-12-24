@@ -199,3 +199,34 @@ def changes(folder: str, limit: int = 400_000) -> dict:
             diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
     return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
             "diff": diff[:limit], "cut": len(diff) > limit}
+
+
+def connectors() -> list[dict]:
+    """Every connector (MCP server) each agent on this Mac has, by name, with its state. Names and
+    states only: commands, keys and headers are never read out."""
+    import re
+    import subprocess
+
+    def run(*a: str) -> str:
+        try:
+            return subprocess.run(a, capture_output=True, text=True, timeout=90).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    plain = lambda n: re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", n).strip().lower().replace(" ", "-")
+    rows: dict[str, dict] = {}
+    for ln in run("claude", "mcp", "list").splitlines():
+        m = re.match(r"^(.+?): .* - (.)\s*(.+)$", ln)
+        if m:
+            st = "on" if "Connected" in m[3] else "sign-in" if "auth" in m[3].lower() else "off"
+            rows.setdefault(plain(m[1]), {"name": plain(m[1])})["claude"] = st
+    try:
+        cx = json.loads(run("codex", "mcp", "list", "--json") or "[]")
+    except json.JSONDecodeError:
+        cx = []
+    for s in cx:
+        st = "off" if not s.get("enabled") else "sign-in" if s.get("auth_status") == "not_logged_in" else "on"
+        rows.setdefault(plain(s["name"]), {"name": plain(s["name"])})["codex"] = st
+    if "gyoza-team" in rows:
+        rows["gyoza-team"]["cloud"] = "on"  # cloud agents reach the team through this one
+    return sorted(rows.values(), key=lambda r: (-sum(v == "on" for k, v in r.items() if k != "name"), r["name"]))
