@@ -4,10 +4,11 @@ import base64
 import io
 import json
 import os
+from datetime import UTC, datetime
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, local, tickets, web
+from gyoza import chat, cli, images, local, tickets, web
 
 
 def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp_path, capsys):
@@ -61,6 +62,51 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     claude_cmd = chat.command("claude", site["path"], "look", attach=[shot, "/other/a.png"])
     assert claude_cmd.count("--add-dir") == 1 and claude_cmd[claude_cmd.index("--add-dir") + 1] == os.path.dirname(shot)
     assert f"--image={shot}" in chat.command("codex", site["path"], "look", attach=[shot])
+
+    # Images show with the message, the tool call or the closing text they belong to, as paths the page can load.
+    monkeypatch.setattr(images, "SAVED", tmp_path / ".gyoza" / "images")
+    small = base64.b64encode(b"\x89PNG\r\n\x1a\nsmall").decode()
+    drawn, old = tmp_path / "site" / "my chart.png", tmp_path / "site" / "old.png"
+    drawn.write_bytes(png)
+    old.write_bytes(png)
+    os.utime(old, (1, 1))
+    at = [datetime.fromtimestamp(drawn.stat().st_mtime + s, UTC).isoformat() for s in (-5, 1)]
+    inline = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": small}}
+
+    def agent(*blocks):
+        return {"type": "assistant", "timestamp": at[1], "message": {"content": list(blocks)}}
+
+    def result(i, c):
+        return {"type": "user", "timestamp": at[1], "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": c}]}}
+
+    shoot = agent({"type": "tool_use", "id": "1", "name": "screenshot", "input": {}})
+    (claude / "-site/c.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "timestamp": at[0], "cwd": site["path"], "message": {"content": f"look{images.ATTACHED}- {shot}\n- /a/notes.txt"}},
+        shoot, result("1", [inline]),
+        agent({"type": "tool_use", "id": "2", "name": "Bash", "input": {"command": "plot 'my chart.png'; cat old.png"}}), result("2", "ok"),
+        agent({"type": "text", "text": "See `my chart.png`, not old.png."})]))
+    turn = local.chat(f"claude:{claude}/-site/c.jsonl")["turns"][0]
+    assert turn["images"] == [shot] and turn["request"] == f"look{images.ATTACHED}- /a/notes.txt"
+    screen, plot, said = turn["steps"]
+    assert open(screen["images"][0], "rb").read() == base64.b64decode(small)
+    assert plot["images"] == said["images"] == [str(drawn)]
+    (codex / "2026/12/24/d.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "session_meta", "payload": {"cwd": site["path"]}},
+        {"type": "response_item", "timestamp": at[0], "payload": {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "<image name=[Image #1]>"}, {"type": "input_image", "image_url": f"data:image/png;base64,{small}"},
+            {"type": "input_text", "text": "</image>"}, {"type": "input_text", "text": "look"}]}},
+        {"type": "event_msg", "timestamp": at[1], "payload": {"type": "item_completed", "item": {"type": "ImageView", "path": str(old)}}}]))
+    turn = local.chat(f"codex:{codex}/2026/12/24/d.jsonl")["turns"][0]
+    assert turn["request"] == "look" and turn["images"] == screen["images"] and turn["steps"][0]["images"] == [str(old)]
+    live, calls = [e for d in (shoot, result("1", [inline])) for e in chat._claude(d, set())], {}
+    for e in live:
+        chat.add_images(e, calls, set(), site["path"], 0)
+    assert live[1]["images"] == screen["images"] and "result" not in live[1]
+    assert cli.main(["view", "image", screen["images"][0]]) == 0
+    assert json.loads(capsys.readouterr().out)["src"] == f"data:image/png;base64,{small}"
+    assert cli.main(["view", "image", str(claude / "-site/c.jsonl")]) == 1
+    os.remove(claude / "-site/c.jsonl")
+    os.remove(codex / "2026/12/24/d.jsonl")
 
     # A chat is live while its file is being written, and is read again only once the file has changed.
     first, second = site["chats"]

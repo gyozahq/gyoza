@@ -1,6 +1,7 @@
 // The Gyoza window: plain web pages in ../ui. Tickets and chats are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
+mod images;
 mod threads;
 mod tickets;
 

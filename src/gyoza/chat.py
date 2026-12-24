@@ -4,6 +4,7 @@ Each message runs the real CLI, so the chat is saved where that tool always save
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
   {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  (text, tool and output also carry "images": paths of the pictures to show with them)
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
 """
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from knowledge_factory import importer
 
+from . import images
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -107,7 +109,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
-        text += "\n\nAttached files (read them):\n" + "\n".join(f"- {a}" for a in attach)
+        text += images.ATTACHED + "\n".join(f"- {a}" for a in attach)
     if tool == "codex":
         head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", codex_box, "-C", folder]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
@@ -231,10 +233,11 @@ def _claude(d: dict, hooked: set[str]):
                 if text:
                     yield {"t": "text", "text": text}
             elif b.get("type") == "tool_use":
-                yield {"t": "tool", "name": b.get("name", ""), "input": trim(b.get("input") or {})}
+                yield {"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}
             elif b.get("type") == "tool_result":
                 c = b.get("content")
-                yield {"t": "output", "text": trim(importer._text(c) if not isinstance(c, str) else c), "error": bool(b.get("is_error"))}
+                yield {"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
+                       "error": bool(b.get("is_error")), "result": c}
     elif t == "result":
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
@@ -252,14 +255,15 @@ def _codex(d: dict):
     if t == "thread.started":
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":
-        yield {"t": "tool", "name": "shell", "input": {"command": trim(it.get("command", ""))}}
+        yield {"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}
     elif t == "item.completed" and kind == "command_execution":
-        yield {"t": "output", "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
+        yield {"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
                "error": it.get("exit_code") not in (0, None)}
     elif t == "item.completed" and kind == "agent_message" and it.get("text", "").strip():
         yield {"t": "text", "text": it["text"]}
     elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
-        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")})}
+        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
+               "result": it.get("result")}
     elif t == "turn.completed":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
@@ -276,6 +280,18 @@ def saved(tool: str, session: str) -> str:
     hits = (list(importer.CODEX_ROOT.glob(f"*/*/*/*{session}.jsonl")) if tool == "codex"
             else list(importer.ROOT.glob(f"*/{session}.jsonl")))
     return f"{tool}:{hits[0]}" if hits else ""
+
+
+def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> None:
+    """Puts the images to show on one live event. `calls` keeps each tool call's input until its output comes."""
+    call, result = ev.pop("id", None), ev.pop("result", None)
+    if ev["t"] == "text":
+        ev["images"] = images.written(ev["text"], folder, start, time.time())
+    elif ev["t"] == "tool" and call:
+        calls[call] = ev["input"]
+    elif ev["t"] in ("tool", "output"):
+        said = [calls.pop(call, None), ev.get("input"), ev.get("text")]
+        ev["images"] = images.of_step(said, result, folder, start, time.time(), shown)
 
 
 def context(path: str) -> tuple[int, float]:
@@ -328,6 +344,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
     hooked: set[str] = set()
     parse = _codex if tool == "codex" else lambda d: _claude(d, hooked)
+    calls: dict = {}
+    shown = images.known(attach or [])
     for line in p.stdout:
         try:
             d = json.loads(line)
@@ -349,6 +367,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 error = ev["text"]
                 if found := limit_event(tool, error, resets):
                     limit = ev = found
+            if ev["t"] in ("text", "tool", "output"):
+                add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
     if code and not done and not error:

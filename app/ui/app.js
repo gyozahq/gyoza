@@ -773,6 +773,15 @@ async function startTicket(id) {
   await openThread(t.copy, t.id, t.prompt, t.agent);
 }
 
+// The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
+const TICKET_MODEL = { claude: "sonnet", codex: "" };
+const ticketModel = (t, tool) => (t.model && /^(claude|opus|sonnet|haiku|fable)/.test(t.model) === (tool === "claude") ? t.model : TICKET_MODEL[tool]);
+// The ticket whose copy of the repo this folder is.
+async function ticketIn(folder) {
+  const all = (await tk("list", { folder: "" })).filter((t) => t.copy === folder);
+  return all.find((t) => t.status !== "done") || all.at(-1);
+}
+
 // One ticket: its text and fields, saved as they are edited. A ticket with a thread opens the thread instead.
 async function ticketPage(id) {
   const hash = location.hash;
@@ -793,19 +802,32 @@ async function ticketPage(id) {
     <label>Title<input name="title" value="${esc(t.title)}" required autocomplete="off"></label>
     <label>Details<textarea name="body" rows="6">${esc(t.body)}</textarea></label>
     <div class="lab">Status${picks("status", TICKET, t.status)}</div>
-    <div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
+    <div class="tk-who"><div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
+    <div class="lab">Model<div id="tk-model"></div></div></div>
     <div class="tk-end"><button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button><span class="hint" id="tk-saved"></span></div>
     <div class="err" id="tk-err"></div></form>`);
   const f = $("tk"), start = $("tk-start"), saved = $("tk-saved"), errBox = $("tk-err"), { title, body, status } = f.elements;
   const err = (e) => (errBox.textContent = String(e).replace(/^Error: /, ""));
   const fit = () => { body.style.height = "auto"; body.style.height = `${body.scrollHeight + 2}px`; };
   const showStart = () => (start.hidden = status.value === "done");
+  // The chosen agent's models; `picked` stays null until the person chooses one.
+  let picked = null, offered = [];
+  const drawModels = () => {
+    const who = f.elements.agent.value, on = ticketModel({ model: picked ?? t.model }, who);
+    const all = Object.fromEntries(offered.find((p) => p.tool === who)?.models.map((m) => [m.id, m.name]) || []);
+    if (who === "codex") all[""] = "Codex's own";
+    if (!(on in all)) all[on] = cap(on);
+    $("tk-model").innerHTML = picks("model", all, on);
+  };
+  drawModels();
+  plans().then((list) => { offered = list; if (f.isConnected) drawModels(); });
   // Saves run one after another, each with only the fields that changed. The agent is kept once picked or started.
   let last = Promise.resolve();
   const save = (starting) => (last = last.then(async () => {
     const now = { title: title.value.trim(), body: body.value.trim(), status: status.value }, who = f.elements.agent.value;
     if (!now.title) { err("A ticket needs a title."); return false; }
-    if (starting || t.agent || who !== agent) now.agent = who;
+    if (starting || t.agent || who !== agent || picked !== null) now.agent = who;
+    if (picked !== null) now.model = picked;
     const changed = Object.keys(now).filter((k) => now[k] !== t[k]);
     err("");
     if (!changed.length) return true;
@@ -813,7 +835,11 @@ async function ticketPage(id) {
     catch (x) { err(x); return false; }
   }));
   f.oninput = () => { saved.textContent = ""; fit(); };
-  f.onchange = () => { showStart(); save(); };
+  f.onchange = (e) => {
+    if (e.target.name === "model") picked = e.target.value;
+    if (e.target.name === "agent") { picked = null; drawModels(); }
+    showStart(); save();
+  };
   f.onsubmit = (e) => e.preventDefault(); // Enter in the title only saves
   start.onclick = async () => {
     start.disabled = true; start.textContent = "Starting";
@@ -906,6 +932,33 @@ function act(s, cwd) {
   return { verb: verb[0]?.toUpperCase() + verb.slice(1), target: shortArgs(a) };
 }
 
+// Images in a chat: small ones that load when they come into view and open full size on a click.
+const isPic = (p) => /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
+const pics = new Map(); // path -> the loaded picture, kept while one chat is open so a redraw does not flicker
+const thumbs = (paths) => (paths?.length ? `<div class="pics">${paths.map((p) => `<button type="button" class="pic" data-pic="${esc(p)}" title="${esc(p)}">${pics.has(p) ? `<img src="${pics.get(p)}" alt="${esc(p.split("/").pop())}">` : ""}</button>`).join("")}</div>` : "");
+const inView = new IntersectionObserver((es) => es.forEach(async ({ isIntersecting, target: b }) => {
+  if (!isIntersecting) return;
+  inView.unobserve(b);
+  const path = b.dataset.pic, name = path.split("/").pop();
+  try {
+    if (!pics.has(path)) pics.set(path, (await json(["view", "image", path])).src);
+    b.innerHTML = `<img src="${pics.get(path)}" alt="${esc(name)}">`;
+  } catch { b.disabled = true; b.textContent = `Could not show ${name}`; }
+}), { root: main, rootMargin: "300px" });
+new MutationObserver(() => main.querySelectorAll(".pic:empty:not([data-seen])").forEach((b) => { b.dataset.seen = "1"; inView.observe(b); }))
+  .observe(main, { childList: true, subtree: true });
+document.addEventListener("click", (e) => {
+  const img = e.target.closest?.(".pic")?.querySelector("img");
+  if (!img) return;
+  const d = document.createElement("dialog");
+  d.className = "viewer";
+  d.append(img.cloneNode());
+  d.onclick = (x) => (x.target === d ? d.close() : d.classList.toggle("actual")); // the picture switches between fitted and real size
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+});
+
 // Long text shows its first lines with a button for the rest.
 const capped = (text, cls = "", html = esc(text)) => {
   const n = String(text).split("\n").length;
@@ -922,7 +975,7 @@ function row(s, cwd) {
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
   const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
-  return body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`;
+  return (body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`) + thumbs(s.images);
 }
 
 // Steps in order: text as paragraphs, runs of tool calls as one list.
@@ -936,8 +989,8 @@ function stepsHtml(steps, cwd) {
 }
 
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length;
-  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}`;
+  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
 async function chat(id) {
@@ -947,6 +1000,7 @@ async function chat(id) {
   const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
   page(BUN);
+  pics.clear();
   let c;
   try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
@@ -984,11 +1038,11 @@ async function chat(id) {
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
-    return `<div class="msg"><div>${esc(t.request)}</div></div>
+    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1050,7 +1104,7 @@ async function chat(id) {
     c = await th("read", { id, since: 0 }).catch(() => c);
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
-  });
+  }, folder);
 }
 
 // ---------- Home: start a thread in any project ----------
@@ -1142,16 +1196,18 @@ const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4"
 const ARROW = `<svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg>`;
 
-async function fillModels(f) {
+// In a ticket's copy the model comes from the ticket, and a pick is saved on it.
+async function fillModels(f, folder = "") {
   const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
+  const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
@@ -1163,25 +1219,34 @@ async function fillModels(f) {
   };
   const set = (tool, model, effort) => {
     const ms = list.find((x) => x.tool === tool)?.models || [];
-    if (!ms.some((x) => x.id === model)) model = ms[0]?.id || "";
+    if (!ticket && !ms.some((x) => x.id === model)) model = ms[0]?.id || "";
     Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
-    localStorage.setItem(`pick:${tool}`, JSON.stringify({ model, effort: f.elements.effort.value }));
+    // A ticket's model is not the person's usual pick, so that one is left as it was.
+    localStorage.setItem(`pick:${tool}`, JSON.stringify({ model: ticket ? kept(tool).model : model, effort: f.elements.effort.value }));
     if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
     draw();
   };
   f.elements.access.value = localStorage.getItem("pick:access") || "edit";
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
-  set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
+  const first = list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude";
+  set(first, ticket ? ticketModel(ticket, first) : k.model || "", k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
-  f.pickTool = (tool) => { const k = kept(tool); set(tool, k.model || "", k.effort || ""); };
+  f.pickTool = (tool) => { const k = kept(tool); set(tool, ticket ? ticketModel(ticket, tool) : k.model || "", k.effort || ""); };
   btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) readLimits().then(draw); };
   pop.onclick = (e) => {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
-    if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); pop.hidden = true; }
+    if (b.dataset.tool) {
+      set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
+      pop.hidden = true;
+      if (ticket) {
+        ticket.model = b.dataset.model;
+        tk("set", { id: ticket.id, fields: { model: ticket.model } }).catch((x) => (btn.title = `The ticket was not updated: ${x}`));
+      }
+    }
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
   };
 }
@@ -1207,8 +1272,8 @@ async function doneNotice(title, body) {
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
-  const sending = $("composer")?.sending || [];
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
+  const sending = $("composer")?.sending || [], files = sending.filter((p) => !isPic(p));
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -1226,6 +1291,7 @@ function stream(tool, folder, text, resume, box) {
     ch.onmessage = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
+      e.images?.forEach((p) => pics.delete(p)); // the file was just written, so an older picture of it is out of date
       if (e.t === "knowledge") {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
@@ -1236,17 +1302,22 @@ function stream(tool, folder, text, resume, box) {
         list().insertAdjacentHTML("beforeend", row(step, folder));
       } else if (e.t === "tool") {
         park();
-        const step = { t: "tool", name: e.name, input: e.input };
+        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
         steps.push(step);
         list().insertAdjacentHTML("beforeend", row(step, folder));
         wl.textContent = workLabel(steps, 0, true);
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = calls.querySelector(".tools:last-child > .tool:last-child");
-        if (step && el) { Object.assign(step, { out: e.text, error: e.error }); el.outerHTML = row(step, folder); }
+        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
+        if (step && el) {
+          Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
+          el.nextElementSibling?.remove(); // its images, drawn again with the row
+          el.outerHTML = row(step, folder);
+          wl.textContent = workLabel(steps, 0, true);
+        }
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said, folder);
+        out.innerHTML = md(said, folder) + thumbs(e.images);
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1277,20 +1348,19 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const files = $("composer")?.sending || [];
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });
 }
 
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
-function wire(go) {
+function wire(go, folder = "") {
   const f = $("composer"), t = $("say"), b = $("send");
-  f.ready = fillModels(f);
+  f.ready = fillModels(f, folder);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
@@ -1355,6 +1425,7 @@ function wire(go) {
     e.preventDefault();
     if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
     if (f.saving && !(await f.saving)) return; // a pasted image goes with this message, or the message waits
+    if (isCopy(folder)) await f.ready; // so the ticket's model is set before the message goes
     const text = t.value.trim();
     if (!text) return;
     t.value = ""; grow();
@@ -1394,7 +1465,7 @@ function startChat(folder, name) {
       if (box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
       loadSide();
     }
-  });
+  }, folder);
 }
 
 function newProject() {
