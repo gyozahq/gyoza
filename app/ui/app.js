@@ -37,6 +37,8 @@ const ago = (t) => {
   const m = Math.round((Date.now() / 1000 - secs(t)) / 60);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
+const fresh = (t) => Date.now() / 1000 - t < 30; // a chat file written this recently is still running
+const whenHtml = (c, cls) => `<span class="${cls} ${fresh(c.time) ? "y" : ""}" data-chat="${esc(c.id)}">${fresh(c.time) ? "live" : ago(c.time)}</span>`;
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
@@ -144,6 +146,25 @@ async function loadSide() {
   plans().then(drawMe);
 }
 
+// Marks the threads being written right now, whoever started them. A thread not seen before reloads the projects.
+let liveIds = "";
+async function markLive() {
+  if (document.hidden || !data.projects) return;
+  const byId = () => new Map(data.projects.flatMap((p) => p.chats.map((c) => [c.id, c])));
+  try {
+    const now = await json(["view", "live"]);
+    let known = byId();
+    if (now.some((c) => !known.has(c.id))) { data.projects = await json(["view", "projects"]); known = byId(); }
+    for (const c of now) if (known.has(c.id)) known.get(c.id).time = c.time;
+    const ids = now.map((c) => c.id).sort().join();
+    if (ids !== liveIds) { liveIds = ids; drawSide(); }
+    document.querySelectorAll("[data-chat]").forEach((el) => {
+      const c = known.get(el.dataset.chat);
+      if (c) el.outerHTML = whenHtml(c, el.classList[0]);
+    });
+  } catch {}
+}
+
 // What waits on the person: messages agents sent them, and changes that need their yes.
 function needsHtml() {
   const you = (data.team || []).find((m) => m.name === "you"), asks = (data.waiting || []).filter((w) => w.kind !== "untested");
@@ -188,7 +209,7 @@ function projectsHtml() {
     const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = [...p.chats].sort((x, y) => y.time - x.time);
     return `<div class="proj ${isOpen ? "open" : ""}" data-path="${esc(p.path)}"><div class="prow"><button class="tw" aria-label="Show threads">${CHEVI}</button>
       <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${p.chats.length || ""}</span></div>
-      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")
+      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span>${whenHtml(c, "meta")}</a>`).join("")
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
@@ -677,7 +698,7 @@ function project(i) {
     ${composer(true)}</div>
     <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}`);
   $("composer").classList.add("top");
   wire((text) => openThread(p.path, p.name, text));
   tickets(p.path);
@@ -860,6 +881,7 @@ async function chat(id) {
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
+  if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
   // Problems the factory noted, placed on the turn whose message holds the person's quote.
   const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -882,17 +904,22 @@ async function chat(id) {
     $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
   }
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
-  let n = 0;
+  let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
+  const liveAt = (i) => live && i === c.turns.length - 1;
+  // A turn's work and its closing text. While it runs, a text followed by more work counts as work.
+  const split = (t, on) => {
+    const steps = t.steps || [], last = on && steps.at(-1)?.t !== "text" ? -1 : steps.findLastIndex((x) => x.t === "text");
+    return [steps.filter((_, k) => k !== last), steps[last]];
+  };
   const one = (t, i) => {
-    const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
-    const work = last < 0 ? steps : steps.filter((_, k) => k !== last);
+    const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
-      ${steps.length ? `<div class="reply">
-      ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
-      ${last >= 0 ? md(steps[last].text, t.cwd || p?.path) : ""}
-      <div class="foot">${foot}${TEACH}</div></div>` : ""}`;
+      ${on || said || work.length ? `<div class="reply">
+      ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
+      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
@@ -901,19 +928,57 @@ async function chat(id) {
     if (n >= c.turns.length) io.disconnect();
   };
   // Tool calls render only when their fold is opened, so long chats stay fast.
-  box.addEventListener("toggle", (e) => {
-    const d = e.target;
-    if (!d.classList?.contains("worked") || !d.open) return;
-    const list = d.querySelector(".calls");
-    if (list.innerHTML) return;
-    const t = c.turns[+d.closest("section").dataset.i], last = t.steps.findLastIndex((x) => x.t === "text");
-    list.innerHTML = stepsHtml(t.steps.filter((_, k) => k !== last), t.cwd || p?.path);
-  }, true);
+  const fill = (d) => {
+    const list = d.querySelector(".calls"), i = +d.closest("section").dataset.i, t = c.turns[i];
+    if (!list.innerHTML && t) list.innerHTML = stepsHtml(split(t, liveAt(i))[0], t.cwd || p?.path);
+  };
+  box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
+  const update = (next) => {
+    const was = c, wasLive = live, i = was.turns.length - 1, all = n > i;
+    c = next; live = fresh(c.time) && c.time > settled;
+    if (c.time <= settled) { if (all) n = c.turns.length; return; }
+    if (c === was && live === wasLive) return;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const y = main.scrollTop, atEnd = main.scrollHeight - y - main.clientHeight < 240;
+    const sec = box.querySelector(`section[data-i="${i}"]`);
+    if (sec && (wasLive || liveAt(i) || !same(was.turns[i], c.turns[i]))) {
+      const calls = (t) => t.steps.filter((s) => s.t !== "text");
+      const rows = [...sec.querySelectorAll(".calls .tool")], before = calls(was.turns[i]), after = calls(c.turns[i]);
+      const old = sec.querySelector(".worked");
+      sec.innerHTML = one(c.turns[i], i);
+      const fold = sec.querySelector(".worked");
+      // A run that starts opens the fold; after that it stays as the person left it. When the run ends it
+      // closes, unless they are reading further up.
+      if (fold && old && (wasLive || !liveAt(i))) fold.open = old.open && (liveAt(i) || !wasLive || !atEnd);
+      if (fold?.open) fill(fold);
+      // Unchanged rows are put back as they were, so an opened one stays open.
+      if (rows.length === before.length)
+        sec.querySelectorAll(".calls .tool").forEach((el, k) => rows[k] && same(before[k], after[k]) && el.replaceWith(rows[k]));
+    }
+    if (all) while (n < c.turns.length) more();
+    main.scrollTop = atEnd ? main.scrollHeight : y;
+  };
+  // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
+  const busy = () => $("composer")?.dataset.busy;
+  const watch = async () => {
+    if (!box.isConnected) return;
+    if (!document.hidden && !busy()) {
+      const next = await json(["view", "chat", id, String(c.time)]).catch(() => null);
+      if (next?.time && box.isConnected && !busy()) update(next.same ? c : next);
+    }
+    setTimeout(watch, live ? 2000 : 10000);
+  };
+  setTimeout(watch, 2000);
   if (p) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
     await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
+    // The message just streamed is in the file too, so take it as shown.
+    settled = Date.now() / 1000 + 5; live = false;
+    c = await json(["view", "chat", id]).catch(() => c);
+    if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   });
 }
@@ -1450,7 +1515,7 @@ async function threadsPage(tab = "") {
     $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
       const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}<span class="wh">${ago(c.time)}</span></a>`; }).join("")
+      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
       || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
   draw();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
@@ -1584,6 +1649,7 @@ addEventListener("resize", fs); fs();
 window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
+setInterval(markLive, 10000);
 checkApp();
 setInterval(checkApp, 6 * 3600000);
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -76,10 +77,11 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
-def chats(days: int = 60) -> list[dict]:
-    """Every Claude Code and Codex chat from the last `days`, newest first."""
+def chats(days: int = 60, since: float = 0) -> list[dict]:
+    """Every Claude Code and Codex chat from the last `days`, newest first.
+    With `since`, only files changed after that time are opened."""
     found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
-    out = [h for p, tool in found if (h := _head(p, tool)) and _project(h["cwd"])]
+    out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
 
 
@@ -97,6 +99,14 @@ def remember_project(folder: Path) -> None:
             f.write(json.dumps(str(folder)) + "\n")
 
 
+LIVE = 30  # seconds after its last write that a chat still counts as running
+
+
+def live() -> list[dict]:
+    """The chats being written right now, whoever started them."""
+    return chats(1, time.time() - LIVE)
+
+
 def projects(days: int = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
     by: dict[str, list] = {}
@@ -110,14 +120,18 @@ def projects(days: int = 60) -> list[dict]:
              "chats": cs, "synced": _synced(Path(path))} for path, cs in by.items()]
 
 
-def chat(chat_id: str) -> dict:
-    """One chat in full: each request with the agent's replies and the tools it used."""
+def chat(chat_id: str, since: float = 0) -> dict:
+    """One chat in full: each request with the agent's replies and the tools it used.
+    A file that has not changed after `since` is not read again."""
     tool, _, path = chat_id.partition(":")
     p = Path(path)
     if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
         return {"id": chat_id, "turns": []}
+    changed = p.stat().st_mtime  # taken before reading, so a write during the read is seen next time
+    if changed <= since:
+        return {"id": chat_id, "time": changed, "same": True}
     turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
-    return {"id": chat_id, "tool": tool, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+    return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
