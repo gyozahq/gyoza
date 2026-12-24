@@ -9,12 +9,14 @@ Prints one JSON event per line while the agent works:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -56,6 +58,18 @@ CLAUDE_EDIT_SETTINGS = {
 }
 
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+PASTED = Path.home() / ".gyoza" / "attachments"
+
+
+def save_image(data: str) -> Path:
+    """Saves a pasted PNG (base64) in a folder of its own, so an agent can be given that image and no other."""
+    png = base64.b64decode(data, validate=True)
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("not a PNG image")
+    PASTED.mkdir(parents=True, exist_ok=True)
+    path = Path(tempfile.mkdtemp(dir=PASTED)) / time.strftime("screenshot-%H%M%S.png")
+    path.write_bytes(png)
+    return path
 
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
@@ -74,6 +88,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
     if claude_mode == "acceptEdits":
         head += ["--settings", json.dumps(CLAUDE_EDIT_SETTINGS)]
+    # Claude only reads inside its working folders, so the folder of each pasted image is added.
+    for a in attach:
+        if Path(a).parent.parent == PASTED:
+            head += ["--add-dir", str(Path(a).parent)]
     return head + (
         ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
@@ -209,25 +227,38 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
 
 
 def changes(folder: str, limit: int = 400_000) -> dict:
-    """What the agent changed in a folder: git's list of changed files and the diff, new files included."""
-    f = Path(folder).expanduser()
-    git = lambda *a: subprocess.run(["git", "-C", str(f), *a], capture_output=True, text=True, timeout=20)  # noqa: E731
+    """What changed in a folder: the files and one diff, new files included. On a branch that is everything
+    since it left its base, committed or not, with its commits; elsewhere only what is not committed."""
+    from . import git as repo_git
+
+    f =Path(folder).expanduser()
+    git = lambda *a: subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", *a], capture_output=True, text=True, timeout=20)  # noqa: E731
     if git("rev-parse", "--is-inside-work-tree").returncode:
         return {"git": False, "files": [], "diff": ""}
     files = []
-    for line in git("status", "--porcelain=v1", "-uall").stdout.splitlines():
-        files.append({"status": line[:2].strip() or "?", "path": line[3:]})
-    diff = git("diff", "HEAD", "--no-color", "--no-ext-diff").stdout if git("rev-parse", "HEAD").returncode == 0 else ""
+    entries = iter(git("status", "--porcelain=v1", "-uall", "-z").stdout.split("\0"))
+    for e in entries:
+        if e:
+            files.append({"status": e[:2].strip(), "path": e[3:], "committed": False})
+            if e[0] in "RC":
+                next(entries, None)  # the old name of a renamed file
+    diff, branch = "", {}
+    if git("rev-parse", "HEAD").returncode == 0:
+        branch = repo_git.branch_start(f)
+        since = branch.get("start") or "HEAD"
+        diff = git("diff", since, "--no-color", "--no-ext-diff").stdout
+        pending = {x["path"] for x in files}
+        files += [{"status": "", "path": p, "committed": True} for p in
+                  git("diff", since, "--name-only", "-z").stdout.split("\0") if p and p not in pending]
     for x in files:  # new files, shown without touching git's index
         if x["status"] == "??" and len(diff) < limit:
             diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
-    from .git import base, conflicts, is_copy, main_repo
-
-    copy = is_copy(f)
+    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
     return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
+            "base": branch.get("base", ""), "commits": branch.get("commits", []),
             "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
-            "conflicts": conflicts(f), "base": base(f) if copy else "",
-            "repo": str(main_repo(f) or f) if copy else str(f),
+            "conflicts": repo_git.conflicts(f), "into": repo_git.base(f) if copy else "",
+            "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
             "remote": bool(git("remote").stdout.strip())}
 
 

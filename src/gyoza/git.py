@@ -49,7 +49,32 @@ def isolate(folder: str, name: str = "") -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
     _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
+    _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
+
+
+def branch_start(folder: str | Path) -> dict:
+    """Where the folder's branch left its base: the base's name, the commit they share and the commits
+    made since. The base is the one recorded by isolate, or the default branch. Empty on the default branch."""
+    branch = _git(folder, "branch", "--show-current")
+    if not branch:
+        return {}
+    exists = lambda ref: bool(_git(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False))  # noqa: E731
+    recorded = _git(folder, "config", f"branch.{branch}.gyoza-base", check=False)
+    default = _git(folder, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False).removeprefix("origin/")
+    for base in (recorded, default, "main", "master"):
+        # The local and the pushed base can each be behind the other, so both count.
+        refs = [r for r in (base, f"origin/{base}") if base and exists(r)]
+        if refs:
+            break
+    else:
+        return {}
+    start = _git(folder, "merge-base", "HEAD", *refs, check=False) if branch != base else ""
+    if not start:
+        return {}
+    log = _git(folder, "log", "--format=%h%x09%s", "HEAD", "--not", *refs)
+    commits = [dict(zip(("id", "title"), line.split("\t", 1))) for line in log.splitlines()]
+    return {"base": base, "start": start, "commits": commits}
 
 
 def undo(folder: str, path: str) -> dict:
