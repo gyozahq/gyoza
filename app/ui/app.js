@@ -31,43 +31,62 @@ function agentState(a) {
 }
 
 // ---------- Markdown: escape first, then a small safe subset ----------
+const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
 function md(src) {
   const out = [], lines = esc(src).split("\n");
   const inline = (s) => s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/~~([^~]+)~~/g, "<s>$1</s>")
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, `<span class="lnk" title="$2">$1</span>`);
   for (let i = 0; i < lines.length; i++) {
-    let l = lines[i];
+    const l = lines[i];
     if (/^\s*```/.test(l)) {
-      const code = [];
+      const lang = l.replace(/^\s*```/, "").trim(), code = [];
       while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
-      out.push(`<pre><code>${code.join("\n")}</code></pre>`);
+      out.push(`<div class="code"><div class="code-h"><span>${lang || "text"}</span><button class="copy" type="button">Copy</button></div><pre><code>${code.join("\n")}</code></pre></div>`);
     } else if (/^\s*\|.*\|\s*$/.test(l)) {
       const rows = [];
       for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(lines[i]);
       i--;
       const cells = (r) => r.trim().slice(1, -1).split("|").map((c) => inline(c.trim()));
-      const body = rows.filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
-      const [head, ...rest] = body;
-      out.push(`<table><tr>${cells(head).map((c) => `<th>${c}</th>`).join("")}</tr>${rest.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`);
-    } else if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const [head, ...rest] = rows.filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+      out.push(`<div class="tbl"><table><tr>${cells(head).map((c) => `<th>${c}</th>`).join("")}</tr>${rest.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`);
+    } else if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
       const ordered = /^\s*\d+\./.test(l), items = [];
-      for (; i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i]); i++) items.push(lines[i]);
+      for (; i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i]); i++) items.push(lines[i]);
       i--;
       const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}>${items.map((x) => `<li${/^\s{2,}/.test(x) ? ' class="nest"' : ""}>${inline(x.replace(/^\s*([-*]|\d+\.)\s+/, ""))}</li>`).join("")}</${tag}>`);
+      out.push(`<${tag}>${items.map((x) => `<li${/^\s{2,}/.test(x) ? ' class="nest"' : ""}>${inline(x.replace(/^\s*([-*+]|\d+\.)\s+/, ""))}</li>`).join("")}</${tag}>`);
     } else if (/^#{1,6}\s/.test(l)) {
-      out.push(`<h4>${inline(l.replace(/^#+\s*/, ""))}</h4>`);
+      const level = l.match(/^#+/)[0].length;
+      out.push(`<h4 class="h${Math.min(level, 3)}">${inline(l.replace(/^#+\s*/, ""))}</h4>`);
+    } else if (/^\s*&gt;/.test(l)) {
+      const q = [];
+      for (; i < lines.length && /^\s*&gt;/.test(lines[i]); i++) q.push(lines[i].replace(/^\s*&gt;\s?/, ""));
+      i--;
+      out.push(`<blockquote>${inline(q.join("<br>"))}</blockquote>`);
+    } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) {
+      out.push("<hr>");
     } else if (l.trim()) {
       const para = [l];
-      while (i + 1 < lines.length && lines[i + 1].trim() && !/^\s*(```|\||[-*]\s|\d+\.\s|#)/.test(lines[i + 1])) para.push(lines[++i]);
+      while (i + 1 < lines.length && lines[i + 1].trim() && !BLOCK.test(lines[i + 1])) para.push(lines[++i]);
       out.push(`<p>${inline(para.join("<br>"))}</p>`);
     }
   }
   return `<div class="md">${out.join("")}</div>`;
 }
+
+// Copy buttons on code blocks, and "show all" on long tool output.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.(".copy, .showall");
+  if (!b) return;
+  if (b.classList.contains("copy")) {
+    navigator.clipboard?.writeText(b.closest(".code").querySelector("code").innerText);
+    b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200);
+  } else { b.previousElementSibling.classList.remove("capped"); b.remove(); }
+});
 
 // ---------- Sidebar ----------
 async function loadSide() {
@@ -350,6 +369,84 @@ const shortArgs = (raw) => {
   return String(v).replace(/\s+/g, " ").slice(0, 160);
 };
 
+// ---------- Reading a chat: each tool call is one line (what it did + what to), opened for its output ----------
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const dur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`; };
+const rel = (p, cwd) => { p = String(p || ""); return cwd && p.startsWith(cwd + "/") ? p.slice(cwd.length + 1) : p.replace(/^\/Users\/[^/]+/, "~"); };
+
+// Changed lines between two texts: the lines both share at the start and end are left out.
+function lineDiff(a = "", b = "") {
+  const x = String(a).split("\n"), y = String(b).split("\n");
+  let i = 0, j = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  return [...x.slice(i, x.length - j).map((l) => "-" + l), ...y.slice(i, y.length - j).map((l) => "+" + l)];
+}
+
+// What one tool call did, in plain words: {verb, target, diff (lines starting + or -), code}.
+function act(s, cwd) {
+  let a = s.input;
+  if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = { command: a }; } }
+  a = a && typeof a === "object" ? a : {};
+  const n = String(s.name || "").split("__").pop().toLowerCase().replace(/[\s-]/g, "_");
+  const path = rel(a.file_path ?? a.path ?? a.notebook_path ?? "", cwd);
+  if (["read", "read_file", "view_image", "view"].includes(n)) return { verb: "Read", target: path + (a.offset ? `:${a.offset}` : "") };
+  if (["edit", "multiedit", "str_replace_editor", "notebookedit"].includes(n))
+    return { verb: "Edited", target: path, diff: s.patch || (a.edits || [a]).flatMap((e) => lineDiff(e.old_string, e.new_string ?? e.new_source)) };
+  if (["write", "create", "write_file"].includes(n)) return { verb: "Wrote", target: path, diff: String(a.content ?? "").split("\n").map((l) => "+" + l) };
+  if (["patch", "apply_patch", "file_change"].includes(n)) {
+    const text = String(a.patch ?? a.input ?? ""), files = a.files || (a.changes || []).map?.((c) => c.path) || [];
+    const named = files.length ? files : [...text.matchAll(/\*\*\* (?:Update|Add|Delete) File: (.+)/g)].map((m) => m[1]);
+    return { verb: "Edited", target: named.map((f) => rel(f, cwd)).join(", "), diff: s.patch || text.split("\n").filter((l) => /^[-+@](?![-+]{2})/.test(l)) };
+  }
+  if (["bash", "shell", "exec_command", "local_shell", "command_execution"].includes(n)) {
+    const c = String(a.command ?? a.cmd ?? "");
+    return { verb: "Ran", target: c.split("\n")[0], code: c.includes("\n") ? c : "" };
+  }
+  if (["grep", "glob", "search", "find"].includes(n)) return { verb: "Searched", target: `${a.pattern ?? a.query ?? ""}${a.path ? `  in ${rel(a.path, cwd)}` : ""}` };
+  if (["websearch", "web_search", "web__run"].includes(n)) return { verb: "Searched the web", target: a.query ?? shortArgs(a) };
+  if (["webfetch", "fetch", "navigate"].includes(n)) return { verb: n === "navigate" ? "Opened" : "Fetched", target: a.url ?? shortArgs(a) };
+  if (["task", "agent"].includes(n)) return { verb: "Asked an agent", target: a.description ?? shortArgs(a) };
+  if (["todowrite", "update_plan"].includes(n)) {
+    const items = a.todos || a.plan || [];
+    return { verb: "Updated the plan", target: plural(items.length, "step"), code: items.map((t) => `${/complete/.test(t.status) ? "✓" : "·"} ${t.content ?? t.step ?? ""}`).join("\n") };
+  }
+  const verb = n.replace(/_/g, " ");
+  return { verb: verb[0]?.toUpperCase() + verb.slice(1), target: shortArgs(a) };
+}
+
+// Long text shows its first lines with a button for the rest.
+const capped = (text, cls = "", html = esc(text)) => {
+  const n = String(text).split("\n").length;
+  return `<pre class="${cls} ${n > 14 ? "capped" : ""}">${html}</pre>${n > 14 ? `<button class="showall" type="button">Show all ${n} lines</button>` : ""}`;
+};
+const diffHtml = (lines) => capped(lines.join("\n"), "dl",
+  lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
+
+function row(s, cwd) {
+  if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
+  const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
+  const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
+  const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
+  const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
+  return body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`;
+}
+
+// Steps in order: text as paragraphs, runs of tool calls as one list.
+function stepsHtml(steps, cwd) {
+  let html = "", run = "";
+  for (const s of steps) {
+    if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text)}</div>`; }
+    else run += row(s, cwd);
+  }
+  return html + (run ? `<div class="tools">${run}</div>` : "");
+}
+
+const workLabel = (steps, ms, live) => {
+  const n = steps.filter((s) => s.t === "tool").length;
+  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}`;
+};
+
 async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
@@ -379,14 +476,15 @@ async function chat(id) {
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
   const one = (t, i) => {
-    const calls = t.calls || [], replies = t.replies || [], notes = replies.length - 1;
-    const label = [calls.length && `${calls.length} tool call${calls.length === 1 ? "" : "s"}`, notes > 0 && `${notes} note${notes === 1 ? "" : "s"}`].filter(Boolean).join(", ");
+    const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
+    const work = last < 0 ? steps : steps.filter((_, k) => k !== last);
+    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
-      ${label || replies.length ? `<div class="smsg">${icon(who, "av")}<div><b class="who">${who}</b>
-      ${label ? `<details class="worked"><summary>${CHEV}Worked · ${label}</summary><div class="calls"></div></details>` : ""}
-      ${replies.length ? md(replies.at(-1)) : ""}
-      ${t.tokens ? `<div class="foot">${Math.round(t.tokens / 1000)}k tokens</div>` : ""}</div></div>` : ""}`;
+      ${steps.length ? `<div class="reply"><b class="who">${MARK[meta?.tool] || ""}${who}</b>
+      ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
+      ${last >= 0 ? md(steps[last].text) : ""}
+      ${foot ? `<div class="foot">${foot}</div>` : ""}</div>` : ""}`;
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
@@ -400,8 +498,8 @@ async function chat(id) {
     if (!d.classList?.contains("worked") || !d.open) return;
     const list = d.querySelector(".calls");
     if (list.innerHTML) return;
-    const t = c.turns[+d.closest("section").dataset.i];
-    list.innerHTML = t.replies.slice(0, -1).map((r) => `<div class="note-r">${md(r)}</div>`).join("") + (t.calls || []).map((k) => `<div class="call"><b>${esc(k.name)}</b>${esc(shortArgs(k.args))}</div>`).join("");
+    const t = c.turns[+d.closest("section").dataset.i], last = t.steps.findLastIndex((x) => x.t === "text");
+    list.innerHTML = stepsHtml(t.steps.filter((_, k) => k !== last), t.cwd);
   }, true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
@@ -442,7 +540,7 @@ function home() {
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.ms && `${(e.ms / 1000).toFixed(1)}s`, e.tokens?.in != null && `${kilo(e.tokens.in)} tokens in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+const footer = (e) => [e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 function composer(pick) {
@@ -455,12 +553,17 @@ function composer(pick) {
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude";
   box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}</div></div>
-    <div class="smsg">${icon(who, "av")}<div><b class="who">${who}</b>
-    <details class="worked live"><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
-    <div class="out"></div><div class="foot"></div></div></div></section>`);
+    <div class="reply"><b class="who">${MARK[tool] || ""}${who}</b>
+    <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
+    <div class="out"></div><div class="foot"></div></div></section>`);
   const s = box.lastElementChild, fold = s.querySelector(".worked"), calls = s.querySelector(".calls"), out = s.querySelector(".out"), wl = s.querySelector(".wl");
   const follow = () => { if (main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
-  let n = 0, said = "";
+  const steps = [], t0 = Date.now();
+  let said = "";
+  // Tool calls join the current list; a text followed by more work moves into the fold.
+  const list = () => (calls.lastElementChild?.classList.contains("tools") ? calls.lastElementChild
+    : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
+  const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said)}</div>`); said = ""; out.innerHTML = ""; };
   follow();
   return new Promise((done) => {
     const ch = new window.__TAURI__.core.Channel();
@@ -472,22 +575,25 @@ function stream(tool, folder, text, resume, box) {
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
       } else if (e.t === "tool") {
-        n++;
-        calls.insertAdjacentHTML("beforeend", `<div class="call"><b>${esc(e.name)}</b>${esc(shortArgs(e.input))}</div>`);
-        wl.textContent = `Working · ${n} tool call${n === 1 ? "" : "s"}`;
+        park();
+        const step = { t: "tool", name: e.name, input: e.input };
+        steps.push(step);
+        list().insertAdjacentHTML("beforeend", row(step, folder));
+        wl.textContent = workLabel(steps, 0, true);
       } else if (e.t === "output") {
-        const last = calls.lastElementChild;
-        if (last) last.title = e.text;
+        const step = steps.at(-1), el = calls.querySelector(".tools:last-child > .tool:last-child");
+        if (step && el) { Object.assign(step, { out: e.text, error: e.error }); el.outerHTML = row(step, folder); }
       } else if (e.t === "text") {
-        if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said)}</div>`);
+        park();
         said = e.text;
         out.innerHTML = md(said);
       } else if (e.t === "error") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
+        const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
-        if (calls.innerHTML) wl.textContent = `Worked · ${n} tool call${n === 1 ? "" : "s"}`; else fold.remove();
-        s.querySelector(".foot").textContent = footer(e);
+        if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
+        s.querySelector(".foot").textContent = footer({ ...e, ms });
         if (!$("changes").hidden) showChanges(folder);
         done(e);
       }
