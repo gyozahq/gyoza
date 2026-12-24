@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import importer
@@ -27,10 +28,25 @@ from .local import trim
 SHORT = 600  # characters of an error message shown live
 
 
+def _own(name: str) -> bool:
+    """Whether a variable is for Gyoza's own process. An agent that got it would import Gyoza's code."""
+    return name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV") or name.startswith("GYOZA_")
+
+
+@contextmanager
+def without_own_env():
+    """Takes Gyoza's own variables out of this process while an agent runs, then puts them back."""
+    kept = {k: os.environ.pop(k) for k in list(os.environ) if _own(k)}
+    try:
+        yield
+    finally:
+        os.environ.update(kept)
+
+
 def _env() -> dict:
-    """This process's environment with the person's login-shell PATH, since an app opened from the Dock
-    starts with a bare PATH that does not find claude or codex."""
-    env = dict(os.environ)
+    """The person's environment without Gyoza's own variables, and with their login-shell PATH, since an app
+    opened from the Dock starts with a bare PATH that does not find claude or codex."""
+    env = {k: v for k, v in os.environ.items() if not _own(k)}
     try:
         path = subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lc", "printf %s \"$PATH\""], capture_output=True,
                               text=True, timeout=10).stdout.strip()
