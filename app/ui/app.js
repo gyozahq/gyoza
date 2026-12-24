@@ -554,6 +554,41 @@ function route() {
   if (kind === "activity") return activity();
   return you();
 }
+// ---------- Updates: the engine (`gyoza update`) and the app itself, from one control ----------
+const appUpdate = (install) => window.__TAURI__.core.invoke("app_update", { install });
+let newer = null; // version of a newer app release, once one is found
+
+async function checkApp() {
+  try { newer = await appUpdate(false); } catch { newer = null; } // no release or offline: stay quiet
+  drawUpdate();
+}
+
+function drawUpdate(msg = "") {
+  const box = $("update");
+  box.innerHTML = msg
+    ? `<span class="msg">${esc(msg)}</span>`
+    : newer
+      ? `<span class="msg new">Update available · ${esc(newer)}</span><button class="pill" id="upd">Update</button>`
+      : `<span class="msg"></span><button id="upd">Check for updates</button>`;
+  const b = $("upd");
+  if (b) b.onclick = runUpdate;
+}
+
+async function runUpdate() {
+  drawUpdate("Updating Gyoza…");
+  let note = "Up to date";
+  try { await kf(["update"]); } catch (e) { note = `Engine update failed: ${e}`; }
+  try {
+    if (await appUpdate(false)) { drawUpdate("Installing the new app…"); await appUpdate(true); } // restarts the app
+  } catch (e) { if (newer) note = `App update failed: ${e}`; }
+  newer = null;
+  drawUpdate(note);
+  setTimeout(() => drawUpdate(), 6000);
+  loadSide();
+}
+
 window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
+checkApp();
+setInterval(checkApp, 6 * 3600000);

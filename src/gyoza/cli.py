@@ -111,6 +111,45 @@ def add_project(where: str) -> Path:
     return folder
 
 
+REPOS = ["https://github.com/gyozahq/gyoza", "https://github.com/gyozahq/knowledge-factory"]
+
+
+def update_steps() -> list[tuple[list[str], str | None]]:
+    """The commands that upgrade gyoza and the knowledge factory where this copy is installed:
+    a uv tool, a cloned repo, or any other environment. Knowledge and settings live elsewhere and are not touched."""
+    import shutil
+    import subprocess
+    from importlib.metadata import distribution
+
+    uv = shutil.which("uv")
+    info = json.loads(distribution("gyoza").read_text("direct_url.json") or "{}")
+    if info.get("dir_info", {}).get("editable"):
+        repo = Path(info["url"].removeprefix("file://"))
+        steps: list[tuple[list[str], str | None]] = [(["git", "pull", "--ff-only"], str(repo))]
+        if uv and (repo / "uv.lock").exists():
+            return steps + [([uv, "sync", "--upgrade-package", "knowledge-factory"], str(repo))]
+        return steps + [([sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(repo), f"git+{REPOS[1]}"], None)]
+    if uv:
+        tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True).stdout.strip()
+        if tools and Path(sys.prefix).resolve().parent == Path(tools).resolve():
+            return [([uv, "tool", "install", "--force", "--reinstall", "--refresh", f"git+{REPOS[0]}"], None)]
+        return [([uv, "pip", "install", "--python", sys.executable, "--upgrade", "--refresh", *(f"git+{r}" for r in REPOS)], None)]
+    return [([sys.executable, "-m", "pip", "install", "--upgrade", *(f"git+{r}" for r in REPOS)], None)]
+
+
+def update(dry: bool) -> int:
+    import subprocess
+    from shlex import join
+
+    for cmd, cwd in update_steps():
+        print(f"{'would run' if dry else 'running'}: {join(cmd)}" + (f"  (in {cwd})" if cwd else ""), flush=True)
+        if not dry and subprocess.run(cmd, cwd=cwd).returncode:
+            print(f"failed: {join(cmd)}", file=sys.stderr)
+            return 1
+    print("Nothing changed (dry run)." if dry else "Gyoza is up to date.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
@@ -124,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         w.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
         a = w.parse_args(argv[1:])
         return web.serve(a.port, not a.no_open)
+    if argv[:1] == ["update"]:
+        return update("--dry-run" in argv)
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
