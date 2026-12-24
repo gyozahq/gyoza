@@ -247,7 +247,9 @@ def _codex_turns(path: Path) -> list[dict]:
         t = out[-1]
         t["end"] = stamp or t["end"]
         steps = t["steps"]
-        if d.get("type") == "event_msg" and kind == "token_count":
+        if d.get("type") == "event_msg" and kind == "task_complete" and p.get("error"):
+            steps.append({"t": "text", "text": importer.clean(p["error"].get("message", ""))})
+        elif d.get("type") == "event_msg" and kind == "token_count":
             u = (p.get("info") or {}).get("last_token_usage") or {}
             t["tokens"] += int(u.get("input_tokens", 0)) - int(u.get("cached_input_tokens", 0)) + int(u.get("output_tokens", 0))
         elif items and d.get("type") == "event_msg" and kind == "item_completed":

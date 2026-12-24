@@ -1,5 +1,6 @@
 """Tickets: work items for a project. Starting one gives it a thread in its own copy of the repo;
-the ticket follows that thread: doing while it runs, review when it has finished, done once merged."""
+the ticket follows that thread: doing while it runs, review when it has finished, done once merged.
+Another agent can take a ticket over: it gets its own thread in the same copy, and the ticket keeps both."""
 
 from __future__ import annotations
 
@@ -71,7 +72,7 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note")}, updated=time.time())
     return t
 
 
@@ -87,7 +88,39 @@ def begin(tid: str) -> dict:
     if not t["copy"] or not Path(t["copy"]).exists():
         c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
-    return {**update(tid, status="doing"), "prompt": prompt(t)}
+    return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
+
+
+def _threads(t: dict) -> dict:
+    """The ticket's thread with each agent that worked on it: {agent: {"session", "chat"}}."""
+    threads = dict(t.get("threads") or {})
+    if t["chat"] or t.get("session"):
+        threads.setdefault(t["chat"].partition(":")[0] or t["agent"], {"session": t.get("session", ""), "chat": t["chat"]})
+    return threads
+
+
+def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
+    """Records how a run ended. A failed run leaves a note, and only a ticket without any work goes back to todo."""
+    from . import git
+
+    with _change() as d:
+        t = _find(d, tid)
+        agent, threads = agent or t["agent"], _threads(t)
+        if chat or session:
+            threads[agent] = {"session": session, "chat": chat or threads.get(agent, {}).get("chat", "")}
+        worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(),
+                 status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
+    return t
+
+
+def _handover(t: dict, tool: str) -> str:
+    """What an agent needs to take a ticket over: the ticket and the work so far."""
+    from . import git
+
+    others = " and ".join(a.title() for a in _threads(t) if a != tool)
+    return (f"{prompt(t)}\n\n{others} already worked on this ticket in this folder. Continue from that work; "
+            f"do not start over.\n\n{git.work(t['copy']) or 'No files have changed yet.'}")
 
 
 def merged(copy: str) -> None:
@@ -118,15 +151,19 @@ def _old_session(chat_id: str) -> str:
 
 
 def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "") -> int:
-    """Starts (or continues) the ticket's thread without the app, streaming events like `gyoza chat`."""
+    """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
+    `gyoza chat`. An agent that takes over from another first gets the ticket and the work so far."""
     from . import chat
 
     t = _find(_load(), tid)
-    resume = t.get("session") or (_old_session(t["chat"]) if t["chat"] else "")
-    if resume:
-        tool = t["agent"] or t["chat"].partition(":")[0] or tool
+    threads = _threads(t)
+    mine = threads.get(tool, {"session": "", "chat": ""})
+    resume = mine["session"] or (_old_session(mine["chat"]) if mine["chat"] else "")
+    takes_over = bool(threads.keys() - {tool}) and (not resume or t["agent"] != tool)
     t = begin(tid)
-    update(tid, agent=tool)
+    first = _handover(t, tool) if takes_over else "" if resume else t["prompt"]
+    with _change() as d:
+        _find(d, tid).update(mine, agent=tool, threads=threads)
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -148,11 +185,9 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         def flush(self) -> None:
             out.flush()
 
-    text = say or "Continue this ticket."
-    if not resume:
-        text = t["prompt"] + ("\n\n" + say if say else "")
+    text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model, access=access)
-    end = stream.last
-    update(tid, session=stream.session, chat=end.get("chat") or t["chat"], status="review" if end.get("ok") else "todo")
+    last = stream.last
+    end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code

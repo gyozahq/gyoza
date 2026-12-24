@@ -1,10 +1,14 @@
+import io
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+
+from knowledge_factory import importer
 
 from gyoza import chat, cli, git, tickets
 
@@ -80,3 +84,62 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert [p.wait() for p in procs] == [0] * 20
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
+
+
+def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch):
+    repo, bins = tmp_path / "app", tmp_path / "bin"
+    repo.mkdir()
+    bins.mkdir()
+    for args in (["init", "-qb", "main"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init", "--allow-empty"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    monkeypatch.setattr(chat, "LIMITS", tmp_path / "limits.json")
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+
+    def agent(tool, *events, work="true", code=0):
+        """A stand-in CLI that keeps the message it was given, does some work and prints these events."""
+        lines = "\n".join(json.dumps(e) for e in events)
+        (bins / tool).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\n{work}\ncat <<'END'\n{lines}\nEND\nexit {code}\n")
+        (bins / tool).chmod(0o755)
+
+    def run(tool, say=""):
+        out = io.StringIO()
+        tickets.run("APP-1", tool, out=out, say=say)
+        t = tickets.all_tickets()[0]
+        return [json.loads(x) for x in out.getvalue().splitlines()], t, (tmp_path / f"{tool}.args").read_text()
+
+    tickets.add(str(repo), "Fix the title")
+    spent = "You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 4:05 AM."
+    stopped = [{"type": "thread.started", "thread_id": "cx"}, {"type": "error", "message": spent},
+               {"type": "turn.failed", "error": {"message": spent}}]
+    agent("codex", *stopped, code=1)
+    events, t, _ = run("codex")
+    assert [e["t"] for e in events] == ["session", "limit", "done"] and events[1]["text"].endswith("4:05 AM")
+    assert t["status"] == "todo" and t["note"].startswith("Codex: limit reached, resets ")  # no work yet
+    assert chat.limits()["codex"]["text"] == t["note"]
+
+    agent("codex", *stopped, code=1, work="echo x > title.txt")
+    assert run("codex")[1]["status"] == "review"
+
+    agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
+    _, t, asked = run("claude", "Use blue")
+    assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
+    assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
+    assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
+    assert "--resume" not in asked
+
+    agent("codex", {"type": "thread.started", "thread_id": "cx"}, {"type": "turn.completed"})
+    _, t, asked = run("codex", "Your turn")
+    assert "resume\ncx\n" in asked and "Claude already worked" in asked and chat.limits() == {}
+
+    soon = int(time.time()) + 3600
+    text = "You've hit your 5-hour limit \u00b7 resets 5:30am (Asia/Calcutta)"
+    agent("claude", {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": soon}},
+          {"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": text}]}},
+          {"type": "result", "subtype": "success", "is_error": True, "result": text}, code=1)
+    events, t, asked = run("claude")
+    assert [e["t"] for e in events] == ["limit", "done"] and events[0]["resets"] == soon
+    assert "--resume\ncl\n" in asked and t["status"] == "review" and t["note"] == chat.limits()["claude"]["text"]
