@@ -54,24 +54,44 @@ def _setup():
     from knowledge_factory.config import load_org
     from knowledge_factory.hub import Store
     from knowledge_factory.traces import pseudonym
+    from langsmith import Client
 
     who = os.environ.get("KF_PERSON", "")
     if not who:
         raise SystemExit("No person set (KF_PERSON). Run `gyoza setup` first.")
     org = load_org()
-    return org, Store(org.hub_prefix), who, pseudonym(who)
+    # one client for every level, so they share connections; these commands only use the hub, never tracing
+    return org, Store(org.hub_prefix, Client(auto_batch_tracing=False)), who, pseudonym(who)
 
 
 def levels(agent_names: list[str]) -> list[dict]:
     """Each level: its files as they are in the hub (marked tested or new today), and its memory."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from knowledge_factory.hub import PRODUCTION
     from knowledge_factory.views import lessons
 
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, who, me = _setup()
+    shared = org.scopes_of(me)
+    own = [org.scopes_of(me, name)[-1] for name in agent_names]  # an agent's own level sits under the person who made it
+
+    def load(mem):
+        try:
+            return mem.load()
+        except Exception:  # noqa: BLE001
+            return {}
+
+    # Every hub read starts at once; the code below picks up the answers instead of asking one by one.
+    with ThreadPoolExecutor(16) as pool:
+        for scope in dict.fromkeys([*shared, *own]):
+            kb = store.kb(scope)
+            pulls = {v: pool.submit(kb.pull, v) for v in ((None, PRODUCTION) if scope in shared else (None,))}
+            kb.pull = lambda version=None, pulls=pulls: pulls[version].result()
+        mems = {scope: pool.submit(load, store.mem(scope)) for scope in dict.fromkeys([*shared, *own])}
     scopes = {s["scope"]: s for s in lessons(org, store, who)}
-    for name in agent_names:  # an agent's own level sits under the person who made it
-        scope = org.scopes_of(me, name)[-1]
+    for scope in own:
         if scope not in scopes:
             try:
                 latest = store.kb(scope).pull()
@@ -80,19 +100,9 @@ def levels(agent_names: list[str]) -> list[dict]:
                     for p, c in sorted(latest.files.items()) if not p.startswith("proposals/")]}
             except Exception:  # noqa: BLE001 - an agent with nothing learned yet has no level
                 continue
-    def load(scope):
-        try:
-            return store.mem(scope).load()
-        except Exception:  # noqa: BLE001
-            return {}
-
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(8) as pool:  # one hub read per level, all at once
-        mems = dict(zip(scopes, pool.map(load, scopes)))
     out = []
     for scope, s in scopes.items():
-        mem = mems[scope]
+        mem = mems[scope].result()
         mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
         out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
                     "memory_md": memory_md(_label(scope), mem)})
