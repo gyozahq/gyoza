@@ -311,31 +311,48 @@ async function curatorPage() {
 
 // ---------- Team: every agent, on this Mac or in the cloud, and the messages between them ----------
 const WHERE = { person: "You", "this Mac": "On this Mac", cloud: "Cloud", "always-on agent": "Always-on" };
+const MEMBER = { you: ["You", "Y"], claude: ["Claude Code", "logos/claude.svg"], codex: ["Codex", "logos/openai.svg"], grok: ["Grok Bot", "G"] };
+const mname = (n) => (MEMBER[n] || [n])[0];
+const mlogo = (n) => { const l = (MEMBER[n] || [])[1] || n[0].toUpperCase(); return l.endsWith(".svg") ? `<i class="lg" style="--u:url(${l})"></i>` : `<i class="lg tile">${esc(l)}</i>`; };
+
 async function teamPage() {
   crumb("Team");
   page(`<div class="loading">Loading the team…</div>`);
   let ms, msgs;
   try { [ms, msgs] = await Promise.all([json(["team"]), json(["team", "messages"])]); json(["team", "read"]).then(loadSide).catch(() => {}); } catch (e) { return page(`<p class="sub">Could not load the team: ${esc(e)}</p>`); }
   if (!location.hash.startsWith("#/team")) return;
-  const who = (n) => (n === "you" ? "You" : n);
+  const state = (m) => m.where === "person" ? [true, "Agents message you when they need a decision"]
+    : m.where === "this Mac" ? [true, "On this Mac · ready"]
+    : m.where === "cloud" ? [!!m.seen, m.seen ? `Cloud · last here ${ago(m.seen)}` : `Cloud · not connected yet, <a href="#/settings">paste its link</a>`]
+    : [true, "Always-on agent"];
+  const to = ms.filter((m) => m.name !== "you");
   page(`<h1>Team</h1>
-    <p class="sub">Your agents work as one team. Each can see who is here, message another and read its inbox, and all of them read the same knowledge.</p>
+    <p class="sub">Your agents work as one team and read the same knowledge.</p>
+    <p class="how">Each agent gets two tools from Gyoza: <code>send_message</code> and <code>check_inbox</code>. A message waits in the inbox until that agent next checks. Grok Bot joins once you paste its link in <a href="#/settings">Connections</a>.</p>
     <div class="section">Members</div>
-    ${ms.map((m) => `<div class="feed"><span class="when">${WHERE[m.where] || esc(m.where)}</span><div class="grow">
-      <div><b>${esc(m.name)}</b>${m.unread ? ` <span class="chip">${m.unread} unread</span>` : ""}${m.where === "cloud" ? ` <span class="lvl">${m.seen ? `last here ${ago(m.seen)}` : "not connected yet"}</span>` : ""}</div>
-      <div class="about">${esc(m.about)}</div></div></div>`).join("")}
+    ${ms.map((m) => { const [ok, line] = state(m); return `<div class="member">${mlogo(m.name)}<div class="grow"><b>${esc(mname(m.name))}</b>
+      <div class="about"><span class="s ${ok ? "ok" : ""}"></span>${line}</div></div>${m.unread ? `<span class="unread">${m.unread} unread</span>` : ""}</div>`; }).join("")}
     <div class="section">Messages</div>
-    <div id="msgs">${msgs.slice().reverse().map((r) => `<div class="feed"><span class="when">${ago(r.at)}</span><div class="grow">
-      <div><b>${esc(who(r.from))}</b> <span class="lvl">to</span> <b>${esc(r.to)}</b></div><div class="about">${esc(r.text)}</div></div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
-    <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea>
-      <div class="crow"><select class="model" name="to">${ms.filter((m) => m.name !== "you").map((m) => `<option>${esc(m.name)}</option>`).join("")}</select><button class="pill">Send</button></div></form>`);
-  $("tsend").onsubmit = async (e) => {
+    <div class="thread">${msgs.map((r) => `<div class="tm ${r.from === "you" ? "mine" : ""}"><div class="th">${mlogo(r.from)}<b>${esc(mname(r.from))}</b><span>→ ${esc(mname(r.to))}</span><span class="t">${ago(r.at)}</span></div>
+      <div class="tx">${esc(r.text)}</div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
+    <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea><input type="hidden" name="to" value="${esc(to[0]?.name || "")}">
+      <div class="crow"><span></span><button type="button" class="mpick" id="tpick"></button><button class="send" aria-label="Send">${ARROW}</button></div>
+      <div class="mpop" hidden>${to.map((m) => `<button type="button" class="mo" data-to="${esc(m.name)}">${esc(mname(m.name))}</button>`).join("")}</div></form>`);
+  const f = $("tsend"), pick = $("tpick"), pop = f.querySelector(".mpop");
+  const draw = () => { const n = f.elements.to.value; pick.innerHTML = `<span class="me">To</span>${mlogo(n)}<span class="mn">${esc(mname(n))}</span>${DOWN}`;
+    pop.querySelectorAll(".mo").forEach((b) => b.classList.toggle("on", b.dataset.to === n)); };
+  draw();
+  pick.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
+  pop.onclick = (e) => { e.stopPropagation(); const b = e.target.closest("[data-to]"); if (b) { f.elements.to.value = b.dataset.to; pop.hidden = true; draw(); } };
+  $("tsay").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); } };
+  f.onsubmit = async (e) => {
     e.preventDefault();
-    const text = $("tsay").value.trim(), to = new FormData(e.target).get("to");
+    const text = $("tsay").value.trim();
     if (!text) return;
-    await kf(["team", "send", to, text]).catch(() => {});
+    await kf(["team", "send", f.elements.to.value, text]).catch(() => {});
     teamPage();
   };
+  main.scrollTop = main.scrollHeight;
 }
 
 // ---------- Connections: the plans you bring, and what each one carries ----------
