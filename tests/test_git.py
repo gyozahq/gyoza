@@ -178,3 +178,14 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
+
+    # A thread started without the person's rules and connectors says so, and a resume starts the same way.
+    agent("claude", {"type": "system", "subtype": "init", "session_id": "lean"},
+          {"type": "assistant", "message": {"content": [], "usage": {"input_tokens": 9}}}, {"type": "result", "subtype": "success"})
+    for resume, asked_for, start in (("", ["rules", "connectors"], 9), ("lean", [], 0)):
+        out = io.StringIO()
+        chat.send("claude", str(repo), "go", resume, out=out, without=asked_for)
+        done = json.loads(out.getvalue().splitlines()[-1])
+        asked = (tmp_path / "claude.args").read_text()
+        assert done["without"] == ["rules", "connectors"] and done["start"] == start
+        assert "claudeMdExcludes" in asked and "--strict-mcp-config" in asked

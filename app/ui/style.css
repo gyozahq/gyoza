@@ -65,6 +65,8 @@ code { font: 12px var(--mono); color: var(--text); }
 .sn svg { width: 15px; height: 15px; flex: none; color: var(--dim); }
 .sn.ag { min-height: 58px; gap: 12px; }
 .sn.ag > .gav { width: 50px; height: 38px; flex: none; }
+.sn.ag small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.5; color: var(--dim-text); }
+.sn.ag small.err { color: var(--red); }
 .sn .st { width: 6px; height: 6px; flex: none; background: #333; }
 .sn .st.on { background: var(--yuzu); }
 .sn.d3, .sn.d4 { padding-left: 18px; }
@@ -334,7 +336,14 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 div.more { height: 1px; }
 .out .err { margin-top: 6px; }
 .tools { margin: 8px 0; border: 1px solid var(--line); background: #0d0d0d; }
-.tool + .tool { border-top: 1px solid var(--line); }
+.tool + .tool, .pics + .tool { border-top: 1px solid var(--line); }
+.pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; } .tools .pics { margin: 0; padding: 4px 12px 12px; }
+.pic { display: grid; place-items: center; height: 120px; min-width: 120px; max-width: 240px; padding: 0; overflow: hidden; border: 1px solid var(--line-2); background: var(--raise); color: var(--dim-text); font: 11.5px var(--mono); cursor: zoom-in; }
+.pic:hover { border-color: var(--text-2); } .pic:disabled { height: auto; max-width: 100%; padding: 6px 8px; cursor: default; }
+.pic img { display: block; height: 118px; max-width: 238px; object-fit: cover; object-position: top; }
+.viewer { max-width: 96vw; max-height: 94vh; margin: auto; padding: 0; border: 1px solid var(--line-2); background: var(--bg); overflow: auto; }
+.viewer::backdrop { background: rgba(0,0,0,.7); }
+.viewer img { display: block; max-width: calc(96vw - 2px); max-height: calc(94vh - 2px); cursor: zoom-in; } .viewer.actual img { max-width: none; max-height: none; cursor: zoom-out; }
 .tool > summary, .tool > .sm { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 12px; font-size: 13px; }
 .tool > summary:hover, .tool[open] > summary { background: var(--hover); }
 .tool .v { flex: none; font-weight: 500; }
@@ -477,7 +486,7 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .abody .about { color: var(--text-2); font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent-head { display: flex; gap: 22px; align-items: center; padding: 40px 0 24px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
 .agent-head .sub { margin-top: 8px; font-size: 14px; max-width: 560px; }
-.facts { display: flex; gap: 22px; margin-top: 12px; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; white-space: nowrap; }
 .facts b { font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim-text); }
 
 /* Team messages */

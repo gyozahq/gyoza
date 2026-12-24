@@ -56,8 +56,18 @@ const ended = new Map(); // agent name -> "done" or "blocked", shown for a short
 function agentState(a) {
   if (running.has(a.name)) return "run";
   if (ended.has(a.name)) return ended.get(a.name);
-  return a.last && Date.now() / 1000 > a.last + a.every * 60 ? "due" : "";
+  if (a.error) return "blocked";
+  return a.next && Date.now() / 1000 > a.next ? "due" : "";
 }
+// A time of day, with the date if it is not today.
+const clock = (t) => {
+  const d = new Date(t * 1000), time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+// An agent's state in plain words: why its last turn failed, its last good turn, and its next one.
+const failure = (a) => (a.error && !running.has(a.name) ? `failed: ${a.limit ? `limit until ${clock(a.limit)}` : a.error.split("\n")[0]}` : "");
+const goodText = (a) => (a.good ? `last good ${clock(a.good)}` : "no good turn yet");
+const nextText = (a) => (running.has(a.name) ? "working now" : !a.next ? "not started" : a.next <= Date.now() / 1000 ? "next turn due now" : `next turn ${clock(a.next)}`);
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
@@ -150,6 +160,12 @@ async function loadSide() {
   plans().then(drawMe);
 }
 
+// Turns run in the background, so the agents' state is read again each minute.
+async function loadAgents() {
+  if (document.hidden) return;
+  try { data.agents = await json(["view", "agents"]); drawSide(); } catch {}
+}
+
 // Marks the threads being written right now, whoever started them. A thread not seen before reloads the projects.
 let liveIds = "";
 async function markLive() {
@@ -217,11 +233,14 @@ function projectsHtml() {
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
+// An agent in the sidebar, with its state under its name.
+const agentRow = (a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}`
+  + `${failure(a) ? `<small class="err" title="${esc(failure(a))}">${esc(failure(a))}</small>` : ""}<small>${esc(goodText(a))}</small><small>${esc(nextText(a))}</small></span></a>`;
 // The persistent agents, each with its own gyoza, under the projects.
 function crewHtml() {
   const as = data.agents || [];
   return `<div class="head"><a href="#/agents">Agents</a><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
-    + (as.map((a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+    + (as.map(agentRow).join("")
       || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
 function knowledgeSide() {
@@ -234,7 +253,7 @@ function knowledgeSide() {
       : `<div class="side-empty bun-s">${GBUN}</div>`);
 }
 function agentsSide() {
-  return (data.agents || []).map((a) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+  return (data.agents || []).map(agentRow).join("")
     + `<a class="sn" href="#/team"><span class="lbl">Agent messages</span></a>` || `<div class="side-empty">No agents yet</div>`;
 }
 function connectorsSide() {
@@ -573,7 +592,8 @@ function agentsPage() {
   page(ptop("agents", "Agents", "An agent keeps one goal and works on it on a schedule, on your plan.", `<a class="btn y" href="#/agents/new">New agent</a>`)
     + (as.length ? `<div class="acards">${as.map((a, i) => { const st = agentState(a);
       return `<a class="acard" href="#/agents/${encodeURIComponent(a.name)}"><div class="aface">${gav(a, i)}</div><div class="abody"><div class="an"><b>${esc(a.name)}</b>
-        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : a.last ? `next ${inMin((a.last + a.every * 60 - Date.now() / 1000) / 60)}` : "not started"}</span></div>
+        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : esc(nextText(a))}</span></div>
+        ${failure(a) ? `<span class="err">${esc(failure(a))}</span>` : ""}<span class="when">${esc(goodText(a))}</span>
         <span class="about">${esc(a.goal)}</span><span class="when">${every(a.every)} · ${a.plan === "codex" ? "Codex" : "Claude"}</span></div></a>`; }).join("")}</div>`
       : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
@@ -629,7 +649,6 @@ function agent(name) {
   const a = data.agents.find((x) => x.name === name);
   if (!a) return empty("No agent by that name", "Pick one on the left, or make a new one.");
   crumb("Agents", esc(a.name));
-  const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
   // The log as a thread: the person's messages, then each turn the agent took with its tasks.
   const blocks = [];
@@ -647,11 +666,27 @@ function agent(name) {
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
-      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
+      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${esc(goodText(a))}</b></div><div><b>${esc(nextText(a))}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div>
+      ${failure(a) ? `<div class="err">${esc(failure(a))}</div>` : ""}
+      <p class="hint">${a.closed ? "Turns also run while Gyoza is closed." : "Turns run only while Gyoza is open."}</p></div>
       <button class="act" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
+    <div class="lab">Model<div id="ag-model"></div></div>
     <div id="turns">${blocks.map(turn).join("") || `<p class="none">No turns yet. Send a message, or wait for its schedule.</p>`}</div>
     ${composer(false)}`);
   $("say").placeholder = `Message ${a.name}`;
+  const tool = a.plan === "codex" ? "codex" : "claude", box = $("ag-model");
+  const drawModels = (offered) => {
+    const all = Object.fromEntries(offered.find((p) => p.tool === tool)?.models.map((m) => [m.id, m.name]) || []);
+    if (tool === "codex") all[""] = "Codex's own";
+    if (!(a.model in all)) all[a.model] = cap(a.model);
+    box.innerHTML = `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="model" value="${esc(k)}" ${k === a.model ? "checked" : ""}>${esc(n)}</label>`).join("")}</div>`;
+  };
+  drawModels([]);
+  plans().then((list) => box.isConnected && drawModels(list));
+  box.onchange = async (e) => {
+    try { await kf(["agent", "model", a.name, e.target.value]); a.model = e.target.value; }
+    catch (x) { box.insertAdjacentHTML("beforeend", `<div class="err">${esc(x)}</div>`); }
+  };
   main.scrollTop = main.scrollHeight;
   const go = async (args, text) => {
     running.add(a.name); drawSide();
@@ -661,9 +696,11 @@ function agent(name) {
     }
     let err = "";
     try { await kf(args); } catch (e) { err = String(e).slice(0, 300); }
-    running.delete(a.name); ended.set(a.name, err ? "blocked" : "done");
-    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, err ? 60000 : 6000);
-    data.agents = await json(["view", "agents"]); drawSide();
+    data.agents = await json(["view", "agents"]);
+    const failed = err || data.agents.find((x) => x.name === a.name)?.error;
+    running.delete(a.name); ended.set(a.name, failed ? "blocked" : "done");
+    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, failed ? 60000 : 6000);
+    drawSide();
     if (location.hash === `#/agents/${encodeURIComponent(a.name)}`) { agent(a.name); if (err) $("turns").insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
   };
   $("run").onclick = () => go(["agent", "turn", a.name]);
@@ -945,6 +982,33 @@ function act(s, cwd) {
   return { verb: verb[0]?.toUpperCase() + verb.slice(1), target: shortArgs(a) };
 }
 
+// Images in a chat: small ones that load when they come into view and open full size on a click.
+const isPic = (p) => /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
+const pics = new Map(); // path -> the loaded picture, kept while one chat is open so a redraw does not flicker
+const thumbs = (paths) => (paths?.length ? `<div class="pics">${paths.map((p) => `<button type="button" class="pic" data-pic="${esc(p)}" title="${esc(p)}">${pics.has(p) ? `<img src="${pics.get(p)}" alt="${esc(p.split("/").pop())}">` : ""}</button>`).join("")}</div>` : "");
+const inView = new IntersectionObserver((es) => es.forEach(async ({ isIntersecting, target: b }) => {
+  if (!isIntersecting) return;
+  inView.unobserve(b);
+  const path = b.dataset.pic, name = path.split("/").pop();
+  try {
+    if (!pics.has(path)) pics.set(path, (await json(["view", "image", path])).src);
+    b.innerHTML = `<img src="${pics.get(path)}" alt="${esc(name)}">`;
+  } catch { b.disabled = true; b.textContent = `Could not show ${name}`; }
+}), { root: main, rootMargin: "300px" });
+new MutationObserver(() => main.querySelectorAll(".pic:empty:not([data-seen])").forEach((b) => { b.dataset.seen = "1"; inView.observe(b); }))
+  .observe(main, { childList: true, subtree: true });
+document.addEventListener("click", (e) => {
+  const img = e.target.closest?.(".pic")?.querySelector("img");
+  if (!img) return;
+  const d = document.createElement("dialog");
+  d.className = "viewer";
+  d.append(img.cloneNode());
+  d.onclick = (x) => (x.target === d ? d.close() : d.classList.toggle("actual")); // the picture switches between fitted and real size
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+});
+
 // Long text shows its first lines with a button for the rest.
 const capped = (text, cls = "", html = esc(text)) => {
   const n = String(text).split("\n").length;
@@ -954,12 +1018,14 @@ const diffHtml = (lines) => capped(lines.join("\n"), "dl",
   lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
 
 function row(s, cwd) {
+  // Lines a hook in the person's own setup asked the agent to print.
+  if (s.t === "setup") return `<details class="tool think"><summary><span class="v">Setup</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
   const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
-  return body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`;
+  return (body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`) + thumbs(s.images);
 }
 
 // Steps in order: text as paragraphs, runs of tool calls as one list.
@@ -973,8 +1039,8 @@ function stepsHtml(steps, cwd) {
 }
 
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length;
-  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}`;
+  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
 async function chat(id) {
@@ -984,6 +1050,7 @@ async function chat(id) {
   const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
   page(BUN);
+  pics.clear();
   let c;
   try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
@@ -1021,11 +1088,11 @@ async function chat(id) {
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
-    return `<div class="msg"><div>${esc(t.request)}</div></div>
+    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1120,8 +1187,10 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
-    startChat(p.path, p.name); $("say").value = text;
-    $("composer").elements.tool.value = tool; $("composer").requestSubmit();
+    startChat(p.path, p.name);
+    const f = $("composer");
+    await f.ready; // the new box has no model, access or trims until then
+    $("say").value = text; f.pickTool(tool); f.requestSubmit();
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1165,11 +1234,15 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
 const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+  e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+let loadsP; // what a new Claude thread loads that it can start without
+const loads = () => (loadsP ||= json(["view", "loads"]).catch(() => null));
+const skips = () => (localStorage.getItem("pick:without") || "").split(",").filter(Boolean);
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
@@ -1184,18 +1257,22 @@ async function fillModels(f, folder = "") {
   const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
+  const rules = (await loads())?.rules;
   const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
+    const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+      + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
+        ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -1221,6 +1298,7 @@ async function fillModels(f, folder = "") {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
     if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) {
       set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
@@ -1255,8 +1333,8 @@ async function doneNotice(title, body) {
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
-  const sending = $("composer")?.sending || [];
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
+  const sending = $("composer")?.sending || [], files = sending.filter((p) => !isPic(p));
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -1274,23 +1352,33 @@ function stream(tool, folder, text, resume, box) {
     ch.onmessage = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
+      e.images?.forEach((p) => pics.delete(p)); // the file was just written, so an older picture of it is out of date
       if (e.t === "knowledge") {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
+      } else if (e.t === "setup") {
+        const step = { t: "setup", text: e.text };
+        steps.push(step);
+        list().insertAdjacentHTML("beforeend", row(step, folder));
       } else if (e.t === "tool") {
         park();
-        const step = { t: "tool", name: e.name, input: e.input };
+        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
         steps.push(step);
         list().insertAdjacentHTML("beforeend", row(step, folder));
         wl.textContent = workLabel(steps, 0, true);
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = calls.querySelector(".tools:last-child > .tool:last-child");
-        if (step && el) { Object.assign(step, { out: e.text, error: e.error }); el.outerHTML = row(step, folder); }
+        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
+        if (step && el) {
+          Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
+          el.nextElementSibling?.remove(); // its images, drawn again with the row
+          el.outerHTML = row(step, folder);
+          wl.textContent = workLabel(steps, 0, true);
+        }
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said, folder);
+        out.innerHTML = md(said, folder) + thumbs(e.images);
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1321,11 +1409,11 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const files = $("composer")?.sending || [];
+    const without = resume ? "" : skips().join(",");
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });
@@ -1834,6 +1922,7 @@ window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
 setInterval(markLive, 10000);
+setInterval(loadAgents, 60000);
 checkApp();
 setInterval(checkApp, 6 * 3600000);
 
