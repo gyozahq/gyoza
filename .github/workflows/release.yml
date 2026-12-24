@@ -1,0 +1,41 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: Build Gyoza.app and .dmg
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+      - name: Zip the app
+        working-directory: app/src-tauri/target/release/bundle
+        run: ditto -c -k --keepParent macos/Gyoza.app Gyoza-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gyoza-mac
+          path: |
+            app/src-tauri/target/release/bundle/dmg/*.dmg
+            app/src-tauri/target/release/bundle/Gyoza-mac.zip
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --draft --title "Gyoza $GITHUB_REF_NAME" --generate-notes
+          app/src-tauri/target/release/bundle/dmg/*.dmg
+          app/src-tauri/target/release/bundle/Gyoza-mac.zip
