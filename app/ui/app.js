@@ -122,7 +122,7 @@ function you() {
     <div class="counts">
       <div class="count"><div class="n">${all.length}</div><div class="k">lessons</div></div>
       <div class="count"><div class="n ${fresh ? "accent" : ""}">${fresh}</div><div class="k">new today</div></div>
-      <div class="count"><div class="n">${all.length - fresh}</div><div class="k">tested and in use</div></div>
+      <div class="count"><div class="n">${all.length - fresh}</div><div class="k">tested at night</div></div>
       <div class="count"><div class="n">${synced}</div><div class="k">project${synced === 1 ? "" : "s"} getting it</div></div>
     </div>
     ${scopes.map((s) => `<div class="section">${esc(name(s.scope))}</div>${s.lessons.map((l) => `
