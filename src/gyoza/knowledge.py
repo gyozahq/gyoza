@@ -80,12 +80,19 @@ def levels(agent_names: list[str]) -> list[dict]:
                     for p, c in sorted(latest.files.items()) if not p.startswith("proposals/")]}
             except Exception:  # noqa: BLE001 - an agent with nothing learned yet has no level
                 continue
+    def load(scope):
+        try:
+            return store.mem(scope).load()
+        except Exception:  # noqa: BLE001
+            return {}
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:  # one hub read per level, all at once
+        mems = dict(zip(scopes, pool.map(load, scopes)))
     out = []
     for scope, s in scopes.items():
-        try:
-            mem = store.mem(scope).load()
-        except Exception:  # noqa: BLE001
-            mem = {}
+        mem = mems[scope]
         mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
         out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
                     "memory_md": memory_md(_label(scope), mem)})

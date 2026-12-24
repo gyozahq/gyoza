@@ -6,9 +6,10 @@
     learning: '<path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z"/>',
     levels: '<path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/>',
     workspace: '<circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13.5c.5-2.4 2.2-3.7 4.2-3.7s3.7 1.3 4.2 3.7M10.6 3.4a2.3 2.3 0 010 4.3M12 9.9c1.2.5 2 1.7 2.3 3.6"/>',
+    usage: '<path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/>',
     privacy: '<path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z"/>',
   };
-  const NAV = [["general", "General"], ["you", "You"], ["learning", "Learning"], ["levels", "Knowledge levels"], ["workspace", "Workspace"], ["privacy", "Privacy"]];
+  const NAV = [["general", "General"], ["you", "You"], ["learning", "Learning"], ["levels", "Knowledge levels"], ["workspace", "Workspace"], ["usage", "Usage"], ["privacy", "Privacy"]];
   const icon = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
   const DEFAULT_WS = { name: "Your workspace", local_only: true, me: { name: "You" }, members: [{ name: "You", role: "owner", joined: 0, you: true }], invites: [],
     sharing: { chats: "private", skills: "ask", knowledge: "ask" } };
@@ -22,7 +23,7 @@
   const select = (name, value, opts, live) => `<select class="ss" data-set="${name}" ${live ? "" : "disabled"}>${opts.map(([v, n]) => `<option value="${v}" ${v === value ? "selected" : ""}>${n}</option>`).join("")}</select>`;
   const btn = (label, attrs = "") => `<button class="sb" ${attrs}>${label}</button>`;
   const engineNote = () => (wsLive ? "" : `<p class="snote">Engine not connected yet. These are the defaults; changes will work once the workspace engine is in.</p>`);
-  const head = (t, sub) => `<h1>${t}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}`;
+  const head = (t, sub) => ptop(`settings ${t.toLowerCase().split(" ")[0]}`, t, sub);
 
   async function loadWs() {
     const w = await json(["view", "workspace"]).catch(() => null);
@@ -81,9 +82,9 @@
       const count = (f) => L.filter(f).reduce((n, l) => n + l.files.length, 0);
       const ws_ = count((l) => l.scope === "org" || l.scope.startsWith("team:")), pr = count((l) => l.scope.startsWith("project:")), me = count((l) => /^(person|agent):/.test(l.scope));
       return head("Knowledge levels", "Every item lives at one level. Agents load all the levels that apply to them.") + engineNote() + group("", [
-        row("Workspace", `${ws_} item${ws_ === 1 ? "" : "s"} · gets items only when someone says yes to sharing.`, `<a class="sb" href="#/levels/org">Open</a>`),
-        row("Project", `${pr} item${pr === 1 ? "" : "s"} · the curator writes here from chats in that folder.`, `<a class="sb" href="#/levels">Open</a>`),
-        row("Me", `${me} item${me === 1 ? "" : "s"} · the curator writes here from your own chats.`, `<a class="sb" href="#/levels">Open</a>`),
+        row("Workspace", `${ws_} item${ws_ === 1 ? "" : "s"} · gets items only when someone says yes to sharing.`, `<a class="sb" href="#/knowledge/org">Open</a>`),
+        row("Project", `${pr} item${pr === 1 ? "" : "s"} · the curator writes here from chats in that folder.`, `<a class="sb" href="#/knowledge">Open</a>`),
+        row("Me", `${me} item${me === 1 ? "" : "s"} · the curator writes here from your own chats.`, `<a class="sb" href="#/knowledge">Open</a>`),
       ]) + group("Defaults", [
         row("Skills", "Where new workflows go when the curator suggests sharing.", select("skills", ws.sharing.skills, ASK, wsLive)),
         row("Knowledge", "Where new domain notes, goals and standard work go.", select("knowledge", ws.sharing.knowledge, ASK, wsLive)),
@@ -104,6 +105,9 @@
           row("Knowledge", "Domain notes, goals and standard work.", select("knowledge", ws.sharing.knowledge, ASK, wsLive)),
         ]) + (ws.local_only ? `<p class="snote">Local only for now: the workspace lives on this Mac. Syncing with teammates comes next.</p>` : "");
     },
+    async usage() {
+      return head("Usage", "How much you work with agents, and how often a chat runs into something Gyoza can learn from.") + `<div id="usage-box"><div class="loading"></div></div>`;
+    },
     async privacy() {
       return head("Privacy", "Nothing leaves this Mac today, unless you connect a cloud agent.") + group("", [
         row("Plan logins", "Gyoza never reads them.", `<span class="sv">Stays here</span>`),
@@ -114,21 +118,12 @@
     },
   };
 
-  // The sidebar turns into the section list while settings are open.
+  // In settings the sidebar lists the sections.
   function drawNav(on) {
-    let nav = $("setnav");
-    if (!nav) {
-      $("side").insertAdjacentHTML("beforeend", `<div id="setnav"><a class="back" href="#/new"><span class="ar">←</span>Settings</a>
-        <input class="ssearch" id="ssearch" placeholder="Search settings"><div class="slist" id="slist"></div><div class="sacct" id="sacct"></div></div>`);
-      nav = $("setnav");
-      $("ssearch").oninput = (e) => { const q = e.target.value.toLowerCase(); nav.querySelectorAll(".sn").forEach((a) => (a.hidden = !a.textContent.toLowerCase().includes(q))); };
-    }
-    document.body.classList.add("insettings");
-    $("slist").innerHTML = NAV.map(([key, n]) => `<a class="sn ${key === on ? "on" : ""}" href="#/settings/${key}">${icon(key)}${n}</a>`).join("");
-    const w = ws || DEFAULT_WS;
-    $("sacct").innerHTML = `<i class="sav">${esc((w.me.name || "?")[0].toUpperCase())}</i><div><b>${esc(w.me.name)}</b><span>${esc(w.name)}</span></div>`;
+    $("side-title").textContent = "Settings"; $("side-act").innerHTML = "";
+    $("ctx").innerHTML = `<input class="ssearch" id="ssearch" placeholder="Search settings">${NAV.map(([key, n]) => `<a class="sn ${key === on ? "on" : ""}" href="#/settings/${key}">${icon(key)}<span class="lbl">${n}</span></a>`).join("")}`;
+    $("ssearch").oninput = (e) => { const q = e.target.value.toLowerCase(); $("ctx").querySelectorAll(".sn").forEach((a) => (a.hidden = !a.textContent.toLowerCase().includes(q))); };
   }
-  window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/settings")) document.body.classList.remove("insettings"); });
 
   // Controls that the engine already supports.
   function wire(sec) {
@@ -146,6 +141,7 @@
     }));
     if ($("s-upd")) $("s-upd").onclick = () => runUpdate();
     if ($("s-recheck")) $("s-recheck").onclick = () => render("you", true);
+    if ($("usage-box")) activity($("usage-box"));
   }
   const alertLine = (t) => main.querySelector(".page")?.insertAdjacentHTML("afterbegin", `<p class="snote err">${esc(t)}</p>`);
 

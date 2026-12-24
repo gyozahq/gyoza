@@ -87,7 +87,32 @@ async fn app_update(app: tauri::AppHandle, install: bool) -> Result<Option<Strin
     Ok(Some(update.version))
 }
 
+/// Apps opened from the Dock get a bare PATH, so `claude` and `codex` would not be found.
+/// Take the PATH the person's login shell uses, falling back to the usual install folders.
+fn fix_path() {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let from_shell = Command::new(&shell)
+        .args(["-ilc", "printf %s \"$PATH\""])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|p| p.contains('/'));
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut parts: Vec<String> = from_shell.unwrap_or_default().split(':').filter(|x| !x.is_empty()).map(String::from).collect();
+    for extra in [format!("{home}/.local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()] {
+        if !parts.contains(&extra) { parts.push(extra); }
+    }
+    for x in std::env::var("PATH").unwrap_or_default().split(':') {
+        if !x.is_empty() && !parts.iter().any(|p| p == x) { parts.push(x.into()); }
+    }
+    std::env::set_var("PATH", parts.join(":"));
+}
+
 fn main() {
+    fix_path();
     // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
