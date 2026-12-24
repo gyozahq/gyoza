@@ -142,7 +142,8 @@ def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
         if t := mine(d):
             threads = _threads(t)
             threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
-            t.update(threads[tool], agent=tool, threads=threads, updated=time.time())
+            # pid is this run's process while it goes, so a long run is not taken for a stopped one.
+            t.update(threads[tool], agent=tool, threads=threads, pid=0 if run else os.getpid(), updated=time.time())
             if run:
                 t.setdefault("runs", []).append(run)
 

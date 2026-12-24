@@ -99,4 +99,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
     assert (repo / "done.txt").exists() and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
     assert started == [("APP-2", "claude", "")]  # one run at once; the run picks the ticket's model
+    # A run started from the app is known to be alive however long it takes.
+    tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
+    assert lead.alive({**tickets.all_tickets()[1], "updated": 0})
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
