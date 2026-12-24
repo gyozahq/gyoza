@@ -1308,9 +1308,13 @@ function newProject() {
     const btn = ev.target.querySelector("button");
     btn.disabled = true; btn.textContent = "Opening";
     let p;
-    try { p = await json(["project", "add", new FormData(ev.target).get("where").trim()]); }
+    try {
+      p = await json(["project", "add", new FormData(ev.target).get("where").trim()]);
+      data.projects = await json(["view", "projects"]);
+    }
     catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
-    location.hash = `#/folder/${encodeURIComponent(p.path)}`;
+    const i = data.projects.findIndex((project) => project.path === p.path);
+    location.hash = i >= 0 ? `#/projects/${i}` : `#/folder/${encodeURIComponent(p.path)}`;
   };
 }
 

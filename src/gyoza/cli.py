@@ -131,6 +131,8 @@ def add_project(where: str) -> Path:
     import re
     import subprocess
 
+    from .local import remember_project
+
     if re.match(r"^(https?://|git@)", where):
         name = re.sub(r"\.git$", "", where.rstrip("/").split("/")[-1].split(":")[-1])
         base = Path.home() / "Projects"
@@ -139,10 +141,12 @@ def add_project(where: str) -> Path:
             done = subprocess.run(["git", "clone", where, str(folder)], capture_output=True, text=True)
             if done.returncode:
                 raise SystemExit((done.stderr.strip().splitlines() or ["git clone failed"])[-1])
-        return folder
-    folder = Path(where).expanduser().resolve()
+    else:
+        folder = Path(where).expanduser()
+    folder = folder.resolve()
     if not folder.is_dir():
         raise SystemExit(f"no such folder: {folder}")
+    remember_project(folder)
     return folder
 
 
