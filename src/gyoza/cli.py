@@ -228,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
             print(team.link(argv[2]))
         elif sub == ["messages"]:
             print(json.dumps(team.messages()))
+        elif sub == ["read"]:  # the person's own unread messages, marked read
+            print(json.dumps(team.inbox("you")))
         else:
             print(json.dumps(team.members()))
         return 0

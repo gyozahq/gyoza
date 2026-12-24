@@ -90,9 +90,17 @@ document.addEventListener("click", (e) => {
 
 // ---------- Sidebar ----------
 async function loadSide() {
-  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), json(["view", "projects"]), json(["view", "connections"])]);
-  ["lessons", "agents", "projects", "connections"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
+  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), json(["view", "projects"]), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
+  ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
+}
+
+// What waits on the person: messages agents sent them, and changes that need their yes.
+function drawNeeds() {
+  const you = (data.team || []).find((m) => m.name === "you"), asks = (data.waiting || []).filter((w) => w.kind !== "untested");
+  const rows = [you?.unread && `<a class="nav need" href="#/team"><span class="dot"></span><span class="lbl">${you.unread} message${you.unread === 1 ? "" : "s"} from your agents</span></a>`,
+    ...asks.map((w) => `<a class="nav need" href="#/curator"><span class="dot"></span><span class="lbl">${w.kind === "test" ? "A test waits for your yes" : "Tested changes ready to go live"}</span></a>`)].filter(Boolean);
+  $("needs").innerHTML = rows.length ? `<div class="head"><span>Needs you</span></div>${rows.join("")}` : "";
 }
 
 // Projects open in the sidebar, kept across launches.
@@ -106,6 +114,7 @@ function currentProject() {
 }
 
 function drawSide() {
+  drawNeeds();
   const lessons = data.lessons.flatMap((s) => s.lessons);
   $("you-count").textContent = lessons.length || "";
   $("agents").innerHTML = data.agents.map((a) => {
@@ -306,12 +315,12 @@ async function curatorPage() {
 }
 
 // ---------- Team: every agent, on this Mac or in the cloud, and the messages between them ----------
-const WHERE = { "this Mac": "On this Mac", cloud: "Cloud", "always-on agent": "Always-on" };
+const WHERE = { person: "You", "this Mac": "On this Mac", cloud: "Cloud", "always-on agent": "Always-on" };
 async function teamPage() {
   crumb("Team");
   page(`<div class="loading">Loading the team…</div>`);
   let ms, msgs;
-  try { [ms, msgs] = await Promise.all([json(["team"]), json(["team", "messages"])]); } catch (e) { return page(`<p class="sub">Could not load the team: ${esc(e)}</p>`); }
+  try { [ms, msgs] = await Promise.all([json(["team"]), json(["team", "messages"])]); json(["team", "read"]).then(loadSide).catch(() => {}); } catch (e) { return page(`<p class="sub">Could not load the team: ${esc(e)}</p>`); }
   if (!location.hash.startsWith("#/team")) return;
   const who = (n) => (n === "you" ? "You" : n);
   page(`<h1>Team</h1>
@@ -324,7 +333,7 @@ async function teamPage() {
     <div id="msgs">${msgs.slice().reverse().map((r) => `<div class="feed"><span class="when">${ago(r.at)}</span><div class="grow">
       <div><b>${esc(who(r.from))}</b> <span class="lvl">to</span> <b>${esc(r.to)}</b></div><div class="about">${esc(r.text)}</div></div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
     <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea>
-      <div class="crow"><select class="model" name="to">${ms.map((m) => `<option>${esc(m.name)}</option>`).join("")}</select><button class="pill">Send</button></div></form>`);
+      <div class="crow"><select class="model" name="to">${ms.filter((m) => m.name !== "you").map((m) => `<option>${esc(m.name)}</option>`).join("")}</select><button class="pill">Send</button></div></form>`);
   $("tsend").onsubmit = async (e) => {
     e.preventDefault();
     const text = $("tsay").value.trim(), to = new FormData(e.target).get("to");

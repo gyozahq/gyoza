@@ -452,3 +452,5 @@ table.grid td { padding: 9px 10px; border-bottom: 1px solid var(--line); color: 
 .cs.sign-in { color: var(--text-2); }
 .feed .s { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #333; }
 .feed .s.ok { background: var(--yuzu); }
+.nav.need .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--yuzu); margin: 0 6px 0 4px; flex: none; }
+.nav.need .lbl { color: var(--text); }

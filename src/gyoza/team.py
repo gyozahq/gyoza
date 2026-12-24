@@ -62,7 +62,8 @@ def messages(limit: int = 50) -> list[dict]:
 
 
 def members() -> list[dict]:
-    out = [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
+    out = [{"name": "you", "about": "The person. Message them when you need a decision or an answer.", "where": "person"}]
+    out += [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
     out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0)} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
     for m in out:
