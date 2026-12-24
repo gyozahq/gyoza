@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use tauri::ipc::Channel;
+use tauri_plugin_updater::UpdaterExt;
 use std::{thread, time::Duration};
 
 /// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
@@ -57,6 +58,19 @@ async fn chat(args: Vec<String>, on_event: Channel<String>) -> Result<(), String
     .map_err(|e| e.to_string())?
 }
 
+/// A newer app release, if there is one. With `install`, downloads it, replaces this app and restarts.
+#[tauri::command]
+async fn app_update(app: tauri::AppHandle, install: bool) -> Result<Option<String>, String> {
+    let Some(update) = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if install {
+        update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+        app.restart();
+    }
+    Ok(Some(update.version))
+}
+
 fn main() {
     // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
@@ -75,7 +89,8 @@ fn main() {
         }
     });
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![gyoza, chat])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![gyoza, chat, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }
