@@ -87,6 +87,13 @@ CLAUDE_EDIT_SETTINGS = {
     "permissions": {"blockReadsOutsideWorkingDirectories": True},
 }
 
+# What a new Claude thread can start without: the person's own rule files (~/.claude/rules), and every
+# connector but Gyoza's two. Project files, hooks and skills always load.
+SKIPS = ("rules", "connectors")
+OWN_SERVERS = ("knowledge-factory", "gyoza-team")
+OWN_MCP = Path.home() / ".gyoza" / "own-mcp.json"
+SKIPPED = Path.home() / ".gyoza" / "skipped.json"  # by session, so a resume starts the same way
+
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 PASTED = Path.home() / ".gyoza" / "attachments"
 
@@ -102,8 +109,34 @@ def save_image(data: str) -> Path:
     return path
 
 
+def _own_servers() -> str:
+    """A connector file with only Gyoza's own two, copied from the person's Claude setup. It can hold keys,
+    so only they can read it."""
+    try:
+        servers = json.loads((Path.home() / ".claude.json").read_text()).get("mcpServers", {})
+    except (OSError, ValueError):
+        servers = {}
+    OWN_MCP.parent.mkdir(parents=True, exist_ok=True)
+    OWN_MCP.touch(mode=0o600)
+    OWN_MCP.write_text(json.dumps({"mcpServers": {k: v for k, v in servers.items() if k in OWN_SERVERS}}))
+    return str(OWN_MCP)
+
+
+def _skipped() -> dict:
+    try:
+        return json.loads(SKIPPED.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def loads() -> dict:
+    """What a new Claude thread loads that it can start without: the size of the person's rule files."""
+    files = list((Path.home() / ".claude" / "rules").rglob("*.md"))
+    return {"rules": {"files": len(files), "kb": round(sum(f.stat().st_size for f in files) / 1000)}}
+
+
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
-            access: str = "edit", attach: list[str] | None = None) -> list[str]:
+            access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
@@ -116,8 +149,13 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
-    if claude_mode == "acceptEdits":
-        head += ["--settings", json.dumps(CLAUDE_EDIT_SETTINGS)]
+    settings = dict(CLAUDE_EDIT_SETTINGS) if claude_mode == "acceptEdits" else {}
+    if "rules" in (without or []):
+        settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
+    if settings:
+        head += ["--settings", json.dumps(settings)]
+    if "connectors" in (without or []):
+        head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
         if Path(a).parent.parent == PASTED:
@@ -321,7 +359,7 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None) -> int:
+         access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None) -> int:
     """Run one message and print its events as they happen."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -329,10 +367,13 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     start, session, done = time.time(), resume, None
     limit, resets, error = None, 0, ""
+    started = 0  # tokens a new thread's first call read, before any work
+    without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
+    without = without if tool == "claude" else []
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
-    cmd = command(tool, folder, text, resume, model, effort, access, attach)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -354,10 +395,16 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
+        if tool == "claude" and not resume and not started and d.get("type") == "assistant" and not d.get("parent_tool_use_id"):
+            u = (d.get("message") or {}).get("usage") or {}
+            started = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
                 _note(folder, tool, session)
+                if without and session:
+                    SKIPPED.parent.mkdir(parents=True, exist_ok=True)
+                    SKIPPED.write_text(json.dumps({**_skipped(), session: without}))
             if ev["t"] == "done":
                 done = ev
                 continue
@@ -382,6 +429,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         _keep_limit(tool, limit)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
     _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
                                   **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
