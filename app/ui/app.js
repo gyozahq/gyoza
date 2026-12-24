@@ -1081,8 +1081,10 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
-    startChat(p.path, p.name); $("say").value = text;
-    $("composer").elements.tool.value = tool; $("composer").requestSubmit();
+    startChat(p.path, p.name);
+    const f = $("composer");
+    await f.ready; // the new box has no model, access or trims until then
+    $("say").value = text; f.pickTool(tool); f.requestSubmit();
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1126,11 +1128,15 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
 const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+  e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+let loadsP; // what a new Claude thread loads that it can start without
+const loads = () => (loadsP ||= json(["view", "loads"]).catch(() => null));
+const skips = () => (localStorage.getItem("pick:without") || "").split(",").filter(Boolean);
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
@@ -1144,17 +1150,21 @@ async function fillModels(f) {
   const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
+  const rules = (await loads())?.rules;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
+    const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+      + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
+        ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -1178,6 +1188,7 @@ async function fillModels(f) {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
     if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); pop.hidden = true; }
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
@@ -1271,11 +1282,12 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
+    const without = resume ? "" : skips().join(",");
     const files = $("composer")?.sending || [];
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });
