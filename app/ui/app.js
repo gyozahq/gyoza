@@ -1063,11 +1063,16 @@ async function showChanges(folder) {
   const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
     const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1].replace(/^dev\/null$/, "");
     const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
+    let ln = 0;  // the line number in the new file, from each hunk header
     const body = chunk.split("\n").filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(l))
-      .map((l) => `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</div>`).join("");
+      .map((l) => {
+        if (l.startsWith("@@")) { ln = +(l.match(/\+(\d+)/) || [, 1])[1] - 1; return `<div class="h">${esc(l)}</div>`; }
+        const at = l.startsWith("-") ? ln : ++ln;
+        return `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : ""}" data-file="${esc(name)}" data-line="${at}">${esc(l) || " "}</div>`;
+      }).join("");
     return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
   });
-  c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-re">Refresh</button></div>
+  c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-send" hidden></button><button class="act" id="ch-re">Refresh</button></div>
     <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>
     <div class="ch-err" id="ch-err"></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
   wireChanges(folder, d);
@@ -1078,8 +1083,43 @@ function finishBar(folder, d) {
     d.copy ? `<button class="act" id="ch-merge">Merge into the project</button>` : ""].join("");
   return bits ? `<div class="ch-do">${bits}</div>` : "";
 }
+// Notes on diff lines: click a line, write what to change, then send every note to the agent at once.
+const notes = [];
+function drawNotes() {
+  const b = $("ch-send");
+  if (!b) return;
+  b.hidden = !notes.length || !$("say");
+  b.textContent = `Send ${plural(notes.length, "note")} to the agent`;
+}
+function wireNotes() {
+  const c = $("changes");
+  c.querySelectorAll(".diff > div[data-line]").forEach((row) => (row.onclick = () => {
+    if (row.nextElementSibling?.classList.contains("lnote")) return row.nextElementSibling.querySelector("input")?.focus();
+    row.insertAdjacentHTML("afterend", `<form class="lnote"><input placeholder="What should change here?" autocomplete="off"></form>`);
+    const f = row.nextElementSibling, inp = f.querySelector("input");
+    inp.focus();
+    inp.onkeydown = (e) => { if (e.key === "Escape") f.remove(); };
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const text = inp.value.trim();
+      if (!text) return f.remove();
+      notes.push({ file: row.dataset.file, line: row.dataset.line, code: row.textContent.slice(1).trim(), text });
+      f.outerHTML = `<div class="lnote done">${esc(text)}</div>`;
+      drawNotes();
+    };
+  }));
+  $("ch-send").onclick = () => {
+    const say = $("say");
+    if (!say || !notes.length) return;
+    say.value = "Please address these notes on your changes:\n" + notes.map((n) => `- ${n.file}:${n.line} (\`${n.code.slice(0, 80)}\`): ${n.text}`).join("\n");
+    notes.length = 0; drawNotes();
+    say.form.requestSubmit();
+  };
+  drawNotes();
+}
 function wireChanges(folder, d) {
   const c = $("changes"), err = (e) => ($("ch-err").textContent = String(e).replace(/^Error: /, ""));
+  wireNotes();
   $("ch-re").onclick = () => showChanges(folder);
   c.querySelectorAll(".undo").forEach((b) => (b.onclick = async (e) => {
     e.preventDefault(); e.stopPropagation(); b.disabled = true;
