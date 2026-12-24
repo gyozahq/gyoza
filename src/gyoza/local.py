@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
 from knowledge_factory import importer
 from knowledge_factory.sync import START
 
+from . import tickets
+
+ADDED = Path.home() / ".gyoza" / "projects.jsonl"
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
 OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
@@ -73,32 +77,61 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
-def chats(days: int = 60) -> list[dict]:
-    """Every Claude Code and Codex chat from the last `days`, newest first."""
+def chats(days: int = 60, since: float = 0) -> list[dict]:
+    """Every Claude Code and Codex chat from the last `days`, newest first.
+    With `since`, only files changed after that time are opened."""
     found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
-    out = [h for p, tool in found if (h := _head(p, tool)) and _project(h["cwd"])]
+    out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
+
+
+def _added() -> set[str]:
+    try:
+        return {json.loads(line) for line in ADDED.read_text().splitlines()}
+    except FileNotFoundError:
+        return set()
+
+
+def remember_project(folder: Path) -> None:
+    if str(folder) not in _added():
+        ADDED.parent.mkdir(parents=True, exist_ok=True)
+        with ADDED.open("a") as f:
+            f.write(json.dumps(str(folder)) + "\n")
+
+
+LIVE = 30  # seconds after its last write that a chat still counts as running
+
+
+def live() -> list[dict]:
+    """The chats being written right now, whoever started them."""
+    return chats(1, time.time() - LIVE)
 
 
 def projects(days: int = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
-    by: dict[str, dict] = {}
+    by: dict[str, list] = {}
     for c in chats(days):
-        home = _home_of(c["cwd"])
-        p = by.setdefault(home, {"path": home, "name": Path(home).name, "time": c["time"], "chats": [],
-                                 "synced": _synced(Path(home))})
-        p["chats"].append(c)
-    return list(by.values())
+        by.setdefault(_home_of(c["cwd"]), []).append(c)
+    folders = _added() | {t["project"] for t in tickets.all_tickets()}
+    for folder in sorted(folders - by.keys()):
+        if Path(folder).is_dir():
+            by[folder] = []
+    return [{"path": path, "name": Path(path).name, "time": cs[0]["time"] if cs else 0,
+             "chats": cs, "synced": _synced(Path(path))} for path, cs in by.items()]
 
 
-def chat(chat_id: str) -> dict:
-    """One chat in full: each request with the agent's replies and the tools it used."""
+def chat(chat_id: str, since: float = 0) -> dict:
+    """One chat in full: each request with the agent's replies and the tools it used.
+    A file that has not changed after `since` is not read again."""
     tool, _, path = chat_id.partition(":")
     p = Path(path)
     if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
         return {"id": chat_id, "turns": []}
+    changed = p.stat().st_mtime  # taken before reading, so a write during the read is seen next time
+    if changed <= since:
+        return {"id": chat_id, "time": changed, "same": True}
     turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
-    return {"id": chat_id, "tool": tool, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+    return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
@@ -284,3 +317,43 @@ def noticed(session: str) -> dict:
             if key in d.get("evidence", []):
                 taught.append(d)
     return {"moments": moments, "taught": taught}
+
+
+def _said(o: dict) -> list[str]:
+    """What the person or the agent wrote in one chat-file line (Claude Code or Codex), without
+    injected instructions, tool calls or tool output."""
+    if o.get("isMeta") or o.get("type") not in ("user", "assistant", "response_item"):
+        return []
+    m = o.get("message") or o.get("payload") or {}
+    content = m.get("content")
+    items = [content] if isinstance(content, str) else [
+        x.get("text", "") for x in content or [] if isinstance(x, dict) and x.get("type") in ("text", "input_text", "output_text")]
+    return [t for t in items if t and not t.lstrip().startswith("<")]
+
+
+def search(query: str, days: int = 60, limit: int = 30) -> list[dict]:
+    """Chats whose words contain the query, newest first, each with the matching passage."""
+    q = query.strip().lower()
+    if len(q) < 2:
+        return []
+    found = []
+    for c in chats(days):
+        path = Path(c["id"].split(":", 1)[1])
+        try:
+            with path.open(errors="replace") as fh:
+                for line in fh:
+                    if q not in line.lower():
+                        continue
+                    try:
+                        hit = next((t for t in _said(json.loads(line)) if q in t.lower()), "")
+                    except ValueError:
+                        continue
+                    if hit:
+                        i = hit.lower().index(q)
+                        found.append({**c, "snippet": " ".join(hit[max(0, i - 60): i + 90].split())})
+                        break
+        except OSError:
+            continue
+        if len(found) >= limit:
+            break
+    return found

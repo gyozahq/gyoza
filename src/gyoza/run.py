@@ -1,0 +1,54 @@
+"""Run a project's own commands (tests, dev server, builds) and stream their output to the app."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def scripts(folder: str) -> list[dict]:
+    """The commands a project already defines: package.json scripts, Makefile targets, pytest, cargo."""
+    f = Path(folder).expanduser()
+    found: list[dict] = []
+    pkg = f / "package.json"
+    if pkg.exists():
+        pm = next((m for lock, m in (("pnpm-lock.yaml", "pnpm"), ("bun.lock", "bun"), ("bun.lockb", "bun"), ("yarn.lock", "yarn"))
+                   if (f / lock).exists()), "npm")
+        try:
+            names = json.loads(pkg.read_text()).get("scripts", {})
+        except (ValueError, OSError):
+            names = {}
+        found += [{"name": n, "cmd": f"{pm} run {n}"} for n in names]
+    mk = f / "Makefile"
+    if mk.exists():
+        targets = re.findall(r"^([A-Za-z][\w-]*):(?!=)", mk.read_text(errors="ignore"), re.M)
+        found += [{"name": f"make {t}", "cmd": f"make {t}"} for t in dict.fromkeys(targets)]
+    if (f / "pyproject.toml").exists() or (f / "tests").is_dir() and any((f / "tests").glob("test_*.py")):
+        found.append({"name": "pytest", "cmd": ".venv/bin/python -m pytest -q" if (f / ".venv").exists() else "python3 -m pytest -q"})
+    if (f / "Cargo.toml").exists():
+        found += [{"name": "cargo test", "cmd": "cargo test"}, {"name": "cargo run", "cmd": "cargo run"}]
+    return found
+
+
+def run(folder: str, cmd: str, out=sys.stdout) -> int:
+    """Runs one shell command in the folder, printing each output line as an event, then how it ended.
+    Stopping this process stops the command and anything it started."""
+    t0 = time.time()
+    emit = lambda e: (out.write(json.dumps(e) + "\n"), out.flush())  # noqa: E731
+    p = subprocess.Popen([os.environ.get("SHELL", "/bin/zsh"), "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
+                         env={**os.environ, "FORCE_COLOR": "0", "NO_COLOR": "1"})
+    stop = lambda *_: os.killpg(p.pid, signal.SIGTERM)  # noqa: E731
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    for line in p.stdout:
+        emit({"t": "out", "text": line.rstrip("\n")})
+    code = p.wait()
+    emit({"t": "done", "code": code, "ms": int((time.time() - t0) * 1000)})
+    return 0

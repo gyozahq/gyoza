@@ -96,10 +96,42 @@ def daytime(dry: bool) -> str:
     return f"cron: {line}"
 
 
+def open_file(folder: str, path: str, line: str | None = None) -> int:
+    import shlex
+    import shutil
+    import subprocess
+
+    root = Path(folder).expanduser().resolve()
+    target = (root / path).resolve()
+    if not root.is_dir() or not target.is_relative_to(root):
+        raise SystemExit("file is outside the folder")
+    if not target.is_file():
+        raise SystemExit(f"no such file: {path}")
+    if line is not None and not (line.isascii() and line.isdecimal() and int(line) > 0):
+        raise SystemExit("line must be a positive integer")
+
+    configured = os.environ.get("GYOZA_EDITOR")
+    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or "open"]
+    if not cmd:
+        raise SystemExit("empty editor command")
+    if line and Path(cmd[0]).name in ("cursor", "code"):
+        cmd += ["-g", f"{target}:{line}"]
+    else:
+        if line and configured and Path(cmd[0]).name != "open":
+            cmd.append(f"+{line}")
+        cmd.append(str(target))
+    try:
+        return subprocess.run(cmd).returncode
+    except OSError as e:
+        raise SystemExit(str(e)) from e
+
+
 def add_project(where: str) -> Path:
     """A folder to chat in: an existing folder, or a git repo copied into ~/Projects (or home) the first time."""
     import re
     import subprocess
+
+    from .local import remember_project
 
     if re.match(r"^(https?://|git@)", where):
         name = re.sub(r"\.git$", "", where.rstrip("/").split("/")[-1].split(":")[-1])
@@ -109,10 +141,12 @@ def add_project(where: str) -> Path:
             done = subprocess.run(["git", "clone", where, str(folder)], capture_output=True, text=True)
             if done.returncode:
                 raise SystemExit((done.stderr.strip().splitlines() or ["git clone failed"])[-1])
-        return folder
-    folder = Path(where).expanduser().resolve()
+    else:
+        folder = Path(where).expanduser()
+    folder = folder.resolve()
     if not folder.is_dir():
         raise SystemExit(f"no such folder: {folder}")
+    remember_project(folder)
     return folder
 
 
@@ -182,11 +216,22 @@ def transfer(argv: list[str]) -> int:
     return 0
 
 
+def _merged(result: dict, copy: str) -> dict:
+    from . import tickets
+
+    tickets.merged(str(Path(copy).expanduser()))
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["open"]:
+        if len(argv) not in (3, 4):
+            raise SystemExit("usage: gyoza open <folder> <path> [line]")
+        return open_file(*argv[1:])
     if argv[:1] == ["web"]:
         from . import web
 
@@ -299,10 +344,55 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.activity(), default=str))
         return 0
-    if argv[:2] in (["view", "projects"], ["view", "chat"]):
+    if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 
-        print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
+        print(json.dumps(local.projects() if argv[1] == "projects" else local.live(), default=str))
+        return 0
+    if argv[:2] == ["view", "chat"]:
+        from . import local
+
+        print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
+        return 0
+    if argv[:1] == ["tickets"]:
+        from . import tickets as tk
+
+        sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
+        if sub == "run":
+            p = argparse.ArgumentParser(prog="gyoza tickets run")
+            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
+            p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
+            p.add_argument("--say", default="", help="send a note to the ticket's agent")
+            a = p.parse_args(rest)
+            return tk.run(a.id, a.tool, a.access, a.model, say=a.say)
+        do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
+              "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
+              "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
+              "begin": lambda: tk.begin(rest[0])}.get(sub)
+        if not do:
+            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            return 2
+        print(json.dumps(do()))
+        return 0
+    if argv[:1] == ["search"] and len(argv) == 2:
+        from . import local
+
+        print(json.dumps(local.search(argv[1])))
+        return 0
+    if argv[:1] == ["scripts"] and len(argv) == 2:
+        from . import run
+
+        print(json.dumps(run.scripts(argv[1])))
+        return 0
+    if argv[:1] == ["exec"] and len(argv) == 3:
+        from . import run
+
+        return run.run(argv[1], argv[2])
+    if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
+        from . import knowledge
+
+        msg = knowledge.remember(argv[2]) if argv[1] == "remember" else knowledge.wrong(argv[2], argv[3] if len(argv) > 3 else "")
+        print(json.dumps({"text": msg}))
         return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
@@ -311,9 +401,11 @@ def main(argv: list[str] | None = None) -> int:
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
-              "merge": lambda: git.merge_back(argv[2])}.get(argv[1])
+              "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
+              "checkpoint": lambda: git.checkpoint(argv[2]),
+              "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|pr|merge <folder> ...", file=sys.stderr)
+            print("gyoza git copy|undo|commit|pr|merge|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -331,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
+        c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -338,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access)
+        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

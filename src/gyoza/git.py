@@ -104,3 +104,34 @@ def merge_back(folder: str) -> dict:
     _git(repo, "worktree", "remove", str(f))
     _git(repo, "branch", "-d", branch, check=False)
     return {"merged": branch, "into": _git(repo, "branch", "--show-current"), "repo": str(repo)}
+
+
+def checkpoint(folder: str) -> dict:
+    """A snapshot of every file in the folder (new files too) before an agent turn, without touching
+    the branch, the commits or what is staged. Returns the snapshot's id."""
+    import os
+    import tempfile
+
+    f = Path(folder).expanduser()
+    if not main_repo(f):
+        return {"id": ""}
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        run = lambda *a: subprocess.run(["git", "-C", str(f), *a], env=env, capture_output=True, text=True, timeout=120)  # noqa: E731
+        run("add", "-A")
+        tree = run("write-tree").stdout.strip()
+    return {"id": tree}
+
+
+def rewind(folder: str, snapshot: str) -> dict:
+    """Put the folder's files back to a checkpoint: changed files restored, files made since removed."""
+    f = Path(folder).expanduser()
+    keep = set(_git(f, "ls-tree", "-r", "--name-only", snapshot).splitlines())
+    now = set(_git(f, "ls-files", "-co", "--exclude-standard").splitlines())
+    for extra in now - keep:
+        p = (f / extra).resolve()
+        if f.resolve() in p.parents:
+            p.unlink(missing_ok=True)
+    if keep:
+        _git(f, "restore", f"--source={snapshot}", "--worktree", "--", ".")
+    return {"restored": len(keep), "removed": len(now - keep)}

@@ -44,9 +44,19 @@ async fn gyoza(args: Vec<String>) -> Result<String, String> {
 /// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
 #[tauri::command]
 async fn chat(args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
+    pipe("chat", args, id, on_event).await
+}
+
+/// One project command (tests, dev server): runs `gyoza exec <folder> <command>`, streamed the same way.
+#[tauri::command]
+async fn exec(args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
+    pipe("exec", args, id, on_event).await
+}
+
+async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut child = Command::new(bin())
-            .arg("chat")
+            .arg(sub)
             .args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -132,7 +142,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![gyoza, chat, stop, app_update])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![gyoza, chat, exec, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

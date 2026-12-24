@@ -50,13 +50,17 @@ def allowed(args: list) -> bool:
     if not args or not all(isinstance(a, str) for a in args):
         return False
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args == ["export"]
+            or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
             or (args[:2] == ["team", "send"] and len(args) >= 4)
             or args[:1] == ["workspace"] or (args[:1] == ["share"] and len(args) >= 4)
-            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge")))
+            or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
+            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"]))
+            or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong"))
+            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge", "checkpoint", "rewind")))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:

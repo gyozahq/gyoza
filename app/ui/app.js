@@ -37,6 +37,8 @@ const ago = (t) => {
   const m = Math.round((Date.now() / 1000 - secs(t)) / 60);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
+const fresh = (t) => Date.now() / 1000 - t < 30; // a chat file written this recently is still running
+const whenHtml = (c, cls) => `<span class="${cls} ${fresh(c.time) ? "y" : ""}" data-chat="${esc(c.id)}">${fresh(c.time) ? "live" : ago(c.time)}</span>`;
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
@@ -55,7 +57,11 @@ function agentState(a) {
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
-function md(src) {
+function fileLink(folder, path, line = "") {
+  return `<a class="lnk" href="#" data-open-file="${esc(path)}" data-folder="${esc(folder)}" data-line="${esc(line)}">${esc(path)}${line ? ":" + esc(line) : ""}</a>`;
+}
+
+function md(src, folder) {
   const out = [], lines = esc(src).split("\n");
   const inline = (s) => s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -98,8 +104,29 @@ function md(src) {
       out.push(`<p>${inline(para.join("<br>"))}</p>`);
     }
   }
-  return `<div class="md">${out.join("")}</div>`;
+  const html = `<div class="md">${out.join("")}</div>`;
+  if (!folder || !src.includes("`")) return html;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const code of template.content.querySelectorAll(":not(pre) > code")) {
+    const match = code.textContent.match(/^([\w.@+/-]+)(?::([1-9]\d*))?$/);
+    if (!match) continue;
+    const [, path, line] = match;
+    if (path.startsWith("/") || path.endsWith("/") || path.split("/").includes("..")) continue;
+    if (path.includes("/") || /\.(py|js|jsx|ts|tsx|html?|css|rs|go|java|c|cpp|h|sh|json|ya?ml|toml|md|txt|sql|lock|svg)$/i.test(path))
+      code.innerHTML = fileLink(folder, path, line);
+  }
+  return template.innerHTML;
 }
+
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.("[data-open-file]");
+  if (!link) return;
+  e.preventDefault();
+  const { folder, openFile, line } = link.dataset;
+  link.removeAttribute("title");
+  kf(["open", folder, openFile, ...(line ? [line] : [])]).catch((err) => { link.title = String(err); });
+});
 
 // Copy buttons on code blocks, and "show all" on long tool output.
 document.addEventListener("click", (e) => {
@@ -117,6 +144,25 @@ async function loadSide() {
   ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
   plans().then(drawMe);
+}
+
+// Marks the threads being written right now, whoever started them. A thread not seen before reloads the projects.
+let liveIds = "";
+async function markLive() {
+  if (document.hidden || !data.projects) return;
+  const byId = () => new Map(data.projects.flatMap((p) => p.chats.map((c) => [c.id, c])));
+  try {
+    const now = await json(["view", "live"]);
+    let known = byId();
+    if (now.some((c) => !known.has(c.id))) { data.projects = await json(["view", "projects"]); known = byId(); }
+    for (const c of now) if (known.has(c.id)) known.get(c.id).time = c.time;
+    const ids = now.map((c) => c.id).sort().join();
+    if (ids !== liveIds) { liveIds = ids; drawSide(); }
+    document.querySelectorAll("[data-chat]").forEach((el) => {
+      const c = known.get(el.dataset.chat);
+      if (c) el.outerHTML = whenHtml(c, el.classList[0]);
+    });
+  } catch {}
 }
 
 // What waits on the person: messages agents sent them, and changes that need their yes.
@@ -163,7 +209,7 @@ function projectsHtml() {
     const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = [...p.chats].sort((x, y) => y.time - x.time);
     return `<div class="proj ${isOpen ? "open" : ""}" data-path="${esc(p.path)}"><div class="prow"><button class="tw" aria-label="Show threads">${CHEVI}</button>
       <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${p.chats.length || ""}</span></div>
-      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")
+      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span>${whenHtml(c, "meta")}</a>`).join("")
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
@@ -593,8 +639,8 @@ function agent(name) {
       : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
     `<div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
-        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "")}</div></details>`).join("")}</div></details>` : ""}
-      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "")}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
+        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
+      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
       <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
@@ -650,10 +696,90 @@ function project(i) {
     <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
     ${composer(true)}</div>
+    <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}`);
   $("composer").classList.add("top");
-  wire(async (text, tool) => { startChat(p.path, p.name); $("say").value = text; $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit(); });
+  wire((text) => openThread(p.path, p.name, text));
+  tickets(p.path);
+}
+
+// ---------- Tickets: a project's work items; starting one opens a thread in its own copy of the repo ----------
+const TICKET = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
+const isCopy = (folder) => folder.includes("/.gyoza/worktrees/");
+const liveCopies = new Set(); // copies with a run in progress in this window
+// The ticket's thread: the one saved on it, or the newest chat in its copy while the first run is going.
+const ticketChat = (t) => t.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
+
+function tickets(folder) {
+  const box = $("tickets");
+  box.innerHTML = `<div class="section" style="margin-top:44px"><span class="grow">Tickets</span><button type="button" class="act" id="tk-new">New ticket</button></div>
+    <form class="new" id="tk-add" hidden><label>Title<input name="title" required autocomplete="off"></label><label>Details (optional)<textarea name="body" rows="3"></textarea></label><div><button class="act">Add ticket</button></div></form>
+    <div class="err" id="tk-err"></div><div id="tk-list"></div>`;
+  const add = $("tk-add"), err = (e) => { if (box.isConnected) $("tk-err").textContent = String(e).replace(/^Error: /, ""); };
+  box.redraw = () => drawTickets(folder).catch(err);
+  $("tk-new").onclick = () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.title.focus(); };
+  add.onsubmit = async (e) => {
+    e.preventDefault();
+    const title = add.elements.title.value.trim(), btn = add.querySelector("button");
+    if (!title) return;
+    btn.disabled = true; err("");
+    try { await json(["tickets", "add", folder, title, add.elements.body.value.trim()]); add.reset(); add.hidden = true; box.redraw(); }
+    catch (x) { err(x); }
+    btn.disabled = false;
+  };
+  $("tk-list").onclick = async (e) => {
+    const b = e.target.closest("button[data-id]");
+    if (!b) return;
+    b.disabled = true; b.textContent = "Starting"; err("");
+    try {
+      const t = await json(["tickets", "begin", b.dataset.id]);
+      history.pushState(null, "", `#/folder/${encodeURIComponent(t.copy)}`);
+      await openThread(t.copy, t.id, t.prompt);
+    } catch (x) { err(x); b.disabled = false; b.textContent = "Start"; }
+  };
+  box.redraw();
+}
+
+async function drawTickets(folder) {
+  const list = await json(["tickets", "list", folder]);
+  // Read the chats again when a started ticket's thread is not among them yet.
+  if (list.some((t) => ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await json(["view", "projects"]); drawSide(); }
+  if (!$("tk-list")) return;
+  const line = (t) => {
+    const id = ticketChat(t), tag = id ? "a" : "div", live = liveCopies.has(t.copy);
+    return `<${tag} class="chat-row"${id ? ` href="#/chat/${encodeURIComponent(id)}"` : ""}><span>${MARK[t.agent] || ""}</span>
+      <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
+      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></${tag}>`;
+  };
+  const of = (s) => list.filter((t) => t.status === s), done = of("done");
+  $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
+    + (done.length ? `<details><summary class="tlh">${CHEV}${TICKET.done} ${done.length}</summary>${done.map(line).join("")}</details>` : "")
+    || `<p class="none">No tickets yet.</p>`;
+}
+
+// Sends one message. In a ticket's copy the ticket follows the run: doing, then review (back to do if it failed).
+async function runTurn(tool, folder, text, resume, box) {
+  const turn = stream(tool, folder, text, resume, box);
+  if (!isCopy(folder)) return turn;
+  const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
+  liveCopies.add(folder);
+  try {
+    const t = await json(["tickets", "list"]).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
+    if (t) await json(["tickets", "set", t.id, "status=doing", `agent=${tool}`]).catch(problem);
+    const e = await turn;
+    if (t) await json(["tickets", "set", t.id, `status=${e.ok === false ? "todo" : "review"}`, ...(e.chat ? [`chat=${e.chat}`] : [])]).catch(problem);
+    return e;
+  } finally { liveCopies.delete(folder); $("tickets")?.redraw?.(); }
+}
+
+// Opens a new thread and sends its first message with the picked agent, model and access.
+async function openThread(folder, name, text) {
+  startChat(folder, name);
+  const f = $("composer"), say = $("say");
+  await f.ready;
+  say.value = text;
+  f.requestSubmit();
 }
 
 const shortArgs = (raw) => {
@@ -734,7 +860,7 @@ function row(s, cwd) {
 function stepsHtml(steps, cwd) {
   let html = "", run = "";
   for (const s of steps) {
-    if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text)}</div>`; }
+    if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text, cwd)}</div>`; }
     else run += row(s, cwd);
   }
   return html + (run ? `<div class="tools">${run}</div>` : "");
@@ -749,11 +875,13 @@ async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
-  if (p) acts(p.path);
+  const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
+  if (p) acts(folder);
   page(BUN);
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
+  if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
   // Problems the factory noted, placed on the turn whose message holds the person's quote.
   const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -776,17 +904,22 @@ async function chat(id) {
     $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
   }
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
-  let n = 0;
+  let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
+  const liveAt = (i) => live && i === c.turns.length - 1;
+  // A turn's work and its closing text. While it runs, a text followed by more work counts as work.
+  const split = (t, on) => {
+    const steps = t.steps || [], last = on && steps.at(-1)?.t !== "text" ? -1 : steps.findLastIndex((x) => x.t === "text");
+    return [steps.filter((_, k) => k !== last), steps[last]];
+  };
   const one = (t, i) => {
-    const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
-    const work = last < 0 ? steps : steps.filter((_, k) => k !== last);
+    const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
-      ${steps.length ? `<div class="reply">
-      ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
-      ${last >= 0 ? md(steps[last].text) : ""}
-      ${foot ? `<div class="foot">${foot}</div>` : ""}</div>` : ""}`;
+      ${on || said || work.length ? `<div class="reply">
+      ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
+      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
@@ -795,19 +928,57 @@ async function chat(id) {
     if (n >= c.turns.length) io.disconnect();
   };
   // Tool calls render only when their fold is opened, so long chats stay fast.
-  box.addEventListener("toggle", (e) => {
-    const d = e.target;
-    if (!d.classList?.contains("worked") || !d.open) return;
-    const list = d.querySelector(".calls");
-    if (list.innerHTML) return;
-    const t = c.turns[+d.closest("section").dataset.i], last = t.steps.findLastIndex((x) => x.t === "text");
-    list.innerHTML = stepsHtml(t.steps.filter((_, k) => k !== last), t.cwd);
-  }, true);
+  const fill = (d) => {
+    const list = d.querySelector(".calls"), i = +d.closest("section").dataset.i, t = c.turns[i];
+    if (!list.innerHTML && t) list.innerHTML = stepsHtml(split(t, liveAt(i))[0], t.cwd || p?.path);
+  };
+  box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
+  const update = (next) => {
+    const was = c, wasLive = live, i = was.turns.length - 1, all = n > i;
+    c = next; live = fresh(c.time) && c.time > settled;
+    if (c.time <= settled) { if (all) n = c.turns.length; return; }
+    if (c === was && live === wasLive) return;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const y = main.scrollTop, atEnd = main.scrollHeight - y - main.clientHeight < 240;
+    const sec = box.querySelector(`section[data-i="${i}"]`);
+    if (sec && (wasLive || liveAt(i) || !same(was.turns[i], c.turns[i]))) {
+      const calls = (t) => t.steps.filter((s) => s.t !== "text");
+      const rows = [...sec.querySelectorAll(".calls .tool")], before = calls(was.turns[i]), after = calls(c.turns[i]);
+      const old = sec.querySelector(".worked");
+      sec.innerHTML = one(c.turns[i], i);
+      const fold = sec.querySelector(".worked");
+      // A run that starts opens the fold; after that it stays as the person left it. When the run ends it
+      // closes, unless they are reading further up.
+      if (fold && old && (wasLive || !liveAt(i))) fold.open = old.open && (liveAt(i) || !wasLive || !atEnd);
+      if (fold?.open) fill(fold);
+      // Unchanged rows are put back as they were, so an opened one stays open.
+      if (rows.length === before.length)
+        sec.querySelectorAll(".calls .tool").forEach((el, k) => rows[k] && same(before[k], after[k]) && el.replaceWith(rows[k]));
+    }
+    if (all) while (n < c.turns.length) more();
+    main.scrollTop = atEnd ? main.scrollHeight : y;
+  };
+  // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
+  const busy = () => $("composer")?.dataset.busy;
+  const watch = async () => {
+    if (!box.isConnected) return;
+    if (!document.hidden && !busy()) {
+      const next = await json(["view", "chat", id, String(c.time)]).catch(() => null);
+      if (next?.time && box.isConnected && !busy()) update(next.same ? c : next);
+    }
+    setTimeout(watch, live ? 2000 : 10000);
+  };
+  setTimeout(watch, 2000);
   if (p) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
-    await stream(meta?.tool || "claude", p.path, text, sessionOf(id), box);
+    await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
+    // The message just streamed is in the file too, so take it as shown.
+    settled = Date.now() / 1000 + 5; live = false;
+    c = await json(["view", "chat", id]).catch(() => c);
+    if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   });
 }
@@ -846,6 +1017,39 @@ function home() {
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
 }
+const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+// Files dropped anywhere on the window go to the chat box on screen.
+window.__TAURI__?.event?.listen("tauri://drag-drop", (e) => $("composer")?.addFiles?.(e.payload?.paths));
+// Under every reply: teach Gyoza something, or say the answer was wrong. Both feed the knowledge factory.
+const TEACH = `<span class="teach"><button type="button" data-k="remember">Remember</button><button type="button" data-k="wrong">That was wrong</button></span>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".teach button");
+  if (!b) return;
+  const reply = b.closest(".reply"), k = b.dataset.k;
+  reply.querySelector(".tbox")?.remove();
+  reply.insertAdjacentHTML("beforeend", `<form class="tbox"><input placeholder="${k === "remember" ? "What should your agents remember? e.g. use pnpm in this repo" : "What was wrong, and what did you want instead?"}" autocomplete="off"><button class="act">${k === "remember" ? "Remember" : "Send"}</button><span class="tmsg"></span></form>`);
+  const f = reply.querySelector(".tbox"), inp = f.querySelector("input");
+  inp.focus();
+  inp.onkeydown = (x) => { if (x.key === "Escape") f.remove(); };
+  f.onsubmit = async (x) => {
+    x.preventDefault();
+    const text = inp.value.trim();
+    if (!text) return;
+    f.querySelector("button").disabled = true;
+    const where = (document.querySelector(".crumb")?.textContent || "").split("/")[0].trim();
+    try { const r = await json(["teach", k, text, ...(k === "wrong" ? [where] : [])]); f.innerHTML = `<span class="tmsg ok">${esc(r.text)}</span>`; }
+    catch (err) { f.querySelector(".tmsg").textContent = String(err).replace(/^Error: /, ""); f.querySelector("button").disabled = false; }
+  };
+});
+// Puts the folder's files back to how they were before that message was sent.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".rewind");
+  if (!b) return;
+  if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Undo every file change since this message? Click again"; return; }
+  b.disabled = true;
+  try { const r = await json(["git", "rewind", b.dataset.folder, b.dataset.id]); b.textContent = `Rewound: ${plural(r.restored, "file")} restored, ${r.removed} removed`; if (!$("changes")?.hidden) showChanges(b.dataset.folder); }
+  catch (err) { b.textContent = String(err).replace(/^Error: /, ""); b.disabled = false; delete b.dataset.armed; }
+});
 const BRANCH = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M5 6.5c0 2 6 1 6 4.5M11 3v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/></svg>`;
 const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
@@ -897,6 +1101,7 @@ async function fillModels(f) {
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
   set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
+  f.redrawPick = draw;
   btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
   pop.onclick = (e) => {
     e.stopPropagation();
@@ -911,7 +1116,8 @@ document.addEventListener("click", () => document.querySelectorAll(".mpop").forE
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
-    <div class="crow"><span></span><button type="button" class="mpick" aria-label="Model"></button>
+    <div class="atts" hidden></div>
+    <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
 
@@ -927,8 +1133,9 @@ async function doneNotice(title, body) {
 }
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
-  const who = tool === "codex" ? "Codex" : "Claude";
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}</div></div>
+  const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
+  const sending = $("composer")?.sending || [];
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -939,7 +1146,7 @@ function stream(tool, folder, text, resume, box) {
   // Tool calls join the current list; a text followed by more work moves into the fold.
   const list = () => (calls.lastElementChild?.classList.contains("tools") ? calls.lastElementChild
     : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
-  const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said)}</div>`); said = ""; out.innerHTML = ""; };
+  const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
   follow();
   return new Promise((done) => {
     const ch = new window.__TAURI__.core.Channel();
@@ -962,15 +1169,27 @@ function stream(tool, folder, text, resume, box) {
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said);
+        out.innerHTML = md(said, folder);
       } else if (e.t === "error") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        s.querySelector(".foot").textContent = footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" });
-        if (!$("changes").hidden) showChanges(folder);
+        s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
+        if (box.isConnected && !$("changes").hidden) showChanges(folder);
+        // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
+        if (planned && e.ok !== false && $("say")) {
+          s.querySelector(".foot").insertAdjacentHTML("beforebegin", `<button type="button" class="act runplan">Run this plan</button>`);
+          s.querySelector(".runplan").onclick = (x) => {
+            const f = $("composer");
+            if (!f || f.dataset.busy) return;
+            f.elements.access.value = "edit"; localStorage.setItem("pick:access", "edit"); f.redrawPick?.();
+            x.target.remove();
+            $("say").value = "Go ahead and carry out the plan.";
+            f.requestSubmit();
+          };
+        }
         // Long runs only, and only when the person isn't looking at this thread.
         if (ms > 15000 && (!document.hasFocus() || !box.isConnected))
           doneNotice(`${who} ${e.ok === false ? "stopped" : "finished"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`);
@@ -981,27 +1200,66 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : [])], id: run, onEvent: ch })
+    const files = $("composer")?.sending || [];
+    // Snapshot the folder first, so this turn can be undone with "Rewind to here".
+    json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
+      if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
+    });
   });
 }
 
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
 function wire(go) {
   const f = $("composer"), t = $("say"), b = $("send");
-  fillModels(f);
+  f.ready = fillModels(f);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
-  t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };
+  // Messages written while the agent works wait in a queue and go out in order when it finishes.
+  const queue = [];
+  f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
+  const qbox = f.querySelector(".queue");
+  const drawQueue = () => {
+    qbox.hidden = !queue.length;
+    qbox.innerHTML = queue.map((q, i) => `<div class="qi"><span class="ql">Next</span><span class="qt">${esc(q)}</span><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  };
+  qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
+  t.onkeydown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    if (!f.dataset.busy) return f.requestSubmit();
+    if (t.value.trim()) { queue.push(t.value.trim()); t.value = ""; grow(); drawQueue(); }
+  };
+  // Files to send with the next message: picked with the clip, or dropped on the window.
+  f.attached = [];
+  const abox = f.querySelector(".atts");
+  const drawAtts = () => {
+    abox.hidden = !f.attached.length;
+    abox.innerHTML = f.attached.map((p, i) => `<span class="att">${esc(p.split("/").pop())}<button type="button" data-i="${i}" aria-label="Remove">×</button></span>`).join("");
+  };
+  f.addFiles = (paths) => { for (const p of paths || []) if (!f.attached.includes(p)) f.attached.push(p); drawAtts(); t.focus(); };
+  abox.onclick = (e) => { const x = e.target.closest("button"); if (x) { f.attached.splice(+x.dataset.i, 1); drawAtts(); } };
+  const clip = f.querySelector(".attach");
+  if (clip) clip.onclick = async () => {
+    try { const got = await window.__TAURI__.core.invoke("plugin:dialog|open", { options: { multiple: true } }); f.addFiles(Array.isArray(got) ? got : got ? [got] : []); } catch {}
+  };
+  const run = async (text) => {
+    const tool = new FormData(f).get("tool");
+    f.sending = f.attached.splice(0); drawAtts();
+    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop";
+    f.dataset.busy = "1";
+    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; }
+    if (queue.length && f.isConnected) { const next = queue.shift(); drawQueue(); return run(next); }
+    t.focus();
+  };
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
     const text = t.value.trim();
     if (!text) return;
-    const tool = new FormData(f).get("tool");
-    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop"; t.value = ""; grow();
-    f.dataset.busy = "1";
-    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; t.focus(); }
+    t.value = ""; grow();
+    await run(text);
   };
   t.focus();
 }
@@ -1012,13 +1270,17 @@ function startChat(folder, name) {
   acts(folder);
   page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div id="turns" class="fresh"></div>${composer(true)}`);
-  let tool = "", resume = "", own = localStorage.getItem("ownCopy") === "1";
+  let tool = "", resume = "", own = !isCopy(folder) && localStorage.getItem("ownCopy") === "1";
   // A thread can work in its own copy of the repo, so agents in other threads don't clash with it.
   const sw = $("composer").querySelector(".crow > span");
-  sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
-  $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
+  if (!isCopy(folder)) {
+    sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
+    $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
+  }
   wire(async (text, picked) => {
     tool = tool || picked || "claude";
+    const box = $("turns");
+    $("tickets")?.remove();
     if (!resume && own) {
       try {
         const c = await json(["git", "copy", folder, text.slice(0, 40)]);
@@ -1027,10 +1289,10 @@ function startChat(folder, name) {
       } catch (err) { $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
     }
     if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; $("owncopy")?.setAttribute("disabled", ""); }
-    const e = await stream(tool, folder, text, resume, $("turns"));
+    const e = await runTurn(tool, folder, text, resume, box);
     if (e.chat) {
       resume = sessionOf(e.chat);
-      history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
+      if (box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
       loadSide();
     }
   });
@@ -1046,35 +1308,100 @@ function newProject() {
     const btn = ev.target.querySelector("button");
     btn.disabled = true; btn.textContent = "Opening";
     let p;
-    try { p = await json(["project", "add", new FormData(ev.target).get("where").trim()]); }
+    try {
+      p = await json(["project", "add", new FormData(ev.target).get("where").trim()]);
+      data.projects = await json(["view", "projects"]);
+    }
     catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
-    location.hash = `#/folder/${encodeURIComponent(p.path)}`;
+    const i = data.projects.findIndex((project) => project.path === p.path);
+    location.hash = i >= 0 ? `#/projects/${i}` : `#/folder/${encodeURIComponent(p.path)}`;
   };
 }
 
 // ---------- Changes: the folder's git diff beside the thread ----------
+// The side pane shows either the folder's changes or its run pane.
 function acts(folder) {
-  $("acts").innerHTML = `<button class="act" id="act-changes">Changes</button>`;
-  $("act-changes").classList.toggle("on", !$("changes").hidden);
-  $("act-changes").onclick = () => {
-    const c = $("changes");
-    c.hidden = !c.hidden;
-    main.parentElement.classList.toggle("split", !c.hidden);
-    $("act-changes").classList.toggle("on", !c.hidden);
-    if (!c.hidden) showChanges(folder);
+  $("acts").innerHTML = `<button class="act" id="act-run">Run</button><button class="act" id="act-changes">Changes</button>`;
+  const c = $("changes");
+  const mark = () => {
+    $("act-changes").classList.toggle("on", !c.hidden && c.dataset.mode !== "run");
+    $("act-run").classList.toggle("on", !c.hidden && c.dataset.mode === "run");
   };
-  if (!$("changes").hidden) showChanges(folder);
+  const open = (mode) => {
+    const same = !c.hidden && (c.dataset.mode || "changes") === mode;
+    c.hidden = same; c.dataset.mode = mode;
+    main.parentElement.classList.toggle("split", !c.hidden);
+    mark();
+    if (!c.hidden) (mode === "run" ? showRun : showChanges)(folder);
+  };
+  $("act-changes").onclick = () => open("changes");
+  $("act-run").onclick = () => open("run");
+  mark();
+  if (!c.hidden) (c.dataset.mode === "run" ? showRun : showChanges)(folder);
+}
+
+// ---------- Run: the project's own commands, with output the agent can be handed ----------
+const runs = {};  // folder -> { id, cmd, lines, code, ms }, kept while you move between pages
+async function showRun(folder) {
+  const c = $("changes");
+  if (c.hidden || c.dataset.mode !== "run") return;
+  const r = runs[folder], recent = JSON.parse(localStorage.getItem(`runs:${folder}`) || "[]");
+  const list = c.dataset.scriptsFor === folder ? JSON.parse(c.dataset.scripts || "[]") : null;
+  c.innerHTML = `<div class="ch-head">Run<span>${esc(folder.split("/").filter(Boolean).pop())}</span></div>
+    <form class="run-cmd" id="run-form"><input name="cmd" placeholder="Any command, e.g. npm test" autocomplete="off" value="${esc(r && r.code == null ? r.cmd : "")}"><button class="act">${r && r.code == null ? "Stop" : "Run"}</button></form>
+    <div class="run-list">${list ? [...recent.map((x) => ({ name: x, cmd: x })), ...list.filter((x) => !recent.includes(x.cmd))].slice(0, 14)
+      .map((x) => `<button type="button" class="chip" data-cmd="${esc(x.cmd)}" title="${esc(x.cmd)}">${esc(x.name)}</button>`).join("") : BUN}</div>
+    ${r ? `<div class="run-state">${esc(r.cmd)} · ${r.code == null ? "running" : r.code === 0 ? `done in ${dur(r.ms)}` : r.code < 0 ? `stopped after ${dur(r.ms)}` : `exit ${r.code} after ${dur(r.ms)}`}
+      ${r.code != null && r.lines.length && $("say") ? `<button type="button" class="act" id="run-send">Send output to the agent</button>` : ""}</div>
+      <pre class="run-out" id="run-out">${esc(r.lines.slice(-800).join("\n"))}</pre>` : `<div class="side-empty">Pick a command or type one. Output shows here.</div>`}`;
+  const out = $("run-out");
+  if (out) out.scrollTop = out.scrollHeight;
+  if (!list) json(["scripts", folder]).catch(() => []).then((x) => { c.dataset.scriptsFor = folder; c.dataset.scripts = JSON.stringify(x); showRun(folder); });
+  const start = (cmd) => {
+    cmd = cmd.trim();
+    if (!cmd || (runs[folder] && runs[folder].code == null)) return;
+    localStorage.setItem(`runs:${folder}`, JSON.stringify([cmd, ...recent.filter((x) => x !== cmd)].slice(0, 6)));
+    const run = (runs[folder] = { id: crypto.randomUUID(), cmd, lines: [], code: null, ms: 0 });
+    const ch = new window.__TAURI__.core.Channel();
+    let queued = false;
+    ch.onmessage = (line) => {
+      let e;
+      try { e = JSON.parse(line); } catch { return; }
+      if (e.t === "out") run.lines.push(e.text);
+      if (e.t === "done") Object.assign(run, { code: e.code, ms: e.ms });
+      const o = $("run-out");
+      if (e.t === "out" && o && runs[folder] === run) { o.textContent += (o.textContent ? "\n" : "") + e.text; if (o.scrollHeight - o.scrollTop - o.clientHeight < 200) o.scrollTop = o.scrollHeight; }
+      else if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; showRun(folder); }); }
+    };
+    window.__TAURI__.core.invoke("exec", { args: [folder, cmd], id: run.id, onEvent: ch })
+      .catch((err) => { run.lines.push(String(err)); run.code ??= -1; showRun(folder); });
+    showRun(folder);
+  };
+  $("run-form").onsubmit = (e) => {
+    e.preventDefault();
+    const now = runs[folder];
+    if (now && now.code == null) return window.__TAURI__.core.invoke("stop", { id: now.id });
+    start(e.target.elements.cmd.value);
+  };
+  c.querySelectorAll(".run-list .chip").forEach((b) => (b.onclick = () => start(b.dataset.cmd)));
+  if ($("run-send")) $("run-send").onclick = () => {
+    const say = $("say");
+    say.value = `I ran \`${r.cmd}\` and it ${r.code === 0 ? "finished" : `exited with code ${r.code}`}. Output (last lines):\n\`\`\`\n${r.lines.slice(-120).join("\n").slice(-12000)}\n\`\`\`\n${r.code === 0 ? "" : "Please fix it."}`;
+    say.dispatchEvent(new Event("input"));
+    say.focus();
+  };
 }
 
 async function showChanges(folder) {
   const c = $("changes");
+  if (c.dataset.mode === "run") return showRun(folder);
   c.innerHTML = BUN;
   let d;
   try { d = await json(["view", "changes", folder]); } catch (e) { c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
   if (!d.git) { c.innerHTML = `<div class="ch-head">Changes</div><p class="none">This folder is not a git repo, so there is nothing to compare.</p>`; return; }
   if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); return; }
   const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
-    const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1].replace(/^dev\/null$/, "");
+    const name = (chunk.match(/^rename to (.+)$/m) || chunk.match(/^\+\+\+ b\/([^\t\n]+)/m) || chunk.match(/^diff --git a\/(.+?) b\//) || [, "file"])[1].replace(/^dev\/null$/, "");
     const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
     let ln = 0;  // the line number in the new file, from each hunk header
     const body = chunk.split("\n").filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(l))
@@ -1083,7 +1410,8 @@ async function showChanges(folder) {
         const at = l.startsWith("-") ? ln : ++ln;
         return `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : ""}" data-file="${esc(name)}" data-line="${at}">${esc(l) || " "}</div>`;
       }).join("");
-    return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
+    const label = /^deleted file mode /m.test(chunk) ? esc(name) : fileLink(folder, name);
+    return `<details class="cf" open><summary>${CHEV}<span class="f">${label}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
   });
   c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-send" hidden></button><button class="act" id="ch-re">Refresh</button></div>
     <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>
@@ -1187,7 +1515,7 @@ async function threadsPage(tab = "") {
     $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
       const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}<span class="wh">${ago(c.time)}</span></a>`; }).join("")
+      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
       || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
   draw();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
@@ -1206,7 +1534,12 @@ function route() {
   if (kind === "agents" && arg === "new") return newAgent();
   if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : agentsPage();
   if (kind === "projects" && arg === "new") return newProject();
-  if (kind === "folder") { const f = decodeURIComponent(arg); return startChat(f, f.split("/").filter(Boolean).pop() || f); }
+  if (kind === "folder") {
+    const f = decodeURIComponent(arg);
+    startChat(f, f.split("/").filter(Boolean).pop() || f);
+    if (!isCopy(f)) { $("composer").insertAdjacentHTML("afterend", `<div id="tickets"></div>`); tickets(f); }
+    return;
+  }
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
   if (kind === "activity" || kind === "data") return (location.hash = "#/settings/usage");
@@ -1259,7 +1592,51 @@ document.addEventListener("click", () => ($("menu").hidden = true));
 document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; }
   if (e.metaKey && e.key === "n") { e.preventDefault(); location.hash = "#/new"; }
+  if (e.metaKey && e.key === "k") { e.preventDefault(); switcher(); }
+  if (e.metaKey && e.key === "[") { e.preventDefault(); history.back(); }
+  if (e.metaKey && e.key === "]") { e.preventDefault(); history.forward(); }
 });
+
+// Cmd+K: jump to any page, project or thread by name, or find a chat by what was said in it.
+const PAGES = [["New thread", "#/new", "⌘N"], ["Threads", "#/threads"], ["What it learned", "#/curator"], ["Knowledge & memory", "#/knowledge"],
+  ["Agents", "#/agents"], ["Connectors", "#/connectors"], ["Agent messages", "#/team"], ["Settings", "#/settings", "⌘,"], ["Usage", "#/settings/usage"]];
+function switcher() {
+  if ($("sw")) return $("sw").querySelector("input").focus();
+  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search inside chats" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
+  const bg = $("sw"), inp = bg.querySelector("input"), list = bg.querySelector(".sw-list");
+  const projects = data.projects || [];
+  const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).sort((a, b) => b.time - a.time);
+  let rows = [], at = 0, found = [], timer = 0, asked = "";
+  const close = () => bg.remove();
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
+    rows = [
+      ...PAGES.filter(([n]) => has(n)).map(([n, h, k]) => ({ kind: "Page", label: n, href: h, key: k || "" })),
+      ...projects.filter((p) => has(p.name)).slice(0, 6).map((p) => ({ kind: "Project", label: p.name, href: `#/folder/${encodeURIComponent(p.path)}`, key: "" })),
+      ...threads.filter((c) => has(chatTitle(c.title)) || has(c.project)).slice(0, q ? 12 : 8).map((c) => ({ kind: c.project, label: chatTitle(c.title), href: `#/chat/${encodeURIComponent(c.id)}`, key: ago(c.time) })),
+      ...found.filter((c) => !threads.slice(0, 12).some((t) => t.id === c.id && has(chatTitle(t.title)))).map((c) => ({ kind: "Said in chat", label: chatTitle(c.title), href: `#/chat/${encodeURIComponent(c.id)}`, key: ago(c.time), note: c.snippet })),
+    ];
+    at = Math.min(at, Math.max(rows.length - 1, 0));
+    list.innerHTML = rows.map((r, i) => `<a class="sw-row ${i === at ? "on" : ""}" href="${r.href}" data-i="${i}"><span class="k">${esc(r.kind)}</span><span class="t">${esc(r.label)}${r.note ? `<span class="about">${esc(r.note)}</span>` : ""}</span><span class="when">${esc(r.key)}</span></a>`).join("")
+      + (q.length >= 3 && asked !== q ? `<div class="sw-wait">Searching inside chats…</div>` : !rows.length ? `<div class="sw-wait">Nothing found.</div>` : "");
+    list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+  inp.oninput = () => {
+    at = 0; found = []; draw();
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length >= 3) timer = setTimeout(() => json(["search", q]).catch(() => []).then((x) => { if (inp.value.trim() === q) { found = x; asked = q.toLowerCase(); draw(); } }), 250);
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Escape") return close();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % Math.max(rows.length, 1); draw(); }
+    if (e.key === "Enter" && rows[at]) { e.preventDefault(); location.hash = rows[at].href; close(); }
+  };
+  list.onclick = () => close();
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  draw();
+  inp.focus();
+}
 const drawWho = (name, wsName, people) => {
   $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
   $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;
@@ -1272,6 +1649,7 @@ addEventListener("resize", fs); fs();
 window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
+setInterval(markLive, 10000);
 checkApp();
 setInterval(checkApp, 6 * 3600000);
 
