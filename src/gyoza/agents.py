@@ -11,6 +11,8 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
+from .chat import without_own_env
+
 WORKERS = 3
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
@@ -61,10 +63,12 @@ def _instructions(cfg: dict) -> str:
     return "\n\n".join(parts)
 
 
+@without_own_env()
 def _lead(plan: str, system: str, prompt: str, cwd: Path) -> str:
     return subscription.ask(plan, prompt, system=system, cwd=str(cwd))["result"]
 
 
+@without_own_env()
 def _worker(plan: str, prompt: str, cwd: Path) -> str:
     """One worker on the person's plan, able to change files only inside the workspace."""
     if plan == "codex":
