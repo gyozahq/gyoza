@@ -77,10 +77,17 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
+def _sessions(days: int) -> list[tuple]:
+    """Claude Code and Codex session files from the last `days`, or every file when `days` is 0."""
+    if days:
+        return [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    return [(p, "claude") for p in importer.ROOT.glob("*/*.jsonl")] + [(p, "codex") for p in importer.CODEX_ROOT.glob("*/*/*/*.jsonl")]
+
+
 def chats(days: int = 60, since: float = 0) -> list[dict]:
     """Every Claude Code and Codex chat from the last `days`, newest first.
-    With `since`, only files changed after that time are opened."""
-    found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    `days` of 0 means every chat. With `since`, only files changed after that time are opened."""
+    found = _sessions(days)
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
 
@@ -108,7 +115,7 @@ def live() -> list[dict]:
 
 
 def projects(days: int = 60) -> list[dict]:
-    """Project folders with their chats, most recently used first."""
+    """Project folders with their chats, most recently used first. `days` of 0 includes every chat."""
     by: dict[str, list] = {}
     for c in chats(days):
         by.setdefault(_home_of(c["cwd"]), []).append(c)
@@ -361,8 +368,9 @@ def _said(o: dict) -> list[str]:
     return [t for t in items if t and not t.lstrip().startswith("<")]
 
 
-def search(query: str, days: int = 60, limit: int = 30) -> list[dict]:
-    """Chats whose words contain the query, newest first, each with the matching passage."""
+def search(query: str, days: int = 0, limit: int = 30) -> list[dict]:
+    """Chats whose words contain the query, newest first, each with the matching passage.
+    Looks through every chat unless `days` keeps only a recent window."""
     q = query.strip().lower()
     if len(q) < 2:
         return []

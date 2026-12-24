@@ -32,6 +32,13 @@ const json = async (args) => {
 const $ = (id) => document.getElementById(id);
 const main = $("main");
 const data = {}; // last result of each sidebar command
+let older = false; // older threads load only when asked, so the first list stays on the last 60 days
+const loadProjects = () => th("projects", older ? { all: true } : undefined);
+async function showOlder() {
+  data.projects = await th("projects", { all: true });
+  older = true;
+  drawSide();
+}
 const running = new Set(); // agents with a turn in progress in this window
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -144,7 +151,7 @@ document.addEventListener("click", (e) => {
 
 // ---------- Sidebar ----------
 async function loadSide() {
-  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), th("projects"), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
+  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), loadProjects(), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
   ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
   plans().then(drawMe);
@@ -158,7 +165,7 @@ async function markLive() {
   try {
     const now = await th("live");
     let known = byId();
-    if (now.some((c) => !known.has(c.id))) { data.projects = await th("projects"); known = byId(); }
+    if (now.some((c) => !known.has(c.id))) { data.projects = await loadProjects(); known = byId(); }
     for (const c of now) if (known.has(c.id)) known.get(c.id).time = c.time;
     const ids = now.map((c) => c.id).sort().join();
     if (ids !== liveIds) { liveIds = ids; drawSide(); }
@@ -702,8 +709,19 @@ function project(i) {
     ${composer(true)}</div>
     <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}
+    ${older ? "" : `<p class="sub"><button type="button" class="act" id="older">Show older</button></p><div class="err" id="older-err"></div>`}`);
   $("composer").classList.add("top");
+  if ($("older")) $("older").onclick = async () => {
+    $("older").disabled = true; $("older-err").textContent = "";
+    try {
+      const path = p.path;
+      await showOlder();
+      const j = data.projects.findIndex((x) => x.path === path);
+      if (location.hash.startsWith("#/projects/")) location.hash = `#/projects/${j < 0 ? i : j}`;
+      if (j === i) project(i);
+    } catch (e) { $("older").disabled = false; $("older-err").textContent = String(e).replace(/^Error: /, ""); }
+  };
   wire((text) => openThread(p.path, p.name, text));
   tickets(p.path);
 }
@@ -746,7 +764,7 @@ function tickets(folder) {
 async function drawTickets(folder) {
   const list = await tk("list", { folder });
   // Read the chats again when a started ticket's thread is not among them yet.
-  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
+  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await loadProjects(); drawSide(); }
   if (!$("tk-list")) return;
   const line = (t) => {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
@@ -992,7 +1010,8 @@ const workLabel = (steps, ms, live) => {
 };
 
 async function chat(id) {
-  const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
+  let pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
+  if (pi < 0 && !older) { try { await showOlder(); } catch {} pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
   const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
@@ -1474,7 +1493,7 @@ function newProject() {
     let p;
     try {
       p = await json(["project", "add", new FormData(ev.target).get("where").trim()]);
-      data.projects = await th("projects");
+      data.projects = await loadProjects();
     }
     catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
     const i = data.projects.findIndex((project) => project.path === p.path);
@@ -1700,16 +1719,17 @@ function empty(big, small) {
 }
 
 // ---------- Threads: every thread, searchable; the ones shared with the workspace ----------
-async function threadsPage(tab = "") {
+async function threadsPage(which = "") {
   crumb("Threads");
-  const pf = tab.startsWith("p/") ? +tab.slice(2) : -1;
-  if (pf >= 0) tab = "";
+  const pf = which.startsWith("p/") ? +which.slice(2) : -1;
+  const tab = pf >= 0 ? "" : which;
   let shared = null;
   if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
   const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
   page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
-    <div id="tl"></div>`);
+    <div id="tl"></div>
+    ${tab === "shared" || older ? "" : `<p class="sub"><button type="button" class="act" id="older">Show older</button></p><div class="err" id="older-err"></div>`}`);
   const day = (t) => { const d = Math.floor((new Date().setHours(24, 0, 0, 0) - (t < 1e12 ? t * 1000 : t)) / 864e5);
     return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "This week" : d < 30 ? "This month" : "Earlier"; };
   const draw = (q = "") => { let last = "";
@@ -1718,8 +1738,27 @@ async function threadsPage(tab = "") {
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
       ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
       || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
+  const reloadOlder = async (q) => {
+    const path = pf >= 0 ? data.projects[pf]?.path : "";
+    await showOlder();
+    const at = path ? data.projects.findIndex((p) => p.path === path) : -1;
+    await threadsPage(path ? (at < 0 ? "" : `p/${at}`) : which);
+    if (q && $("q")) { $("q").value = q; $("q").oninput({ target: $("q") }); }
+  };
   draw();
-  $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
+  $("q").oninput = async (e) => {
+    const q = e.target.value;
+    if (q.trim() && !older && tab !== "shared") {
+      try { await reloadOlder(q); } catch (err) { if ($("older-err")) $("older-err").textContent = String(err).replace(/^Error: /, ""); draw(q.trim().toLowerCase()); }
+      return;
+    }
+    draw(q.trim().toLowerCase());
+  };
+  if ($("older")) $("older").onclick = async () => {
+    $("older").disabled = true; $("older-err").textContent = "";
+    try { await reloadOlder($("q").value); }
+    catch (e) { $("older").disabled = false; $("older-err").textContent = String(e).replace(/^Error: /, ""); }
+  };
   if (!tab) $("q").focus();
 }
 const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;

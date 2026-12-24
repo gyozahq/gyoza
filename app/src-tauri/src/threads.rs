@@ -127,11 +127,21 @@ impl Threads {
         Self { claude: home.join(".claude/projects"), codex: codex.join("sessions"), home }
     }
 
-    /// Project folders with their chats, most recently used first, then added folders without any.
+    /// Project folders with their chats from the last 60 days, most recently used first.
     pub fn projects(&self) -> Vec<Project> {
+        self.listed(now() - DAYS * 86400.0)
+    }
+
+    /// The same list with every chat, including ones older than 60 days.
+    pub fn all_projects(&self) -> Vec<Project> {
+        self.listed(0.0)
+    }
+
+    /// Project folders with chats changed at or after `since`, then added folders without any.
+    fn listed(&self, since: f64) -> Vec<Project> {
         let mut found: Vec<(String, Vec<Thread>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
-        for c in self.chats(now() - DAYS * 86400.0) {
+        for c in self.chats(since) {
             let path = self.home_of(&c.cwd);
             let i = *at.entry(path.clone()).or_insert_with(|| {
                 found.push((path, vec![]));
@@ -799,6 +809,34 @@ mod tests {
         assert_eq!(read(&away, 0.0)["turns"], json!([]));
         write(claude.clone(), r#"{"type": "user", "message": {"content": "cut \ud83e here \\ud83e"}}"#);
         assert_eq!(read(&format!("claude:{}", claude.display()), 0.0)["turns"][0]["request"], "cut \u{fffd} here \\ud83e");
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Default project list stays on the last 60 days; asking for every chat includes older ones.
+    #[test]
+    fn older_chats_load_only_when_asked() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let home = repo.join(format!("app/src-tauri/target/older-{}", std::process::id()));
+        let site = home.join("site");
+        fs::create_dir_all(&site).unwrap();
+        let recent = home.join(".claude/projects/-site/recent.jsonl");
+        let old = home.join(".claude/projects/-site/old.jsonl");
+        write(recent.clone(), lines(&[json!({"type": "user", "cwd": site, "message": {"content": "recent work"}})]));
+        write(old.clone(), lines(&[json!({"type": "user", "cwd": site, "message": {"content": "ancient work"}})]));
+        File::options().write(true).open(&old).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+        let python = |args: &[&str]| -> Value {
+            let out = Command::new(repo.join(".venv/bin/python")).args(["-m", "gyoza.cli", "view"]).args(args)
+                .env("HOME", &home).env("PYTHONPATH", repo.join("src")).env_remove("CODEX_HOME").output().unwrap();
+            let printed = String::from_utf8_lossy(&out.stdout).replace("\"time\": 0,", "\"time\": 0.0,");
+            serde_json::from_str(&printed).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+        };
+        let threads = Threads::at(home.clone(), home.join(".codex"));
+        let ids = |rows: Vec<Project>| rows.into_iter().flat_map(|p| p.chats).map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(threads.projects()), vec![format!("claude:{}", recent.display())]);
+        assert_eq!(serde_json::to_value(threads.projects()).unwrap(), python(&["projects"]));
+        let all = ids(threads.all_projects());
+        assert!(all.contains(&format!("claude:{}", recent.display())) && all.contains(&format!("claude:{}", old.display())));
+        assert_eq!(serde_json::to_value(threads.all_projects()).unwrap(), python(&["projects", "all"]));
         fs::remove_dir_all(&home).unwrap();
     }
 }
