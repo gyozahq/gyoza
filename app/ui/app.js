@@ -31,6 +31,50 @@ const json = async (args) => {
 };
 const $ = (id) => document.getElementById(id);
 const main = $("main");
+
+// Text size is a percent of the default, kept in localStorage across launches.
+const TEXT_STEPS = [85, 100, 115, 130, 150];
+const TEXT_DEFAULT = 100;
+let textSizeNow = TEXT_DEFAULT;
+let textSizeError = "";
+function readTextSize() {
+  try {
+    const n = +localStorage.getItem("textSize");
+    return TEXT_STEPS.includes(n) ? n : TEXT_DEFAULT;
+  } catch { return TEXT_DEFAULT; }
+}
+function applyTextSize(n) {
+  document.documentElement.style.setProperty("--ts", String(n / 100));
+  document.documentElement.dataset.ts = String(n);
+  const later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f) => f();
+  later(() => { if (typeof mark === "function") mark(); });
+}
+function showTextSizeError() {
+  if (!textSizeError) return;
+  const host = main.querySelector(".page") || main;
+  if (!host.querySelector(".text-size-err")) host.insertAdjacentHTML("afterbegin", `<p class="err text-size-err">${esc(textSizeError)}</p>`);
+}
+function setTextSize(n) {
+  textSizeNow = TEXT_STEPS.includes(+n) ? +n : TEXT_DEFAULT;
+  applyTextSize(textSizeNow);
+  try { localStorage.setItem("textSize", String(textSizeNow)); textSizeError = ""; }
+  catch { textSizeError = "Could not save text size."; showTextSizeError(); }
+  window.textSizeError = textSizeError;
+  const sel = document.querySelector('select[data-set="text-size"]');
+  if (sel) sel.value = String(textSizeNow);
+  return textSizeNow;
+}
+function bumpTextSize(dir) {
+  const i = Math.max(0, TEXT_STEPS.indexOf(textSizeNow));
+  return setTextSize(TEXT_STEPS[Math.min(TEXT_STEPS.length - 1, Math.max(0, i + dir))]);
+}
+textSizeNow = readTextSize();
+applyTextSize(textSizeNow);
+window.TEXT_STEPS = TEXT_STEPS;
+window.readTextSize = readTextSize;
+window.setTextSize = setTextSize;
+window.bumpTextSize = bumpTextSize;
+window.textSizeError = textSizeError;
 const data = {}; // last result of each sidebar command
 const running = new Set(); // agents with a turn in progress in this window
 
@@ -1797,6 +1841,10 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "k") { e.preventDefault(); switcher(); }
   if (e.metaKey && e.key === "[") { e.preventDefault(); history.back(); }
   if (e.metaKey && e.key === "]") { e.preventDefault(); history.forward(); }
+  if (!e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return;
+  if (e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd") { e.preventDefault(); bumpTextSize(1); }
+  if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") { e.preventDefault(); bumpTextSize(-1); }
+  if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") { e.preventDefault(); setTextSize(TEXT_DEFAULT); }
 });
 
 // Cmd+K: jump to any page, project or thread by name, or find a chat by what was said in it.

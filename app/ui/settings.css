@@ -1,5 +1,5 @@
 /* Settings: the sidebar lists the sections; the page is a title and groups of rows in one hairline box each. */
-.ssearch { width: calc(100% - 24px); height: 32px; margin: 6px 12px 8px; padding: 0 11px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: 12.5px; outline: none; }
+.ssearch { width: calc(100% - 24px); height: 32px; margin: 6px 12px 8px; padding: 0 11px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: calc(12.5px * var(--ts)); outline: none; }
 .ssearch::placeholder { color: var(--dim); }
 .ssearch:focus { border-color: var(--line-2); }
 .spage header.top { margin-bottom: 0; }
@@ -12,20 +12,20 @@
 .sr:not(:has(.srt span)) { min-height: 46px; padding-block: 8px; }
 .sr + .sr { border-top: 1px solid var(--line); }
 .srt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.srt b { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 500; }
+.srt b { display: flex; align-items: center; gap: 10px; font-size: calc(13.5px * var(--ts)); font-weight: 500; }
 .srt b .lg.big { width: 20px; height: 20px; }
-.srt b .lg.big.tile { line-height: 20px; font-size: 11px; }
-.srt span { font-size: 12.5px; color: var(--dim-text); user-select: text; -webkit-user-select: text; }
+.srt b .lg.big.tile { line-height: 20px; font-size: calc(11px * var(--ts)); }
+.srt span { font-size: calc(12.5px * var(--ts)); color: var(--dim-text); user-select: text; -webkit-user-select: text; }
 .srt code { color: var(--text-2); }
 .src { display: flex; align-items: center; gap: 8px; flex: none; }
-.ss, .si { height: 30px; padding: 0 10px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: 12.5px; outline: none; }
+.ss, .si { height: 30px; padding: 0 10px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: calc(12.5px * var(--ts)); outline: none; }
 .ss { padding-right: 26px; -webkit-appearance: none; appearance: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.3'/%3E%3C/svg%3E") right 10px center / 9px no-repeat; }
 .si { width: 200px; }
 .ss:focus, .si:focus { border-color: rgba(255,255,255,.3); }
 .ss:disabled, .si:disabled { color: var(--dim); border-color: var(--line); }
 .sv { color: var(--text-2); }
-.srt b .sv { font-size: 10px; color: var(--dim); }
+.srt b .sv { font-size: calc(10px * var(--ts)); color: var(--dim); }
 .soon { color: var(--dim); }
 .sst { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 9px; border: 1px solid var(--line); color: var(--dim); }
 .sst.on { color: var(--text); }
@@ -37,8 +37,15 @@
 .stg input:checked + i { background: var(--yuzu); border-color: var(--yuzu); }
 .stg input:checked + i::after { transform: translateX(16px); background: #0a0a0a; }
 .stg input:disabled + i { opacity: .45; }
-.sav { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border: 1px solid var(--line-2); color: var(--text-2); font: normal 600 11px var(--mono); }
-kbd { display: inline-block; min-width: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line-2); font: 11.5px/22px var(--mono); color: var(--text-2); text-align: center; }
-.snote { margin: 18px 0 0; padding: 10px 14px; border: 1px solid var(--line); color: var(--dim-text); font-size: 12.5px; }
+.sav { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border: 1px solid var(--line-2); color: var(--text-2); font: normal 600 calc(11px * var(--ts)) var(--mono); }
+kbd { display: inline-block; min-width: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line-2); font: calc(11.5px * var(--ts))/calc(22px * var(--ts)) var(--mono); color: var(--text-2); text-align: center; }
+.snote { margin: 18px 0 0; padding: 10px 14px; border: 1px solid var(--line); color: var(--dim-text); font-size: calc(12.5px * var(--ts)); }
 .snote.err { color: var(--red); }
 .spage .hint { margin: 12px 0 0; }
+.ssearch, .ss, .si { height: calc(32px * var(--ts)); }
+.ss, .si { height: calc(30px * var(--ts)); }
+.sr { min-height: calc(58px * var(--ts)); }
+.sr:not(:has(.srt span)) { min-height: calc(46px * var(--ts)); }
+.sst, .sav, kbd { height: calc(24px * var(--ts)); }
+kbd { min-width: calc(24px * var(--ts)); }
+.sav { width: calc(24px * var(--ts)); }

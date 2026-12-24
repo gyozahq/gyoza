@@ -39,9 +39,11 @@
     async general() {
       return head("General") + group("Appearance", [
         row("Theme", "Gyoza is dark only for now.", select("theme", "dark", [["dark", "Dark"], ["light", "Light"]], false)),
-        row("Text size", "Size of chat text.", soon()),
+        row("Text size", "Chat text, code blocks and diffs.", select("text-size", String(readTextSize()), TEXT_STEPS.map((n) => [String(n), n === 100 ? "Default" : `${n}%`]), true)),
       ]) + group("Shortcuts", [
-        row("Send", "", k("Enter")), row("New line", "", k("⇧") + k("Enter")), row("Your own shortcuts", "Set your own keys.", soon()),
+        row("Send", "", k("Enter")), row("New line", "", k("⇧") + k("Enter")),
+        row("Larger text", "", k("⌘") + k("+")), row("Smaller text", "", k("⌘") + k("−")), row("Reset text size", "", k("⌘") + k("0")),
+        row("Your own shortcuts", "Set your own keys.", soon()),
       ]) + group("Updates", [
         row("Gyoza updates", "The engine and the app update together.", btn("Check for updates", 'id="s-upd"')),
       ]);
@@ -128,7 +130,10 @@
   // Controls that the engine already supports.
   function wire(sec) {
     const set = async (args) => { await kf(args).catch((e) => alertLine(String(e))); await render(sec); };
-    main.querySelectorAll("select[data-set]").forEach((s) => (s.onchange = () => set(["workspace", "sharing", s.dataset.set, s.value])));
+    main.querySelectorAll("select[data-set]").forEach((s) => (s.onchange = () => {
+      if (s.dataset.set === "text-size") { setTextSize(+s.value); if (window.textSizeError) alertLine(window.textSizeError); return; }
+      set(["workspace", "sharing", s.dataset.set, s.value]);
+    }));
     const me = main.querySelector('input[data-set="me"]');
     if (me) me.onchange = () => set(["workspace", "me", me.value.trim()]);
     main.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => set(["workspace", "remove", b.dataset.remove])));
