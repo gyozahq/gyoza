@@ -968,6 +968,8 @@ const diffHtml = (lines) => capped(lines.join("\n"), "dl",
   lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
 
 function row(s, cwd) {
+  // Lines a hook in the person's own setup asked the agent to print.
+  if (s.t === "setup") return `<details class="tool think"><summary><span class="v">Setup</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
@@ -1294,6 +1296,10 @@ function stream(tool, folder, text, resume, box) {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
+      } else if (e.t === "setup") {
+        const step = { t: "setup", text: e.text };
+        steps.push(step);
+        list().insertAdjacentHTML("beforeend", row(step, folder));
       } else if (e.t === "tool") {
         park();
         const step = { t: "tool", name: e.name, input: e.input, images: e.images };

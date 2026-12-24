@@ -3,7 +3,7 @@
 Each message runs the real CLI, so the chat is saved where that tool always saves it, the knowledge
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
-  {"t": "session", "id"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
   (text, tool and output also carry "images": paths of the pictures to show with them)
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
@@ -28,7 +28,7 @@ from pathlib import Path
 from knowledge_factory import importer
 
 from . import images
-from .local import trim
+from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
 
@@ -211,19 +211,27 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
         LIMITS.write_text(json.dumps(d))
 
 
-def _claude(d: dict):
+def _claude(d: dict, hooked: set[str]):
+    """Events for one line of Claude's output. `hooked` holds session-start hook lines until the first reply."""
     t = d.get("type")
     if t == "assistant" and d.get("error"):  # the CLI's own message about a failed request
         yield {"t": "error", "text": _short(importer._text((d.get("message") or {}).get("content")) or d["error"])}
         return
     if t == "system" and d.get("subtype") == "init":
         yield {"t": "session", "id": d.get("session_id", "")}
+    elif t == "system" and d.get("subtype") == "hook_response" and d.get("hook_event") == "SessionStart":
+        hooked |= hook_lines(d.get("output") or "")
     elif t in ("assistant", "user"):
         for b in (d.get("message") or {}).get("content") or []:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "text" and t == "assistant" and b.get("text", "").strip():
-                yield {"t": "text", "text": b["text"]}
+                setup, text = split_setup(b["text"], hooked)
+                hooked.clear()
+                if setup:
+                    yield {"t": "setup", "text": setup}
+                if text:
+                    yield {"t": "text", "text": text}
             elif b.get("type") == "tool_use":
                 yield {"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}
             elif b.get("type") == "tool_result":
@@ -334,7 +342,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     # Stop from the window ends this process; take the agent down with it.
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
-    parse = _codex if tool == "codex" else _claude
+    hooked: set[str] = set()
+    parse = _codex if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
     for line in p.stdout:

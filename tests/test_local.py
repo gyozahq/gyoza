@@ -40,6 +40,11 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert site["name"] == "site" and {c["tool"] for c in site["chats"]} == {"claude", "codex"}
     assert local.chat(site["chats"][0]["id"])["turns"][0]["request"] in ("fix the header", "add a footer")
     assert local.chat("claude:/etc/passwd")["turns"] == []
+    # A banner that a session-start hook asks for is a setup step, not the reply.
+    hooked, banner = set(), "Mem0 Active | user=a | project=b"
+    list(chat._claude({"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "output": f"Print:\n{banner}"}, hooked))
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": f"{banner}\n\nDone."}]}}
+    assert list(chat._claude(said, hooked)) == [{"t": "setup", "text": banner}, {"t": "text", "text": "Done."}]
 
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
     box = json.loads(edit[edit.index("--settings") + 1])["sandbox"]
@@ -93,7 +98,7 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
         {"type": "event_msg", "timestamp": at[1], "payload": {"type": "item_completed", "item": {"type": "ImageView", "path": str(old)}}}]))
     turn = local.chat(f"codex:{codex}/2026/12/24/d.jsonl")["turns"][0]
     assert turn["request"] == "look" and turn["images"] == screen["images"] and turn["steps"][0]["images"] == [str(old)]
-    live, calls = [e for d in (shoot, result("1", [inline])) for e in chat._claude(d)], {}
+    live, calls = [e for d in (shoot, result("1", [inline])) for e in chat._claude(d, set())], {}
     for e in live:
         chat.add_images(e, calls, set(), site["path"], 0)
     assert live[1]["images"] == screen["images"] and "result" not in live[1]
