@@ -652,3 +652,5 @@ main.art::after { background: linear-gradient(180deg, transparent 55%, rgba(10,1
 .hero .lead { text-align: center; }
 .hero h1 { text-align: center; font-size: 48px; font-weight: 600; letter-spacing: -.03em; }
 .hero .knows { text-align: center; }
+/* A black cover over the terrain so it stays behind the chat. */
+main.art::after { background: rgba(10,10,10,.62); }
