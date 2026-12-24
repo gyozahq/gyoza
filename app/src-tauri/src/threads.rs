@@ -1,6 +1,7 @@
 // The person's own chats, read from where Claude Code and Codex keep them on this machine, grouped by
 // project folder. The same results as src/gyoza/local.py, which `gyoza view ...` still uses.
 
+use crate::images::{self, Shown};
 use crate::tickets::Tickets;
 use regex::{Captures, Regex};
 use serde::Serialize;
@@ -32,6 +33,7 @@ static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+").unwrap());
+static IMAGE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^</?image(?: name=\[[^>]*)?>$\n?").unwrap());
 /// A command inside a script that an older Codex ran.
 static CMD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"tools\.(exec_command|apply_patch|view_image)\(\{?\s*(?:cmd|input|path)?\s*:?\s*("(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap()
@@ -75,6 +77,7 @@ pub struct Turn {
     #[serde(skip)]
     end: Option<String>,
     request: String,
+    images: Vec<String>,
     cwd: String,
     steps: Vec<Step>,
     tokens: i64,
@@ -84,7 +87,11 @@ pub struct Turn {
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Step {
-    Text { text: String },
+    Text {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
+    },
     Think { text: String },
     Tool(Tool),
 }
@@ -99,6 +106,8 @@ struct Tool {
     error: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     patch: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
 }
 
 pub struct Threads {
@@ -166,9 +175,9 @@ impl Threads {
         let text = String::from_utf8_lossy(&text);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let (turns, session) = if tool == "codex" {
-            (codex_turns(&text), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
+            (codex_turns(&text, &self.home), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
         } else {
-            (claude_turns(&text), &*stem)
+            (claude_turns(&text, &self.home), &*stem)
         };
         let (moments, taught) = self.noticed(session);
         Ok(Chat::Full { tool: tool.into(), time, turns, moments, taught, id })
@@ -395,8 +404,13 @@ fn claude_request(content: &Value) -> Option<String> {
     (!said.is_empty() && !own).then_some(said)
 }
 
+/// A Codex message without the marker lines it puts around each image.
+fn codex_said(content: &Value) -> String {
+    clean(&IMAGE_TAG.replace_all(&codex_text(content), ""))
+}
+
 fn codex_request(message: &Value) -> Option<String> {
-    let said = clean(&codex_text(&message["content"]));
+    let said = codex_said(&message["content"]);
     let own = ["<environment_context>", "<user_instructions>", "# AGENTS.md"].iter().any(|s| said.starts_with(s));
     (!said.is_empty() && !own).then_some(said)
 }
@@ -407,8 +421,16 @@ fn seconds(stamp: &Option<String>) -> Option<f64> {
 }
 
 impl Turn {
-    fn new(stamp: Option<String>, request: String, cwd: String) -> Self {
-        Self { end: stamp.clone(), time: stamp, request, cwd, steps: vec![], tokens: 0, ms: 0 }
+    /// `pics` are images inside the message itself, used when it does not list them as attached files.
+    fn new(stamp: Option<String>, request: String, cwd: String, pics: Vec<String>) -> Self {
+        let (request, listed) = images::attached(&request);
+        let images = if listed.is_empty() { pics } else { listed };
+        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, ms: 0 }
+    }
+
+    /// The times the turn started and now ends, in seconds.
+    fn span(&self, stamp: &Option<String>) -> (f64, f64) {
+        (seconds(&self.time).unwrap_or(0.0), seconds(stamp).unwrap_or(0.0))
     }
 
     /// Moves the turn's end to this record's time and updates how long the turn took.
@@ -421,7 +443,7 @@ impl Turn {
 
     fn say(&mut self, text: String) {
         if !text.is_empty() {
-            self.steps.push(Step::Text { text });
+            self.steps.push(Step::Text { text, images: vec![] });
         }
     }
 
@@ -438,9 +460,34 @@ fn call_at(turns: &mut [Turn], (turn, step): (usize, usize)) -> Option<&mut Tool
     }
 }
 
+/// The images one tool call gave, kept on its step.
+fn add_images(call: &mut Tool, span: (f64, f64), cwd: &str, result: &Value, shown: &mut Shown, home: &Path) {
+    let said = json!([call.input, call.out.as_deref().unwrap_or_default()]);
+    let pics = images::of_step(&said, result, cwd, span, shown, home);
+    if !pics.is_empty() {
+        call.images = pics;
+    }
+}
+
+/// Adds the images each turn's closing text names.
+fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
+    for t in &mut turns {
+        let span = t.span(&t.end);
+        let last = t.steps.iter_mut().rev().find_map(|s| match s {
+            Step::Text { text, images } => Some((text, images)),
+            _ => None,
+        });
+        if let Some((text, pics)) = last {
+            *pics = images::written(&json!(text), &t.cwd, span, home);
+        }
+    }
+    turns
+}
+
 /// Each person message with what the agent did after it, in order: its text, thinking and tool calls
 /// (input, output, and for edits the changed lines).
-fn claude_turns(file: &str) -> Vec<Turn> {
+fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
+    let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     for d in file.lines().filter_map(record) {
@@ -450,15 +497,22 @@ fn claude_turns(file: &str) -> Vec<Turn> {
         let (msg, stamp) = (&d["message"], d["timestamp"].as_str().map(String::from));
         let content = &msg["content"];
         if d["type"] == "user" {
-            if let Some(said) = claude_request(content) {
-                out.push(Turn::new(stamp, said, text(&d["cwd"])));
+            let blocks = list(content).iter().filter(|b| b["type"] == "image");
+            let pics: Vec<String> = blocks.flat_map(|b| images::inline(b, home)).collect();
+            let said = claude_request(content);
+            if said.is_some() || (!pics.is_empty() && clean(&claude_text(content)).is_empty()) {
+                out.push(Turn::new(stamp, said.unwrap_or_default(), text(&d["cwd"]), pics));
+                shown = images::known(&out[out.len() - 1].images);
                 continue;
             }
             for b in list(content).iter().filter(|b| b["type"] == "tool_result") {
                 let at = b["tool_use_id"].as_str().and_then(|id| calls.get(id));
+                let Some(last) = out.last() else { continue };
+                let (span, cwd) = (last.span(&stamp), last.cwd.clone());
                 let Some(call) = at.and_then(|at| call_at(&mut out, *at)) else { continue };
                 call.out = Some(trim_text(&claude_text(&b["content"]), OUT));
                 call.error = Some(yes(&b["is_error"]));
+                add_images(call, span, &cwd, &b["content"], &mut shown, home);
                 let hunks = list(&d["toolUseResult"]["structuredPatch"]);
                 if !hunks.is_empty() {
                     call.patch = trim_patch(hunks.iter().flat_map(|h| {
@@ -488,12 +542,13 @@ fn claude_turns(file: &str) -> Vec<Turn> {
             t.tokens += number(&u["input_tokens"]) + number(&u["cache_creation_input_tokens"]) + number(&u["output_tokens"]);
         }
     }
-    out
+    finish(out, home)
 }
 
 /// claude_turns() for a Codex session file. Newer files record each finished step on its own;
 /// older ones only hold the scripts the agent ran, so commands are read out of those.
-fn codex_turns(file: &str) -> Vec<Turn> {
+fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
+    let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut cwd = String::new();
@@ -506,21 +561,39 @@ fn codex_turns(file: &str) -> Vec<Turn> {
             continue;
         }
         if group == "response_item" && kind == "message" && p["role"] == "user" {
-            if let Some(said) = codex_request(p) {
-                out.push(Turn::new(stamp.clone(), said, cwd.clone()));
+            let pics = images::inline(&p["content"], home);
+            let said = codex_request(p);
+            if said.is_some() || (!pics.is_empty() && codex_said(&p["content"]).is_empty()) {
+                out.push(Turn::new(stamp.clone(), said.unwrap_or_default(), cwd.clone(), pics));
+                shown = images::known(&out[out.len() - 1].images);
             }
         }
         let turn = out.len().wrapping_sub(1);
         let Some(t) = out.last_mut() else { continue };
+        let at = stamp.clone();
         t.until(stamp);
+        let span = t.span(&at);
         match (group, kind) {
-            ("response_item", "message") if p["role"] == "assistant" => t.say(clean(&codex_text(&p["content"]))),
+            ("response_item", "message") if p["role"] == "assistant" => t.say(codex_said(&p["content"])),
             ("event_msg", "task_complete") if p["error"].is_object() => t.say(clean(&text(&p["error"]["message"]))),
             ("event_msg", "token_count") => {
                 let u = &p["info"]["last_token_usage"];
                 t.tokens += number(&u["input_tokens"]) - number(&u["cached_input_tokens"]) + number(&u["output_tokens"]);
             }
-            ("event_msg", "item_completed") => t.steps.extend(codex_item(&p["item"]).map(Step::Tool)),
+            ("event_msg", "item_completed") => {
+                let Some(mut tool) = codex_item(&p["item"]) else { continue };
+                add_images(&mut tool, span, &t.cwd, &p["item"]["result"], &mut shown, home);
+                if p["item"]["type"] == "ImageView" {
+                    // shown even if the file is older than this turn
+                    let path = text(&tool.input["path"]);
+                    let seen: Shown = images::known(std::slice::from_ref(&path)).difference(&shown).cloned().collect();
+                    if !seen.is_empty() {
+                        tool.images = vec![path];
+                        shown.extend(seen);
+                    }
+                }
+                t.tool(tool);
+            }
             ("response_item", "function_call" | "custom_tool_call") if !items => {
                 for tool in codex_script(p) {
                     calls.insert(text(&p["call_id"]), (turn, t.steps.len()));
@@ -529,14 +602,16 @@ fn codex_turns(file: &str) -> Vec<Turn> {
             }
             ("response_item", "function_call_output" | "custom_tool_call_output") if !items => {
                 let said = p["output"].as_str().map_or_else(|| codex_text(&p["output"]), String::from);
+                let cwd = t.cwd.clone();
                 if let Some(call) = calls.get(&text(&p["call_id"])).and_then(|at| call_at(&mut out, *at)) {
                     call.out = Some(trim_text(&said, OUT));
+                    add_images(call, span, &cwd, &p["output"], &mut shown, home);
                 }
             }
             _ => {}
         }
     }
-    out
+    finish(out, home)
 }
 
 /// A finished step in a newer Codex file.
@@ -680,6 +755,44 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+
+        // Images: attached, inside the chat file, written by a command and named in the closing text.
+        let at = |s: u64| UNIX_EPOCH + std::time::Duration::from_secs(1_767_323_045 + s); // 2026-01-02T03:04:05Z
+        let png = "\u{89}PNG";
+        for name in ["site/shot.png", "site/my chart.png", "site/old.png"] {
+            write(home.join(name), png);
+            File::options().write(true).open(home.join(name)).unwrap().set_modified(at(if name.ends_with("old.png") { 0 } else { 1 })).unwrap();
+        }
+        File::options().write(true).open(site.join("old.png")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        let inline = json!({"type": "image", "source": {"type": "base64", "data": "iVBORw0KGgpzbWFsbA=="}});
+        let stamp = "2026-01-02T03:04:07Z";
+        let shot = site.join("shot.png");
+        let pics = claude.with_file_name("pics.jsonl");
+        write(pics.clone(), lines(&[
+            json!({"type": "user", "cwd": site, "timestamp": "2026-01-02T03:04:05Z", "message": {"content": format!("look\n\nAttached files (read them):\n- {}\n- /a/notes.txt", shot.display())}}),
+            json!({"type": "assistant", "timestamp": stamp, "message": {"content": [{"type": "tool_use", "id": "1", "name": "screenshot", "input": {}},
+                {"type": "tool_use", "id": "2", "name": "Bash", "input": {"command": "plot 'my chart.png'; cat old.png"}}]}}),
+            json!({"type": "user", "timestamp": stamp, "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": [inline]},
+                {"type": "tool_result", "tool_use_id": "2", "content": "ok"}]}}),
+            json!({"type": "assistant", "timestamp": stamp, "message": {"content": [{"type": "text", "text": "See `my chart.png`, not old.png."}]}}),
+        ]));
+        let pics2 = codex.join("rollout-pics.jsonl");
+        write(pics2.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}),
+            json!({"type": "response_item", "timestamp": stamp, "payload": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "<image name=[Image #1]>"}, {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgpzbWFsbA=="},
+                {"type": "input_text", "text": "</image>"}]}}),
+            event(json!({"type": "item_completed", "item": {"type": "ImageView", "path": site.join("old.png")}}))]));
+        for (tool, path) in [("claude", &pics), ("codex", &pics2)] {
+            let id = format!("{tool}:{}", path.display());
+            assert_eq!(read(&id, 0.0), python(&["chat", &id]));
+        }
+        let turn = read(&format!("claude:{}", pics.display()), 0.0)["turns"][0].clone();
+        assert_eq!((&turn["images"], &turn["request"]), (&json!([shot]), &json!("look\n\nAttached files (read them):\n- /a/notes.txt")));
+        assert_eq!(list(&turn["steps"][0]["images"]).len(), 1);
+        assert_eq!(turn["steps"][1]["images"], json!([site.join("my chart.png")]));
+        assert_eq!(turn["steps"][2]["images"], turn["steps"][1]["images"]);
+        let turn = read(&format!("codex:{}", pics2.display()), 0.0)["turns"][0].clone();
+        assert_eq!((list(&turn["images"]).len(), &turn["steps"][0]["images"]), (1, &json!([site.join("old.png")])));
 
         // Only chat files can be read, and one broken character does not lose a message.
         let away = format!("claude:{}/../../../board/a", claude.parent().unwrap().display());
