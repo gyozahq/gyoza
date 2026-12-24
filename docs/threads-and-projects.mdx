@@ -1,0 +1,44 @@
+---
+title: Threads and projects
+description: How your chats are found, grouped, run and undone.
+---
+
+## How it works
+
+- A **thread** is one Claude Code or Codex chat. Gyoza reads the files those tools already write. It keeps no second copy of the chat.
+- A **project** is a folder. It appears when it has a chat from the last 60 days, has a ticket, or you added it. A chat in a ticket's copy counts under the original repo.
+- Temporary folders and Gyoza's own folders are left out, except ticket and thread copies.
+- A chat file written in the last 30 seconds shows as **live**.
+
+### Sending a message
+
+`gyoza chat` runs the real `claude` or `codex` command in the folder. First it writes your current knowledge into the folder (see [knowledge factory](/knowledge-factory)). Then it streams the reply.
+
+You pick how much the thread may do:
+
+| Access | Claude Code | Codex |
+| --- | --- | --- |
+| Plan | plan mode | read-only |
+| Edit files (default) | accepts edits, commands run in a sandbox | workspace-write |
+| Full access | no permission checks | no sandbox |
+
+### Safety nets
+
+- **Own copy:** a new thread can work in a separate git copy of the repo, on its own branch.
+- **Rewind:** before each message from the app, Gyoza takes a snapshot of the folder. "Rewind to here" puts the files back.
+- **Plan limits:** when a tool says its usage limit is reached, the app shows it and remembers the reset time in `~/.gyoza/limits.json`.
+
+## Where it lives
+
+- `app/src-tauri/src/threads.rs`: the app's reader for projects and chats.
+- `src/gyoza/local.py`: the same for the command line and `gyoza web`. Change both together.
+- `src/gyoza/chat.py`: sending a message, access levels, limits.
+- `src/gyoza/git.py`: copies, snapshots and rewind.
+
+## How to check it
+
+```bash
+uv run gyoza view projects
+uv run gyoza chat claude . "Say hello" --access plan   # uses your plan
+uv run pytest -q tests/test_local.py
+```

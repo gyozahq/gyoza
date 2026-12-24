@@ -1,0 +1,57 @@
+---
+title: Overview
+description: What Gyoza is, how to set it up and how the parts fit.
+---
+
+Gyoza is a Mac app and a command (`gyoza`) that sit on top of the coding agents you already use, Claude Code and Codex, on your own plans.
+
+It adds:
+
+- **One place for your work:** [threads and projects](/threads-and-projects), and [tickets](/tickets) that run in their own copy of a repo.
+- **Agents that keep going:** [persistent agents](/persistent-agents) hold one goal and take turns on a schedule.
+- **Learning from your chats:** the [knowledge factory](/knowledge-factory) writes what it learns, tests it, and asks before making it live.
+
+## Set it up
+
+Paste this into Claude Code or Codex:
+
+```text
+Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
+```
+
+The agent asks you for two things, your email and a LangSmith API key. Setup then:
+
+1. Writes your settings to `~/.knowledge-factory/kf.toml`.
+2. Connects Claude Code, Codex and OpenCode: the knowledge factory's tools, and LangSmith tracing of your chats.
+3. Schedules two jobs: a nightly run, and one every 15 minutes (learn from new chats, then give due agents their turn).
+
+## Where your data is
+
+| Data | Where |
+| --- | --- |
+| Chats | The files Claude Code and Codex write on your Mac, and traces in your LangSmith account |
+| Knowledge and memory | Your LangSmith Context Hub |
+| Tickets, agents, workspace | `~/.gyoza/` on your Mac |
+
+## Where the code lives
+
+| Part | Files |
+| --- | --- |
+| Engine (Python) | `src/gyoza/`, with `cli.py` routing every command |
+| App screens | `app/ui/` |
+| App shell and the Rust parts of the engine | `app/src-tauri/src/` |
+| Learning | the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package, `src/knowledge_factory/` |
+
+Any `gyoza` command that Gyoza does not handle itself is passed to the knowledge factory (`cli.py`, `main`).
+
+<Note>
+The learning pages describe knowledge-factory at commit `7e097df`, which a new install gets. This repo's `uv.lock` pins an older one (`700ce3f`) without the Project level and without the list of changes waiting for approval.
+</Note>
+
+## How to check it
+
+```bash
+uv run pytest -q tests
+cd app/src-tauri && cargo test
+uv run gyoza setup --dry-run --email you@example.com --nightly   # shows what setup would change
+```
