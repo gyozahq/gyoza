@@ -113,7 +113,7 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             kept = old["session"] if chat in ("", old["chat"]) else ""
             threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
         worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
-        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(),
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(), pid=0,
                  status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
     return t
 
@@ -219,7 +219,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     worked = bool(threads)
     first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads)
+        _find(d, tid).update(mine, agent=tool, threads=threads, pid=os.getpid())
 
     class Tee(io.TextIOBase):
         last: dict = {}

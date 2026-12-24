@@ -4,15 +4,19 @@ each as a small worker on the person's own plan, inside the agent's workspace.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import subscription
 
 from .chat import without_own_env
 
+LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
 WORKERS = 3
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
@@ -28,15 +32,38 @@ def root() -> Path:
     return Path.home() / ".gyoza" / "agents"
 
 
-def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "") -> Path:
+def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "", project: str = "") -> Path:
+    """Makes an agent. One with a `project` is that project's lead, and a project has one."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
         raise ValueError("name: lowercase letters, digits and dashes")
+    project = os.path.abspath(Path(project).expanduser()) if project else ""  # as tickets name it
+    if project and (other := next((c["name"] for c in _all() if c.get("project") == project and c["name"] != name), "")):
+        raise ValueError(f"{other} already leads this project")
     d = root() / name
     (d / "workspace").mkdir(parents=True, exist_ok=True)
     (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan,
                                               "template": str(Path(template).expanduser()) if template else "",
-                                              "created": time.time()}, indent=2))
+                                              "project": project, "created": time.time()}, indent=2))
     return d
+
+
+def update(name: str, **fields) -> dict:
+    """Changes an agent's settings or state, keeping what changed meanwhile."""
+    cfg = {**load(name), **fields}
+    (root() / name / "agent.json").write_text(json.dumps(cfg, indent=2))
+    return cfg
+
+
+@contextmanager
+def _one_turn(name: str):
+    """Holds the agent's turn lock. Gives False when a turn is already running."""
+    with (root() / name / "turn.lock").open("w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 def load(name: str) -> dict:
@@ -87,7 +114,27 @@ def _plan_json(text: str) -> dict:
 
 
 def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
-    """One turn: refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
+    """One turn, unless one is already running. A project's lead works its tickets."""
+    load(name)
+    with _one_turn(name) as free:
+        if not free:
+            return {"note": "A turn is already running; it reads new messages next time.", "tasks": []}
+        if not load(name).get("project"):
+            return _turn(name, lead, worker, refresh)
+        from . import lead as project_lead
+
+        update(name, last=time.time(), doing="Reading the queue")
+        try:
+            return project_lead.turn(name)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged, and the next tries again
+            _write(name, {"kind": "lead", "status": "failed", "note": str(e)[:300], "read": 0})
+            return {"note": str(e)[:300], "tasks": []}
+        finally:
+            update(name, doing="")
+
+
+def _turn(name: str, lead, worker, refresh) -> dict:
+    """Refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
     cfg, d = load(name), root() / name
     ws = d / "workspace"
     if refresh:
@@ -144,10 +191,15 @@ def _all() -> list[dict]:
 
 
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due: `every` minutes after their last turn."""
+    """Agents whose next turn is due: `every` minutes after their last turn, unless paused."""
     now = now or time.time()
-    return [c["name"] for c in _all() if now - c.get("last", 0) >= c["every"] * 60]
+    return [c["name"] for c in _all() if not c.get("paused") and now - c.get("last", 0) >= c["every"] * 60]
 
 
 def overview() -> list[dict]:
-    return [{**c, "workspace": str(root() / c["name"] / "workspace"), "log": log(c["name"], 40)} for c in _all()]
+    out = []
+    for c in _all():
+        with _one_turn(c["name"]) as free:
+            doing = "" if free else c.get("doing") or "Working"
+        out.append({**c, "doing": doing, "workspace": str(root() / c["name"] / "workspace"), "log": log(c["name"], 40)})
+    return out

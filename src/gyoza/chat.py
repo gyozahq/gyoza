@@ -297,8 +297,8 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None) -> int:
-    """Run one message and print its events as they happen."""
+         access: str = "edit", attach: list[str] | None = None, ticket: bool = True) -> int:
+    """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
         print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
@@ -330,7 +330,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
-                _note(folder, tool, session)
+                if ticket:
+                    _note(folder, tool, session)
             if ev["t"] == "done":
                 done = ev
                 continue
@@ -354,8 +355,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     used = done.get("tokens") or {}
-    _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
-                                  **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
+    if ticket:
+        _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
+                                      **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
     return 0 if code == 0 else 1
 
