@@ -122,7 +122,8 @@ const shut = new Set(); // projects closed by hand in this window
 const SECTION = () => { const k = (location.hash || "#/new").split("/")[1] || "new";
   return { levels: "knowledge", curator: "knowledge", you: "knowledge", shared: "threads", chat: "new", projects: "new", folder: "new", team: "agents" }[k] || k; };
 const PLUS = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
-const gav = (a) => `<span class="gav ${agentState(a)}"><i></i></span>`;
+const GAV = ["#D9FF3D", "#F4F4F0", "#FFB36B", "#9FD8FF", "#FF8FB0", "#B9A6FF"];
+const gav = (a, i = 0) => `<span class="gav ${agentState(a)}" style="--g:${GAV[[...a.name].reduce((t, ch) => t + ch.charCodeAt(0), i) % GAV.length]}"><i></i><b></b></span>`;
 const knN = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path))).length;
 const memN = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
 
@@ -135,6 +136,13 @@ function projectsHtml() {
       ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
+}
+// The persistent agents, each with its own gyoza, under the projects.
+function crewHtml() {
+  const as = data.agents || [];
+  return `<div class="head"><span>Agents</span><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
+    + (as.map((a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+      || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
 function knowledgeSide() {
   if (!data.knowledge && !knowledgeSide.busy) { knowledgeSide.busy = json(["view", "knowledge"]).then((k) => { data.knowledge = k; if (SECTION() === "knowledge") drawSide(); }).catch(() => {}); }
@@ -166,7 +174,7 @@ function drawSide() {
   else if (sec === "agents") set("Agents", `<a class="plus" href="#/agents/new" title="New agent">+</a>`, agentsSide());
   else if (sec === "connectors") set("Connectors", "", connectorsSide());
   else {
-    set("Projects", `<a class="plus" href="#/projects/new" title="Add a project">+</a>`, `<a class="newt" href="#/new">${PLUS}New thread</a>${needsHtml()}${projectsHtml()}`);
+    set("Projects", `<a class="plus" href="#/projects/new" title="Add a project">+</a>`, `<a class="newt" href="#/new">${PLUS}New thread</a>${needsHtml()}${projectsHtml()}${crewHtml()}`);
     $("ctx").querySelectorAll(".tw").forEach((b) => (b.onclick = () => {
       const proj = b.closest(".proj"), path = proj.dataset.path;
       if (proj.classList.contains("open")) { shut.add(path); opened.delete(path); } else { shut.delete(path); opened.add(path); }
@@ -280,6 +288,9 @@ function drawLevels() {
       ${wait ? `<a class="waitline" href="#/curator">${wait.kind === "test" ? `A test waits for your OK (${wait.files.length} files)` : wait.kind === "untested" ? `${wait.files.length} changes are untested until tonight` : `${wait.files.length} tested changes are ready to go live`} →</a>` : ""}
       <div class="ktop"><div class="ptabs">${[["knowledge", `Knowledge ${files.length}`], ["memory", `Memory ${mem(cur)}`], ["data", `Chats ${chats.length}`]].map(([k, n]) => `<label class="ptab"><input type="radio" name="tab" value="${k}" ${tab === k ? "checked" : ""}>${n}</label>`).join("")}</div>
         <button class="copybtn sm" id="export">Export all levels</button></div>
+      <p class="tabhint">${{ knowledge: "Knowledge is how to work: rules, workflows and skills your agents follow. The curator writes it from your chats, and nothing is shared until you say yes.",
+        memory: "Memory is what they know about you: facts, preferences and past moments, so you never repeat yourself.",
+        data: "The chats this level learns from." }[tab]}</p>
       <div class="exported" id="exported" hidden></div>
       ${body}</section></div>`, true);
   drawSide();
@@ -760,7 +771,8 @@ function home() {
   main.parentElement.classList.add("home");
   const ps = data.projects || [];
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
-  page(`<div class="hm"><h1>What should we work on?</h1>${composer(true)}</div>`);
+  page(`<canvas class="wall" id="wall"></canvas><div class="hm">${composer(true)}</div>`);
+  window.terrain?.mount($("wall"));
   const f = $("composer");
   f.classList.add("top");
   // The project is picked inside the box, beside the model.

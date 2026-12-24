@@ -802,3 +802,36 @@ a.tlr:hover { background: #ffffff0a; }
 #turns { max-width: 700px; }
 #turns .md, #turns .md p, #turns .md li { font-size: 14.5px; line-height: 1.7; }
 #turns > section { margin-bottom: 30px; }
+
+/* Home: only the chat box, over the brand terrain. Hover lifts a terrace, a click moves the yuzu to it. */
+main.home .wall { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; border-radius: inherit; }
+main.home::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit;
+  background: radial-gradient(circle, rgba(255,255,255,.07) .7px, transparent 1.1px) 0 0 / 4px 4px; mix-blend-mode: overlay; }
+main.home::before { opacity: .55; mix-blend-mode: screen; z-index: 1; }
+main.home .hm { position: relative; z-index: 2; justify-content: center; }
+main.home .hm h1 { display: none; }
+main.home .composer { width: min(720px, 86%); }
+
+/* Knowledge: one plain line says what the tab holds */
+.tabhint { margin: 4px 0 22px; max-width: 560px; font-size: 13px; line-height: 1.55; color: var(--dim-text); }
+
+/* Each agent is a small gyoza with eyes, in its own colour; it bobs while working */
+.gav { position: relative; width: 24px; height: 24px; border-radius: 8px; background: #1a1a1a; }
+.gav i { width: 17px; height: 11px; background: var(--g, var(--text-2)); margin-top: 1px; }
+.gav b { position: absolute; left: 50%; top: 13px; width: 2px; height: 2px; margin-left: -4px; border-radius: 1px; background: #0a0a0a;
+  box-shadow: 6px 0 0 #0a0a0a; animation: eyes 5s steps(1) infinite; }
+@keyframes eyes { 0%, 96% { height: 2px; } 97%, 100% { height: .5px; } }
+.gav.run { background: #1a1a1a; } .gav.run i { background: var(--g); animation: bob 1.1s ease-in-out infinite; }
+.gav.run b { animation: bob 1.1s ease-in-out infinite, eyes 5s steps(1) infinite; }
+@keyframes bob { 50% { transform: translateY(-1.5px); } }
+.sn.ag:hover .gav i { transform: rotate(-8deg); transition: transform .2s var(--ease); }
+#ctx .head { display: flex; align-items: center; justify-content: space-between; }
+#ctx .head .plus { color: var(--dim-text); font-size: 15px; padding: 0 4px; }
+main.home .bar { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: none; border: 0; }
+main.home .page { position: static; transform: none; animation: none; height: 100%; }
+main.home { position: relative; }
+main.home .wall { animation: fadein .9s var(--ease) both; }
+main.home { grid-template-rows: 1fr; }
+main.home .page { grid-row: 1; max-width: none; padding: 0; }
+main.home .hm { height: 100%; padding: 0 40px; }
+main.home::before { z-index: 3; opacity: .7; }
