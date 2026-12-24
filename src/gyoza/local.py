@@ -80,4 +80,25 @@ def chat(chat_id: str) -> dict:
     if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
         return {"id": chat_id, "turns": []}
     turns = importer.codex_turns(p) if tool == "codex" else importer.turns(p)
-    return {"id": chat_id, "tool": tool, "turns": turns}
+    return {"id": chat_id, "tool": tool, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+
+
+def noticed(session: str) -> dict:
+    """What the knowledge factory saw in one chat: the problems it noted, and the lessons and memories
+    that cite it. The factory names a chat by the first 12 characters of its session id."""
+    from knowledge_factory.config import HOME
+
+    key = session[:12]
+    path = HOME / "moments" / f"{key}.json"
+    moments = json.loads(path.read_text()).get("moments", []) if path.exists() else []
+    taught = []
+    log = HOME / "learned.jsonl"
+    if log.exists():
+        for line in log.read_text().splitlines():
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if key in d.get("evidence", []):
+                taught.append(d)
+    return {"moments": moments, "taught": taught}

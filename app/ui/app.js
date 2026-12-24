@@ -328,13 +328,29 @@ async function chat(id) {
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
-  page(`<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false) : ""}`);
+  // Problems the factory noted, placed on the turn whose message holds the person's quote.
+  const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const at = {}, loose = [];
+  for (const m of c.moments || []) {
+    const q = norm(m.quote).slice(0, 60);
+    const i = q ? c.turns.findIndex((t) => norm(t.request).includes(q)) : -1;
+    i < 0 ? loose.push(m) : (at[i] = at[i] || []).push(m);
+  }
+  const KIND = { saved: "Lesson saved", proposed: "Lesson proposed", remembered: "Remembered", deleted: "Lesson removed" };
+  const taught = c.taught || [];
+  const summary = taught.length || (c.moments || []).length ? `<div class="learnt">
+      <div class="lt-head">What Gyoza learned from this chat</div>
+      ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
+      ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
+    </div>` : "";
+  page(`${summary}<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false) : ""}`);
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
-  const one = (t) => {
+  const one = (t, i) => {
     const calls = t.calls || [], replies = t.replies || [], notes = replies.length - 1;
     const label = [calls.length && `${calls.length} tool call${calls.length === 1 ? "" : "s"}`, notes > 0 && `${notes} note${notes === 1 ? "" : "s"}`].filter(Boolean).join(", ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
+      ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${label || replies.length ? `<div class="smsg">${icon(who, "av")}<div><b class="who">${who}</b>
       ${label ? `<details class="worked"><summary>${CHEV}Worked · ${label}</summary><div class="calls"></div></details>` : ""}
       ${replies.length ? md(replies.at(-1)) : ""}
@@ -342,7 +358,7 @@ async function chat(id) {
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
-    for (; n < end; n++) html.push(`<section data-i="${n}">${one(c.turns[n])}</section>`);
+    for (; n < end; n++) html.push(`<section data-i="${n}">${one(c.turns[n], n)}</section>`);
     box.insertAdjacentHTML("beforeend", html.join(""));
     if (n >= c.turns.length) io.disconnect();
   };
