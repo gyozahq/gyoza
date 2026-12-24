@@ -16,6 +16,8 @@ from pathlib import Path
 
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
+DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
+CLAUDE_MODELS = ("claude", "opus", "sonnet", "haiku", "fable")
 WARM = 3600  # seconds Claude Code keeps a session's cache
 SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
 
@@ -64,7 +66,7 @@ def add(project: str, title: str, body: str = "") -> dict:
         n = d.setdefault("counts", {}).get(code, 0) + 1
         d["counts"][code] = n
         t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
-             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "created": time.time(), "updated": time.time()}
+             "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "model": "", "created": time.time(), "updated": time.time()}
         d["items"].append(t)
     return t
 
@@ -74,12 +76,20 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
     return t
 
 
 def prompt(t: dict) -> str:
     return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+
+
+def model_for(t: dict, tool: str) -> str:
+    """The ticket's model if it is one of this agent's, else the agent's default for tickets."""
+    model = t.get("model", "")
+    if model and model.startswith(CLAUDE_MODELS) == (tool == "claude"):
+        return model
+    return DEFAULT_MODEL.get(tool, "")
 
 
 def begin(tid: str) -> dict:
@@ -219,7 +229,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     worked = bool(threads)
     first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads)
+        _find(d, tid).update(mine, agent=tool, threads=threads, **({"model": model} if model else {}))
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -243,7 +253,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
 
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
-    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model, access=access)
+    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access)
     last = stream.last
     end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code

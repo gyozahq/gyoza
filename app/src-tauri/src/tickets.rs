@@ -29,6 +29,7 @@ pub struct Ticket {
     pub chat: String,
     pub session: String,
     pub note: String,
+    pub model: String,
     pub created: f64,
     pub updated: f64,
     #[serde(flatten)]
@@ -48,6 +49,7 @@ pub struct Fields {
     chat: Option<String>,
     session: Option<String>,
     note: Option<String>,
+    model: Option<String>,
 }
 
 /// A ticket's own copy of the repo, as `gyoza git copy` prints it.
@@ -170,6 +172,7 @@ impl Tickets {
                 (&mut t.chat, fields.chat),
                 (&mut t.session, fields.session),
                 (&mut t.note, fields.note),
+                (&mut t.model, fields.model),
             ] {
                 if let Some(new) = new {
                     *old = new;

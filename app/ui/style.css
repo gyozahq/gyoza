@@ -409,6 +409,7 @@ main.split > .scroll { margin-right: min(46%, 520px); }
 /* Forms */
 form.new { display: grid; gap: 18px; margin-top: 30px; max-width: 580px; }
 form.new label, form.new .lab { display: grid; gap: 8px; color: var(--dim); }
+.tk-who { display: flex; flex-wrap: wrap; gap: 18px; }
 form.new input, form.new textarea { padding: 11px 14px; border: 1px solid var(--line-2); background: none; color: var(--text); font: 14px/1.45 var(--font); text-transform: none; letter-spacing: 0; outline: none; user-select: text; -webkit-user-select: text; }
 form.new input:focus, form.new textarea:focus { border-color: rgba(255,255,255,.3); }
 form.new input::placeholder, form.new textarea::placeholder { color: var(--dim); }
