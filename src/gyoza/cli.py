@@ -116,6 +116,14 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["web"]:
+        from . import web
+
+        w = argparse.ArgumentParser(prog="gyoza web", description="open the app's screens in your browser")
+        w.add_argument("--port", type=int, default=8790)
+        w.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
+        a = w.parse_args(argv[1:])
+        return web.serve(a.port, not a.no_open)
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
