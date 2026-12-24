@@ -752,7 +752,12 @@ async function drawTickets(folder) {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
     return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
-      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+      <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+  };
+  // What the ticket's runs used so far: cache writes are what a restart costs most.
+  const used = (t) => {
+    const sum = (k) => (t.runs || []).reduce((n, r) => n + (r[k] || 0), 0);
+    return t.runs ? `<span class="when" title="${t.runs.length} runs · ${kilo(sum("cached"))} read from cache · ${kilo(sum("out"))} out">${kilo(sum("in"))} in · ${kilo(sum("cache_write"))} cache write · ${dur(sum("ms"))}</span>` : "";
   };
   const of = (s) => list.filter((t) => t.status === s), done = of("done");
   $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")

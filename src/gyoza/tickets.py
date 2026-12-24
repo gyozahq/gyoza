@@ -18,6 +18,8 @@ FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
 DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
 CLAUDE_MODELS = ("claude", "opus", "sonnet", "haiku", "fable")
+WARM = 3600  # seconds Claude Code keeps a session's cache
+SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
 
 
 def _load() -> dict:
@@ -117,20 +119,70 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
         t = _find(d, tid)
         agent, threads = agent or t["agent"], _threads(t)
         if chat or session:
-            threads[agent] = {"session": session, "chat": chat or threads.get(agent, {}).get("chat", "")}
+            old = threads.get(agent, {"session": "", "chat": ""})
+            kept = old["session"] if chat in ("", old["chat"]) else ""
+            threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
         worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
         t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(),
                  status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
     return t
 
 
+def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
+    """Keeps a run on the ticket of this copy: its session as soon as it starts, so a run that is
+    killed can still be continued, and what it used once it ends."""
+    from . import chat
+
+    mine = lambda d: next((t for t in d["items"] if t["copy"] == copy and t["status"] != "done"), None)
+    if not session or not mine(_load()):
+        return
+    with _change() as d:
+        if t := mine(d):
+            threads = _threads(t)
+            threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
+            t.update(threads[tool], agent=tool, threads=threads, updated=time.time())
+            if run:
+                t.setdefault("runs", []).append(run)
+
+
+def _last_reply(t: dict) -> str:
+    """The last thing an agent said in the ticket's thread, leaving out plan limit messages."""
+    from knowledge_factory import importer
+
+    from .chat import LIMIT
+
+    tool, _, path = t["chat"].partition(":")
+    try:
+        turns = (importer.codex_turns if tool == "codex" else importer.turns)(Path(path))
+    except OSError:
+        return ""
+    replies = (r for turn in reversed(turns) for r in reversed(turn["replies"]))
+    return next((r[-2000:] for r in replies if not LIMIT.search(r)), "")
+
+
 def _handover(t: dict, tool: str) -> str:
-    """What an agent needs to take a ticket over: the ticket and the work so far."""
+    """What a new thread needs to carry a ticket on: the ticket and the work so far."""
     from . import git
 
-    others = " and ".join(a.title() for a in _threads(t) if a != tool)
+    others = " and ".join(a.title() for a in _threads(t) if a != tool) or "An earlier run"
+    said = _last_reply(t)
     return (f"{prompt(t)}\n\n{others} already worked on this ticket in this folder. Continue from that work; "
-            f"do not start over.\n\n{git.work(t['copy']) or 'No files have changed yet.'}")
+            f"do not start over.\n\n{git.work(t['copy']) or 'No files have changed yet.'}"
+            + (f"\n\nLast reply:\n{said}" if said else ""))
+
+
+def _cheap_to_resume(tool: str, session: str) -> bool:
+    """Whether continuing this session costs less than a new thread with a summary. A Claude session
+    whose cache has expired writes its whole history again, so only a small one is worth it."""
+    from . import chat
+
+    path = chat.saved(tool, session).partition(":")[2]
+    if not path:
+        return False
+    if tool != "claude":
+        return True
+    size, at = chat.context(path)
+    return time.time() - at < WARM or size <= SMALL
 
 
 def merged(copy: str) -> None:
@@ -157,12 +209,13 @@ def _old_session(chat_id: str) -> str:
                     return event["sessionId"]
     except OSError:
         pass
-    raise SystemExit("Cannot recover the ticket's session from its chat. Set its session id with tickets set.")
+    return ""
 
 
 def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "") -> int:
     """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
-    `gyoza chat`. An agent that takes over from another first gets the ticket and the work so far."""
+    `gyoza chat`. It resumes the stored session when that is the cheaper way. A new thread on a ticket
+    with earlier work, by another agent or the same one, gets the ticket and the work so far."""
     from . import chat
 
     t = _find(_load(), tid)
@@ -170,8 +223,11 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     mine = threads.get(tool, {"session": "", "chat": ""})
     resume = mine["session"] or (_old_session(mine["chat"]) if mine["chat"] else "")
     takes_over = bool(threads.keys() - {tool}) and (not resume or t["agent"] != tool)
+    if resume and not _cheap_to_resume(tool, resume):
+        resume = ""
     t = begin(tid)
-    first = _handover(t, tool) if takes_over else "" if resume else t["prompt"]
+    worked = bool(threads)
+    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
     with _change() as d:
         _find(d, tid).update(mine, agent=tool, threads=threads, **({"model": model} if model else {}))
 
