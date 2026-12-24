@@ -675,10 +675,90 @@ function project(i) {
     <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
     ${composer(true)}</div>
+    <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
   $("composer").classList.add("top");
-  wire(async (text, tool) => { startChat(p.path, p.name); $("say").value = text; $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit(); });
+  wire((text) => openThread(p.path, p.name, text));
+  tickets(p.path);
+}
+
+// ---------- Tickets: a project's work items; starting one opens a thread in its own copy of the repo ----------
+const TICKET = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
+const isCopy = (folder) => folder.includes("/.gyoza/worktrees/");
+const liveCopies = new Set(); // copies with a run in progress in this window
+// The ticket's thread: the one saved on it, or the newest chat in its copy while the first run is going.
+const ticketChat = (t) => t.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
+
+function tickets(folder) {
+  const box = $("tickets");
+  box.innerHTML = `<div class="section" style="margin-top:44px"><span class="grow">Tickets</span><button type="button" class="act" id="tk-new">New ticket</button></div>
+    <form class="new" id="tk-add" hidden><label>Title<input name="title" required autocomplete="off"></label><label>Details (optional)<textarea name="body" rows="3"></textarea></label><div><button class="act">Add ticket</button></div></form>
+    <div class="err" id="tk-err"></div><div id="tk-list"></div>`;
+  const add = $("tk-add"), err = (e) => { if (box.isConnected) $("tk-err").textContent = String(e).replace(/^Error: /, ""); };
+  box.redraw = () => drawTickets(folder).catch(err);
+  $("tk-new").onclick = () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.title.focus(); };
+  add.onsubmit = async (e) => {
+    e.preventDefault();
+    const title = add.elements.title.value.trim(), btn = add.querySelector("button");
+    if (!title) return;
+    btn.disabled = true; err("");
+    try { await json(["tickets", "add", folder, title, add.elements.body.value.trim()]); add.reset(); add.hidden = true; box.redraw(); }
+    catch (x) { err(x); }
+    btn.disabled = false;
+  };
+  $("tk-list").onclick = async (e) => {
+    const b = e.target.closest("button[data-id]");
+    if (!b) return;
+    b.disabled = true; b.textContent = "Starting"; err("");
+    try {
+      const t = await json(["tickets", "begin", b.dataset.id]);
+      history.pushState(null, "", `#/folder/${encodeURIComponent(t.copy)}`);
+      await openThread(t.copy, t.id, t.prompt);
+    } catch (x) { err(x); b.disabled = false; b.textContent = "Start"; }
+  };
+  box.redraw();
+}
+
+async function drawTickets(folder) {
+  const list = await json(["tickets", "list", folder]);
+  // Read the chats again when a started ticket's thread is not among them yet.
+  if (list.some((t) => ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await json(["view", "projects"]); drawSide(); }
+  if (!$("tk-list")) return;
+  const line = (t) => {
+    const id = ticketChat(t), tag = id ? "a" : "div", live = liveCopies.has(t.copy);
+    return `<${tag} class="chat-row"${id ? ` href="#/chat/${encodeURIComponent(id)}"` : ""}><span>${MARK[t.agent] || ""}</span>
+      <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
+      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></${tag}>`;
+  };
+  const of = (s) => list.filter((t) => t.status === s), done = of("done");
+  $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
+    + (done.length ? `<details><summary class="tlh">${CHEV}${TICKET.done} ${done.length}</summary>${done.map(line).join("")}</details>` : "")
+    || `<p class="none">No tickets yet.</p>`;
+}
+
+// Sends one message. In a ticket's copy the ticket follows the run: doing, then review (back to do if it failed).
+async function runTurn(tool, folder, text, resume, box) {
+  const turn = stream(tool, folder, text, resume, box);
+  if (!isCopy(folder)) return turn;
+  const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
+  liveCopies.add(folder);
+  try {
+    const t = await json(["tickets", "list"]).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
+    if (t) await json(["tickets", "set", t.id, "status=doing", `agent=${tool}`]).catch(problem);
+    const e = await turn;
+    if (t) await json(["tickets", "set", t.id, `status=${e.ok === false ? "todo" : "review"}`, ...(e.chat ? [`chat=${e.chat}`] : [])]).catch(problem);
+    return e;
+  } finally { liveCopies.delete(folder); $("tickets")?.redraw?.(); }
+}
+
+// Opens a new thread and sends its first message with the picked agent, model and access.
+async function openThread(folder, name, text) {
+  startChat(folder, name);
+  const f = $("composer"), say = $("say");
+  await f.ready;
+  say.value = text;
+  f.requestSubmit();
 }
 
 const shortArgs = (raw) => {
@@ -774,7 +854,8 @@ async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
-  if (p) acts(p.path);
+  const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
+  if (p) acts(folder);
   page(BUN);
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
@@ -832,7 +913,7 @@ async function chat(id) {
   more(); io.observe(sentinel);
   if (p) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
-    await stream(meta?.tool || "claude", p.path, text, sessionOf(id), box);
+    await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
     loadSide();
   });
 }
@@ -1031,7 +1112,7 @@ function stream(tool, folder, text, resume, box) {
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
         s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
-        if (!$("changes").hidden) showChanges(folder);
+        if (box.isConnected && !$("changes").hidden) showChanges(folder);
         // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
         if (planned && e.ok !== false && $("say")) {
           s.querySelector(".foot").insertAdjacentHTML("beforebegin", `<button type="button" class="act runplan">Run this plan</button>`);
@@ -1067,7 +1148,7 @@ function stream(tool, folder, text, resume, box) {
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
 function wire(go) {
   const f = $("composer"), t = $("say"), b = $("send");
-  fillModels(f);
+  f.ready = fillModels(f);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
@@ -1124,13 +1205,17 @@ function startChat(folder, name) {
   acts(folder);
   page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div id="turns" class="fresh"></div>${composer(true)}`);
-  let tool = "", resume = "", own = localStorage.getItem("ownCopy") === "1";
+  let tool = "", resume = "", own = !isCopy(folder) && localStorage.getItem("ownCopy") === "1";
   // A thread can work in its own copy of the repo, so agents in other threads don't clash with it.
   const sw = $("composer").querySelector(".crow > span");
-  sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
-  $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
+  if (!isCopy(folder)) {
+    sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
+    $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
+  }
   wire(async (text, picked) => {
     tool = tool || picked || "claude";
+    const box = $("turns");
+    $("tickets")?.remove();
     if (!resume && own) {
       try {
         const c = await json(["git", "copy", folder, text.slice(0, 40)]);
@@ -1139,10 +1224,10 @@ function startChat(folder, name) {
       } catch (err) { $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
     }
     if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; $("owncopy")?.setAttribute("disabled", ""); }
-    const e = await stream(tool, folder, text, resume, $("turns"));
+    const e = await runTurn(tool, folder, text, resume, box);
     if (e.chat) {
       resume = sessionOf(e.chat);
-      history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
+      if (box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
       loadSide();
     }
   });
@@ -1380,7 +1465,12 @@ function route() {
   if (kind === "agents" && arg === "new") return newAgent();
   if (kind === "agents") return arg ? agent(decodeURIComponent(arg)) : agentsPage();
   if (kind === "projects" && arg === "new") return newProject();
-  if (kind === "folder") { const f = decodeURIComponent(arg); return startChat(f, f.split("/").filter(Boolean).pop() || f); }
+  if (kind === "folder") {
+    const f = decodeURIComponent(arg);
+    startChat(f, f.split("/").filter(Boolean).pop() || f);
+    if (!isCopy(f)) { $("composer").insertAdjacentHTML("afterend", `<div id="tickets"></div>`); tickets(f); }
+    return;
+  }
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
   if (kind === "activity" || kind === "data") return (location.hash = "#/settings/usage");
