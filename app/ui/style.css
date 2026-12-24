@@ -559,3 +559,7 @@ details[open] > :not(summary) { animation: rise .25s var(--ease) both; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .page:has(.acards) header.top { border-bottom: 0; margin-bottom: 0; }
 main.home .composer { background: rgba(22,22,22,.62); }
+.ppop { left: 10px; right: auto; width: 260px; }
+.mpop .mo .pc { margin-left: auto; font: 11px var(--mono); color: var(--dim); }
+.mpop .mo.on .pc { margin-right: 10px; }
+.mpop .mo.add { color: var(--dim-text); border-top: 1px solid var(--line); margin-top: 4px; padding-left: 10px; }

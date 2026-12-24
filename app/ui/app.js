@@ -792,12 +792,22 @@ function home() {
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
   page(`<div class="hm">${composer(true)}</div>`);
   const f = $("composer");
-  f.classList.add("top");
-  // The project is picked inside the box, beside the model.
-  f.querySelector(".crow > span").outerHTML = `<label class="ppick" title="Project">${FOLDER}<span id="pname"></span>${DOWN}
-    <select id="proj">${ps.map((p, i) => `<option value="${i}" ${i === last ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">Add a folder or GitHub repo…</option></select></label>`;
-  const name = () => ($("pname").textContent = ps[+$("proj").value]?.name || "Pick a project");
-  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else name(); };
+  // The project is picked inside the box, beside the model, from the same kind of menu.
+  f.querySelector(".crow > span").outerHTML = `<button type="button" class="ppick" id="ppick" title="Project">${FOLDER}<span id="pname"></span>${DOWN}</button><input type="hidden" id="proj" value="${last}">
+    <div class="mpop ppop" id="ppop" hidden><div class="mg">Projects</div>${ps.map((p, i) => `<button type="button" class="mo" data-i="${i}">${esc(p.name)}<span class="pc">${p.chats.length || ""}</span></button>`).join("")}
+    <button type="button" class="mo add" data-i="new">Add a folder or GitHub repo</button></div>`;
+  const name = () => {
+    $("pname").textContent = ps[+$("proj").value]?.name || "Pick a project";
+    $("ppop").querySelectorAll(".mo").forEach((b) => b.classList.toggle("on", b.dataset.i === $("proj").value));
+  };
+  $("ppick").onclick = (e) => { e.stopPropagation(); document.querySelectorAll(".mpop").forEach((x) => x !== $("ppop") && (x.hidden = true)); $("ppop").hidden = !$("ppop").hidden; };
+  $("ppop").onclick = (e) => {
+    e.stopPropagation();
+    const b = e.target.closest(".mo");
+    if (!b) return;
+    if (b.dataset.i === "new") { location.hash = "#/projects/new"; return; }
+    $("proj").value = b.dataset.i; $("ppop").hidden = true; name();
+  };
   name();
   wire(async (text, tool) => {
     const p = ps[+$("proj").value];
@@ -827,7 +837,7 @@ const ARROW = `<svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2
 const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg>`;
 
 async function fillModels(f) {
-  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop");
+  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
