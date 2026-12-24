@@ -233,7 +233,8 @@ def _claude(d: dict):
             yield {"t": "error", "text": _short(d["result"])}
         yield {"t": "done", "ok": d.get("subtype") == "success" and not d.get("is_error"), "ms": d.get("duration_ms", 0),
                "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
-                          "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0)},
+                          "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0),
+                          "cache_write": u.get("cache_creation_input_tokens", 0)},
                "value_usd": round(d.get("total_cost_usd") or 0, 4), "model": next(iter(d.get("modelUsage") or {}), "")}
 
 
@@ -267,6 +268,32 @@ def saved(tool: str, session: str) -> str:
     hits = (list(importer.CODEX_ROOT.glob(f"*/*/*/*{session}.jsonl")) if tool == "codex"
             else list(importer.ROOT.glob(f"*/{session}.jsonl")))
     return f"{tool}:{hits[0]}" if hits else ""
+
+
+def context(path: str) -> tuple[int, float]:
+    """A Claude session's size in tokens and the time of its last reply, from its chat file."""
+    size, at = 0, 0.0
+    with Path(path).open(errors="replace") as lines:
+        for line in lines:
+            try:
+                d = json.loads(line)
+                u = d["message"]["usage"]
+                n = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                if n and not d.get("isSidechain"):
+                    size, at = n, datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+    return size, at
+
+
+def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None:
+    """Keeps the run on its ticket, if the folder is a ticket's copy. A failed write never stops a run."""
+    from . import tickets
+
+    try:
+        tickets.note(folder, tool, session, run)
+    except OSError as e:
+        print(f"The ticket was not updated: {e}", file=sys.stderr)
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
@@ -303,6 +330,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
+                _note(folder, tool, session)
             if ev["t"] == "done":
                 done = ev
                 continue
@@ -325,6 +353,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         _keep_limit(tool, limit)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    used = done.get("tokens") or {}
+    _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
+                                  **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
     return 0 if code == 0 else 1
 
