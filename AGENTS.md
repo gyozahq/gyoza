@@ -3,13 +3,15 @@
 Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step) over a Python engine.
 
 - `src/gyoza/`: the engine. `cli.py` routes commands (`gyoza view ...`, `gyoza chat ...`, `gyoza git ...`, `gyoza tickets ...`).
-  The app only talks to the engine through these commands. `web.py` lists the ones the app may call.
+  The app talks to the engine through these commands, except tickets. `web.py` lists the ones the app may call.
 - `app/ui/`: the app. `index.html`, one `app.js` (pages are functions routed by `location.hash`), `style.css`, `settings.css`.
-- `app/src-tauri/`: the Rust shell. It runs the engine and streams output; keep logic out of it.
+- `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
+  `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
 
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
 - Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
+- Rust test: `cargo test` in `app/src-tauri` (needs `python3`).
 - Check JavaScript with `node --check app/ui/app.js`.
 - Never put personal data, keys or machine paths in code or commits.
