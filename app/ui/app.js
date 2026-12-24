@@ -930,6 +930,7 @@ async function fillModels(f) {
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
   set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
+  f.redrawPick = draw;
   btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
   pop.onclick = (e) => {
     e.stopPropagation();
@@ -961,7 +962,7 @@ async function doneNotice(title, body) {
 }
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
-  const who = tool === "codex" ? "Codex" : "Claude";
+  const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
   const sending = $("composer")?.sending || [];
   box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
@@ -1006,6 +1007,18 @@ function stream(tool, folder, text, resume, box) {
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
         s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
         if (!$("changes").hidden) showChanges(folder);
+        // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
+        if (planned && e.ok !== false && $("say")) {
+          s.querySelector(".foot").insertAdjacentHTML("beforebegin", `<button type="button" class="act runplan">Run this plan</button>`);
+          s.querySelector(".runplan").onclick = (x) => {
+            const f = $("composer");
+            if (!f || f.dataset.busy) return;
+            f.elements.access.value = "edit"; localStorage.setItem("pick:access", "edit"); f.redrawPick?.();
+            x.target.remove();
+            $("say").value = "Go ahead and carry out the plan.";
+            f.requestSubmit();
+          };
+        }
         // Long runs only, and only when the person isn't looking at this thread.
         if (ms > 15000 && (!document.hasFocus() || !box.isConnected))
           doneNotice(`${who} ${e.ok === false ? "stopped" : "finished"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`);
