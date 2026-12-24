@@ -786,7 +786,7 @@ async function chat(id) {
       ${steps.length ? `<div class="reply">
       ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
       ${last >= 0 ? md(steps[last].text) : ""}
-      ${foot ? `<div class="foot">${foot}</div>` : ""}</div>` : ""}`;
+      <div class="foot">${foot}${TEACH}</div></div>` : ""}`;
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
@@ -849,6 +849,27 @@ function home() {
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 // Files dropped anywhere on the window go to the chat box on screen.
 window.__TAURI__?.event?.listen("tauri://drag-drop", (e) => $("composer")?.addFiles?.(e.payload?.paths));
+// Under every reply: teach Gyoza something, or say the answer was wrong. Both feed the knowledge factory.
+const TEACH = `<span class="teach"><button type="button" data-k="remember">Remember</button><button type="button" data-k="wrong">That was wrong</button></span>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".teach button");
+  if (!b) return;
+  const reply = b.closest(".reply"), k = b.dataset.k;
+  reply.querySelector(".tbox")?.remove();
+  reply.insertAdjacentHTML("beforeend", `<form class="tbox"><input placeholder="${k === "remember" ? "What should your agents remember? e.g. use pnpm in this repo" : "What was wrong, and what did you want instead?"}" autocomplete="off"><button class="act">${k === "remember" ? "Remember" : "Send"}</button><span class="tmsg"></span></form>`);
+  const f = reply.querySelector(".tbox"), inp = f.querySelector("input");
+  inp.focus();
+  inp.onkeydown = (x) => { if (x.key === "Escape") f.remove(); };
+  f.onsubmit = async (x) => {
+    x.preventDefault();
+    const text = inp.value.trim();
+    if (!text) return;
+    f.querySelector("button").disabled = true;
+    const where = (document.querySelector(".crumb")?.textContent || "").split("/")[0].trim();
+    try { const r = await json(["teach", k, text, ...(k === "wrong" ? [where] : [])]); f.innerHTML = `<span class="tmsg ok">${esc(r.text)}</span>`; }
+    catch (err) { f.querySelector(".tmsg").textContent = String(err).replace(/^Error: /, ""); f.querySelector("button").disabled = false; }
+  };
+});
 const BRANCH = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M5 6.5c0 2 6 1 6 4.5M11 3v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/></svg>`;
 const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
@@ -974,7 +995,7 @@ function stream(tool, folder, text, resume, box) {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        s.querySelector(".foot").textContent = footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" });
+        s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
         if (!$("changes").hidden) showChanges(folder);
         // Long runs only, and only when the person isn't looking at this thread.
         if (ms > 15000 && (!document.hasFocus() || !box.isConnected))

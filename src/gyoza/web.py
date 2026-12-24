@@ -56,6 +56,7 @@ def allowed(args: list) -> bool:
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
             or (args[:2] == ["team", "send"] and len(args) >= 4)
             or args[:1] == ["workspace"] or (args[:1] == ["share"] and len(args) >= 4)
+            or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong"))
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge")))
 
 

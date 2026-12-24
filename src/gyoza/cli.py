@@ -304,6 +304,12 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
+        from . import knowledge
+
+        msg = knowledge.remember(argv[2]) if argv[1] == "remember" else knowledge.wrong(argv[2], argv[3] if len(argv) > 3 else "")
+        print(json.dumps({"text": msg}))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 

@@ -324,3 +324,24 @@ def set_teams(name: str, teams: list[str]) -> str:
         text = head + "[people]\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
     f.write_text(text)
     return f"{name}: {', '.join(teams) or 'no team'}"
+
+
+def remember(text: str) -> str:
+    """A fact or preference the person states, saved to their memory (it joins memory tonight)."""
+    _org, store, _who, me = _setup()
+    nid = store.mem(f"person:{me}").note(text.strip(), by="gyoza-app")
+    return "Noted. It joins your memory tonight." if nid.startswith("n-") else "Already noted."
+
+
+def wrong(problem: str, where: str = "") -> str:
+    """The person says an answer was wrong: recorded for the curator, which turns it into a lesson."""
+    from knowledge_factory.config import settings
+    from knowledge_factory.flags import record_flag
+    from langsmith import Client
+
+    who = os.environ.get("KF_PERSON", "")
+    try:
+        record_flag(Client(), settings().flags_project, where or "chat", problem.strip(), "", agent="gyoza-app", person=who)
+    except Exception:  # noqa: BLE001 - if tracing is unavailable the correction is kept in memory instead
+        return remember(f"Correction ({where or 'chat'}): {problem}")
+    return "Thanks. The curator turns this into a lesson on its next run."
