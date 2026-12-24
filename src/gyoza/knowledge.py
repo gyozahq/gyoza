@@ -1,9 +1,10 @@
-"""What the app shows about knowledge: every level the person reads, split into goals, skills, domain
-knowledge and memory, and activity over time for the charts.
+"""What the app shows about knowledge: every level the person reads as its files and memory, export and
+import of those levels as a plain folder, and activity over time for the charts.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -24,6 +25,8 @@ def _label(scope: str) -> str:
         return f"Team: {scope[5:]}"
     if scope.startswith("person:"):
         return "You"
+    if scope.startswith("project:"):
+        return f"Project: {scope[8:]}"
     name = scope.split(":", 1)[1]
     return {"claude-code": "Claude Code", "codex": "Codex"}.get(name.split("-", 2)[-1], f"Agent: {name}")
 
@@ -36,19 +39,36 @@ def _kind(path: str) -> str:
     return "skills"
 
 
-def levels(agent_names: list[str]) -> list[dict]:
-    """Each level: its tested and new-today items by kind, and its memory."""
+def memory_md(label: str, mem: dict) -> str:
+    """One level's memory as a page a person can read."""
+    p = mem.get("profile") or {}
+    parts = [("Preferences", p.get("preferences") or []), ("Context", p.get("context") or []),
+             ("Facts", [f["content"] for f in mem.get("facts") or []]),
+             ("Past sessions", [f"{e['situation']} Tried: {e['tried']} Result: {e['outcome']}" for e in mem.get("episodes") or []]),
+             ("Notes not yet folded in", [n["text"] for n in mem.get("notes") or []])]
+    body = [f"## {name}\n\n" + "\n".join(f"- {x}" for x in rows) for name, rows in parts if rows]
+    return f"# Memory: {label}\n\n" + ("\n\n".join(body) if body else "Nothing remembered at this level yet.") + "\n"
+
+
+def _setup():
     from knowledge_factory.config import load_org
     from knowledge_factory.hub import Store
     from knowledge_factory.traces import pseudonym
-    from knowledge_factory.views import lessons
 
     who = os.environ.get("KF_PERSON", "")
     if not who:
-        return []
+        raise SystemExit("No person set (KF_PERSON). Run `gyoza setup` first.")
     org = load_org()
-    store = Store(org.hub_prefix)
-    me = pseudonym(who)
+    return org, Store(org.hub_prefix), who, pseudonym(who)
+
+
+def levels(agent_names: list[str]) -> list[dict]:
+    """Each level: its files as they are in the hub (marked tested or new today), and its memory."""
+    from knowledge_factory.views import lessons
+
+    if not os.environ.get("KF_PERSON"):
+        return []
+    org, store, who, me = _setup()
     scopes = {s["scope"]: s for s in lessons(org, store, who)}
     for name in agent_names:  # an agent's own level sits under the person who made it
         scope = org.scopes_of(me, name)[-1]
@@ -62,20 +82,88 @@ def levels(agent_names: list[str]) -> list[dict]:
                 continue
     out = []
     for scope, s in scopes.items():
-        items: dict[str, list] = {"goals": [], "skills": [], "domain": []}
-        for item in s["lessons"]:
-            if item["path"].startswith("skills/") and not item["path"].endswith("/SKILL.md"):
-                continue  # a skill's helper files open with the skill
-            items[_kind(item["path"])].append(item)
         try:
             mem = store.mem(scope).load()
         except Exception:  # noqa: BLE001
             mem = {}
-        out.append({"scope": scope, "label": _label(scope), **items,
-                    "memory": {k: mem.get(k) or [] for k in ("facts", "episodes", "notes")},
-                    "profile": mem.get("profile") or {}})
+        mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
+        out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
+                    "memory_md": memory_md(_label(scope), mem)})
     order = {"Team": 0, "You": 2}
     return sorted(out, key=lambda x: (order.get(x["label"], 1 if x["label"].startswith("Team") else 3), x["label"]))
+
+
+def _folder(label: str) -> str:
+    """The export folder for a level: org, team-<name>, project-<name>, you, claude-code, codex."""
+    return {"Team": "org", "You": "you"}.get(label) or label.lower().replace(" ", "-").replace(":", "")
+
+
+README = """# Gyoza export
+
+Each folder is one level of knowledge: org/ (everyone on the team), team-<name>/ (one team), project-<name>/ (one project), you/ (every agent you use), claude-code/, codex/ and agent-<name>/ (one agent only).
+Inside: goals.md, domain/*.md and skills/<name>/SKILL.md exactly as they are in the hub, memory.md to read, and memory.json with the exact memory data.
+Keys and tokens are replaced with [removed]. Chats are not included: they are raw data and stay on the machine they came from.
+Bring it back with `gyoza import <this folder>` (add --dry-run to see what would change first).
+"""
+
+
+def export(out: Path | None = None) -> Path:
+    """A plain folder with every level the person reads."""
+    from datetime import date
+
+    from knowledge_factory.importer import SECRETS
+
+    def clean(v):
+        if isinstance(v, str):
+            return SECRETS.sub("[removed]", v)
+        return {k: clean(x) for k, x in v.items()} if isinstance(v, dict) else [clean(x) for x in v] if isinstance(v, list) else v
+
+    out = (out or Path.home() / f"Gyoza-export-{date.today().isoformat()}").expanduser()
+    for lv in levels(["claude-code", "codex"]):
+        base = out / _folder(lv["label"])
+        mem = clean(lv["memory"])
+        files = {f["path"]: clean(f["content"]) for f in lv["files"]}
+        files |= {"memory.md": memory_md(lv["label"], mem), "memory.json": json.dumps(mem, indent=1)}
+        for path, text in files.items():
+            (base / path).parent.mkdir(parents=True, exist_ok=True)
+            (base / path).write_text(text)
+    (out / "README.md").write_text(README)
+    return out
+
+
+def import_(folder: Path, dry: bool) -> list[str]:
+    """Put an export back into the person's own levels (you and their agents) as new versions. Files
+    land untested, memory lands as notes for the nightly run to fold in. Shared levels are skipped."""
+    from datetime import date
+
+    _, store, _, _ = _setup()
+    scopes = {_folder(lv["label"]): lv["scope"] for lv in levels(["claude-code", "codex"])
+              if lv["scope"].startswith(("person:", "agent:"))}
+    report = []
+    for sub in sorted(p for p in folder.expanduser().iterdir() if p.is_dir()):
+        scope = scopes.get(sub.name)
+        if not scope:
+            report.append(f"{sub.name}/: skipped, a shared level changes only through its own nightly run")
+            continue
+        kb = store.kb(scope)
+        latest = kb.pull()
+        found = {p.relative_to(sub).as_posix(): p.read_text() for p in sub.rglob("*") if p.is_file()}
+        changes = {p: c for p, c in found.items() if kb.allowed(p) and latest.files.get(p) != c}
+        report += [f"{sub.name}/{p}: {'changed' if p in latest.files else 'new'}" for p in sorted(changes)]
+        if changes and not dry:
+            kb.push(changes, parent=latest.commit)
+        if "memory.json" in found:
+            mem = store.mem(scope)
+            have = mem.load()
+            known = {x.strip().lower() for x in memory_md("", have).splitlines()}
+            new = [x[2:] for x in memory_md("", json.loads(found["memory.json"])).splitlines()
+                   if x.startswith("- ") and x.strip().lower() not in known]
+            report += [f"{sub.name}/memory: note: {t}" for t in new]
+            if new and not dry:
+                have["notes"] += [{"id": "n-" + hashlib.sha1(t.encode()).hexdigest()[:8], "text": t, "by": "import",
+                                   "evidence": [], "at": date.today().isoformat()} for t in new]
+                mem.save(have)
+    return report or ["Nothing to import."]
 
 
 def chats_by_day(days: int = 30) -> list[dict]:
