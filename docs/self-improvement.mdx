@@ -1,0 +1,47 @@
+---
+title: Self-improvement loop
+description: How runs become knowledge, and where tickets come in.
+---
+
+## Runs to knowledge
+
+```mermaid
+flowchart LR
+  A[Chats] --> B[Curator writes]
+  B --> C[Night test]
+  C --> D[You approve]
+  D --> A
+```
+
+1. **Chats** reach the factory from LangSmith traces. If tracing is dropping chats, it reads the chat files on your Mac.
+2. **Every 15 minutes,** `gyoza watch` looks for new problems and writes the lesson, untested.
+3. **Every night,** `gyoza run` reviews the day, tests changes and folds memory.
+4. **You approve** what should go live. See [knowledge factory](/knowledge-factory).
+
+Two direct inputs: **That was wrong** under a reply, and an agent's `flag_knowledge` tool. Both record a flag for the curator.
+
+## Spending limits
+
+| Run | Default limit |
+| --- | --- |
+| Nightly review and tests | 200,000 tokens, or half of what it read if that is less |
+| Daytime watch | 150,000 tokens per run |
+
+## Runs to tickets
+
+Nothing in this code files a ticket from a run. A ticket is created when you add it, in the app or with `gyoza tickets add`, or when an agent with a shell runs that command for you. See [tickets](/tickets).
+
+## Where it lives
+
+- knowledge-factory `src/knowledge_factory/`: `loop.py`, `traces.py`, `flags.py`.
+- `src/gyoza/cli.py`: `daytime`. `src/gyoza/knowledge.py`: `wrong`.
+
+## How to check it
+
+```bash
+uv run gyoza watch          # uses your plan
+uv run gyoza view curator   # what changed, what was noticed, recent runs
+uv run gyoza metrics        # problems per conversation, week by week
+```
+
+Logs are `watch.log` and `nightly.log` in `~/.knowledge-factory/`, and `~/.gyoza/daytime.log`. To bring in past chats from a clone: `uv run kf import claude --days 14` shows them, and `--send` uploads them.

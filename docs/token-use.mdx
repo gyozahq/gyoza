@@ -1,0 +1,38 @@
+---
+title: Token use
+description: What a call loads and where usage is recorded.
+---
+
+## What each call loads
+
+| Call | Loads |
+| --- | --- |
+| Thread (app, `gyoza chat`, ticket) | Everything the tool loads by itself: its system prompt and tools, your instruction files and rules, hooks, skills list, connectors. Plus Gyoza's knowledge block and skills. A resumed session also carries its history |
+| Persistent agent lead and workers | A limited tool set, project settings only, the workspace's files |
+| Factory calls on your plan | A clean setup: only the tools that step needs |
+
+## Trimming
+
+Threads load everything. There is no switch in this version to leave your rules or connectors out.
+
+The saving Gyoza does make is in [ticket runs](/tickets): it resumes a session only when that is cheaper than starting a new one with a summary.
+
+## Records
+
+- **Each ticket run:** agent, whether it resumed, time, and tokens in, written to cache, read from cache and out. Saved on the ticket in `~/.gyoza/tickets.json` and shown on its row. Codex does not report cache writes.
+- **Each reply:** tokens in and out under the message.
+- **Factory runs:** the report ends with tokens spent, split by step. It goes to `~/.knowledge-factory/nightly.log` for scheduled runs.
+- **Usage page:** chats per day, and weekly conversations and tokens from LangSmith.
+
+## Where it lives
+
+- `src/gyoza/chat.py`: `send` and `context`.
+- `src/gyoza/tickets.py`: `note` and `_cheap_to_resume`.
+- knowledge-factory `src/knowledge_factory/loop.py` and `metrics.py`.
+
+## How to check it
+
+```bash
+uv run gyoza tickets list .   # look at "runs" on a ticket that has run
+uv run gyoza metrics
+```
