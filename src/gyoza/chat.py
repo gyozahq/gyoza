@@ -49,6 +49,11 @@ def _short(v) -> str:
 ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
           "full": ("bypassPermissions", "danger-full-access")}
 
+CLAUDE_EDIT_SETTINGS = {
+    "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
+                "allowUnsandboxedCommands": False, "failIfUnavailable": True},
+    "permissions": {"blockReadsOutsideWorkingDirectories": True},
+}
 
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
@@ -66,7 +71,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
-    return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode] + (
+    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
+    if claude_mode == "acceptEdits":
+        head += ["--settings", json.dumps(CLAUDE_EDIT_SETTINGS)]
+    return head + (
         ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
 
