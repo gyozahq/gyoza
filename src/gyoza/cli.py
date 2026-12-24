@@ -57,6 +57,39 @@ def setup_link() -> None:
     link.symlink_to(Path(sys.executable).with_name("gyoza"))
 
 
+def daytime(dry: bool) -> str:
+    """Every 15 minutes, even with the app closed: learn from today's chats, then give due agents their turn.
+    launchd on macOS, cron elsewhere. Keeps this shell's PATH so the job finds claude and codex."""
+    import subprocess
+    from shlex import quote
+    from xml.sax.saxutils import escape
+
+    exe = quote(str(Path(sys.executable).with_name("gyoza")))
+    out = Path.home() / ".gyoza" / "daytime.log"
+    path = os.environ.get("PATH", "")
+    job = f"{exe} watch; {exe} agent turn"
+    if sys.platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist"
+        body = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>dev.gyoza.daytime</string>'
+                f'<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>{escape(job)}</string></array>'
+                f'<key>StartInterval</key><integer>900</integer><key>StandardOutPath</key><string>{out}</string>'
+                f'<key>StandardErrorPath</key><string>{out}</string>'
+                f'<key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(path)}</string></dict></dict></plist>\n')
+        if not dry:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            plist.parent.mkdir(parents=True, exist_ok=True)
+            plist.write_text(body)
+            subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
+            subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
+        return f"{'would write' if dry else 'wrote'} {plist} (watch + agent turn every 15 minutes)"
+    line = f"*/15 * * * * PATH={quote(path)} sh -c {quote(job)} >> {out} 2>&1"
+    if not dry:
+        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln)
+        subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
+    return f"cron: {line}"
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
@@ -67,8 +100,14 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
-    if argv[:1] == ["setup"] and "--dry-run" not in argv:
-        setup_link()
+    if argv[:1] == ["setup"]:
+        dry = "--dry-run" in argv
+        if not dry:
+            setup_link()
+        code = kf.main(argv)
+        if code == 0:
+            print(daytime(dry))
+        return code
     return kf.main(argv)
 
 
