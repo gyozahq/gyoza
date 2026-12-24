@@ -80,8 +80,9 @@ fn tickets_begin(id: String) -> Result<Begun, String> {
 }
 
 #[tauri::command(async)]
-fn threads_projects() -> Result<Vec<Project>, String> {
-    Ok(Threads::open()?.projects())
+fn threads_projects(all: Option<bool>) -> Result<Vec<Project>, String> {
+    let threads = Threads::open()?;
+    Ok(if all.unwrap_or(false) { threads.all_projects() } else { threads.projects() })
 }
 
 #[tauri::command(async)]

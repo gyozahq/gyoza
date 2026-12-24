@@ -359,10 +359,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.activity(), default=str))
         return 0
-    if argv[:2] in (["view", "projects"], ["view", "live"]):
+    if argv[:2] == ["view", "projects"] and argv[2:] in ([], ["all"]):
         from . import local
 
-        print(json.dumps(local.projects() if argv[1] == "projects" else local.live(), default=str))
+        print(json.dumps(local.projects(0 if argv[2:] else 60), default=str))
+        return 0
+    if argv[:2] == ["view", "live"] and len(argv) == 2:
+        from . import local
+
+        print(json.dumps(local.live(), default=str))
         return 0
     if argv[:2] == ["view", "chat"]:
         from . import local

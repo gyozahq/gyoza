@@ -4,11 +4,26 @@ import base64
 import io
 import json
 import os
+import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 from knowledge_factory import importer
 
 from gyoza import chat, cli, images, local, tickets, web
+
+
+def _session_home(monkeypatch, tmp_path):
+    """A Claude Code folder the project list will read, with temp folders treated as real projects."""
+    claude = tmp_path / "claude"
+    (claude / "-site").mkdir(parents=True)
+    (tmp_path / "site").mkdir()
+    monkeypatch.setattr(local, "TEMP", ())
+    monkeypatch.setattr(importer, "ROOT", claude)
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    monkeypatch.setattr(local, "ADDED", tmp_path / ".gyoza" / "projects.jsonl")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / ".gyoza" / "tickets.json")
+    return claude
 
 
 def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp_path, capsys):
@@ -112,3 +127,52 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)
     assert local.chat(first["id"], seen)["turns"]
+
+
+def test_default_project_load_keeps_the_60_day_window(monkeypatch, tmp_path, capsys):
+    claude = _session_home(monkeypatch, tmp_path)
+    site = tmp_path / "site"
+    recent, old = claude / "-site/recent.jsonl", claude / "-site/old.jsonl"
+    recent.write_text(json.dumps({"type": "user", "cwd": str(site), "message": {"content": "recent work"}}) + "\n")
+    old.write_text(json.dumps({"type": "user", "cwd": str(site), "message": {"content": "ancient work"}}) + "\n")
+    os.utime(old, (time.time() - 90 * 86400,) * 2)
+    opened = []
+    real = Path.open
+
+    def spy(self, *a, **k):
+        opened.append(Path(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "open", spy)
+    listed = local.projects()
+    ids = [c["id"] for p in listed for c in p["chats"]]
+    assert f"claude:{recent}" in ids and f"claude:{old}" not in ids
+    assert recent in opened and old not in opened
+    opened.clear()
+    assert cli.main(["view", "projects"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert [c["id"] for p in shown for c in p["chats"]] == ids
+    assert old not in opened
+
+
+def test_show_older_opens_and_search_finds_threads_past_60_days(monkeypatch, tmp_path, capsys):
+    claude = _session_home(monkeypatch, tmp_path)
+    site = tmp_path / "site"
+    recent, old = claude / "-site/recent.jsonl", claude / "-site/old.jsonl"
+    recent.write_text(json.dumps({"type": "user", "cwd": str(site), "message": {"content": "recent work"}}) + "\n")
+    old.write_text(json.dumps({"type": "user", "cwd": str(site), "message": {"content": "find the old lantern"}}) + "\n")
+    os.utime(old, (time.time() - 90 * 86400,) * 2)
+    older_id = f"claude:{old}"
+    assert older_id not in [c["id"] for p in local.projects() for c in p["chats"]]
+    assert older_id in [c["id"] for p in local.projects(0) for c in p["chats"]]
+    assert cli.main(["view", "projects", "all"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert older_id in [c["id"] for p in shown for c in p["chats"]]
+    assert local.chat(older_id)["turns"][0]["request"] == "find the old lantern"
+    assert cli.main(["view", "chat", older_id]) == 0
+    assert json.loads(capsys.readouterr().out)["turns"][0]["request"] == "find the old lantern"
+    hits = local.search("old lantern")
+    assert hits and hits[0]["id"] == older_id and "old lantern" in hits[0]["snippet"]
+    assert cli.main(["search", "old lantern"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["id"] == older_id
+    assert web.allowed(["view", "projects", "all"]) and web.allowed(["search", "old lantern"])
