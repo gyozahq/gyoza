@@ -9,12 +9,14 @@ Prints one JSON event per line while the agent works:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -56,6 +58,18 @@ CLAUDE_EDIT_SETTINGS = {
 }
 
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+PASTED = Path.home() / ".gyoza" / "attachments"
+
+
+def save_image(data: str) -> Path:
+    """Saves a pasted PNG (base64) in a folder of its own, so an agent can be given that image and no other."""
+    png = base64.b64decode(data, validate=True)
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("not a PNG image")
+    PASTED.mkdir(parents=True, exist_ok=True)
+    path = Path(tempfile.mkdtemp(dir=PASTED)) / time.strftime("screenshot-%H%M%S.png")
+    path.write_bytes(png)
+    return path
 
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
@@ -74,6 +88,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
     if claude_mode == "acceptEdits":
         head += ["--settings", json.dumps(CLAUDE_EDIT_SETTINGS)]
+    # Claude only reads inside its working folders, so the folder of each pasted image is added.
+    for a in attach:
+        if Path(a).parent.parent == PASTED:
+            head += ["--add-dir", str(Path(a).parent)]
     return head + (
         ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
 

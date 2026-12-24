@@ -414,6 +414,15 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["project", "add"] and len(argv) == 3:
         print(json.dumps({"path": str(add_project(argv[2]))}))
         return 0
+    if argv == ["attach-image"]:
+        from . import chat
+
+        try:
+            print(json.dumps({"path": str(chat.save_image(sys.stdin.read().strip()))}))
+        except ValueError as e:
+            print(f"Could not save the image: {e}", file=sys.stderr)
+            return 1
+        return 0
     if argv[:1] == ["chat"]:
         from . import chat
 
