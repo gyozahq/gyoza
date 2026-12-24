@@ -682,7 +682,7 @@ function home() {
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick per tool is kept.
@@ -755,7 +755,8 @@ function stream(tool, folder, text, resume, box) {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        s.querySelector(".foot").textContent = footer({ ...e, ms });
+        const picked = $("composer")?.querySelector('select[name="model"]');
+        s.querySelector(".foot").textContent = footer({ ...e, ms, plan: `${who} plan`, model: e.model || (picked?.value ? picked.selectedOptions[0].text : "") });
         if (!$("changes").hidden) showChanges(folder);
         done(e);
       }

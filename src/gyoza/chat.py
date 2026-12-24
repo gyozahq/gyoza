@@ -4,7 +4,7 @@ Each message runs the real CLI, so the chat is saved where that tool always save
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
   {"t": "session", "id"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
-  {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "chat"}  {"t": "error", "text"}
+  {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def _claude(d: dict):
         yield {"t": "done", "ok": d.get("subtype") == "success", "ms": d.get("duration_ms", 0),
                "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
                           "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0)},
-               "value_usd": round(d.get("total_cost_usd") or 0, 4)}
+               "value_usd": round(d.get("total_cost_usd") or 0, 4), "model": next(iter(d.get("modelUsage") or {}), "")}
 
 
 def _codex(d: dict):
