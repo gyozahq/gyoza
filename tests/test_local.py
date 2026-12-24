@@ -1,6 +1,7 @@
 """The app's projects come from the person's own Claude Code and Codex session files, grouped by folder."""
 
 import json
+import os
 
 from knowledge_factory import importer
 
@@ -28,3 +29,13 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
     assert json.loads(edit[edit.index("--settings") + 1])["sandbox"]["enabled"] is True
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
+
+    # A chat is live while its file is being written, and is read again only once the file has changed.
+    first, second = site["chats"]
+    path = first["id"].split(":", 1)[1]
+    os.utime(path, (first["time"] - 60,) * 2)
+    assert [c["id"] for c in local.live()] == [second["id"]]
+    seen = local.chat(first["id"])["time"]
+    assert local.chat(first["id"], seen)["same"]
+    os.utime(path)
+    assert local.chat(first["id"], seen)["turns"]
