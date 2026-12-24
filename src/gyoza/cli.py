@@ -32,8 +32,8 @@ def _refresh(folder: Path, plan: str) -> str:
 def agent(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
     p.add_argument("action", choices=["new", "turn", "say"])
-    p.add_argument("text", nargs="?", default="", help="for say: the message")
     p.add_argument("name", nargs="?", default=None)
+    p.add_argument("text", nargs="?", default="", help="for say: the message")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])

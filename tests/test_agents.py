@@ -4,12 +4,12 @@ import os
 import subprocess
 from pathlib import Path
 
-from gyoza import agents, chat
+from gyoza import agents, chat, cli
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    agents.new("scout", "Write a one-page brief on fiscal years.", every=30)
+    assert cli.main(["agent", "new", "scout", "--goal", "Write a one-page brief on fiscal years.", "--every", "30"]) == 0
     seen = []
 
     def lead(plan, system, prompt, cwd):
