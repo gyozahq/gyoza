@@ -100,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
+    if argv[:2] in (["view", "projects"], ["view", "chat"]):
+        from . import local
+
+        print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
+        return 0
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

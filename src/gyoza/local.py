@@ -1,0 +1,76 @@
+"""The person's own chats, read from where Claude Code and Codex keep them on this machine,
+grouped by the project folder they ran in. Nothing leaves the machine.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from knowledge_factory import importer
+from knowledge_factory.sync import START
+
+FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
+OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
+
+
+def _synced(folder: Path) -> bool:
+    """Whether this folder's instruction files carry the person's knowledge."""
+    return any((folder / f).is_file() and START in (folder / f).read_text(errors="replace") for f in FILES)
+
+
+def _head(path: Path, tool: str) -> dict | None:
+    """Folder and first request of a session, from the first lines of its file."""
+    cwd, title = "", ""
+    with path.open(errors="replace") as f:
+        for i, line in enumerate(f):
+            if i > 400 or (cwd and title):
+                break
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if tool == "codex":
+                p = d.get("payload") or {}
+                if d.get("type") == "session_meta":
+                    cwd = p.get("cwd", "")
+                elif p.get("type") == "message" and p.get("role") == "user":
+                    text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
+                    if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                        title = text
+            elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+                cwd = cwd or d.get("cwd", "")
+                text = importer.clean(importer._text((d.get("message") or {}).get("content")))
+                if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+                    title = text
+    if not cwd:
+        return None
+    return {"id": f"{tool}:{path}", "tool": tool, "cwd": cwd, "title": title.splitlines()[0][:120] if title else "(no message)",
+            "time": path.stat().st_mtime}
+
+
+def chats(days: int = 60) -> list[dict]:
+    """Every Claude Code and Codex chat from the last `days`, newest first."""
+    found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    out = [h for p, tool in found if (h := _head(p, tool)) and not any(o in Path(h["cwd"]).parents for o in OWN)]
+    return sorted(out, key=lambda c: -c["time"])
+
+
+def projects(days: int = 60) -> list[dict]:
+    """Project folders with their chats, most recently used first."""
+    by: dict[str, dict] = {}
+    for c in chats(days):
+        p = by.setdefault(c["cwd"], {"path": c["cwd"], "name": Path(c["cwd"]).name, "time": c["time"], "chats": [],
+                                      "synced": _synced(Path(c["cwd"]))})
+        p["chats"].append(c)
+    return list(by.values())
+
+
+def chat(chat_id: str) -> dict:
+    """One chat in full: each request with the agent's replies and the tools it used."""
+    tool, _, path = chat_id.partition(":")
+    p = Path(path)
+    if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
+        return {"id": chat_id, "turns": []}
+    turns = importer.codex_turns(p) if tool == "codex" else importer.turns(p)
+    return {"id": chat_id, "tool": tool, "turns": turns}
