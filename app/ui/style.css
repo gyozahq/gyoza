@@ -63,7 +63,8 @@ code { font: 12px var(--mono); color: var(--text); }
 .sn:hover { color: var(--text); background: var(--hover); }
 .sn.on { color: var(--text); background: rgba(255,255,255,.06); box-shadow: inset 2px 0 0 var(--yuzu); }
 .sn svg { width: 15px; height: 15px; flex: none; color: var(--dim); }
-.sn.ag { min-height: 46px; gap: 12px; }
+.sn.ag { min-height: 58px; gap: 12px; }
+.sn.ag > .gav { width: 50px; height: 38px; flex: none; }
 .sn .st { width: 6px; height: 6px; flex: none; background: #333; }
 .sn .st.on { background: var(--yuzu); }
 .sn.d3, .sn.d4 { padding-left: 18px; }
@@ -92,7 +93,7 @@ code { font: 12px var(--mono); color: var(--text); }
 
 /* Each agent is a gyoza in its own colour; its motion says what it is doing */
 .gav { position: relative; width: 34px; height: 26px; flex: none; display: inline-grid; place-items: center; }
-.gav svg { width: 100%; overflow: visible; }
+.gav svg, .sn .gav svg { width: 100%; height: 100%; overflow: visible; }
 .gav .lean, .gav .body { transform-box: view-box; transform-origin: 50px 70px; }
 .gav .lean { transition: transform .35s cubic-bezier(.3,1.4,.5,1); }
 .gav .skin { fill: var(--g); }
@@ -187,7 +188,20 @@ header.top .tacts { display: flex; gap: 8px; }
 .err { color: var(--red); font-size: 12.5px; user-select: text; -webkit-user-select: text; }
 span.new { color: var(--dim-text); white-space: nowrap; }
 .tag { color: var(--dim); }
-.loading { height: 120px; margin: 40px 0; border: 1px solid var(--line); animation: pulse 1.4s ease-in-out infinite; }
+/* Loading: one gyoza hopping, squashing as it lands, with its shadow */
+.loading { display: grid; place-items: center; height: 220px; margin: 40px 0; }
+.bun { width: 64px; height: 48px; overflow: visible; transform-origin: 50% 100%; animation: bunhop 1.1s cubic-bezier(.45,0,.55,1) infinite; }
+.loading::after { content: ""; width: 44px; height: 6px; margin-top: -2px; border-radius: 50%; background: rgba(255,255,255,.08); animation: bunshade 1.1s cubic-bezier(.45,0,.55,1) infinite; }
+.loading { grid-template-rows: auto auto; align-content: center; }
+.side-empty.bun-s { padding: 30px 18px 10px; overflow: visible; } .side-empty.bun-s .bun { width: 30px; height: 22px; }
+@keyframes bunhop {
+  0%, 100% { transform: translateY(0) scale(1.14, .84); }
+  18% { transform: translateY(-4px) scale(.92, 1.1); }
+  50% { transform: translateY(-26px) scale(1, 1); }
+  82% { transform: translateY(-4px) scale(.95, 1.06); }
+}
+@keyframes bunshade { 0%, 100% { transform: scale(1.1); opacity: 1; } 50% { transform: scale(.55); opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .bun, .loading::after { animation: none; } }
 .chev { display: inline-block; width: 10px; color: var(--dim); transition: transform .2s var(--ease); }
 details[open] > summary .chev { transform: rotate(90deg); color: var(--yuzu); }
 summary { list-style: none; } summary::-webkit-details-marker { display: none; }
