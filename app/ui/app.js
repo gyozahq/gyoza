@@ -2,6 +2,8 @@
 const kf = (args, input) => window.__TAURI__.core.invoke("gyoza", { args, input });
 // Tickets are read and changed by the app itself, in the same file `gyoza tickets` uses.
 const tk = (what, args) => window.__TAURI__.core.invoke(`tickets_${what}`, args);
+// So are the projects with their chats, and each chat.
+const th = (what, args) => window.__TAURI__.core.invoke(`threads_${what}`, args);
 // Views that read from the hub or start every connector are slow, so each shows its last copy at
 // once and refreshes behind it; the page redraws in place if the fresh copy differs.
 const SLOW = new Set(["knowledge", "waiting", "lessons", "curator", "connectors", "models"]);
@@ -142,7 +144,7 @@ document.addEventListener("click", (e) => {
 
 // ---------- Sidebar ----------
 async function loadSide() {
-  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), json(["view", "projects"]), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
+  const got = await Promise.allSettled([json(["view", "lessons"]), json(["view", "agents"]), th("projects"), json(["view", "connections"]), json(["team"]), json(["view", "waiting"])]);
   ["lessons", "agents", "projects", "connections", "team", "waiting"].forEach((k, i) => (data[k] = got[i].status === "fulfilled" ? got[i].value : data[k] || []));
   drawSide();
   plans().then(drawMe);
@@ -154,9 +156,9 @@ async function markLive() {
   if (document.hidden || !data.projects) return;
   const byId = () => new Map(data.projects.flatMap((p) => p.chats.map((c) => [c.id, c])));
   try {
-    const now = await json(["view", "live"]);
+    const now = await th("live");
     let known = byId();
-    if (now.some((c) => !known.has(c.id))) { data.projects = await json(["view", "projects"]); known = byId(); }
+    if (now.some((c) => !known.has(c.id))) { data.projects = await th("projects"); known = byId(); }
     for (const c of now) if (known.has(c.id)) known.get(c.id).time = c.time;
     const ids = now.map((c) => c.id).sort().join();
     if (ids !== liveIds) { liveIds = ids; drawSide(); }
@@ -744,7 +746,7 @@ function tickets(folder) {
 async function drawTickets(folder) {
   const list = await tk("list", { folder });
   // Read the chats again when a started ticket's thread is not among them yet.
-  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await json(["view", "projects"]); drawSide(); }
+  if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
   const line = (t) => {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
@@ -939,7 +941,7 @@ async function chat(id) {
   folder ? acts(folder) : noActs();
   page(BUN);
   let c;
-  try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
+  try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
@@ -1027,7 +1029,7 @@ async function chat(id) {
   const watch = async () => {
     if (!box.isConnected) return;
     if (!document.hidden && !busy()) {
-      const next = await json(["view", "chat", id, String(c.time)]).catch(() => null);
+      const next = await th("read", { id, since: c.time }).catch(() => null);
       if (next?.time && box.isConnected && !busy()) update(next.same ? c : next);
     }
     setTimeout(watch, live ? 2000 : 10000);
@@ -1038,7 +1040,7 @@ async function chat(id) {
     await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
     // The message just streamed is in the file too, so take it as shown.
     settled = Date.now() / 1000 + 5; live = false;
-    c = await json(["view", "chat", id]).catch(() => c);
+    c = await th("read", { id, since: 0 }).catch(() => c);
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   });
@@ -1396,7 +1398,7 @@ function newProject() {
     let p;
     try {
       p = await json(["project", "add", new FormData(ev.target).get("where").trim()]);
-      data.projects = await json(["view", "projects"]);
+      data.projects = await th("projects");
     }
     catch (e) { $("err").textContent = String(e).slice(0, 300); btn.disabled = false; btn.textContent = "Open"; return; }
     const i = data.projects.findIndex((project) => project.path === p.path);
