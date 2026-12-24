@@ -1,0 +1,123 @@
+"""Tickets: work items for a project. Starting one gives it a thread in its own copy of the repo;
+the ticket follows that thread: doing while it runs, review when it has finished, done once merged."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import time
+from pathlib import Path
+
+FILE = Path.home() / ".gyoza" / "tickets.json"
+STATES = ("todo", "doing", "review", "done")
+
+
+def _load() -> dict:
+    try:
+        return json.loads(FILE.read_text())
+    except (OSError, ValueError):
+        return {"counts": {}, "items": []}
+
+
+def _save(d: dict) -> None:
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    tmp.replace(FILE)
+
+
+def _find(d: dict, tid: str) -> dict:
+    t = next((x for x in d["items"] if x["id"].lower() == tid.lower()), None)
+    if not t:
+        raise SystemExit(f"No ticket {tid}.")
+    return t
+
+
+def all_tickets(project: str = "") -> list[dict]:
+    items = _load()["items"]
+    return [t for t in items if not project or t["project"] == str(Path(project).expanduser())]
+
+
+def _code(project: str) -> str:
+    """A short project code for ticket ids, e.g. GYOZA-3."""
+    letters = "".join(ch for ch in Path(project).name.upper() if ch.isalnum())
+    return letters[:5] or "T"
+
+
+def add(project: str, title: str, body: str = "") -> dict:
+    d = _load()
+    code = _code(project)
+    n = d.setdefault("counts", {}).get(code, 0) + 1
+    d["counts"][code] = n
+    t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
+         "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "created": time.time(), "updated": time.time()}
+    d["items"].append(t)
+    _save(d)
+    return t
+
+
+def update(tid: str, **fields) -> dict:
+    d = _load()
+    t = _find(d, tid)
+    if fields.get("status") and fields["status"] not in STATES:
+        raise SystemExit(f"Status is one of {', '.join(STATES)}.")
+    t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat")}, updated=time.time())
+    _save(d)
+    return t
+
+
+def prompt(t: dict) -> str:
+    return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+
+
+def begin(tid: str) -> dict:
+    """Gives the ticket its own copy of the repo (once) and marks it doing."""
+    from . import git
+
+    t = _find(_load(), tid)
+    if not t["copy"] or not Path(t["copy"]).exists():
+        c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
+        t = update(tid, copy=c["path"], branch=c["branch"])
+    return {**update(tid, status="doing"), "prompt": prompt(t)}
+
+
+def merged(copy: str) -> None:
+    """Called after a copy is merged back: its tickets are done."""
+    d = _load()
+    for t in d["items"]:
+        if t["copy"] == copy:
+            t.update(status="done", updated=time.time())
+    _save(d)
+
+
+def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout) -> int:
+    """Starts (or continues) the ticket's thread without the app, streaming events like `gyoza chat`."""
+    from . import chat
+
+    t = begin(tid)
+    update(tid, agent=tool)
+
+    class Tee(io.TextIOBase):
+        last: dict = {}
+
+        def write(self, s: str) -> int:
+            out.write(s)
+            for line in s.splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("t") == "done":
+                    Tee.last = e
+            return len(s)
+
+        def flush(self) -> None:
+            out.flush()
+
+    resume = t["chat"].rsplit("/", 1)[-1].replace(".jsonl", "")[-36:] if t["chat"] else ""
+    text = t["prompt"] if not resume else "Continue this ticket."
+    code = chat.send(tool, t["copy"], text, resume, out=Tee(), model=model, access=access)
+    end = Tee.last
+    update(tid, chat=end.get("chat") or t["chat"], status="review" if end.get("ok") else "todo")
+    return code

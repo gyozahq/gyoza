@@ -182,6 +182,13 @@ def transfer(argv: list[str]) -> int:
     return 0
 
 
+def _merged(result: dict, copy: str) -> dict:
+    from . import tickets
+
+    tickets.merged(str(Path(copy).expanduser()))
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
@@ -304,6 +311,25 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:1] == ["tickets"]:
+        from . import tickets as tk
+
+        sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
+        if sub == "run":
+            p = argparse.ArgumentParser(prog="gyoza tickets run")
+            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
+            p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
+            a = p.parse_args(rest)
+            return tk.run(a.id, a.tool, a.access, a.model)
+        do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
+              "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
+              "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
+              "begin": lambda: tk.begin(rest[0])}.get(sub)
+        if not do:
+            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | run <id> claude|codex", file=sys.stderr)
+            return 2
+        print(json.dumps(do()))
+        return 0
     if argv[:1] == ["search"] and len(argv) == 2:
         from . import local
 
@@ -331,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
-              "merge": lambda: git.merge_back(argv[2]),
+              "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
