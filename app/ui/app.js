@@ -598,7 +598,106 @@ function agentsPage() {
       : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
 
-// ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
+// ---------- Usage: tokens and cost read from this Mac's chat files, and the factory's weekly numbers ----------
+const usageReport = (days, project = "", tool = "") => window.__TAURI__.core.invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool });
+// Totals by thread and ticket for the lists, as far back as the thread list goes. Read at most once a minute.
+let usedAt = 0, usedP;
+const usedBy = () => {
+  if (Date.now() - usedAt > 60000) { usedAt = Date.now(); usedP = usageReport(60).then((u) => (data.used = u)).catch(() => data.used); }
+  return usedP;
+};
+const money = (n) => `$${n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)}`;
+const tokensLine = (u) => `${kilo(u.input + u.write)} in · ${kilo(u.read)} cached · ${kilo(u.output)} out · ${money(u.cost)}`;
+const usedHtml = (u) => (u ? `<span class="when" title="${tokensLine(u)} at API prices">${kilo(u.total)} · ${money(u.cost)}</span>` : "");
+
+// Fills each thread row's tokens once they are read.
+const showUsed = () => usedBy().then((u) => u && main.querySelectorAll("[data-used]").forEach((x) => (x.innerHTML = usedHtml(u.chats[x.dataset.used]))));
+
+const AGENT = { claude: "Claude Code", codex: "Codex", grok: "Grok Bot" };
+const INK = { claude: "var(--text)", codex: "#6f6f69" };
+const usagePick = { days: 7, project: "", tool: "", view: "tokens" };
+
+function lines(u, days, cost) {
+  const step = days === 1 ? 3600e3 : 86400e3, n = days === 1 ? 24 : days;
+  const start = new Date(Date.now() - (n - 1) * step);
+  days === 1 ? start.setMinutes(0, 0, 0) : start.setHours(0, 0, 0, 0);
+  const rows = Array.from({ length: n }, (_, i) => ({ at: new Date(+start + i * step), claude: 0, codex: 0 }));
+  for (const [t, tool, tokens, usd] of u.hours) {
+    const i = rows.findLastIndex((r) => r.at <= t * 1000);
+    if (i >= 0) rows[i][tool] += cost ? usd : tokens;
+  }
+  const show = (v) => (cost ? money(v) : kilo(v)), tools = Object.keys(INK);
+  const label = (r) => r.at.toLocaleString(undefined, days === 1 ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
+  const W = 700, H = 150, max = Math.max(1e-9, ...rows.flatMap((r) => tools.map((k) => r[k]))), x = (i) => (i / (n - 1)) * W, y = (v) => H - (v / max) * H;
+  return `<svg class="chart" viewBox="0 0 ${W + 44} ${H + 22}" preserveAspectRatio="none">
+    ${[0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" class="g"/><text x="${W + 6}" y="${y(max * f) + 4}" class="ax">${show(max * f)}</text>`).join("")}<line x1="0" x2="${W}" y1="${H}" y2="${H}" class="g"/>
+    ${tools.map((k) => `<polyline fill="none" stroke="${INK[k]}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${rows.map((r, i) => `${x(i)},${y(r[k])}`).join(" ")}"/>`).join("")}
+    ${rows.map((r, i) => `<rect x="${x(i) - W / n / 2}" y="0" width="${W / n}" height="${H}" fill="transparent"><title>${label(r)}: ${tools.map((k) => `${AGENT[k]} ${show(r[k])}`).join(", ")}</title></rect>`).join("")}
+    <text x="0" y="${H + 16}" class="ax">${esc(label(rows[0]))}</text><text x="${W}" y="${H + 16}" class="ax" text-anchor="end">${esc(label(rows.at(-1)))}</text></svg>`;
+}
+
+const table = (head, rows) => `<table class="wk"><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`;
+const head = (text, n = "", gap = 44) => `<div class="section" style="margin-top:${gap}px"><span class="grow">${text}</span><span class="n">${n}</span></div>`;
+
+function limitsHtml(u) {
+  const now = Date.now() / 1000, at = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const rows = u.limits.filter((l) => !usagePick.tool || l.tool === usagePick.tool).map((l) => [
+    AGENT[l.tool], l.minutes === 300 ? "5 hours" : l.minutes === 10080 ? "1 week" : "Plan window",
+    l.resets && l.resets < now ? "Window has reset since" : l.used == null ? "Limit reached" : `${Math.round(l.used)}% used`,
+    l.resets ? `${l.resets < now ? "Reset" : "Resets"} ${at(l.resets)}` : "", `${ago(l.seen)} ago`]);
+  return head("Plan limits", "", 28) + (rows.length ? table(["Agent", "Window", "Used", "Reset", "Last seen"], rows) : `<p class="none">No limit information in these chats yet.</p>`)
+    + `<p class="none">Codex records how much of each window is used. Claude Code only records when a window is full.</p>`;
+}
+
+function usageHtml(u, tickets) {
+  const p = usagePick, a = u.all, cost = p.view === "cost";
+  if (p.view === "limits") return limitsHtml(u);
+  if (!a.calls) return `<p class="none" style="margin-top:28px">No agent used any tokens here in this time.</p>`;
+  const share = (n) => `${Math.round((100 * n) / a.total)}%`;
+  const types = [["Cached input (read)", a.read, "#4a4a46"], ["New input", a.input, "#8d8d86"], ["Cache write", a.write, "#c9c9c2"], ["Thinking", a.thinking, "#f4f4f0"], ["Other output", a.output - a.thinking, "#6f6f69"]];
+  const byId = Object.fromEntries(tickets.map((t) => [t.id, t]));
+  const ticketRows = Object.entries(u.tickets).sort((x, y) => y[1].total - x[1].total).slice(0, 12);
+  const runs = [["new", "New thread"], ["resumed", "Resumed thread"], ["limit", "Stopped by a plan limit"], ["failed", "Failed for another reason"]].filter(([k]) => u.runs[k]);
+  return `
+    <div class="uhead"><b>${cost ? money(a.cost) : kilo(a.total)}</b><span>${cost ? "at API list prices, covered by your plans" : "tokens processed"} · ${plural(u.sessions, "session")}</span></div>
+    ${table(["Agent", "Sessions", "Tokens", "Share", "Cost at list price"], u.agents.map((g) => [`<i class="key" style="background:${INK[g.tool]}"></i>${AGENT[g.tool]}`, g.sessions, kilo(g.sum.total), share(g.sum.total), money(g.sum.cost)]))}
+    ${head(`${cost ? "Cost" : "Processed tokens"} per ${p.days === 1 ? "hour" : "day"}`)}${lines(u, p.days, cost)}
+    ${head("Totals")}${table(["Processed", "Cached input", "New input and cache write", "Output", "Saved by the cache"], [[kilo(a.total), kilo(a.read), kilo(a.input + a.write), kilo(a.output), money(a.saved)]])}
+    ${head("Tokens by type")}<div class="stack">${types.map(([n, v, c]) => `<i style="flex:${v};background:${c}" title="${n}: ${kilo(v)}"></i>`).join("")}</div>
+    <div class="legend wrap">${types.map(([n, v, c]) => `<span><i style="background:${c}"></i>${n} ${kilo(v)}</span>`).join("")}</div>
+    ${ticketRows.length ? head("Tickets") + table(["Ticket", "Cached", "New input", "Output", "Cost"], ticketRows.map(([id, s]) => [`<a href="#/tickets/${encodeURIComponent(id)}">${esc(id)}</a> ${esc(byId[id]?.title.slice(0, 48))}`, kilo(s.read), kilo(s.input + s.write), kilo(s.output), money(s.cost)])) : ""}
+    ${head("Largest threads")}${table(["Thread", "Tokens", "Cost"], u.top.map((t) => [`<a href="#/chat/${encodeURIComponent(t.id)}">${MARK[t.id.split(":")[0]] || ""} ${esc(chatTitle(t.title).slice(0, 70))}</a>`, kilo(t.sum.total), money(t.sum.cost)]))}
+    ${head("Where tokens were lost")}${table(["", "Calls", "Tokens", "Cost"], [["Requests cut off by a plan limit", u.waste.limit], ["Sorting out merge clashes", u.waste.clash]].map(([n, s]) => [n, s.calls, kilo(s.total), money(s.cost)]))}
+    ${runs.length ? head("Ticket runs") + table(["How the run went", "Runs", "Tokens per run"], runs.map(([k, n]) => [n, u.runs[k][0], kilo(u.runs[k][1] / u.runs[k][0])])) : ""}
+    ${u.starts.map((s) => head(`What a new ${AGENT[s.tool]} session loads before its first reply`, `${kilo(s.tokens)} tokens`) + (s.parts.length > 1
+      ? table(["Loaded", "Tokens (estimate)"], s.parts.map(([n, v]) => [n, kilo(v)])) : `<p class="none">Average of ${plural(s.sessions, "session")}. Codex does not record the parts.</p>`)).join("")}
+    ${u.unpriced.length ? `<p class="none">No list price for ${u.unpriced.map(esc).join(", ")}, so its cost is left out.</p>` : ""}`;
+}
+
+async function usagePage(into) {
+  const p = usagePick;
+  const tabs = (name, all) => `<div class="ptabs">${all.map(([k, n]) => `<label class="ptab"><input type="radio" name="${name}" value="${k}" ${String(p[name]) === String(k) ? "checked" : ""}>${n}</label>`).join("")}</div>`;
+  const select = (name, all) => `<select class="ss" name="${name}">${all.map(([k, n]) => `<option value="${esc(k)}" ${p[name] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  into.innerHTML = `<form class="ubar">${select("project", [["", "All projects"]])}${select("tool", [["", "All agents"], ...Object.entries(AGENT)])}<span class="grow"></span><button type="button" class="sb">Refresh</button><span class="brk"></span>
+    ${tabs("days", [[1, "24h"], [7, "7 days"], [30, "30 days"], [90, "90 days"]])}<span class="grow"></span>${tabs("view", [["cost", "Cost"], ["tokens", "Tokens"], ["limits", "Limits"]])}</form><div class="ubody"><div class="loading"></div></div>`;
+  const form = into.querySelector("form"), body = into.querySelector(".ubody");
+  let asked = 0;
+  const draw = async () => {
+    const mine = ++asked;
+    if (p.tool === "grok") return (body.innerHTML = `<p class="none" style="margin-top:28px">Grok Bot runs in the cloud. No token counts reach this Mac.</p>`);
+    try {
+      const [u, tickets] = await Promise.all([usageReport(p.days, p.project, p.tool), tk("list", { folder: "" }).catch(() => [])]);
+      if (mine !== asked || !body.isConnected) return;
+      const all = [...new Set([...u.projects, p.project].filter(Boolean))];
+      form.elements.project.innerHTML = [["", "All projects"], ...all.map((x) => [x, x.split("/").pop()])].map(([k, n]) => `<option value="${esc(k)}" ${p.project === k ? "selected" : ""}>${esc(n)}</option>`).join("");
+      body.innerHTML = usageHtml(u, tickets);
+    } catch (e) { body.innerHTML = `<p class="sub">Could not load usage: ${esc(e)}</p>`; }
+  };
+  form.onchange = (e) => { p[e.target.name] = e.target.name === "days" ? +e.target.value : e.target.value; draw(); };
+  form.querySelector("button").onclick = draw;
+  await draw();
+}
+
 function bars(rows, keys, colors, label, h = 150) {
   const W = 700, max = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + r[k], 0))), bw = W / rows.length;
   const step = max > 20 ? Math.ceil(max / 4 / 5) * 5 : Math.max(1, Math.ceil(max / 4));
@@ -616,18 +715,15 @@ function bars(rows, keys, colors, label, h = 150) {
 }
 
 async function activity(into) {
-  const out = (h) => (into.innerHTML = h);
-  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return out(`<p class="sub">Could not load usage: ${esc(e)}</p>`); }
+  into.innerHTML = `<div></div><div></div>`;
+  const [top, out] = into.children;
+  usagePage(top);
+  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return (out.innerHTML = `<p class="sub">Could not load the weekly numbers: ${esc(e)}</p>`); }
   if (!location.hash.startsWith("#/settings/usage")) return;
-  const a = data.activity, days = a.days, weeks = a.weeks || [];
-  const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+  const a = data.activity, weeks = a.weeks || [];
   const ls = (data.connections || []).find((c) => c.name === "LangSmith");
-  const day = (r) => new Date(r.day + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  out(`
+  const draw = () => (out.innerHTML = `
     ${ls && !ls.ok ? `<div class="warn"><span class="s"></span>LangSmith: ${esc(ls.detail)}.</div>` : ""}
-    <div class="section">Chats per day, last 30 days<span class="n">${sum("claude") + sum("codex")}</span></div>
-    <div class="legend"><span><i style="background:var(--text)"></i>Claude Code ${sum("claude")}</span><span><i style="background:#5a5a55"></i>Codex ${sum("codex")}</span></div>
-    ${bars(days, ["claude", "codex"], ["var(--text)", "#5a5a55"], day)}
     <div class="section" style="margin-top:44px">Chats each week, and the ones with a problem</div>
     ${weeks.length ? `<div class="legend"><span><i style="background:#5a5a55"></i>no problem</span><span><i style="background:var(--yuzu)"></i>a problem the factory read</span></div>
       ${bars(weeks.map((w) => ({ ...w, "no problem": w.conversations - w.with_signals, "with a problem": w.with_signals })), ["no problem", "with a problem"], ["#5a5a55", "var(--yuzu)"], (r) => r.week.replace(/^\d+-W/, "week "))}
@@ -635,7 +731,8 @@ async function activity(into) {
       ${weeks.map((w) => `<tr><td>${esc(w.week.replace(/^\d+-W/, "week "))}</td><td>${w.conversations}</td><td>${w.with_signals}${w.conversations ? ` (${Math.round((100 * w.with_signals) / w.conversations)}%)` : ""}</td><td>${kilo(w.chat_tokens)}</td><td>${kilo(w.factory_tokens)}</td></tr>`).join("")}</table>
       <p class="none">Updated ${ago(a.at)} ago from LangSmith.</p>`
     : `<p class="none">Reading the weekly numbers from LangSmith. This takes a few minutes the first time.</p>`}`);
-  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => into.isConnected && activity(into), 60000);
+  draw();
+  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => out.isConnected && activity(into), 60000);
 }
 
 const title = (path) => {
@@ -739,7 +836,8 @@ function project(i) {
     ${composer(true)}</div>
     <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
+  showUsed();
   $("composer").classList.add("top");
   wire((text) => openThread(p.path, p.name, text));
   tickets(p.path);
@@ -782,6 +880,7 @@ function tickets(folder) {
 
 async function drawTickets(folder) {
   const list = await tk("list", { folder });
+  await usedBy();
   // Read the chats again when a started ticket's thread is not among them yet.
   if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
@@ -791,10 +890,10 @@ async function drawTickets(folder) {
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
       <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
-  // What the ticket's runs used so far: cache writes are what a restart costs most.
+  // Everything its threads used, from the chat files; the runs say how long they took.
   const used = (t) => {
-    const sum = (k) => (t.runs || []).reduce((n, r) => n + (r[k] || 0), 0);
-    return t.runs ? `<span class="when" title="${t.runs.length} runs · ${kilo(sum("cached"))} read from cache · ${kilo(sum("out"))} out">${kilo(sum("in"))} in · ${kilo(sum("cache_write"))} cache write · ${dur(sum("ms"))}</span>` : "";
+    const u = data.used?.tickets[t.id];
+    return u ? `<span class="when" title="${tokensLine(u)} at API prices">${kilo(u.total)} · ${money(u.cost)}${t.runs ? ` · ${dur(t.runs.reduce((n, r) => n + (r.ms || 0), 0))}` : ""}</span>` : "";
   };
   const of = (s) => list.filter((t) => t.status === s), done = of("done");
   $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
@@ -807,7 +906,7 @@ async function startTicket(id) {
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
-  await openThread(t.copy, t.id, t.prompt, t.agent);
+  await openThread(t.copy, t.id, t.prompt, t.agent, ["connectors"]);
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
@@ -903,11 +1002,13 @@ async function runTurn(tool, folder, text, resume, box) {
 }
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
-async function openThread(folder, name, text, tool = "") {
+// `without` adds to what the person has chosen to start a new thread without.
+async function openThread(folder, name, text, tool = "", without = []) {
   startChat(folder, name);
   const f = $("composer"), say = $("say");
   await f.ready;
   if (tool) f.pickTool(tool);
+  f.dataset.without = without.join(",");
   say.value = text;
   f.requestSubmit();
 }
@@ -1074,7 +1175,7 @@ async function chat(id) {
   };
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
-    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
+    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens - t.out)} in · ${kilo(t.cached)} cached · ${kilo(t.out)} out`, t.usd && `${money(t.usd)} at API prices`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
@@ -1096,6 +1197,8 @@ async function chat(id) {
   box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  // The whole thread so far, helper agents included.
+  usedBy().then((u) => { const s = u?.chats[id]; if (s && box.isConnected) box.insertAdjacentHTML("beforebegin", `<div class="foot">This thread: ${tokensLine(s)} at API prices</div>`); });
   // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
   const update = (next) => {
     const was = c, wasLive = live, i = was.turns.length - 1, all = n > i;
@@ -1219,8 +1322,8 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 // ---------- Talking to Claude Code or Codex ----------
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
-const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+const kilo = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n || 0)}`);
+const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in - (e.tokens.cached || 0))} in`, e.tokens?.cached != null && `${kilo(e.tokens.cached)} cached`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
@@ -1396,7 +1499,8 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const without = resume ? "" : skips().join(",");
+    const without = resume ? "" : [...new Set([...skips(), ...(($("composer")?.dataset.without) || "").split(",").filter(Boolean)])].join(",");
+    if ($("composer")) delete $("composer").dataset.without;
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
@@ -1771,9 +1875,10 @@ async function threadsPage(tab = "") {
     $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
       const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
+      <span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
       || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
   draw();
+  showUsed();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
   if (!tab) $("q").focus();
 }

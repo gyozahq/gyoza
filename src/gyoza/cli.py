@@ -387,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
-            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+            p.add_argument("--without", default="connectors", help='start a Claude thread without: rules,connectors ("" loads everything)')
             a = p.parse_args(rest)
             return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),

@@ -3,6 +3,7 @@
 
 use crate::images::{self, Shown};
 use crate::tickets::Tickets;
+use crate::usage::{self, Tokens};
 use regex::{Captures, Regex};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -22,6 +23,8 @@ const TEMP: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/var/f
 const KNOWLEDGE: &str = "<!-- knowledge-factory:start -->";
 const INSTRUCTIONS: [&str; 4] = ["CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md"];
 
+/// As LIMIT in chat.py: a message saying the plan's usage limit is reached.
+pub(crate) static LIMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)hit your [^.]*\blimit|usage limit reached|out of (usage )?credits").unwrap());
 static REMINDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").unwrap());
 /// The same patterns as knowledge_factory/importer.py: change both together.
 static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
@@ -80,8 +83,17 @@ pub struct Turn {
     images: Vec<String>,
     cwd: String,
     steps: Vec<Step>,
+    /// New input and output; `cached` is what was read from the cache, `out` the output.
     tokens: i64,
+    cached: i64,
+    out: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    usd: f64,
     ms: i64,
+}
+
+fn is_zero(n: &f64) -> bool {
+    *n == 0.0
 }
 
 #[derive(Serialize)]
@@ -126,6 +138,18 @@ impl Threads {
 
     fn at(home: PathBuf, codex: PathBuf) -> Self {
         Self { claude: home.join(".claude/projects"), codex: codex.join("sessions"), home }
+    }
+
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub(crate) fn claude_root(&self) -> &Path {
+        &self.claude
+    }
+
+    pub(crate) fn codex_root(&self) -> &Path {
+        &self.codex
     }
 
     /// Project folders with their chats, most recently used first, then added folders without any.
@@ -199,7 +223,7 @@ impl Threads {
     }
 
     /// A folder the person works in: it still exists and is not a temporary or agent folder.
-    fn is_project(&self, folder: &Path) -> bool {
+    pub(crate) fn is_project(&self, folder: &Path) -> bool {
         let own = [self.home.join(".gyoza"), self.home.join(".knowledge-factory")];
         let skip = own.iter().any(|o| folder.starts_with(o)) || TEMP.iter().any(|t| folder.starts_with(t));
         (!skip || self.is_copy(folder)) && folder.is_dir()
@@ -212,7 +236,7 @@ impl Threads {
     }
 
     /// The project a chat belongs to: a thread's copy counts as the repo it was copied from.
-    fn home_of(&self, cwd: &str) -> String {
+    pub(crate) fn home_of(&self, cwd: &str) -> String {
         let repo = if self.is_copy(Path::new(cwd)) { main_repo(Path::new(cwd)) } else { None };
         repo.map_or_else(|| cwd.into(), |r| r.to_string_lossy().into_owned())
     }
@@ -253,7 +277,7 @@ fn now() -> f64 {
 }
 
 /// When a file last changed, computed as Python's st_mtime is.
-fn modified(path: &Path) -> Option<f64> {
+pub(crate) fn modified(path: &Path) -> Option<f64> {
     let since = fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(since.as_secs() as f64 + 1e-9 * f64::from(since.subsec_nanos()))
 }
@@ -313,27 +337,32 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
     Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time })
 }
 
+/// A chat's first request, for lists.
+pub(crate) fn title(path: &Path, tool: &'static str) -> String {
+    head(path, tool, 0.0).map_or_else(|| "(no message)".into(), |t| t.title)
+}
+
 /// One line of a chat file. Half of a surrogate pair, left where a tool cut an emoji, becomes "\ufffd".
-fn record(line: &str) -> Option<Value> {
+pub(crate) fn record(line: &str) -> Option<Value> {
     serde_json::from_str(line).ok().or_else(|| {
         let whole = ESCAPE.replace_all(line, |m: &Captures| if m[0].len() == 6 { r"\ufffd".into() } else { m[0].to_string() });
         serde_json::from_str(&whole).ok()
     })
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
 }
 
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
-fn yes(v: &Value) -> bool {
+pub(crate) fn yes(v: &Value) -> bool {
     v.as_bool().unwrap_or(false)
 }
 
-fn number(v: &Value) -> i64 {
+pub(crate) fn number(v: &Value) -> i64 {
     v.as_i64().unwrap_or(0)
 }
 
@@ -399,7 +428,7 @@ fn codex_text(content: &Value) -> String {
 }
 
 /// What the person asked, or None for text the tool put there itself.
-fn claude_request(content: &Value) -> Option<String> {
+pub(crate) fn claude_request(content: &Value) -> Option<String> {
     let said = clean(&claude_text(content));
     let own = ["<command-", "<local-command", "Caveat:"].iter().any(|s| said.starts_with(s));
     (!said.is_empty() && !own).then_some(said)
@@ -410,13 +439,13 @@ fn codex_said(content: &Value) -> String {
     clean(&IMAGE_TAG.replace_all(&codex_text(content), ""))
 }
 
-fn codex_request(message: &Value) -> Option<String> {
+pub(crate) fn codex_request(message: &Value) -> Option<String> {
     let said = codex_said(&message["content"]);
     let own = ["<environment_context>", "<user_instructions>", "# AGENTS.md"].iter().any(|s| said.starts_with(s));
     (!said.is_empty() && !own).then_some(said)
 }
 
-fn seconds(stamp: &Option<String>) -> Option<f64> {
+pub(crate) fn seconds(stamp: &Option<String>) -> Option<f64> {
     let at = OffsetDateTime::parse(stamp.as_deref()?, &Rfc3339).ok()?;
     Some((at.unix_timestamp_nanos() / 1000) as f64 / 1e6)
 }
@@ -426,7 +455,7 @@ impl Turn {
     fn new(stamp: Option<String>, request: String, cwd: String, pics: Vec<String>) -> Self {
         let (request, listed) = images::attached(&request);
         let images = if listed.is_empty() { pics } else { listed };
-        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, ms: 0 }
+        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, cached: 0, out: 0, usd: 0.0, ms: 0 }
     }
 
     /// The times the turn started and now ends, in seconds.
@@ -439,6 +468,17 @@ impl Turn {
         self.end = stamp.or(self.end.take());
         if let (Some(a), Some(b)) = (seconds(&self.time), seconds(&self.end)) {
             self.ms = if b > a { ((b - a) * 1000.0) as i64 } else { 0 };
+        }
+    }
+
+    /// Adds one model call, taking off what was counted for an earlier line of the same call.
+    fn used(&mut self, model: &str, now: Tokens, before: Option<Tokens>) {
+        for (t, sign) in [(Some(now), 1), (before, -1)] {
+            let Some(t) = t else { continue };
+            self.tokens += i64::from(sign) * (t.input + t.write5m + t.write1h + t.output);
+            self.cached += i64::from(sign) * t.read;
+            self.out += i64::from(sign) * t.output;
+            self.usd += f64::from(sign) * usage::price(model, &t).map_or(0.0, |p| p.0);
         }
     }
 
@@ -530,6 +570,7 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut hooked: HashSet<String> = HashSet::new(); // hook lines not yet checked against a reply
+    let mut counted: HashMap<String, Tokens> = HashMap::new(); // by message id
     for d in file.lines().filter_map(record) {
         if d["attachment"]["hookEvent"] == "SessionStart" {
             hooked.extend(hook_lines(&d["attachment"]["content"]));
@@ -590,8 +631,11 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                     t.tool(Tool { name: b["name"].as_str().unwrap_or("?").into(), input: input(&b["input"]), ..Tool::default() });
                 }
             }
-            let u = &msg["usage"];
-            t.tokens += number(&u["input_tokens"]) + number(&u["cache_creation_input_tokens"]) + number(&u["output_tokens"]);
+            if !msg["usage"].is_null() {
+                let now = Tokens::claude(&msg["usage"]);
+                let before = msg["id"].as_str().and_then(|id| counted.insert(id.to_string(), now));
+                t.used(msg["model"].as_str().unwrap_or_default(), now, before);
+            }
         }
     }
     finish(out, home)
@@ -604,6 +648,7 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut cwd = String::new();
+    let (mut model, mut last) = (String::new(), Value::Null);
     let items = file.contains(r#""item_completed""#);
     for d in file.lines().filter_map(record) {
         let (p, stamp) = (&d["payload"], d["timestamp"].as_str().map(String::from));
@@ -611,6 +656,9 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
         if group == "session_meta" {
             cwd = text(&p["cwd"]);
             continue;
+        }
+        if group == "turn_context" {
+            model = text(&p["model"]);
         }
         if group == "response_item" && kind == "message" && p["role"] == "user" {
             let pics = images::inline(&p["content"], home);
@@ -629,8 +677,11 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
             ("response_item", "message") if p["role"] == "assistant" => t.say(codex_said(&p["content"])),
             ("event_msg", "task_complete") if p["error"].is_object() => t.say(clean(&text(&p["error"]["message"]))),
             ("event_msg", "token_count") => {
-                let u = &p["info"]["last_token_usage"];
-                t.tokens += number(&u["input_tokens"]) - number(&u["cached_input_tokens"]) + number(&u["output_tokens"]);
+                let (u, total) = (&p["info"]["last_token_usage"], &p["info"]["total_token_usage"]);
+                if !u.is_null() && (total.is_null() || *total != last) {
+                    last = total.clone();
+                    t.used(&model, Tokens::codex(u), None);
+                }
             }
             ("event_msg", "item_completed") => {
                 let Some(mut tool) = codex_item(&p["item"]) else { continue };
@@ -767,6 +818,9 @@ mod tests {
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "message": {"usage": {"input_tokens": 5, "output_tokens": 7}, "content": [
                 {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": format!("```\n{banner}\n```\n\n{}", "é".repeat(5000))},
                 {"type": "tool_use", "id": "1", "name": "Edit", "input": {"z": "  indented ", "a": [1, 2.5, null, "x"]}}]}}),
+            // one reply written as two lines, which is one model call
+            json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 1}, "content": []}}),
+            json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}}),
             json!({"type": "user", "timestamp": "2026-01-02T03:04:08Z", "toolUseResult": {"structuredPatch": [{"oldStart": 3, "lines": ["-a", "+b", "   c"]}]},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": true, "content": [{"type": "text", "text": "no"}]}]}}),
         ]) + "half a li");
@@ -802,7 +856,14 @@ mod tests {
         assert_eq!(projects.as_array().unwrap().iter().map(|p| (text(&p["name"]), list(&p["chats"]).len())).collect::<Vec<_>>(),
             [("site".into(), 3), ("added".into(), 0), ("board".into(), 0)]);
         assert_eq!(serde_json::to_value(threads.live()).unwrap(), python(&["live"]));
-        let read = |id: &str, since: f64| serde_json::to_value(threads.read(id.into(), since).unwrap()).unwrap();
+        // The price of a turn is worked out by the app alone.
+        let read = |id: &str, since: f64| {
+            let mut chat = serde_json::to_value(threads.read(id.into(), since).unwrap()).unwrap();
+            for turn in chat["turns"].as_array_mut().into_iter().flatten() {
+                turn.as_object_mut().unwrap().remove("usd");
+            }
+            chat
+        };
         for (tool, path, steps) in [("claude", &claude, 4), ("codex", &new, 6), ("codex", &old, 4)] {
             let id = format!("{tool}:{}", path.display());
             let chat = read(&id, 0.0);
@@ -810,6 +871,10 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+
+        let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
+        assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));
+        assert!((used["all"]["cost"].as_f64().unwrap() - 0.00305).abs() < 1e-9);
 
         // Images: attached, inside the chat file, written by a command and named in the closing text.
         let at = |s: u64| UNIX_EPOCH + std::time::Duration::from_secs(1_767_323_045 + s); // 2026-01-02T03:04:05Z

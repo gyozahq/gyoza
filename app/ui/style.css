@@ -549,6 +549,18 @@ svg.chart rect { rx: 0; }
 table.wk { width: 100%; border-collapse: collapse; margin-top: 22px; font-size: 13px; }
 table.wk th { text-align: left; padding: 0 0 8px; font: 500 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
 table.wk td { padding: 9px 0; border-top: 1px solid var(--line); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ubar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 18px; }
+.ubar .brk { flex-basis: 100%; height: 0; }
+.ubar .ptabs { gap: 14px; border: 0; }
+.ubar .ptab { padding: 6px 0 7px; text-transform: none; font: 13px var(--font); letter-spacing: 0; }
+.uhead { display: flex; align-items: baseline; gap: 14px; margin-top: 28px; color: var(--dim-text); }
+.uhead b { font: 300 40px/1.05 var(--font); letter-spacing: -.04em; color: var(--text); }
+.stack { display: flex; height: 14px; margin-top: 10px; gap: 1px; }
+.stack i { min-width: 0; }
+.legend.wrap { flex-wrap: wrap; }
+table.wk th + th, table.wk td + td { padding-left: 14px; }
+table.wk .key { display: inline-block; width: 8px; height: 8px; margin-right: 8px; }
+table.wk svg { width: 12px; height: 12px; vertical-align: -1px; }
 .warn { display: flex; align-items: center; gap: 10px; margin: 20px 0 6px; padding: 11px 14px; border: 1px solid var(--line-2); font-size: 13px; }
 .warn .s { width: 7px; height: 7px; background: var(--red); flex: none; }
 
