@@ -229,3 +229,54 @@ def approve(scope: str, test: bool) -> str:
 
     org, store, _, me = _setup()
     return (people.approve_test if test else people.approve)(org, store, me, scope)
+
+
+def curator(days: int = 14) -> dict:
+    """The curator's work as a feed: each change it made with its reason and the chats behind it,
+    the problems it noticed per chat, its recent runs, and what waits for the person."""
+    import json
+    import time
+    from pathlib import Path
+
+    from knowledge_factory.config import HOME
+
+    since = time.time() - days * 86400
+    changes = []
+    log = HOME / "learned.jsonl"
+    for line in (log.read_text().splitlines() if log.exists() else []):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("at", 0) >= since:
+            changes.append(d)
+    noticed = []
+    for p in (HOME / "moments").glob("*.json"):
+        if p.stat().st_mtime < since:
+            continue
+        try:
+            ms = json.loads(p.read_text()).get("moments", [])
+        except (json.JSONDecodeError, OSError):
+            continue
+        if ms:
+            kinds = {}
+            for m in ms:
+                kinds[m.get("kind", "other")] = kinds.get(m.get("kind", "other"), 0) + 1
+            noticed.append({"chat": p.stem, "at": p.stat().st_mtime, "count": len(ms), "kinds": kinds,
+                            "first": (ms[0].get("wanted") or "")[:200]})
+    runs = []
+    for name, kind in (("watch.log", "daytime"), ("nightly.log", "nightly")):
+        f = HOME / name
+        if not f.exists():
+            continue
+        text = f.read_text(errors="replace")[-200_000:]
+        for block in text.split("=== ")[1:][-8:]:
+            head, _, body = block.partition("\n")
+            last = next((ln.strip() for ln in reversed(body.splitlines()) if ln.strip() and not ln.startswith("refreshed")), "")
+            runs.append({"kind": kind, "when": head.strip(), "last": last[:240]})
+    try:
+        wait = waiting()
+    except Exception:  # noqa: BLE001 - the feed still shows without the hub
+        wait = []
+    return {"changes": sorted(changes, key=lambda d: -d["at"]), "noticed": sorted(noticed, key=lambda d: -d["at"]),
+            "runs": runs, "waiting": wait}
