@@ -1079,7 +1079,7 @@ async function chat(id) {
   };
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
-    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
+    const foot = footer({ ms: t.ms, tokens: t.tokens, model: t.tokens?.model });
     return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
@@ -1225,9 +1225,46 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
-  e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
-  e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
+// Turns from the chat file and live "done" events both carry the same token split.
+const usageOf = (src) => {
+  const t = src?.tokens;
+  if (!t) return null;
+  if (typeof t === "number") return { input: t, cache_write: 0, cache_read: 0, output: 0, context: 0, hit: 0, window: 0, model: src.model || "", by_model: {} };
+  const read = t.cache_read ?? t.cached ?? 0, write = t.cache_write || 0;
+  const input = t.input ?? Math.max(0, (t.in || 0) - read - write), output = t.output ?? t.out ?? 0;
+  const total = input + write + read;
+  if (!total && !output && !t.context) return null;
+  return { input, cache_write: write, cache_read: read, output, context: t.context || 0,
+    hit: t.hit ?? (total ? Math.round((100 * read) / total) : 0), window: t.window || 0,
+    model: t.model || src.model || "", by_model: t.by_model || {} };
+};
+const ctxLabel = (u) => {
+  if (!u.context) return "";
+  if (!u.window) return `${kilo(u.context)} ctx`;
+  const pct = Math.round((100 * u.context) / u.window);
+  return pct ? `${pct}% ctx` : `${kilo(u.context)} ctx`;
+};
+const usePop = (u, src) => {
+  const pct = u.window ? Math.min(100, Math.round((100 * u.context) / u.window)) : 0;
+  const row = (k, v) => `<div class="ur"><span>${k}</span><span>${v}</span></div>`;
+  const models = Object.entries(u.by_model || {});
+  return `<div class="usepop" hidden>
+    <div class="uh">Context window</div>
+    ${row("This turn", u.window ? `${kilo(u.context)} / ${kilo(u.window)}` : `${kilo(u.context)}`)}
+    ${u.window ? `<div class="umeter" title="${pct}% of the window"><i style="width:${u.context ? Math.max(pct, 1) : 0}%"></i></div>${row("Full", `${pct}%`)}` : ""}
+    <div class="uh">Tokens</div>
+    ${row("Cached", kilo(u.cache_read))}${row("Cache write", kilo(u.cache_write))}${row("Fresh input", kilo(u.input))}${row("Output", kilo(u.output))}${row("Cache hit", `${u.hit}%`)}
+    ${models.length ? `<div class="uh">By model</div>${models.map(([n, m]) => row(esc(n), `${kilo(m.cache_read)} cached · ${kilo(m.input)} fresh · ${kilo(m.output)} out`)).join("")}` : ""}
+    ${src.value_usd ? `<div class="ucost">$${src.value_usd.toFixed(2)} at API prices, covered by your plan</div>` : ""}
+  </div>`;
+};
+const footer = (e) => {
+  const u = usageOf(e);
+  const line = [e.plan, e.model || u?.model, e.ms && dur(e.ms), u && ctxLabel(u), u && (u.input + u.cache_write + u.cache_read) && `${u.hit}% cache`,
+    u && u.output != null && `${kilo(u.output)} out`, e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
+    e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
+  return u ? `<button type="button" class="use" aria-expanded="false">${esc(line)}</button>${usePop(u, e)}` : esc(line);
+};
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
@@ -1304,6 +1341,21 @@ async function fillModels(f, folder = "") {
   };
 }
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".usepop")) return;
+  const btn = e.target.closest(".use");
+  document.querySelectorAll(".usepop").forEach((p) => {
+    if (!btn || p !== btn.nextElementSibling) { p.hidden = true; p.previousElementSibling?.setAttribute("aria-expanded", "false"); }
+  });
+  if (!btn) return;
+  const pop = btn.nextElementSibling;
+  pop.hidden = !pop.hidden;
+  btn.setAttribute("aria-expanded", String(!pop.hidden));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  document.querySelectorAll(".usepop").forEach((p) => { p.hidden = true; p.previousElementSibling?.setAttribute("aria-expanded", "false"); });
+});
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
@@ -1377,7 +1429,7 @@ function stream(tool, folder, text, resume, box) {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
+        s.querySelector(".foot").innerHTML = footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" }) + TEACH;
         if (box.isConnected && !$("changes").hidden) showChanges(folder);
         // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
         if (planned && e.ok !== false && $("say")) {

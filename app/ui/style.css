@@ -320,6 +320,18 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .reply { margin: 0 0 6px; }
 .reply > .md, .out .md { color: var(--text); }
 .reply .foot, .foot { margin-top: 12px; color: var(--dim); }
+.reply .foot { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.use { color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.use:hover, .use[aria-expanded="true"] { color: var(--text-2); }
+.usepop { flex: 1 0 100%; width: min(340px, 100%); margin-top: 4px; padding: 10px 12px 12px; border: 1px solid var(--line-2); background: var(--raise); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+.usepop .uh { margin: 8px 0 6px; font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.usepop .uh:first-child { margin-top: 0; }
+.usepop .ur { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font: 12px var(--mono); }
+.usepop .ur span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usepop .ur span:last-child { color: var(--text); text-align: right; }
+.umeter { height: 3px; margin: 6px 0 2px; background: var(--line-2); }
+.umeter i { display: block; height: 100%; background: var(--text-2); }
+.usepop .ucost { margin-top: 10px; font: 11.5px var(--font); color: var(--dim); }
 .note-r { color: var(--text-2); font-size: 13.5px; margin: 10px 0; }
 .worked { margin: 0 0 14px; font-size: 13px; }
 .worked > summary, .task > summary { display: flex; align-items: center; gap: 8px; color: var(--dim-text); }

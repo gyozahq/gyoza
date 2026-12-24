@@ -20,13 +20,14 @@ The saving Gyoza does make is in [ticket runs](/tickets): it resumes a session o
 ## Records
 
 - **Each ticket run:** agent, whether it resumed, time, and tokens in, written to cache, read from cache and out. Saved on the ticket in `~/.gyoza/tickets.json` and shown on its row. Codex does not report cache writes.
-- **Each reply:** tokens in and out under the message.
+- **Each reply:** context size (and how full the window is, when the model is known), cache hit, and output under the message. Open that line for cached tokens, cache writes, fresh input, output, and totals by model.
 - **Factory runs:** the report ends with tokens spent, split by step. It goes to `~/.knowledge-factory/nightly.log` for scheduled runs.
 - **Usage page:** chats per day, and weekly conversations and tokens from LangSmith.
 
 ## Where it lives
 
 - `src/gyoza/chat.py`: `send` and `context`.
+- `src/gyoza/local.py` and `app/src-tauri/src/threads.rs`: the token split on each chat turn. Change both together.
 - `src/gyoza/tickets.py`: `note` and `_cheap_to_resume`.
 - knowledge-factory `src/knowledge_factory/loop.py` and `metrics.py`.
 

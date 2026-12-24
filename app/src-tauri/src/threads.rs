@@ -6,7 +6,7 @@ use crate::tickets::Tickets;
 use regex::{Captures, Regex};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
@@ -70,6 +70,35 @@ pub enum Chat {
     Missing { id: String, turns: [(); 0] },
 }
 
+/// Fresh input, cache write, cache read and output of one API call or of a whole turn.
+#[derive(Clone, Default, Serialize)]
+struct Counts {
+    input: i64,
+    cache_write: i64,
+    cache_read: i64,
+    output: i64,
+}
+
+/// One turn's token use: the four counts, the last call's context size, cache hit percent and window.
+#[derive(Clone, Serialize)]
+struct Usage {
+    input: i64,
+    cache_write: i64,
+    cache_read: i64,
+    output: i64,
+    context: i64,
+    hit: i64,
+    window: i64,
+    model: String,
+    by_model: BTreeMap<String, Counts>,
+}
+
+impl Default for Usage {
+    fn default() -> Self {
+        Self { input: 0, cache_write: 0, cache_read: 0, output: 0, context: 0, hit: 0, window: 0, model: String::new(), by_model: BTreeMap::new() }
+    }
+}
+
 /// One request with everything the agent did after it.
 #[derive(Serialize)]
 pub struct Turn {
@@ -80,7 +109,7 @@ pub struct Turn {
     images: Vec<String>,
     cwd: String,
     steps: Vec<Step>,
-    tokens: i64,
+    tokens: Usage,
     ms: i64,
 }
 
@@ -427,7 +456,7 @@ impl Turn {
     fn new(stamp: Option<String>, request: String, cwd: String, pics: Vec<String>) -> Self {
         let (request, listed) = images::attached(&request);
         let images = if listed.is_empty() { pics } else { listed };
-        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, ms: 0 }
+        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: Usage::default(), ms: 0 }
     }
 
     /// The times the turn started and now ends, in seconds.
@@ -509,7 +538,107 @@ fn add_images(call: &mut Tool, span: (f64, f64), cwd: &str, result: &Value, show
     }
 }
 
-/// Adds the images each turn's closing text names.
+/// The model's context window in tokens, or 0 when it is not known.
+fn window_of(model: &str, given: i64) -> i64 {
+    if given > 0 {
+        return given;
+    }
+    let m = model.to_ascii_lowercase().replace('_', "-");
+    if m.is_empty() || ["opus", "sonnet", "haiku", "fable"].contains(&m.as_str()) {
+        return 0;
+    }
+    if m.contains("gpt-5") || m.ends_with("codex") || m.contains("-codex") {
+        return 272_000; // Codex CLI's default window for GPT-5 and Codex models
+    }
+    if m.contains("gpt-4.1") {
+        return 1_047_576;
+    }
+    if m.contains("gpt-4o") || m.contains("gpt-4-turbo") {
+        return 128_000;
+    }
+    if o_series(&m) {
+        return 200_000;
+    }
+    if m.contains("claude") || ["opus", "sonnet", "haiku", "fable", "mythos"].iter().any(|x| m.contains(x)) {
+        // 4.6 and later, and the 5.x line, keep 1M tokens. Earlier Claude models keep 200k.
+        return if claude_1m(&m) { 1_000_000 } else { 200_000 };
+    }
+    0
+}
+
+fn o_series(m: &str) -> bool {
+    m.split('-').any(|p| matches!(p, "o1" | "o3" | "o4"))
+}
+
+fn claude_1m(m: &str) -> bool {
+    ["opus", "sonnet", "haiku", "fable", "mythos"].iter().any(|family| {
+        m.find(family).is_some_and(|i| {
+            let rest = m[i + family.len()..].strip_prefix('-').unwrap_or(&m[i + family.len()..]);
+            rest.starts_with('5') || ["4-6", "4-7", "4-8", "4-9"].iter().any(|v| rest.starts_with(v))
+        })
+    })
+}
+
+fn hit_of(read: i64, total: i64) -> i64 {
+    if total > 0 { (100 * read + total / 2) / total } else { 0 }
+}
+
+fn claude_call(u: &Value) -> Counts {
+    Counts { input: number(&u["input_tokens"]), cache_write: number(&u["cache_creation_input_tokens"]),
+        cache_read: number(&u["cache_read_input_tokens"]), output: number(&u["output_tokens"]) }
+}
+
+fn codex_call(u: &Value) -> Counts {
+    let (cached, write, total) = (number(&u["cached_input_tokens"]), number(&u["cache_write_input_tokens"]), number(&u["input_tokens"]));
+    Counts { input: (total - cached - write).max(0), cache_write: write, cache_read: cached, output: number(&u["output_tokens"]) }
+}
+
+fn any_count(c: &Counts) -> bool {
+    c.input != 0 || c.cache_write != 0 || c.cache_read != 0 || c.output != 0
+}
+
+fn shift(dst: &mut Counts, src: &Counts, sign: i64) {
+    dst.input += sign * src.input;
+    dst.cache_write += sign * src.cache_write;
+    dst.cache_read += sign * src.cache_read;
+    dst.output += sign * src.output;
+}
+
+/// Adds one API call to the turn and keeps that call's context size as the turn's context.
+fn apply_call(tokens: &mut Usage, call: &Counts, model: &str, context: i64, window: i64) {
+    let mut sum = Counts { input: tokens.input, cache_write: tokens.cache_write, cache_read: tokens.cache_read, output: tokens.output };
+    shift(&mut sum, call, 1);
+    tokens.input = sum.input;
+    tokens.cache_write = sum.cache_write;
+    tokens.cache_read = sum.cache_read;
+    tokens.output = sum.output;
+    if !model.is_empty() {
+        shift(tokens.by_model.entry(model.into()).or_default(), call, 1);
+        tokens.model = model.into();
+    }
+    tokens.context = context;
+    if window > 0 {
+        tokens.window = window;
+    }
+}
+
+/// Takes back a streaming chunk's usage so a later chunk of the same message can replace it.
+fn drop_call(tokens: &mut Usage, call: &Counts, model: &str) {
+    let mut sum = Counts { input: tokens.input, cache_write: tokens.cache_write, cache_read: tokens.cache_read, output: tokens.output };
+    shift(&mut sum, call, -1);
+    tokens.input = sum.input;
+    tokens.cache_write = sum.cache_write;
+    tokens.cache_read = sum.cache_read;
+    tokens.output = sum.output;
+    if let Some(slot) = tokens.by_model.get_mut(model) {
+        shift(slot, call, -1);
+        if slot.input == 0 && slot.cache_write == 0 && slot.cache_read == 0 && slot.output == 0 {
+            tokens.by_model.remove(model);
+        }
+    }
+}
+
+/// Adds the images each turn's closing text names, then the cache hit and window of its tokens.
 fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
     for t in &mut turns {
         let span = t.span(&t.end);
@@ -519,6 +648,11 @@ fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
         });
         if let Some((text, pics)) = last {
             *pics = images::written(&json!(text), &t.cwd, span, home);
+        }
+        let total = t.tokens.input + t.tokens.cache_write + t.tokens.cache_read;
+        t.tokens.hit = hit_of(t.tokens.cache_read, total);
+        if t.tokens.window == 0 {
+            t.tokens.window = window_of(&t.tokens.model, 0);
         }
     }
     turns
@@ -531,6 +665,7 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut hooked: HashSet<String> = HashSet::new(); // hook lines not yet checked against a reply
+    let mut seen: HashMap<String, (Counts, String)> = HashMap::new(); // last usage of each assistant message id
     for d in file.lines().filter_map(record) {
         if d["attachment"]["hookEvent"] == "SessionStart" {
             hooked.extend(hook_lines(&d["attachment"]["content"]));
@@ -547,6 +682,7 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
             if said.is_some() || (!pics.is_empty() && clean(&claude_text(content)).is_empty()) {
                 out.push(Turn::new(stamp, said.unwrap_or_default(), text(&d["cwd"]), pics));
                 shown = images::known(&out[out.len() - 1].images);
+                seen.clear();
                 continue;
             }
             for b in list(content).iter().filter(|b| b["type"] == "tool_result") {
@@ -591,8 +727,19 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                     t.tool(Tool { name: b["name"].as_str().unwrap_or("?").into(), input: input(&b["input"]), ..Tool::default() });
                 }
             }
-            let u = &msg["usage"];
-            t.tokens += number(&u["input_tokens"]) + number(&u["cache_creation_input_tokens"]) + number(&u["output_tokens"]);
+            let call = claude_call(&msg["usage"]);
+            if any_count(&call) {
+                let (model, mid) = (text(&msg["model"]), text(&msg["id"]));
+                if !mid.is_empty() {
+                    if let Some((prev, was)) = seen.get(&mid).cloned() {
+                        drop_call(&mut t.tokens, &prev, &was);
+                    }
+                }
+                apply_call(&mut t.tokens, &call, &model, call.input + call.cache_write + call.cache_read, 0);
+                if !mid.is_empty() {
+                    seen.insert(mid, (call, model));
+                }
+            }
         }
     }
     finish(out, home)
@@ -605,12 +752,23 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut cwd = String::new();
+    let (mut model, mut window) = (String::new(), 0);
+    let mut prev: Option<(i64, i64, i64, i64)> = None; // last total_token_usage, to skip a repeated token_count
     let items = file.contains(r#""item_completed""#);
     for d in file.lines().filter_map(record) {
         let (p, stamp) = (&d["payload"], d["timestamp"].as_str().map(String::from));
         let (group, kind) = (d["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default());
         if group == "session_meta" {
             cwd = text(&p["cwd"]);
+            if !text(&p["model"]).is_empty() {
+                model = text(&p["model"]);
+            }
+            continue;
+        }
+        if group == "turn_context" {
+            if !text(&p["model"]).is_empty() {
+                model = text(&p["model"]);
+            }
             continue;
         }
         if group == "response_item" && kind == "message" && p["role"] == "user" {
@@ -630,8 +788,21 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
             ("response_item", "message") if p["role"] == "assistant" => t.say(codex_said(&p["content"])),
             ("event_msg", "task_complete") if p["error"].is_object() => t.say(clean(&text(&p["error"]["message"]))),
             ("event_msg", "token_count") => {
-                let u = &p["info"]["last_token_usage"];
-                t.tokens += number(&u["input_tokens"]) - number(&u["cached_input_tokens"]) + number(&u["output_tokens"]);
+                let info = &p["info"];
+                let (u, totals) = (&info["last_token_usage"], &info["total_token_usage"]);
+                let key = totals.is_object().then(|| (number(&totals["input_tokens"]), number(&totals["cached_input_tokens"]),
+                    number(&totals["cache_write_input_tokens"]), number(&totals["output_tokens"])));
+                let call = codex_call(u);
+                let given = number(&info["model_context_window"]);
+                if given > 0 {
+                    window = given;
+                }
+                if any_count(&call) && (key.is_none() || key != prev) {
+                    apply_call(&mut t.tokens, &call, &model, number(&u["input_tokens"]), window);
+                    if key.is_some() {
+                        prev = key;
+                    }
+                }
             }
             ("event_msg", "item_completed") => {
                 let Some(mut tool) = codex_item(&p["item"]) else { continue };
@@ -815,6 +986,38 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+
+        // Cache reads stay separate, context is the last call, and a repeated chunk or token_count counts once.
+        let usage = claude.with_file_name("usage.jsonl");
+        write(usage.clone(), lines(&[
+            json!({"type": "user", "cwd": site, "message": {"content": "count the tokens"}}),
+            json!({"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Working."}],
+                "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}}),
+            json!({"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}],
+                "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}),
+            json!({"type": "assistant", "message": {"id": "m2", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Done."}],
+                "usage": {"input_tokens": 8, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 101, "output_tokens": 3}}}),
+        ]));
+        let usage2 = codex.join("rollout-usage.jsonl");
+        write(usage2.clone(), lines(&[
+            json!({"type": "session_meta", "payload": {"cwd": site, "model": "gpt-5.2-codex"}}),
+            said("user", "count the tokens"),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+                "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}})),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+                "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}})),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 120, "cached_input_tokens": 110, "output_tokens": 6},
+                "total_token_usage": {"input_tokens": 220, "cached_input_tokens": 190, "output_tokens": 10}, "model_context_window": 272000}})),
+        ]));
+        let tok = read(&format!("claude:{}", usage.display()), 0.0)["turns"][0]["tokens"].clone();
+        assert_eq!(read(&format!("claude:{}", usage.display()), 0.0), python(&["chat", &format!("claude:{}", usage.display())]));
+        assert_eq!((&tok["input"], &tok["cache_write"], &tok["cache_read"], &tok["output"], &tok["context"], &tok["hit"], &tok["window"]),
+            (&json!(18), &json!(20), &json!(171), &json!(8), &json!(109), &json!(82), &json!(200000)));
+        let tok = read(&format!("codex:{}", usage2.display()), 0.0)["turns"][0]["tokens"].clone();
+        assert_eq!(read(&format!("codex:{}", usage2.display()), 0.0), python(&["chat", &format!("codex:{}", usage2.display())]));
+        assert_eq!((&tok["input"], &tok["cache_write"], &tok["cache_read"], &tok["output"], &tok["context"], &tok["hit"], &tok["window"]),
+            (&json!(30), &json!(0), &json!(190), &json!(10), &json!(120), &json!(86), &json!(272000)));
 
         // Images: attached, inside the chat file, written by a command and named in the closing text.
         let at = |s: u64| UNIX_EPOCH + std::time::Duration::from_secs(1_767_323_045 + s); // 2026-01-02T03:04:05Z
