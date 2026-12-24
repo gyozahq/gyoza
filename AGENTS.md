@@ -10,6 +10,6 @@ Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step)
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
-- Tests: `.venv/bin/python -m pytest -q tests`. Extend the existing scenario test instead of adding unit tests.
+- Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
 - Check JavaScript with `node --check app/ui/app.js`.
 - Never put personal data, keys or machine paths in code or commits.
