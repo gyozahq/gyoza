@@ -15,7 +15,7 @@ from knowledge_factory import cli as kf
 from . import agents
 
 
-def _refresh(folder: Path, plan: str) -> None:
+def _refresh(folder: Path, plan: str) -> str:
     """Give an agent's workspace the person's latest knowledge before it works."""
     from knowledge_factory.config import load_org
     from knowledge_factory.hub import Store
@@ -25,12 +25,14 @@ def _refresh(folder: Path, plan: str) -> None:
     who = os.environ.get("KF_PERSON")
     if who:
         org = load_org()
-        pull_here(org, Store(org.hub_prefix), pseudonym(who), plan, folder)
+        return pull_here(org, Store(org.hub_prefix), pseudonym(who), plan, folder)
+    return ""
 
 
 def agent(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
-    p.add_argument("action", choices=["new", "turn"])
+    p.add_argument("action", choices=["new", "turn", "say"])
+    p.add_argument("text", nargs="?", default="", help="for say: the message")
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
@@ -39,6 +41,10 @@ def agent(argv: list[str]) -> int:
     a = p.parse_args(argv)
     if a.action == "new":
         print(f"made {agents.new(a.name, a.goal, a.every, a.plan, a.template)}")
+        return 0
+    if a.action == "say":
+        out = agents.say(a.name, a.text, refresh=_refresh)
+        print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
         return 0
     names = [a.name] if a.name else agents.due()
     if not names:
@@ -90,21 +96,235 @@ def daytime(dry: bool) -> str:
     return f"cron: {line}"
 
 
+def add_project(where: str) -> Path:
+    """A folder to chat in: an existing folder, or a git repo copied into ~/Projects (or home) the first time."""
+    import re
+    import subprocess
+
+    if re.match(r"^(https?://|git@)", where):
+        name = re.sub(r"\.git$", "", where.rstrip("/").split("/")[-1].split(":")[-1])
+        base = Path.home() / "Projects"
+        folder = (base if base.is_dir() else Path.home()) / name
+        if not folder.exists():
+            done = subprocess.run(["git", "clone", where, str(folder)], capture_output=True, text=True)
+            if done.returncode:
+                raise SystemExit((done.stderr.strip().splitlines() or ["git clone failed"])[-1])
+        return folder
+    folder = Path(where).expanduser().resolve()
+    if not folder.is_dir():
+        raise SystemExit(f"no such folder: {folder}")
+    return folder
+
+
+REPOS = ["https://github.com/gyozahq/gyoza", "https://github.com/gyozahq/knowledge-factory"]
+
+
+def update_steps() -> list[tuple[list[str], str | None]]:
+    """The commands that upgrade gyoza and the knowledge factory where this copy is installed:
+    a uv tool, a cloned repo, or any other environment. Knowledge and settings live elsewhere and are not touched."""
+    import shutil
+    import subprocess
+    from importlib.metadata import distribution
+
+    uv = shutil.which("uv")
+    info = json.loads(distribution("gyoza").read_text("direct_url.json") or "{}")
+    if info.get("dir_info", {}).get("editable"):
+        repo = Path(info["url"].removeprefix("file://"))
+        steps: list[tuple[list[str], str | None]] = [(["git", "pull", "--ff-only"], str(repo))]
+        if uv and (repo / "uv.lock").exists():
+            return steps + [([uv, "sync", "--upgrade-package", "knowledge-factory"], str(repo))]
+        return steps + [([sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(repo), f"git+{REPOS[1]}"], None)]
+    if uv:
+        tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True).stdout.strip()
+        if tools and Path(sys.prefix).resolve().parent == Path(tools).resolve():
+            return [([uv, "tool", "install", "--force", "--reinstall", "--refresh", f"git+{REPOS[0]}"], None)]
+        return [([uv, "pip", "install", "--python", sys.executable, "--upgrade", "--refresh", *(f"git+{r}" for r in REPOS)], None)]
+    return [([sys.executable, "-m", "pip", "install", "--upgrade", *(f"git+{r}" for r in REPOS)], None)]
+
+
+def update(dry: bool) -> int:
+    import subprocess
+    from shlex import join
+
+    for cmd, cwd in update_steps():
+        print(f"{'would run' if dry else 'running'}: {join(cmd)}" + (f"  (in {cwd})" if cwd else ""), flush=True)
+        if not dry and subprocess.run(cmd, cwd=cwd).returncode:
+            print(f"failed: {join(cmd)}", file=sys.stderr)
+            return 1
+    print("Nothing changed (dry run)." if dry else "Gyoza is up to date.")
+    return 0
+
+
+def transfer(argv: list[str]) -> int:
+    """`gyoza export` writes every level as a plain folder; `gyoza import` brings one back."""
+    import subprocess
+
+    from . import knowledge
+
+    p = argparse.ArgumentParser(prog=f"gyoza {argv[0]}")
+    if argv[0] == "export":
+        p.add_argument("--out", default=None, help="the folder to write (default ~/Gyoza-export-<date>)")
+        p.add_argument("--reveal", default=None, help="open an export folder in the file manager")
+        a = p.parse_args(argv[1:])
+        if a.reveal:
+            folder = Path(a.reveal).expanduser()
+            if not (folder / "README.md").is_file() or "Gyoza export" not in (folder / "README.md").read_text():
+                raise SystemExit(f"not a Gyoza export: {folder}")
+            subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(folder)], check=False)
+            return 0
+        print(json.dumps({"path": str(knowledge.export(Path(a.out) if a.out else None))}))
+        return 0
+    p.add_argument("folder")
+    p.add_argument("--dry-run", action="store_true", help="print what would change, change nothing")
+    a = p.parse_args(argv[1:])
+    lines = knowledge.import_(Path(a.folder), a.dry_run)
+    print(("Dry run, nothing changed. Would import:\n" if a.dry_run else "Imported, as new and untested:\n") + "\n".join(lines))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["web"]:
+        from . import web
+
+        w = argparse.ArgumentParser(prog="gyoza web", description="open the app's screens in your browser")
+        w.add_argument("--port", type=int, default=8790)
+        w.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
+        a = w.parse_args(argv[1:])
+        return web.serve(a.port, not a.no_open)
+    if argv[:1] == ["update"]:
+        return update("--dry-run" in argv)
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
+        return 0
+    if argv[:2] == ["view", "changes"] and len(argv) == 3:
+        from . import chat
+
+        print(json.dumps(chat.changes(argv[2])))
+        return 0
+    if argv[:2] == ["view", "knowledge"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
+        return 0
+    if argv[:1] == ["team"]:
+        from . import team
+
+        sub = argv[1:2]
+        if sub == ["serve"]:
+            team.serve_http(int(argv[2]) if len(argv) > 2 else 8807)
+        elif sub == ["mcp"]:
+            team.serve_local()
+        elif sub == ["add"] and len(argv) >= 3:
+            print(team.add_cloud(argv[2], " ".join(argv[3:])))
+        elif sub == ["send"] and len(argv) >= 4:
+            print(team.send("you", argv[2], " ".join(argv[3:])))
+        elif sub == ["link"] and len(argv) == 3:
+            print(team.link(argv[2]))
+        elif sub == ["messages"]:
+            print(json.dumps(team.messages()))
+        elif sub == ["read"]:  # the person's own unread messages, marked read
+            print(json.dumps(team.inbox("you")))
+        else:
+            print(json.dumps(team.members()))
+        return 0
+    if argv[:2] in (["view", "workspace"], ["view", "shared"]) or argv[:1] in (["workspace"], ["share"]):
+        from . import workspace as ws
+
+        if argv == ["view", "workspace"]:
+            print(json.dumps(ws.view()))
+        elif argv == ["view", "shared"]:
+            print(json.dumps(ws.shared()))
+        elif argv[:2] == ["share", "chat"] and len(argv) >= 4 and argv[3] in ("on", "off"):
+            ws.share_chat(argv[2], argv[3] == "on", " ".join(argv[4:]))
+            print(json.dumps(ws.shared()))
+        elif argv[1:2] == ["invite"]:
+            print(json.dumps(ws.invite()))
+        elif argv[1:2] in (["rename"], ["me"], ["revoke"], ["remove"]) and len(argv) >= 3:
+            fn = {"rename": ws.rename, "me": ws.set_me, "revoke": ws.revoke, "remove": ws.remove}[argv[1]]
+            fn(" ".join(argv[2:]) if argv[1] in ("rename", "me") else argv[2])
+            print(json.dumps(ws.view()))
+        elif argv[1:2] == ["sharing"] and len(argv) == 4:
+            ws.sharing(argv[2], argv[3])
+            print(json.dumps(ws.view()))
+        else:
+            print("usage: gyoza workspace invite|rename <name>|me <name>|revoke <code>|remove <member>|sharing <chats|skills|knowledge> <value>;"
+                  " gyoza share chat <id> on|off [title]; gyoza view workspace|shared", file=sys.stderr)
+            return 2
+        return 0
+    if argv[:2] == ["view", "connectors"]:
+        from . import chat
+
+        print(json.dumps(chat.connectors()))
+        return 0
+    if argv[:2] == ["view", "models"]:
+        from . import chat
+
+        print(json.dumps(chat.models()))
+        return 0
+    if argv[:2] == ["view", "people"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.people()))
+        return 0
+    if argv[:1] == ["teams"] and len(argv) >= 2:
+        from . import knowledge
+
+        print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        return 0
+    if argv[:2] == ["view", "curator"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.curator(), default=str))
+        return 0
+    if argv[:2] == ["view", "waiting"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.waiting()))
+        return 0
+    if argv[:1] == ["approve"] and len(argv) == 3 and argv[1] in ("test", "live"):
+        from . import knowledge
+
+        print(knowledge.approve(argv[2], argv[1] == "test"))
+        return 0
+    if argv[:1] in (["export"], ["import"]):
+        return transfer(argv)
+    if argv[:2] == ["view", "activity"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.activity(), default=str))
         return 0
     if argv[:2] in (["view", "projects"], ["view", "chat"]):
         from . import local
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:2] == ["project", "add"] and len(argv) == 3:
+        print(json.dumps({"path": str(add_project(argv[2]))}))
+        return 0
+    if argv[:1] == ["chat"]:
+        from . import chat
+
+        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
+        c.add_argument("tool", choices=["claude", "codex"])
+        c.add_argument("folder")
+        c.add_argument("text")
+        c.add_argument("--resume", default="", help="the session id to continue")
+        c.add_argument("--model", default="", help="a model from `gyoza view models`")
+        c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
+        a = c.parse_args(argv[1:])
+        folder = Path(a.folder).expanduser()
+        try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
+            note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
+            print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

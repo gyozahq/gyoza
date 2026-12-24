@@ -17,11 +17,15 @@
         "minHeight": 580,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "backgroundColor": "#0f0f10"
+        "backgroundColor": "#0A0A0A",
+        "trafficLightPosition": {
+          "x": 24,
+          "y": 40
+        }
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
     }
   },
   "bundle": {
@@ -33,6 +37,15 @@
     "icon": [
       "icons/icon.png",
       "icons/icon.icns"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIwQjQ1ODFBNjk3RDA4OTEKUldTUkNIMXBHbGkwSUZiSEhhQkM1b2tTQUFUSUF6Ti9Qa1RvZDV0NllvSjMyelFTYXVPWW80K08K",
+      "endpoints": [
+        "https://github.com/gyozahq/gyoza/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

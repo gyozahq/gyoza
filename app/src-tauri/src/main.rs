@@ -2,7 +2,15 @@
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::ipc::Channel;
+use tauri_plugin_updater::UpdaterExt;
+
+/// Chat messages running now, by the id the window gave each, so Stop ends the right one.
+static RUNNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 use std::{thread, time::Duration};
 
 /// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
@@ -33,7 +41,78 @@ async fn gyoza(args: Vec<String>) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
+#[tauri::command]
+async fn chat(args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut child = Command::new(bin())
+            .arg("chat")
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start gyoza: {e}"))?;
+        RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.clone(), child.id());
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = on_event.send(line);
+            }
+        }
+        let done = child.wait().map(|_| ()).map_err(|e| e.to_string());
+        RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).remove(&id);
+        done
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ends the running chat message; the agent keeps what it already did.
+#[tauri::command]
+fn stop(id: String) {
+    if let Some(pid) = RUNNING.lock().unwrap().as_ref().and_then(|m| m.get(&id).copied()) {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
+/// A newer app release, if there is one. With `install`, downloads it, replaces this app and restarts.
+#[tauri::command]
+async fn app_update(app: tauri::AppHandle, install: bool) -> Result<Option<String>, String> {
+    let Some(update) = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if install {
+        update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+        app.restart();
+    }
+    Ok(Some(update.version))
+}
+
+/// Apps opened from the Dock get a bare PATH, so `claude` and `codex` would not be found.
+/// Take the PATH the person's login shell uses, falling back to the usual install folders.
+fn fix_path() {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let from_shell = Command::new(&shell)
+        .args(["-ilc", "printf %s \"$PATH\""])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|p| p.contains('/'));
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut parts: Vec<String> = from_shell.unwrap_or_default().split(':').filter(|x| !x.is_empty()).map(String::from).collect();
+    for extra in [format!("{home}/.local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()] {
+        if !parts.contains(&extra) { parts.push(extra); }
+    }
+    for x in std::env::var("PATH").unwrap_or_default().split(':') {
+        if !x.is_empty() && !parts.iter().any(|p| p == x) { parts.push(x.into()); }
+    }
+    std::env::set_var("PATH", parts.join(":"));
+}
+
 fn main() {
+    fix_path();
     // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -51,7 +130,8 @@ fn main() {
         }
     });
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![gyoza])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![gyoza, chat, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

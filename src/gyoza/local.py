@@ -5,6 +5,8 @@ grouped by the project folder they ran in. Nothing leaves the machine.
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 
 from knowledge_factory import importer
@@ -79,5 +81,190 @@ def chat(chat_id: str) -> dict:
     p = Path(path)
     if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
         return {"id": chat_id, "turns": []}
-    turns = importer.codex_turns(p) if tool == "codex" else importer.turns(p)
-    return {"id": chat_id, "tool": tool, "turns": turns}
+    turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
+    return {"id": chat_id, "tool": tool, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+
+
+OUT = 4000  # characters of one tool's input text or output kept for the chat view
+
+
+def trim(v, n: int = OUT):
+    """A tool input or output made safe and small enough to show: secrets removed, long text cut."""
+    if isinstance(v, str):
+        return (v[: len(v) - len(v.lstrip())] + importer.clean(v[: n * 2]))[:n]  # keeps indentation
+    if isinstance(v, dict):
+        return {k: trim(x, n) for k, x in list(v.items())[:40]}
+    if isinstance(v, list):
+        return [trim(x, n) for x in v[:200]]
+    return v
+
+
+def _secs(stamp) -> float:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _turn(time, request, cwd="") -> dict:
+    return {"time": time, "end": time, "request": request, "cwd": cwd, "steps": [], "tokens": 0}
+
+
+def _finish(out: list[dict]) -> list[dict]:
+    """Adds how long each turn took, from its first to its last record."""
+    for t in out:
+        a, b = _secs(t["time"]), _secs(t.pop("end"))
+        t["ms"] = int((b - a) * 1000) if a and b > a else 0
+    return out
+
+
+def _claude_turns(path: Path) -> list[dict]:
+    """Each person message with what the agent did after it, in order: its text, thinking and tool calls
+    (input, output, and for edits the changed lines)."""
+    out: list[dict] = []
+    calls: dict[str, dict] = {}
+    for line in path.open(errors="replace"):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("isSidechain") or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
+            continue
+        msg, stamp = d.get("message") or {}, d.get("timestamp")
+        content = msg.get("content")
+        if d["type"] == "user":
+            text = importer.clean(importer._text(content))
+            if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+                out.append(_turn(stamp, text, d.get("cwd", "")))
+                continue
+            for b in content if isinstance(content, list) else []:
+                k = calls.get(b.get("tool_use_id")) if isinstance(b, dict) and b.get("type") == "tool_result" else None
+                if k is None:
+                    continue
+                c = b.get("content")
+                k["out"] = trim(c if isinstance(c, str) else importer._text(c))
+                k["error"] = bool(b.get("is_error"))
+                r = d.get("toolUseResult")
+                if isinstance(r, dict) and r.get("structuredPatch"):
+                    k["patch"] = trim([ln for h in r["structuredPatch"] for ln in [f"@@ {h.get('oldStart', '')}"] + h.get("lines", [])][:400], 400)
+        elif out:
+            t = out[-1]
+            t["end"] = stamp or t["end"]
+            for b in content if isinstance(content, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text" and (x := importer.clean(b.get("text", ""))):
+                    t["steps"].append({"t": "text", "text": x})
+                elif b.get("type") == "thinking" and (x := importer.clean(b.get("thinking", ""))):
+                    t["steps"].append({"t": "think", "text": x})
+                elif b.get("type") == "tool_use":
+                    k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
+                    calls[b.get("id")] = k
+                    t["steps"].append(k)
+            u = msg.get("usage") or {}
+            t["tokens"] += sum(int(u.get(k, 0) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    return _finish(out)
+
+
+CMD = re.compile(r'tools\.(exec_command|apply_patch|view_image)\(\{?\s*(?:cmd|input|path)?\s*:?\s*("(?:[^"\\]|\\.)*"|`[^`]*`)')
+
+
+def _codex_turns(path: Path) -> list[dict]:
+    """_claude_turns() for a Codex session file. Newer files record each finished step on its own;
+    older ones only hold the scripts the agent ran, so commands are read out of those."""
+    out: list[dict] = []
+    calls: dict[str, list] = {}
+    cwd = ""
+    items = '"item_completed"' in path.read_text(errors="replace")
+    for line in path.open(errors="replace"):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        p, stamp = d.get("payload") or {}, d.get("timestamp")
+        kind = p.get("type")
+        if d.get("type") == "session_meta":
+            cwd = p.get("cwd", "")
+            continue
+        if d.get("type") == "response_item" and kind == "message" and p.get("role") in ("user", "assistant"):
+            text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
+            if p["role"] == "user":
+                if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                    out.append(_turn(stamp, text, cwd))
+            elif out and text:
+                out[-1]["steps"].append({"t": "text", "text": text})
+        if not out:
+            continue
+        t = out[-1]
+        t["end"] = stamp or t["end"]
+        steps = t["steps"]
+        if d.get("type") == "event_msg" and kind == "token_count":
+            u = (p.get("info") or {}).get("last_token_usage") or {}
+            t["tokens"] += int(u.get("input_tokens", 0)) - int(u.get("cached_input_tokens", 0)) + int(u.get("output_tokens", 0))
+        elif items and d.get("type") == "event_msg" and kind == "item_completed":
+            it = p.get("item") or {}
+            k = it.get("type")
+            if k == "CommandExecution":
+                cmd = it.get("command")
+                steps.append({"t": "tool", "name": "shell", "input": {"command": trim(cmd[-1] if isinstance(cmd, list) else str(cmd))},
+                              "out": trim(it.get("aggregated_output") or ""), "error": str(it.get("exit_code", "0")) not in ("0", "None")})
+            elif k == "FileChange":
+                ch = it.get("changes") or {}
+                steps.append({"t": "tool", "name": "patch", "input": {"files": list(ch)},
+                              "patch": trim([ln for f, c in ch.items() for ln in [f"@@ {Path(f).name}"] + (c.get("unified_diff") or "").splitlines()
+                                             if not ln.startswith("@@ -")][:400], 400)})
+            elif k == "Extension":
+                steps.append({"t": "tool", "name": "web search", "input": {"query": trim(it.get("query", ""))}})
+            elif k == "McpToolCall":
+                steps.append({"t": "tool", "name": it.get("tool", "?"), "input": trim(it.get("arguments") or {}),
+                              "error": it.get("status") == "failed"})
+            elif k == "ImageView":
+                steps.append({"t": "tool", "name": "view image", "input": {"path": str(it.get("path", "")).removeprefix("file://")}})
+        elif not items and d.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
+            raw = str(p.get("arguments") or p.get("input") or "")
+            found = []
+            for name, arg in CMD.findall(raw):
+                try:
+                    arg = json.loads(arg) if arg.startswith('"') else arg[1:-1]
+                except json.JSONDecodeError:
+                    arg = arg[1:-1]
+                found.append({"t": "tool", "name": {"exec_command": "shell", "apply_patch": "patch"}.get(name, name),
+                              "input": {"command" if name == "exec_command" else "patch" if name == "apply_patch" else "path": trim(arg)}})
+            if not found:
+                try:
+                    args = json.loads(raw)
+                except json.JSONDecodeError:
+                    args = {"input": raw}
+                if isinstance(args, dict) and isinstance(args.get("command"), list):
+                    args["command"] = args["command"][-1]
+                if p.get("name") not in ("wait",):
+                    found = [{"t": "tool", "name": p.get("name", "?"), "input": trim(args if isinstance(args, dict) else {"input": raw})}]
+            steps += found
+            calls[p.get("call_id")] = found
+        elif not items and d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
+            o = p.get("output")
+            text = o if isinstance(o, str) else "\n".join(b.get("text", "") for b in o or [] if isinstance(b, dict))
+            if found := calls.get(p.get("call_id")):
+                found[-1]["out"] = trim(text)
+    return _finish(out)
+
+
+def noticed(session: str) -> dict:
+    """What the knowledge factory saw in one chat: the problems it noted, and the lessons and memories
+    that cite it. The factory names a chat by the first 12 characters of its session id."""
+    from knowledge_factory.config import HOME
+
+    key = session[:12]
+    path = HOME / "moments" / f"{key}.json"
+    moments = json.loads(path.read_text()).get("moments", []) if path.exists() else []
+    taught = []
+    log = HOME / "learned.jsonl"
+    if log.exists():
+        for line in log.read_text().splitlines():
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if key in d.get("evidence", []):
+                taught.append(d)
+    return {"moments": moments, "taught": taught}
