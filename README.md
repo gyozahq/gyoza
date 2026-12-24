@@ -19,7 +19,7 @@ Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza, run `uv sync` in it
 
 ## What is inside
 
-- `app/`: the Mac app. Agents, Traces, Lessons and Connect. Build it with `cd app/src-tauri && cargo build --release`.
+- `app/`: the Mac app. Agents, Traces, Lessons and Connect. Build it with `cd app/src-tauri && npx @tauri-apps/cli@2 build`.
 - `src/gyoza/`: persistent agents and the `gyoza` command. Every other command is the [knowledge factory](https://github.com/gyozahq/knowledge-factory)'s, which does the learning: `gyoza watch`, `gyoza run`, `gyoza sync claude`.
 
 ## Use it
