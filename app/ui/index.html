@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gyoza</title>
-  <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="merc" aria-hidden="true"></canvas><div class="veil"></div>
+  <canvas id="terrace" aria-hidden="true"></canvas><div class="grain" aria-hidden="true"></div>
   <aside id="side" data-glass>
-    <div class="drag top" data-tauri-drag-region><span class="word" data-tauri-drag-region>gyoza</span></div>
+    <div class="drag top" data-tauri-drag-region><img class="brand" src="mark.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>gyoza</span></div>
     <div class="scroll">
       <a class="nav" id="nav-you" href="#/you"><span class="icon all" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="lbl">You</span><span class="meta" id="you-count"></span></a>
       <div class="head"><span>Agents</span><a class="plus" href="#/agents/new" title="New agent">+</a></div>
@@ -26,7 +26,7 @@
     <div class="scroll" id="main"></div>
   </main>
   <script src="app.js"></script>
-  <script src="mercury.js"></script>
+  <script src="terrace.js"></script>
   <script src="look.js"></script>
 </body>
 </html>

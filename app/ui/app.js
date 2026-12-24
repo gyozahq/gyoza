@@ -16,7 +16,7 @@ const ago = (t) => {
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
-// Each agent gets a smoked glass tile: one of three rim lights, its highlight and angle moved by its name.
+// Each agent gets a small terrace tile: contour rings centred and sized by its name.
 const icon = (name, size = "") => {
   const h = hue(name), k = (h % 3) + 1, x = (h * 7) % 23 - 11, y = (h * 13) % 19 - 9;
   const base = { 1: [30, 10], 2: [70, 8], 3: [24, 20] }[k];
@@ -136,7 +136,7 @@ function you() {
         <div class="line">${CHEV}<span class="t">${l.path.startsWith("domain/") ? esc(l.about || title(l.path)) : `${esc(title(l.path))}<span class="about">${esc(l.about)}</span>`}</span>
           ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
         <div class="body" hidden></div></div>`).join("")}`).join("")
-    || `<p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
+    || `<div class="hero-slot" aria-hidden="true"></div><p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
   main.querySelectorAll(".item").forEach((it) => {
     const l = all.find((x) => x.path === it.dataset.path);
     it.querySelector(".line").onclick = (e) => {
