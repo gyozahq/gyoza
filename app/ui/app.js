@@ -16,14 +16,11 @@ const ago = (t) => {
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
-// Each agent gets a letter tile.
-const icon = (name, size = "") => `<span class="tile ${size}" aria-hidden="true">${esc((name || "?")[0].toUpperCase())}</span>`;
 const CHEV = `<span class="chev">›</span>`;
 const MARK = {
   claude: `<svg class="mark claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${[0, 45, 90, 135].map((a) => `<line x1="8" y1="2" x2="8" y2="14" transform="rotate(${a} 8 8)"/>`).join("")}</g></svg>`,
   codex: `<svg class="mark codex" viewBox="0 0 16 16"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 6.6l1.6 1.4L6 9.4M8.6 9.6h1.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
 };
-const dither = (kind) => `<span class="dot ${kind}"></span>`;
 
 function agentState(a) {
   if (running.has(a.name)) return "run";
@@ -118,10 +115,10 @@ const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c)
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
-// The rail picks a section; the sidebar shows what is inside it.
-const SECTION = () => { const k = (location.hash || "#/new").split("/")[1] || "new";
-  return { levels: "knowledge", curator: "knowledge", you: "knowledge", shared: "threads", chat: "new", projects: "new", folder: "new", team: "agents" }[k] || k; };
-const PLUS = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
+// The nav picks a place; the lower sidebar shows what is inside it.
+const HKEY = () => (location.hash || "#/new").split("/")[1] || "new";
+const PLACE = () => ({ levels: "knowledge", you: "knowledge", shared: "threads", chat: "threads", projects: "new", folder: "new", team: "agents" }[HKEY()] || HKEY());
+const SECTION = () => ({ curator: "knowledge", threads: "new" }[PLACE()] || PLACE());
 const GAV = ["#D9FF3D", "#F4F4F0", "#FFB36B", "#9FD8FF", "#FF8FB0", "#B9A6FF"];
 const gav = (a, i = 0) => `<span class="gav ${agentState(a)}" style="--g:${GAV[[...a.name].reduce((t, ch) => t + ch.charCodeAt(0), i) % GAV.length]}"><i></i><b></b></span>`;
 const knN = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path))).length;
@@ -140,7 +137,7 @@ function projectsHtml() {
 // The persistent agents, each with its own gyoza, under the projects.
 function crewHtml() {
   const as = data.agents || [];
-  return `<div class="head"><span>Agents</span><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
+  return `<div class="head"><a href="#/agents">Agents</a><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
     + (as.map((a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
       || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
@@ -150,8 +147,7 @@ function knowledgeSide() {
   const L = [...(data.knowledge || [])].sort((a, b) => LEVEL_ORDER(a.scope) - LEVEL_ORDER(b.scope));
   const row = (l) => `<a class="sn d${LEVEL_ORDER(l.scope)} ${location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/levels") ? (l.scope === lvl ? "on" : "") : ""}" href="#/knowledge/${encodeURIComponent(l.scope)}"><span class="lbl">${esc(levelName(l))}</span><span class="meta">${knN(l) + memN(l) || ""}</span></a>`;
   const group = (name, ls) => (ls.length ? `<div class="head"><span>${name}</span></div>${ls.map(row).join("")}` : "");
-  return `<a class="sn ${location.hash.startsWith("#/curator") ? "on" : ""}" href="#/curator"><span class="lbl">What it learned</span>${waiting ? `<em class="y">${waiting}</em>` : ""}</a>`
-    + (L.length ? group("Workspace", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2)) + group("You", L.filter((l) => LEVEL_ORDER(l.scope) > 2))
+  return (L.length ? group("Workspace", L.filter((l) => LEVEL_ORDER(l.scope) < 2)) + group("Projects", L.filter((l) => LEVEL_ORDER(l.scope) === 2)) + group("You", L.filter((l) => LEVEL_ORDER(l.scope) > 2))
       : `<div class="side-empty">Loading levels…</div>`);
 }
 function agentsSide() {
@@ -167,14 +163,16 @@ function connectorsSide() {
 function drawSide() {
   const sec = SECTION(), set = (t, act, html) => { $("side-title").textContent = t; $("side-act").innerHTML = act; $("ctx").innerHTML = html; };
   const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
-  $("n-know").className = waiting ? "y" : "";
-  $("n-agents").className = (data.agents || []).some((a) => agentState(a) === "run") ? "y run" : "";
+  $("n-learn").textContent = waiting || ""; $("n-learn").className = waiting ? "y" : "";
+  $("n-threads").textContent = threadList().length || "";
+  const working = (data.agents || []).filter((a) => agentState(a) === "run").length;
+  $("n-agents").textContent = working ? "working" : (data.agents || []).length || ""; $("n-agents").className = working ? "y" : "";
   if (sec === "settings") return mark();
-  if (sec === "knowledge") set("Knowledge", "", knowledgeSide());
+  if (sec === "knowledge") set("", "", knowledgeSide());
   else if (sec === "agents") set("Agents", `<a class="plus" href="#/agents/new" title="New agent">+</a>`, agentsSide());
   else if (sec === "connectors") set("Connectors", "", connectorsSide());
   else {
-    set("Projects", `<a class="plus" href="#/projects/new" title="Add a project">+</a>`, `<a class="newt" href="#/new">${PLUS}New thread</a>${needsHtml()}${projectsHtml()}${crewHtml()}`);
+    set("", "", `${needsHtml()}${crewHtml()}<div class="head"><span>Projects</span><a class="plus" href="#/projects/new" title="Add a project">+</a></div>${projectsHtml()}`);
     $("ctx").querySelectorAll(".tw").forEach((b) => (b.onclick = () => {
       const proj = b.closest(".proj"), path = proj.dataset.path;
       if (proj.classList.contains("open")) { shut.add(path); opened.delete(path); } else { shut.delete(path); opened.add(path); }
@@ -186,14 +184,15 @@ function drawSide() {
 
 function mark() {
   const h = location.hash || "#/new", sec = SECTION();
-  document.querySelectorAll("#rail .rl").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === `#/${sec}`));
-  document.querySelectorAll("#ctx .pt, #ctx .pn, #ctx .ag, #ctx .newt").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
+  document.querySelectorAll("#nav .it").forEach((a) => a.classList.toggle("on", a.dataset.s === PLACE()));
+  document.querySelectorAll("#ctx .pt, #ctx .pn, #ctx .ag").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
 }
 
 // The person, bottom left: name and the plans they brought.
 async function drawMe() {
   const ps = (await plans()).filter((p) => p.signed_in);
   $("me-plans").textContent = ps.map((p) => `${p.name.replace(/ Code$/, "")}${p.plan ? " " + cap(p.plan) : ""}`).join(" · ") || "No plan connected";
+  $("me-plans").title = $("me-plans").textContent;
 }
 
 // A page header: the title, actions on the right.
@@ -347,7 +346,12 @@ async function curatorPage() {
       <div>${chatLink(n.chat)} <span class="lvl">${n.count} moment${n.count === 1 ? "" : "s"}</span> ${Object.entries(n.kinds).map(([k, v]) => `<span class="chip">${esc(k)} ${v}</span>`).join("")}</div>
       <div class="about">${esc(n.first)}</div></div></div>`).join("") || `<p class="none">Nothing noticed yet.</p>`;
   const runs = d.runs.slice().reverse().map((r) => `<div class="feed"><span class="when">${esc(r.kind)}</span><div class="grow"><div>${esc(r.when)}</div><div class="about">${esc(r.last)}</div></div></div>`).join("");
-  page(ptop("knowledge --learned", "What it learned", "Reads your chats, spots what keeps going wrong, and writes it down as knowledge or memory at the smallest level it is true for. Changes are tested at night against past chats before they count.") + `
+  const today = d.changes.filter((c) => Date.now() / 1000 - secs(c.at) < 86400).length, n = today || d.changes.length;
+  const wn = (d.waiting || []).reduce((k, w) => k + w.files.length, 0);
+  page(`<div class="banner"><div class="bt"><span class="k">${today ? "Today" : "Last two weeks"} · from your chats</span>
+      <div class="bn">${n} ${n === 1 ? "lesson" : "lessons"}</div>
+      <div class="bf">${wn ? `<span class="bb">${wn} waiting for your OK</span>` : `<span class="bb">Tested at night against past chats</span>`}</div></div>
+      <img class="bart" src="art/halo-field.png" alt=""></div>
     <div class="loop"><span>Chats</span><i>→</i><span>Patterns</span><i>→</i><span>Knowledge and memory</span><i>→</i><span>Tested at night</span><i>→</i><span>Live</span></div>
     ${waits ? `<div class="section">Waiting</div><div class="waits">${waits}</div>` : ""}
     <div class="section">What it changed</div>${changes}
@@ -476,9 +480,10 @@ function agentsPage() {
   crumb("Agents");
   const as = data.agents || [];
   page(ptop("agents", "Agents", "An agent keeps one goal and works on it on a schedule, on your plan.", `<a class="btn y" href="#/agents/new">New agent</a>`)
-    + (as.length ? `<div class="alist">${as.map((a) => { const st = agentState(a);
-      return `<a class="arow" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "av")}<span class="grow"><b>${esc(a.name)}</b><span class="about">${esc(a.goal)}</span></span>
-        <span class="when">${st === "run" ? `<span class="dot run"></span> working` : `${every(a.every)} · ${a.last ? ago(a.last) : "not started"}`}</span></a>`; }).join("")}</div>`
+    + (as.length ? `<div class="acards">${as.map((a, i) => { const st = agentState(a);
+      return `<a class="acard" href="#/agents/${encodeURIComponent(a.name)}"><div class="aface">${gav(a, i)}</div><div class="abody"><div class="an"><b>${esc(a.name)}</b>
+        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : a.last ? `next ${inMin((a.last + a.every * 60 - Date.now() / 1000) / 60)}` : "not started"}</span></div>
+        <span class="about">${esc(a.goal)}</span><span class="when">${every(a.every)} · ${a.plan === "codex" ? "Codex" : "Claude"}</span></div></a>`; }).join("")}</div>`
       : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
 
@@ -545,11 +550,11 @@ function agent(name) {
   const turn = (t) => t.person ? (t.person.from
       ? `<div class="msg from-agent"><div><b class="who">from ${esc(t.person.from)}</b>${esc(t.person.text)}</div></div>`
       : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
-    `<div class="smsg">${icon(a.name, "av")}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
+    `<div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
         ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "")}</div></details>`).join("")}</div></details>` : ""}
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "")}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
-  page(`<div class="agent-head">${icon(a.name, "big")}
+  page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
       <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
       <button class="act" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
@@ -560,7 +565,7 @@ function agent(name) {
   const go = async (args, text) => {
     running.add(a.name); drawSide();
     if (text) {
-      $("turns").insertAdjacentHTML("beforeend", `<div class="msg"><div>${esc(text)}</div></div><div class="smsg">${icon(a.name, "av")}<div><b class="who">${esc(a.name)}</b><div class="worked live"><span class="wl">Working</span></div></div></div>`);
+      $("turns").insertAdjacentHTML("beforeend", `<div class="msg"><div>${esc(text)}</div></div><div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)}</b><div class="worked live"><span class="wl">Working</span></div></div></div>`);
       main.scrollTop = main.scrollHeight;
     }
     let err = "";
@@ -1091,9 +1096,12 @@ async function runUpdate() {
 $("me").onclick = (e) => { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
 $("menu").onclick = (e) => { e.stopPropagation(); if (e.target.closest("a")) $("menu").hidden = true; };
 document.addEventListener("click", () => ($("menu").hidden = true));
-document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; } });
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; }
+  if (e.metaKey && e.key === "n") { e.preventDefault(); location.hash = "#/new"; }
+});
 const drawWho = (name, wsName, people) => {
-  $("me-av").textContent = (name || "?")[0].toUpperCase();
+  $("me-av").textContent = (name || "?")[0].toUpperCase(); $("me-name").textContent = name;
   $("menu-who").innerHTML = `<b>${esc(name)}</b><span>${esc(wsName)}</span>`;
 };
 json(["view", "workspace"]).then((w) => drawWho(w.me?.name || "You", w.name || "Your workspace", (w.members || []).length)).catch(() => drawWho("You", "This Mac", 0));
