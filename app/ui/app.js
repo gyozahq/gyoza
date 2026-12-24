@@ -992,16 +992,36 @@ function wire(go) {
   fillModels(f);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.oninput = grow;
-  t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };
+  // Messages written while the agent works wait in a queue and go out in order when it finishes.
+  const queue = [];
+  f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
+  const qbox = f.querySelector(".queue");
+  const drawQueue = () => {
+    qbox.hidden = !queue.length;
+    qbox.innerHTML = queue.map((q, i) => `<div class="qi"><span class="ql">Next</span><span class="qt">${esc(q)}</span><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  };
+  qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
+  t.onkeydown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    if (!f.dataset.busy) return f.requestSubmit();
+    if (t.value.trim()) { queue.push(t.value.trim()); t.value = ""; grow(); drawQueue(); }
+  };
+  const run = async (text) => {
+    const tool = new FormData(f).get("tool");
+    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop";
+    f.dataset.busy = "1";
+    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; }
+    if (queue.length && f.isConnected) { const next = queue.shift(); drawQueue(); return run(next); }
+    t.focus();
+  };
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
     const text = t.value.trim();
     if (!text) return;
-    const tool = new FormData(f).get("tool");
-    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop"; t.value = ""; grow();
-    f.dataset.busy = "1";
-    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; t.focus(); }
+    t.value = ""; grow();
+    await run(text);
   };
   t.focus();
 }
