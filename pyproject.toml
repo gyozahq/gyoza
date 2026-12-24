@@ -1,0 +1,21 @@
+[project]
+name = "gyoza"
+version = "0.1.0"
+description = "Your own agents, learning from how you use them: same-day lessons, persistent agents, and a small Mac app. Runs on your Claude or Codex plan."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["knowledge-factory"]
+
+[project.scripts]
+gyoza = "gyoza.cli:main"
+
+[tool.uv.sources]
+knowledge-factory = { git = "https://github.com/gyozahq/knowledge-factory" }
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
