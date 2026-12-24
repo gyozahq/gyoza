@@ -1,6 +1,7 @@
-// The Gyoza window: plain web pages in ../ui. Tickets are read here; everything else goes through the `gyoza` command.
+// The Gyoza window: plain web pages in ../ui. Tickets and chats are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
+mod threads;
 mod tickets;
 
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri_plugin_updater::UpdaterExt;
+use threads::{Chat, Project, Thread, Threads};
 use tickets::{Begun, Fields, Ticket, Tickets};
 
 /// Chat messages running now, by the id the window gave each, so Stop ends the right one.
@@ -74,6 +76,21 @@ fn tickets_begin(id: String) -> Result<Begun, String> {
         let made = run(&["git".into(), "copy".into(), folder.into(), name.into()], None)?;
         serde_json::from_str(&made).map_err(|e| e.to_string())
     })
+}
+
+#[tauri::command(async)]
+fn threads_projects() -> Result<Vec<Project>, String> {
+    Ok(Threads::open()?.projects())
+}
+
+#[tauri::command(async)]
+fn threads_live() -> Result<Vec<Thread>, String> {
+    Ok(Threads::open()?.live())
+}
+
+#[tauri::command(async)]
+fn threads_read(id: String, since: f64) -> Result<Chat, String> {
+    Threads::open()?.read(id, since)
 }
 
 /// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
@@ -178,7 +195,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, chat, exec, stop, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, chat, exec, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }
