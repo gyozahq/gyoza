@@ -16,6 +16,12 @@ const ago = (t) => {
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
+// Each agent gets a metal tile: one of the three template finishes, its light moved and tinted by its name.
+const icon = (name, size = "") => {
+  const h = hue(name), k = (h % 3) + 1, x = (h * 7) % 23 - 11, y = (h * 13) % 19 - 9;
+  const base = { 1: [4, 5], 2: [90, -2], 3: [18, 93] }[k];
+  return `<span class="icon i${k} ${size}" aria-hidden="true" style="--x:${base[0] + x}%;--y:${base[1] + y}%;--h:${(h % 37) - 18}deg"></span>`;
+};
 const CHEV = `<span class="chev">›</span>`;
 const MARK = {
   claude: `<svg class="mark claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${[0, 45, 90, 135].map((a) => `<line x1="8" y1="2" x2="8" y2="14" transform="rotate(${a} 8 8)"/>`).join("")}</g></svg>`,
@@ -80,7 +86,7 @@ function drawSide() {
   $("you-count").textContent = lessons.length || "";
   $("agents").innerHTML = data.agents.map((a) => {
     const st = agentState(a);
-    return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}"><span class="glass" style="--h:${hue(a.name)}"></span>
+    return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, st === "run" ? "mosh" : "")}
       <span class="lbl">${esc(a.name)}</span>${st ? dither(st) : `<span class="meta">${ago(a.last)}</span>`}</a>`;
   }).join("") || `<div class="side-empty">None yet</div>`;
   $("projects").innerHTML = data.projects.map((p, i) => `<a class="row" href="#/projects/${i}"><span class="tile">${esc(p.name[0].toUpperCase())}</span>
@@ -128,7 +134,7 @@ function you() {
     ${scopes.map((s) => `<div class="section">${esc(name(s.scope))}</div>${s.lessons.map((l) => `
       <div class="item" data-scope="${esc(s.scope)}" data-path="${esc(l.path)}">
         <div class="line">${CHEV}<span class="t">${l.path.startsWith("domain/") ? esc(l.about || title(l.path)) : `${esc(title(l.path))}<span class="about">${esc(l.about)}</span>`}</span>
-          ${l.status === "untested" ? `<span class="new">new today</span><button class="ghost drop">Drop</button>` : ""}</div>
+          ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
         <div class="body" hidden></div></div>`).join("")}`).join("")
     || `<p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
   main.querySelectorAll(".item").forEach((it) => {
@@ -165,9 +171,9 @@ function agent(name) {
   for (const r of a.log) r.kind === "lead" ? turns.push({ lead: r, tasks: [] }) : (turns.at(-1) || turns[turns.push({ lead: null, tasks: [] }) - 1]).tasks.push(r);
   const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
-  page(`<div class="agent-head"><span class="glass big" style="--h:${hue(a.name)}"></span>
+  page(`<div class="agent-head">${icon(a.name, st === "run" ? "big mosh" : "big")}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${a.plan === "codex" ? "Runs on your Codex plan" : "Runs on your Claude plan"}${a.workers ? `, up to ${a.workers} workers a turn` : ""}</div></div>
-      <button class="btn" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
+      <button class="pill" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
     <p class="goal">${esc(a.goal)}</p>
     <div class="facts"><div><b>${every(a.every)}</b>how often</div><div><b>${st === "run" ? "running now" : a.last ? inMin(next) : "not started"}</b>next turn</div><div><b>${turns.length}</b>turns so far</div></div>
     <div id="err" class="err"></div>
@@ -191,8 +197,8 @@ function newAgent() {
       <label>Name<input name="name" placeholder="repo-watch" required pattern="[a-z0-9][a-z0-9-]*" autocomplete="off"></label>
       <label>Goal<textarea name="goal" rows="5" placeholder="What should it keep doing?" required></textarea></label>
       <div class="two"><label>Every (minutes)<input name="every" type="number" min="5" value="60"></label>
-        <label>Plan<select name="plan"><option value="claude-code">Claude</option><option value="codex">Codex</option></select></label></div>
-      <div><button class="btn">Make agent</button></div><div class="err" id="err"></div>
+        <div class="lab">Plan<div class="ptabs"><label class="ptab"><input type="radio" name="plan" value="claude-code" checked>Claude</label><label class="ptab"><input type="radio" name="plan" value="codex">Codex</label></div></div></div>
+      <div><button class="pill">Make agent</button></div><div class="err" id="err"></div>
     </form>`);
   $("new").onsubmit = async (ev) => {
     ev.preventDefault();
@@ -236,15 +242,16 @@ async function chat(id) {
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
   page(`<div id="turns"></div><div class="more" id="more"></div>`);
-  const box = $("turns"), sentinel = $("more");
+  const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
   const one = (t) => {
     const calls = t.calls || [], replies = t.replies || [], notes = replies.length - 1;
     const label = [calls.length && `${calls.length} tool call${calls.length === 1 ? "" : "s"}`, notes > 0 && `${notes} note${notes === 1 ? "" : "s"}`].filter(Boolean).join(", ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
+      ${label || replies.length ? `<div class="smsg">${icon(who, "av")}<div><b class="who">${who}</b>
       ${label ? `<details class="worked"><summary>${CHEV}Worked · ${label}</summary><div class="calls"></div></details>` : ""}
       ${replies.length ? md(replies.at(-1)) : ""}
-      ${t.tokens ? `<div class="foot">${Math.round(t.tokens / 1000)}k tokens</div>` : ""}`;
+      ${t.tokens ? `<div class="foot">${Math.round(t.tokens / 1000)}k tokens</div>` : ""}</div></div>` : ""}`;
   };
   const more = () => {
     const end = Math.min(c.turns.length, n + 12), html = [];
@@ -265,38 +272,14 @@ async function chat(id) {
   more(); io.observe(sentinel);
 }
 
-// ---------- Empty state with a faint topographic field ----------
+// ---------- Empty state ----------
 function empty(big, small) {
   main.innerHTML = "";
   clearEmpty();
   const e = document.createElement("div");
   e.className = "empty";
-  e.innerHTML = `<canvas></canvas><div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
+  e.innerHTML = `<div class="msg-e"><div class="big">${esc(big)}</div><div class="small">${esc(small)}</div></div>`;
   document.querySelector("main").appendChild(e);
-  requestAnimationFrame(() => topo(e.querySelector("canvas")));
-}
-
-function topo(canvas) {
-  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (!w || !h) return;
-  canvas.width = w * dpr; canvas.height = h * dpr;
-  const ctx = canvas.getContext("2d"), g = 20, grid = [];
-  let s = 4021;
-  for (let i = 0; i < g * g; i++) grid.push((s = (s * 9301 + 49297) % 233280) / 233280);
-  const at = (x, y) => grid[(((y % g) + g) % g) * g + (((x % g) + g) % g)];
-  const sm = (t) => t * t * (3 - 2 * t);
-  const n1 = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi), v = sm(y - yi), a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
-  const f = (x, y) => n1(x, y) * 0.7 + n1(x * 2.3 + 7, y * 2.3 + 3) * 0.3;
-  const step = Math.max(1, Math.round(dpr)), scale = 260 * dpr, band = (v) => Math.floor(v * 14);
-  ctx.fillStyle = getComputedStyle(canvas).color;
-  for (let y = 0; y < canvas.height; y += step) {
-    let prev = band(f(0, y / scale));
-    for (let x = step; x < canvas.width; x += step) {
-      const b = band(f(x / scale, y / scale));
-      if (b !== prev || b !== band(f(x / scale, (y + step) / scale))) ctx.fillRect(x, y, step, step);
-      prev = b;
-    }
-  }
 }
 
 // ---------- Router: #/you, #/agents/<name>, #/agents/new, #/projects/<i>, #/chat/<id> ----------
