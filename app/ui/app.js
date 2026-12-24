@@ -149,7 +149,7 @@ function crewHtml() {
       || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
 function knowledgeSide() {
-  if (!data.knowledge && !knowledgeSide.busy) { knowledgeSide.busy = json(["view", "knowledge"]).then((k) => { data.knowledge = k; if (SECTION() === "knowledge") drawSide(); }).catch(() => {}); }
+  if (!data.knowledge) loadKnowledge().then(() => SECTION() === "knowledge" && drawSide()).catch(() => {});
   const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
   const L = [...(data.knowledge || [])].sort((a, b) => LEVEL_ORDER(a.scope) - LEVEL_ORDER(b.scope));
   const row = (l) => `<a class="sn d${LEVEL_ORDER(l.scope)} ${location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/levels") ? (l.scope === lvl ? "on" : "") : ""}" href="#/knowledge/${encodeURIComponent(l.scope)}"><span class="lbl">${esc(levelName(l))}</span><span class="meta">${knN(l) + memN(l) || ""}</span></a>`;
@@ -251,15 +251,24 @@ function reads(l, L) {
   return [...up.filter((x) => !x.scope.startsWith("project:")), l];
 }
 let lvl = "", tab = "knowledge", open = "";
+// Knowledge reads every level from the hub, which is slow, so the last copy shows at once
+// and one shared request refreshes it.
+let knowledgeP;
+function loadKnowledge() {
+  return (knowledgeP ||= json(["view", "knowledge"]).then((k) => {
+    data.knowledge = k; localStorage.setItem("knowledge", JSON.stringify(k)); return k;
+  }).finally(() => setTimeout(() => (knowledgeP = null), 30000)));
+}
+try { data.knowledge ||= JSON.parse(localStorage.getItem("knowledge") || "null"); } catch {}
 async function levels(arg) {
   crumb("Knowledge");
   if (arg) lvl = decodeURIComponent(arg);
-  if (!data.knowledge) page(`<div class="loading">Loading levels…</div>`);
-  const [k, w] = await Promise.allSettled([json(["view", "knowledge"]), json(["view", "waiting"])]);
-  if (k.status === "fulfilled") data.knowledge = k.value;
+  const here = () => /^#\/(levels|knowledge)/.test(location.hash);
+  if (data.knowledge) drawLevels(); else page(`<div class="loading">Loading levels…</div>`);
+  const [k, w] = await Promise.allSettled([loadKnowledge(), json(["view", "waiting"])]);
   if (w.status === "fulfilled") data.waiting = w.value;
-  if (!data.knowledge) return page(`<p class="sub">Could not load levels: ${esc(k.reason)}</p>`);
-  if (/^#\/(levels|knowledge)/.test(location.hash)) drawLevels();
+  if (!data.knowledge) return here() && page(`<p class="sub">Could not load levels: ${esc(k.reason)}</p>`);
+  if (here()) drawLevels();
 }
 function drawLevels() {
   const L = [...data.knowledge].sort((a, b) => LEVEL_ORDER(a.scope) - LEVEL_ORDER(b.scope));
