@@ -110,30 +110,54 @@ const crumb = (...parts) => ($("crumb").innerHTML = parts.map((p, i) => (i === p
 const page = (html, wide) => (main.innerHTML = `<div class="page ${wide ? "wide" : ""}">${html}</div>`);
 const clearEmpty = () => document.querySelector("main > .empty")?.remove();
 
-// ---------- You ----------
-function you() {
-  crumb("You");
-  const scopes = data.lessons.filter((s) => s.lessons.length);
-  const all = scopes.flatMap((s) => s.lessons);
-  const fresh = all.filter((l) => l.status === "untested").length;
-  const synced = data.projects.filter((p) => p.synced).length;
-  const name = (s) => (s.startsWith("person:") ? "About you" : s === "org" ? "Your team" : s.replace(/^agent:/, "For one agent: "));
-  page(`<canvas class="band" aria-hidden="true"></canvas><h1>What Gyoza knows about you</h1>
-    <p class="sub">Learned from your Claude Code and Codex chats, across every project.</p>
+// ---------- Knowledge: every level, split into goals, skills, domain knowledge and memory ----------
+let level = "You";
+
+async function you() {
+  crumb("Knowledge");
+  if (!data.knowledge) page(`<div class="loading">Loading knowledge…</div>`);
+  const [k, act] = await Promise.allSettled([json(["view", "knowledge"]), data.activity ? Promise.resolve(data.activity) : json(["view", "activity"])]);
+  if (act.status === "fulfilled") data.activity = act.value;
+  if (k.status === "fulfilled") data.knowledge = k.value;
+  else if (!data.knowledge) return page(`<p class="sub">Could not load knowledge: ${esc(k.reason)}</p>`);
+  if (location.hash && location.hash !== "#/you") return;
+  const L = data.knowledge, cur = L.find((l) => l.label === level) || L.find((l) => l.label === "You") || L[0];
+  if (!cur) return empty("No knowledge yet", "Set up the knowledge factory, then chat as usual.");
+  level = cur.label;
+  const count = (l) => l.goals.length + l.skills.length + l.domain.length;
+  const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length;
+  const all = L.flatMap((l) => [...l.goals, ...l.skills, ...l.domain]);
+  const fresh = all.filter((x) => x.status === "untested").length;
+  const chats = (data.activity?.days || []).reduce((n, d) => n + d.claude + d.codex, 0);
+  const row = (l) => `<div class="item" data-path="${esc(l.path)}">
+      <div class="line">${CHEV}<span class="t">${esc(l.path === "goals.md" ? "Goals" : title(l.path))}${l.about ? `<span class="about">${esc(l.about)}</span>` : ""}</span>
+        ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
+      <div class="body" hidden></div></div>`;
+  const block = (name, list, none) => `<div class="section">${name}<span class="n">${list.length || ""}</span></div>${list.map(row).join("") || `<p class="none">${none}</p>`}`;
+  const prof = Object.entries(cur.profile || {}).filter(([, v]) => v && (typeof v === "string" ? v.trim() : Object.keys(v).length));
+  page(`<canvas class="band" aria-hidden="true"></canvas><h1>Knowledge</h1>
+    <p class="sub">What Gyoza learned from your chats and gives your agents before they start.</p>
     <div class="counts">
-      <div class="count"><div class="n">${all.length}</div><div class="k">lessons</div></div>
-      <div class="count"><div class="n ${fresh ? "accent" : ""}">${fresh}</div><div class="k">new today</div></div>
-      <div class="count"><div class="n">${all.length - fresh}</div><div class="k">tested at night</div></div>
-      <div class="count"><div class="n">${synced}</div><div class="k">project${synced === 1 ? "" : "s"} getting it</div></div>
+      <div class="count"><div class="n">${chats}</div><div class="k">chats, last 30 days</div><div class="d">Raw data: what you and your agents said and did.</div></div>
+      <div class="count"><div class="n">${L.reduce((n, l) => n + mem(l), 0)}</div><div class="k">memories</div><div class="d">Memory: facts and moments one level kept.</div></div>
+      <div class="count"><div class="n">${all.length}</div><div class="k">pieces of knowledge</div><div class="d">Knowledge: goals, skills and domain lessons agents use.</div></div>
+      <div class="count"><div class="n ${fresh ? "accent" : ""}">${fresh}</div><div class="k">new today</div><div class="d">Used now, tested tonight, dropped if it fails.</div></div>
     </div>
-    ${scopes.map((s) => `<div class="section">${esc(name(s.scope))}</div>${s.lessons.map((l) => `
-      <div class="item" data-scope="${esc(s.scope)}" data-path="${esc(l.path)}">
-        <div class="line">${CHEV}<span class="t">${l.path.startsWith("domain/") ? esc(l.about || title(l.path)) : `${esc(title(l.path))}<span class="about">${esc(l.about)}</span>`}</span>
-          ${l.status === "untested" ? `<span class="new">new today</span><button class="copybtn sm drop">Drop</button>` : ""}</div>
-        <div class="body" hidden></div></div>`).join("")}`).join("")
-    || `${HERO}<p class="sub" style="margin-top:30px">Nothing yet. Lessons show up after Gyoza reads chats where something went wrong.</p>`}`);
+    <div class="ptabs levels">${L.map((l) => `<label class="ptab"><input type="radio" name="level" value="${esc(l.label)}" ${l === cur ? "checked" : ""}>${esc(l.label)}<span class="c">${count(l) + mem(l) || ""}</span></label>`).join("")}</div>
+    <p class="who-reads">${cur.label === "Team" ? "Everyone on the team and all their agents read this level." : cur.label === "You" ? "Every agent you use reads this level, in every project." : `Only your ${esc(cur.label)} sessions read this level.`}</p>
+    ${block("Goals", cur.goals, "No goals at this level yet.")}
+    ${block("Skills and workflows", cur.skills, "No skills at this level yet.")}
+    ${block("Domain knowledge", cur.domain, "No domain lessons at this level yet.")}
+    <div class="section">Memory<span class="n">${mem(cur) || ""}</span></div>
+    ${cur.memory.facts.map((f) => `<div class="mem"><span class="k">Fact</span>${esc(f.content)}</div>`).join("")}
+    ${cur.memory.episodes.map((e) => `<div class="mem"><span class="k">Moment</span>${esc(e.situation)}${e.outcome ? ` <span class="arrow">→</span> ${esc(e.outcome)}` : ""}</div>`).join("")}
+    ${cur.memory.notes.map((n) => `<div class="mem"><span class="k">Note</span>${esc(n.content || n.text || JSON.stringify(n))}</div>`).join("")}
+    ${mem(cur) ? "" : `<p class="none">Nothing remembered at this level yet.</p>`}
+    ${prof.map(([k, v]) => `<div class="mem"><span class="k">${esc(k)}</span>${esc(typeof v === "string" ? v : Object.entries(v).map(([a, b]) => `${a}: ${b}`).join(" · "))}</div>`).join("")}`);
+  main.querySelectorAll('input[name="level"]').forEach((r) => (r.onchange = () => { level = r.value; you(); }));
+  const items = [...cur.goals, ...cur.skills, ...cur.domain];
   main.querySelectorAll(".item").forEach((it) => {
-    const l = all.find((x) => x.path === it.dataset.path);
+    const l = items.find((x) => x.path === it.dataset.path);
     it.querySelector(".line").onclick = (e) => {
       if (e.target.classList.contains("drop")) return;
       const b = it.querySelector(".body");
@@ -144,11 +168,51 @@ function you() {
     const drop = it.querySelector(".drop");
     if (drop) drop.onclick = async () => {
       drop.disabled = true; drop.textContent = "Dropping…";
-      try { await kf(["drop", "--scope", it.dataset.scope, "--path", it.dataset.path]); }
-      catch (e) { drop.textContent = "Could not drop"; return; }
+      try { await kf(["drop", "--scope", cur.scope, "--path", l.path]); } catch (e) { drop.textContent = "Could not drop"; return; }
       data.lessons = await json(["view", "lessons"]); drawSide(); you();
     };
   });
+}
+
+// ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
+function bars(rows, keys, colors, label, h = 150) {
+  const W = 700, max = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + r[k], 0))), bw = W / rows.length;
+  const step = max > 20 ? Math.ceil(max / 4 / 5) * 5 : Math.max(1, Math.ceil(max / 4));
+  const grid = [];
+  for (let v = step; v <= max; v += step) grid.push(`<line x1="0" x2="${W}" y1="${h - (v / max) * h}" y2="${h - (v / max) * h}" class="g"/><text x="${W + 6}" y="${h - (v / max) * h + 4}" class="ax">${v}</text>`);
+  const cols = rows.map((r, i) => {
+    let y = h;
+    return keys.map((k, j) => {
+      const bh = (r[k] / max) * h; y -= bh;
+      return bh ? `<rect x="${i * bw + 1.5}" y="${y}" width="${Math.max(1, bw - 3)}" height="${bh}" fill="${colors[j]}" rx="1"><title>${esc(label(r))}: ${r[k]} ${k}</title></rect>` : "";
+    }).join("");
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 ${W + 34} ${h + 22}" preserveAspectRatio="none">${grid.join("")}${cols}
+    <text x="0" y="${h + 16}" class="ax">${esc(label(rows[0]))}</text><text x="${W}" y="${h + 16}" class="ax" text-anchor="end">${esc(label(rows.at(-1)))}</text></svg>`;
+}
+
+async function activity() {
+  crumb("Activity");
+  if (!data.activity) page(`<div class="loading">Loading activity…</div>`);
+  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return page(`<p class="sub">Could not load activity: ${esc(e)}</p>`); }
+  if (location.hash !== "#/activity") return;
+  const a = data.activity, days = a.days, weeks = a.weeks || [];
+  const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+  const ls = (data.connections || []).find((c) => c.name === "LangSmith");
+  const day = (r) => new Date(r.day + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  page(`<h1>Activity</h1><p class="sub">How much you work with agents, and how often a chat runs into a problem the factory can learn from.</p>
+    ${ls && !ls.ok ? `<div class="warn"><span class="s"></span>LangSmith: ${esc(ls.detail)}.</div>` : ""}
+    <div class="section">Chats per day, last 30 days<span class="n">${sum("claude") + sum("codex")}</span></div>
+    <div class="legend"><span><i style="background:var(--text)"></i>Claude Code ${sum("claude")}</span><span><i style="background:#5a5a55"></i>Codex ${sum("codex")}</span></div>
+    ${bars(days, ["claude", "codex"], ["var(--text)", "#5a5a55"], day)}
+    <div class="section" style="margin-top:44px">Chats each week, and the ones with a problem</div>
+    ${weeks.length ? `<div class="legend"><span><i style="background:#5a5a55"></i>no problem</span><span><i style="background:var(--yuzu)"></i>a problem the factory read</span></div>
+      ${bars(weeks.map((w) => ({ ...w, "no problem": w.conversations - w.with_signals, "with a problem": w.with_signals })), ["no problem", "with a problem"], ["#5a5a55", "var(--yuzu)"], (r) => r.week.replace(/^\d+-W/, "week "))}
+      <table class="wk"><tr><th>Week</th><th>Chats</th><th>With a problem</th><th>Tokens in chats</th><th>Tokens the factory used</th></tr>
+      ${weeks.map((w) => `<tr><td>${esc(w.week.replace(/^\d+-W/, "week "))}</td><td>${w.conversations}</td><td>${w.with_signals}${w.conversations ? ` (${Math.round((100 * w.with_signals) / w.conversations)}%)` : ""}</td><td>${kilo(w.chat_tokens)}</td><td>${kilo(w.factory_tokens)}</td></tr>`).join("")}</table>
+      <p class="none">Updated ${ago(a.at)} ago from LangSmith.</p>`
+    : `<p class="none">Reading the weekly numbers from LangSmith. This takes a few minutes the first time.</p>`}`);
+  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => location.hash === "#/activity" && activity(), 60000);
 }
 
 const title = (path) => {
@@ -409,6 +473,7 @@ function route() {
   if (kind === "folder") { const f = decodeURIComponent(arg); return startChat(f, f.split("/").filter(Boolean).pop() || f); }
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
+  if (kind === "activity") return activity();
   return you();
 }
 window.addEventListener("hashchange", route);

@@ -249,3 +249,27 @@ canvas.band { display: block; width: 100%; height: 132px; border-radius: 10px; m
 .kn { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); margin: 0 0 10px; }
 .kn .s { width: 6px; height: 6px; background: var(--dim); }
 .kn .s.ok { background: var(--yuzu); }
+
+/* Knowledge and activity */
+.count .d { color: var(--dim-text); font-size: 12px; line-height: 1.4; margin-top: 8px; max-width: 170px; }
+.ptabs.levels { margin: 34px 0 10px; }
+.ptab .c { margin-left: 8px; font: 11px var(--mono); opacity: .6; }
+.who-reads { color: var(--text-2); font-size: 13px; margin: 0 0 10px; }
+.section .n { margin-left: 10px; color: var(--dim-text); }
+.none { color: var(--dim-text); font-size: 13px; margin: 6px 0 4px; }
+.mem { display: grid; grid-template-columns: 70px 1fr; gap: 12px; padding: 11px 0; border-bottom: 1px solid #1f1f1f; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.mem .k { font: 500 10px/1.9 var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--label); }
+.mem .arrow { color: var(--yuzu); }
+.icon.bars { display: inline-flex; align-items: flex-end; gap: 2px; width: 14px; height: 14px; }
+.icon.bars i { width: 3px; background: currentColor; border-radius: 1px; }
+.icon.bars i:nth-child(1) { height: 6px; } .icon.bars i:nth-child(2) { height: 12px; } .icon.bars i:nth-child(3) { height: 9px; }
+svg.chart { display: block; width: 100%; height: 190px; margin-top: 8px; overflow: visible; }
+svg.chart .g { stroke: #1f1f1f; stroke-width: 1; }
+svg.chart .ax { fill: var(--dim-text); font: 10px var(--mono); }
+.legend { display: flex; gap: 18px; font-size: 12px; color: var(--text-2); margin-top: 6px; }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 1px; margin-right: 6px; }
+table.wk { width: 100%; border-collapse: collapse; margin-top: 22px; font-size: 13px; }
+table.wk th { text-align: left; font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--label); padding: 0 0 8px; }
+table.wk td { padding: 9px 0; border-top: 1px solid #1f1f1f; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.warn { display: flex; align-items: center; gap: 10px; margin: 20px 0 6px; padding: 11px 14px; border-radius: 10px; background: #161616; box-shadow: inset 0 0 0 1px #262626; font-size: 13px; color: var(--text); }
+.warn .s { width: 7px; height: 7px; background: #ff8a7a; flex: none; }

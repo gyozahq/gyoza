@@ -121,6 +121,16 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
+    if argv[:2] == ["view", "knowledge"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
+        return 0
+    if argv[:2] == ["view", "activity"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.activity(), default=str))
+        return 0
     if argv[:2] in (["view", "projects"], ["view", "chat"]):
         from . import local
 
