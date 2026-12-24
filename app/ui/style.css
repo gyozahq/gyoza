@@ -244,7 +244,7 @@ form.new .ptab:has(input:checked)::after { display: none; }
 .chat-row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-row .about, .krow .about, .mrow .about, .feed .about, .member .about { display: block; color: var(--dim-text); font-size: 12.5px; margin-top: 2px; }
 .when { color: var(--dim); }
-.when.y { color: var(--yuzu); }
+.when.y, .pt .meta.y, a.tlr .wh.y { color: var(--yuzu); }
 .mark { width: 14px; height: 14px; color: var(--text-2); }
 .mark.claude { color: #d97757; }
 

@@ -306,10 +306,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.activity(), default=str))
         return 0
-    if argv[:2] in (["view", "projects"], ["view", "chat"]):
+    if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 
-        print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
+        print(json.dumps(local.projects() if argv[1] == "projects" else local.live(), default=str))
+        return 0
+    if argv[:2] == ["view", "chat"]:
+        from . import local
+
+        print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
         return 0
     if argv[:1] == ["tickets"]:
         from . import tickets as tk
