@@ -246,3 +246,6 @@ canvas.band { display: block; width: 100%; height: 132px; border-radius: 10px; m
 .worked.live .wl::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; background: var(--yuzu); animation: blink 1s steps(2) infinite; }
 #turns.fresh { margin-top: 10px; }
 .out .err, .smsg .err { color: #ff8a7a; font-size: 13px; margin-top: 6px; }
+.kn { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); margin: 0 0 10px; }
+.kn .s { width: 6px; height: 6px; background: var(--dim); }
+.kn .s.ok { background: var(--yuzu); }

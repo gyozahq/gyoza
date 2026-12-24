@@ -15,7 +15,7 @@ from knowledge_factory import cli as kf
 from . import agents
 
 
-def _refresh(folder: Path, plan: str) -> None:
+def _refresh(folder: Path, plan: str) -> str:
     """Give an agent's workspace the person's latest knowledge before it works."""
     from knowledge_factory.config import load_org
     from knowledge_factory.hub import Store
@@ -25,7 +25,8 @@ def _refresh(folder: Path, plan: str) -> None:
     who = os.environ.get("KF_PERSON")
     if who:
         org = load_org()
-        pull_here(org, Store(org.hub_prefix), pseudonym(who), plan, folder)
+        return pull_here(org, Store(org.hub_prefix), pseudonym(who), plan, folder)
+    return ""
 
 
 def agent(argv: list[str]) -> int:
@@ -137,7 +138,13 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
         a = c.parse_args(argv[1:])
-        return chat.send(a.tool, a.folder, a.text, a.resume)
+        folder = Path(a.folder).expanduser()
+        try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
+            note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
+            print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+        return chat.send(a.tool, str(folder), a.text, a.resume)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

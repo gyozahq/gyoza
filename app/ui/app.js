@@ -304,7 +304,11 @@ function stream(tool, folder, text, resume, box) {
     ch.onmessage = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
-      if (e.t === "tool") {
+      if (e.t === "knowledge") {
+        const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
+        const ok = e.text.startsWith("Updated");
+        fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
+      } else if (e.t === "tool") {
         n++;
         calls.insertAdjacentHTML("beforeend", `<div class="call"><b>${esc(e.name)}</b>${esc(shortArgs(e.input))}</div>`);
         wl.textContent = `Working · ${n} tool call${n === 1 ? "" : "s"}`;
