@@ -915,6 +915,16 @@ function composer(pick, tool = "") {
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
 
+// When a thread finishes while the person is in another app or on another page, Gyoza says so.
+async function doneNotice(title, body) {
+  const n = window.__TAURI__?.core;
+  if (!n) return;
+  try {
+    let ok = await n.invoke("plugin:notification|is_permission_granted");
+    if (!ok) ok = (await n.invoke("plugin:notification|request_permission")) === "granted";
+    if (ok) await n.invoke("plugin:notification|notify", { options: { title, body } });
+  } catch {}
+}
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude";
@@ -961,6 +971,9 @@ function stream(tool, folder, text, resume, box) {
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
         s.querySelector(".foot").textContent = footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" });
         if (!$("changes").hidden) showChanges(folder);
+        // Long runs only, and only when the person isn't looking at this thread.
+        if (ms > 15000 && (!document.hasFocus() || !box.isConnected))
+          doneNotice(`${who} ${e.ok === false ? "stopped" : "finished"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`);
         done(e);
       }
       follow();
