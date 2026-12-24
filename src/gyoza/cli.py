@@ -375,9 +375,11 @@ def main(argv: list[str] | None = None) -> int:
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
               "begin": lambda: tk.begin(rest[0]),
+              "route": lambda: tk.route(rest[0]),
+              "escalate": lambda: tk.escalate(rest[0], " ".join(rest[1:])),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | route <id> | escalate <id> <why> | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

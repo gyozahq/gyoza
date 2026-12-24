@@ -98,6 +98,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
     monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
     monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+    monkeypatch.setattr(tickets, "_ask", lambda text: {"size": "small", "why": "One line."})
 
     def agent(tool, *events, work="true", code=0):
         """A stand-in CLI that keeps the message it was given, does some work and prints these events."""
@@ -132,7 +133,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
                {"type": "turn.failed", "error": {"message": spent}}]
     agent("codex", *stopped, code=1)
     events, t, asked = run("codex")
-    assert "-m\n" not in asked  # Codex keeps its own default
+    assert "-m\n" not in asked and "model_reasoning_effort=low" in asked  # Codex keeps its model, thinks less
     assert [e["t"] for e in events] == ["session", "limit", "done"] and events[1]["text"].endswith("4:05 AM")
     assert t["status"] == "todo" and t["note"].startswith("Codex: limit reached, resets ")  # no work yet
     assert chat.limits()["codex"]["text"] == t["note"]
@@ -140,12 +141,16 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     agent("codex", *stopped, code=1, work="echo x > title.txt")
     assert run("codex")[1]["status"] == "review"
 
-    agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
-    _, t, asked = run("claude", "Use blue")
+    agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"},
+          {"type": "assistant", "message": {"model": "new-model", "content": []}},
+          {"type": "result", "subtype": "success", "modelUsage": {"old-model": {}, "new-model": {}}})
+    events, t, asked = run("claude", "Use blue")
+    assert events[-1]["model"] == "new-model"
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
-    assert "--resume" not in asked and "--model\nsonnet\n" in asked  # the cheap model unless the ticket says
+    assert "--resume" not in asked and "--model\nsonnet\n" in asked  # routed to Haiku, one up after the notes
+    assert t["route"]["why"] == "Sent back with review notes."
     tickets.update("APP-1", model="opus")
 
     agent("codex", {"type": "thread.started", "thread_id": "cx"}, {"type": "turn.completed"})

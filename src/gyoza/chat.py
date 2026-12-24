@@ -305,6 +305,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     start, session, done = time.time(), resume, None
     limit, resets, error = None, 0, ""
+    replied = ""  # the model of the last reply; a resumed session's totals also list earlier models
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
@@ -324,6 +325,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if d.get("type") == "assistant" and not d.get("error") and not d.get("parent_tool_use_id"):
+            replied = (d.get("message") or {}).get("model") or replied
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
@@ -351,6 +354,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     elif limit:
         done["limit"] = limit["text"]
         _keep_limit(tool, limit)
+    if replied:
+        done["model"] = replied
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     used = done.get("tokens") or {}

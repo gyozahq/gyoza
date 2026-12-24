@@ -752,7 +752,7 @@ async function drawTickets(folder) {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
     return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
-      <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+      <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${routeWhy(t) ? `<span title="${esc(routeWhy(t))}">${esc(cap(t.route.model))}</span> · ` : ""}${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
   // What the ticket's runs used so far: cache writes are what a restart costs most.
   const used = (t) => {
@@ -767,15 +767,27 @@ async function drawTickets(folder) {
 
 // Gives the ticket its copy of the repo and sends it to its agent in a new thread.
 async function startTicket(id) {
+  await json(["tickets", "route", id]).catch(() => {}); // without a choice the ticket keeps the default
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
   await openThread(t.copy, t.id, t.prompt, t.agent);
 }
 
-// The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
+// The model a ticket's runs use: the person's pick, else the routed one, else the default (as in tickets.py).
 const TICKET_MODEL = { claude: "sonnet", codex: "" };
-const ticketModel = (t, tool) => (t.model && /^(claude|opus|sonnet|haiku|fable)/.test(t.model) === (tool === "claude") ? t.model : TICKET_MODEL[tool]);
+const ticketModel = (t, tool) => (t.model && /^(claude|opus|sonnet|haiku|fable)/.test(t.model) === (tool === "claude") ? t.model
+  : (tool === "claude" && t.route?.model) || TICKET_MODEL[tool]);
+const ticketEffort = (t, tool) => (tool === "codex" && !t.model && t.route?.effort) || "";
+// Why a ticket has its model, when the person did not pick it.
+const routeWhy = (t) => (!t.model && t.route ? `${cap(t.route.model)}: ${t.route.why}` : "");
+// Work sent back (review notes, a failed command) moves a routed ticket one model up.
+async function sentBack(folder, why) {
+  const t = isCopy(folder) && await ticketIn(folder).catch(() => null);
+  if (!t) return;
+  await json(["tickets", "escalate", t.id, why]).catch(() => {});
+  await fillModels($("composer"), folder);
+}
 // The ticket whose copy of the repo this folder is.
 async function ticketIn(folder) {
   const all = (await tk("list", { folder: "" })).filter((t) => t.copy === folder);
@@ -804,6 +816,7 @@ async function ticketPage(id) {
     <div class="lab">Status${picks("status", TICKET, t.status)}</div>
     <div class="tk-who"><div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
     <div class="lab">Model<div id="tk-model"></div></div></div>
+    <span class="hint">${esc(routeWhy(t) || (t.model ? "" : "The model is chosen from the ticket's size when it starts."))}</span>
     <div class="tk-end"><button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button><span class="hint" id="tk-saved"></span></div>
     <div class="err" id="tk-err"></div></form>`);
   const f = $("tk"), start = $("tk-start"), saved = $("tk-saved"), errBox = $("tk-err"), { title, body, status } = f.elements;
@@ -813,7 +826,7 @@ async function ticketPage(id) {
   // The chosen agent's models; `picked` stays null until the person chooses one.
   let picked = null, offered = [];
   const drawModels = () => {
-    const who = f.elements.agent.value, on = ticketModel({ model: picked ?? t.model }, who);
+    const who = f.elements.agent.value, on = ticketModel({ ...t, model: picked ?? t.model }, who);
     const all = Object.fromEntries(offered.find((p) => p.tool === who)?.models.map((m) => [m.id, m.name]) || []);
     if (who === "codex") all[""] = "Codex's own";
     if (!(on in all)) all[on] = cap(on);
@@ -1192,17 +1205,17 @@ async function fillModels(f, folder = "") {
     if (!ticket && !ms.some((x) => x.id === model)) model = ms[0]?.id || "";
     Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
     // A ticket's model is not the person's usual pick, so that one is left as it was.
-    localStorage.setItem(`pick:${tool}`, JSON.stringify({ model: ticket ? kept(tool).model : model, effort: f.elements.effort.value }));
+    localStorage.setItem(`pick:${tool}`, JSON.stringify(ticket ? kept(tool) : { model, effort: f.elements.effort.value }));
     if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
     draw();
   };
   f.elements.access.value = localStorage.getItem("pick:access") || "edit";
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
   const first = list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude";
-  set(first, ticket ? ticketModel(ticket, first) : k.model || "", k.effort || "");
+  set(first, ticket ? ticketModel(ticket, first) : k.model || "", (ticket && ticketEffort(ticket, first)) || k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
-  f.pickTool = (tool) => { const k = kept(tool); set(tool, ticket ? ticketModel(ticket, tool) : k.model || "", k.effort || ""); };
+  f.pickTool = (tool) => { const k = kept(tool); set(tool, ticket ? ticketModel(ticket, tool) : k.model || "", (ticket && ticketEffort(ticket, tool)) || k.effort || ""); };
   btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) readLimits().then(draw); };
   pop.onclick = (e) => {
     e.stopPropagation();
@@ -1516,7 +1529,8 @@ async function showRun(folder) {
     start(e.target.elements.cmd.value);
   };
   c.querySelectorAll(".run-list .chip").forEach((b) => (b.onclick = () => start(b.dataset.cmd)));
-  if ($("run-send")) $("run-send").onclick = () => {
+  if ($("run-send")) $("run-send").onclick = async () => {
+    if (r.code !== 0) await sentBack(folder, `\`${r.cmd}\` failed.`);
     const say = $("say");
     say.value = `I ran \`${r.cmd}\` and it ${r.code === 0 ? "finished" : `exited with code ${r.code}`}. Output (last lines):\n\`\`\`\n${r.lines.slice(-120).join("\n").slice(-12000)}\n\`\`\`\n${r.code === 0 ? "" : "Please fix it."}`;
     say.dispatchEvent(new Event("input"));
@@ -1573,7 +1587,7 @@ function drawNotes() {
   b.hidden = !notes.length || !$("say");
   b.textContent = `Send ${plural(notes.length, "note")} to the agent`;
 }
-function wireNotes() {
+function wireNotes(folder) {
   const c = $("changes");
   c.querySelectorAll(".diff > div[data-line]").forEach((row) => (row.onclick = () => {
     if (row.nextElementSibling?.classList.contains("lnote")) return row.nextElementSibling.querySelector("input")?.focus();
@@ -1590,18 +1604,19 @@ function wireNotes() {
       drawNotes();
     };
   }));
-  $("ch-send").onclick = () => {
+  $("ch-send").onclick = async () => {
     const say = $("say");
     if (!say || !notes.length) return;
     say.value = "Please address these notes on your changes:\n" + notes.map((n) => `- ${n.file}:${n.line} (\`${n.code.slice(0, 80)}\`): ${n.text}`).join("\n");
     notes.length = 0; drawNotes();
+    await sentBack(folder, "Sent back with review notes.");
     say.form.requestSubmit();
   };
   drawNotes();
 }
 function wireChanges(folder, d) {
   const c = $("changes"), err = (e) => ($("ch-err").textContent = String(e).replace(/^Error: /, ""));
-  wireNotes();
+  wireNotes(folder);
   if ($("ch-ask")) $("ch-ask").onclick = () => {
     const say = $("say");
     say.value = `Bringing ${d.into ||"the other branch"} into this branch left conflicts. Please resolve them, keeping what both sides meant, and leave no conflict markers:\n` + d.conflicts.map((f) => `- ${f}`).join("\n");

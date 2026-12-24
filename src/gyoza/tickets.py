@@ -8,6 +8,8 @@ import fcntl
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -20,6 +22,13 @@ DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
 CLAUDE_MODELS = ("claude", "opus", "sonnet", "haiku", "fable")
 WARM = 3600  # seconds Claude Code keeps a session's cache
 SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
+# By the ticket's size: the Claude model, and the Codex thinking level ("" keeps the person's own).
+ROUTES = {"small": ("haiku", "low"), "normal": ("sonnet", ""), "large": ("opus", "")}
+UP = {"haiku": "sonnet", "sonnet": "opus", "opus": "opus"}
+ROUTER = ("You choose how strong a model a coding ticket needs. small: one clear change in a few places, "
+          "with the cause or the wanted result stated. large: moves or rewrites code, spans many parts of the app, "
+          "needs a design choice, or is unclear. normal: everything else. Give the reason in one short plain sentence.")
+SCHEMA = {"type": "object", "properties": {"size": {"enum": list(ROUTES)}, "why": {"type": "string"}}, "required": ["size", "why"]}
 
 
 def _load() -> dict:
@@ -76,7 +85,7 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "route")}, updated=time.time())
     return t
 
 
@@ -84,12 +93,53 @@ def prompt(t: dict) -> str:
     return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
 
 
+def _ask(text: str) -> dict:
+    """Has the cheapest Claude model read a ticket: one call with no tools, settings or saved chat."""
+    from . import chat
+
+    env = chat._env()
+    cmd = [shutil.which("claude", path=env["PATH"]) or "claude", "-p", text, "--model", "haiku", "--tools", "",
+           "--system-prompt", ROUTER, "--json-schema", json.dumps(SCHEMA), "--setting-sources", "",
+           "--strict-mcp-config", "--no-session-persistence", "--output-format", "json"]
+    r = subprocess.run(cmd, env=env, cwd=Path.home(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return json.loads(r.stdout)["structured_output"]
+
+
+def route(tid: str) -> dict:
+    """Chooses a ticket's model from its size, once, unless the person picked one. If the choice
+    can't be made, the ticket keeps the default."""
+    t = _find(_load(), tid)
+    if t.get("model") or t.get("route"):
+        return t
+    try:
+        said = _ask(prompt(t))
+        model, effort = ROUTES[said["size"]]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return t
+    return update(tid, route={"model": model, "effort": effort, "why": str(said.get("why", ""))[:200]})
+
+
+def escalate(tid: str, why: str) -> dict:
+    """Moves a ticket one model up after its work was sent back. A model the person picked stays."""
+    t = _find(_load(), tid)
+    model = (t.get("route") or {}).get("model") or DEFAULT_MODEL["claude"]
+    if t.get("model"):
+        return t
+    return update(tid, route={"model": UP.get(model, "opus"), "effort": "high", "why": why})
+
+
 def model_for(t: dict, tool: str) -> str:
-    """The ticket's model if it is one of this agent's, else the agent's default for tickets."""
+    """The person's pick if it is one of this agent's, else the routed model, else the agent's default."""
     model = t.get("model", "")
     if model and model.startswith(CLAUDE_MODELS) == (tool == "claude"):
         return model
-    return DEFAULT_MODEL.get(tool, "")
+    routed = (t.get("route") or {}).get("model", "") if tool == "claude" else ""
+    return routed or DEFAULT_MODEL.get(tool, "")
+
+
+def effort_for(t: dict, tool: str) -> str:
+    """Codex keeps its own model and is routed by thinking level."""
+    return (t.get("route") or {}).get("effort", "") if tool == "codex" and not t.get("model") else ""
 
 
 def begin(tid: str) -> dict:
@@ -171,9 +221,10 @@ def _handover(t: dict, tool: str) -> str:
             + (f"\n\nLast reply:\n{said}" if said else ""))
 
 
-def _cheap_to_resume(tool: str, session: str) -> bool:
+def _cheap_to_resume(tool: str, session: str, new_model: bool = False) -> bool:
     """Whether continuing this session costs less than a new thread with a summary. A Claude session
-    whose cache has expired writes its whole history again, so only a small one is worth it."""
+    whose cache has expired, or that moves to another model, writes its whole history again, so only
+    a small one is worth it."""
     from . import chat
 
     path = chat.saved(tool, session).partition(":")[2]
@@ -182,7 +233,7 @@ def _cheap_to_resume(tool: str, session: str) -> bool:
     if tool != "claude":
         return True
     size, at = chat.context(path)
-    return time.time() - at < WARM or size <= SMALL
+    return (not new_model and time.time() - at < WARM) or size <= SMALL
 
 
 def merged(copy: str) -> None:
@@ -223,13 +274,16 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     mine = threads.get(tool, {"session": "", "chat": ""})
     resume = mine["session"] or (_old_session(mine["chat"]) if mine["chat"] else "")
     takes_over = bool(threads.keys() - {tool}) and (not resume or t["agent"] != tool)
-    if resume and not _cheap_to_resume(tool, resume):
+    before = t = update(tid, model=model) if model else route(tid)
+    if say and t["status"] == "review":
+        t = escalate(tid, "Sent back with review notes.")
+    if resume and not _cheap_to_resume(tool, resume, model_for(t, tool) != model_for(before, tool)):
         resume = ""
     t = begin(tid)
     worked = bool(threads)
     first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads, **({"model": model} if model else {}))
+        _find(d, tid).update(mine, agent=tool, threads=threads)
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -253,7 +307,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
 
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
-    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access)
+    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model_for(t, tool), effort=effort_for(t, tool), access=access)
     last = stream.last
     end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code
