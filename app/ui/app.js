@@ -257,7 +257,9 @@ function agent(name) {
     else if (r.kind === "lead") blocks.push({ lead: r, tasks: [] });
     else (blocks.at(-1)?.tasks || blocks[blocks.push({ lead: null, tasks: [] }) - 1].tasks).push(r);
   }
-  const turn = (t) => t.person ? `<div class="msg"><div>${esc(t.person.text)}</div></div>` :
+  const turn = (t) => t.person ? (t.person.from
+      ? `<div class="msg from-agent"><div><b class="who">from ${esc(t.person.from)}</b>${esc(t.person.text)}</div></div>`
+      : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
     `<div class="smsg">${icon(a.name, "av")}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
         ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "")}</div></details>`).join("")}</div></details>` : ""}

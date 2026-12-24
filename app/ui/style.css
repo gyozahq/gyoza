@@ -345,3 +345,5 @@ main.split > .scroll { margin-right: min(46%, 520px); }
 .agent-head .sub { max-width: 560px; }
 .smsg .note { font-size: 14px; }
 .smsg .note.failed { color: var(--text-2); }
+.msg.from-agent > div { background: #161616; color: var(--text); box-shadow: inset 0 0 0 1px #262626; }
+.msg.from-agent .who { display: block; font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--label); margin-bottom: 4px; }
