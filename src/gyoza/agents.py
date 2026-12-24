@@ -86,12 +86,17 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
     ws = d / "workspace"
     if refresh:
         refresh(ws, cfg["plan"])
+    rows = log(name, 30)
     past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
-                     for r in log(name, 30)) or "(nothing yet)"
+                     for r in rows if r["kind"] != "person") or "(nothing yet)"
+    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead"), default=-1)
+    said = [r["text"] for r in rows[last_lead + 1:] if r["kind"] == "person"]
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
                       and not p.name.startswith("."))[:3000] or "(empty)"
     system = LEAD.format(n=WORKERS) + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
     prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}"
+    if said:  # the person's messages come first; answer them in the note and act on them in the tasks
+        prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
     (d / "agent.json").write_text(json.dumps({**cfg, "last": time.time()}, indent=2))  # a failed turn waits too
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws))
@@ -109,6 +114,13 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
         _write(name, {"kind": "worker", "title": t.get("title", ""), "prompt": t["prompt"], "status": status,
                       "result": out, "seconds": round(time.time() - start)})
     return {"note": plan.get("note", ""), "tasks": [t.get("title", "") for t in tasks]}
+
+
+def say(name: str, text: str, **kw) -> dict:
+    """A message from the person: logged, then a turn right away so the agent answers it."""
+    load(name)
+    _write(name, {"kind": "person", "text": text.strip()})
+    return turn(name, **kw)
 
 
 def _all() -> list[dict]:

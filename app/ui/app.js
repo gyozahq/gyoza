@@ -119,7 +119,7 @@ function drawSide() {
 document.addEventListener("click", () => $("pop") && ($("pop").hidden = true));
 
 function mark() {
-  const h = location.hash || "#/you";
+  const h = location.hash || "#/new";
   document.querySelectorAll("aside a.row, aside a.nav, aside a.thread").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")));
 }
 function chatProjectHref(h) {
@@ -142,7 +142,7 @@ async function you() {
   if (act.status === "fulfilled") data.activity = act.value;
   if (k.status === "fulfilled") data.knowledge = k.value;
   else if (!data.knowledge) return page(`<p class="sub">Could not load knowledge: ${esc(k.reason)}</p>`);
-  if (location.hash && location.hash !== "#/you") return;
+  if (location.hash !== "#/you") return;
   const L = data.knowledge, cur = L.find((l) => l.label === level) || L.find((l) => l.label === "You") || L[0];
   if (!cur) return empty("No knowledge yet", "Set up the knowledge factory, then chat as usual.");
   level = cur.label;
@@ -248,27 +248,42 @@ function agent(name) {
   const a = data.agents.find((x) => x.name === name);
   if (!a) return empty("No agent by that name", "Pick one on the left, or make a new one.");
   crumb("Agents", esc(a.name));
-  const turns = [];
-  for (const r of a.log) r.kind === "lead" ? turns.push({ lead: r, tasks: [] }) : (turns.at(-1) || turns[turns.push({ lead: null, tasks: [] }) - 1]).tasks.push(r);
   const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
+  // The log as a thread: the person's messages, then each turn the agent took with its tasks.
+  const blocks = [];
+  for (const r of a.log) {
+    if (r.kind === "person") blocks.push({ person: r });
+    else if (r.kind === "lead") blocks.push({ lead: r, tasks: [] });
+    else (blocks.at(-1)?.tasks || blocks[blocks.push({ lead: null, tasks: [] }) - 1].tasks).push(r);
+  }
+  const turn = (t) => t.person ? `<div class="msg"><div>${esc(t.person.text)}</div></div>` :
+    `<div class="smsg">${icon(a.name, "av")}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
+      ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
+        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "")}</div></details>`).join("")}</div></details>` : ""}
+      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "")}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${icon(a.name, "big")}
-      <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${a.plan === "codex" ? "Runs on your Codex plan" : "Runs on your Claude plan"}${a.workers ? `, up to ${a.workers} workers a turn` : ""}</div></div>
-      <button class="pill" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
-    <p class="goal">${esc(a.goal)}</p>
-    <div class="facts"><div><b>${every(a.every)}</b>how often</div><div><b>${st === "run" ? "running now" : a.last ? inMin(next) : "not started"}</b>next turn</div><div><b>${turns.length}</b>turns so far</div></div>
-    <div id="err" class="err"></div>
-    ${turns.reverse().map((t) => `<div class="turn"><div class="when">${t.lead ? ago(t.lead.at) + " ago" : ""}</div><div>
-      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${esc(t.lead.note)}${t.lead.status === "failed" ? " (this turn failed)" : ""}</div>` : ""}
-      ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary>
-        <div class="body">${md(w.result)}</div></details>`).join("")}</div></div>`).join("")
-    || `<p class="sub">No turns yet. Run one now, or wait for its schedule.</p>`}`);
-  $("run").onclick = async () => {
-    running.add(a.name); drawSide(); agent(a.name);
-    try { await kf(["agent", "turn", a.name]); } catch (e) { running.delete(a.name); route(); $("err").textContent = String(e).slice(0, 300); return; }
+      <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
+      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
+      <button class="act" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
+    <div id="turns">${blocks.map(turn).join("") || `<p class="none">No turns yet. Send a message, or wait for its schedule.</p>`}</div>
+    ${composer(false)}`);
+  $("say").placeholder = `Message ${a.name}`;
+  main.scrollTop = main.scrollHeight;
+  const go = async (args, text) => {
+    running.add(a.name); drawSide();
+    if (text) {
+      $("turns").insertAdjacentHTML("beforeend", `<div class="msg"><div>${esc(text)}</div></div><div class="smsg">${icon(a.name, "av")}<div><b class="who">${esc(a.name)}</b><div class="worked live"><span class="wl">Working</span></div></div></div>`);
+      main.scrollTop = main.scrollHeight;
+    }
+    let err = "";
+    try { await kf(args); } catch (e) { err = String(e).slice(0, 300); }
     running.delete(a.name);
-    data.agents = await json(["view", "agents"]); drawSide(); route();
+    data.agents = await json(["view", "agents"]); drawSide();
+    if (location.hash === `#/agents/${encodeURIComponent(a.name)}`) { agent(a.name); if (err) $("turns").insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
   };
+  $("run").onclick = () => go(["agent", "turn", a.name]);
+  wire((text) => go(["agent", "say", a.name, text], text));
 }
 
 function newAgent() {
@@ -377,6 +392,32 @@ async function chat(id) {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
     await stream(meta?.tool || "claude", p.path, text, sessionOf(id), box);
     loadSide();
+  });
+}
+
+// ---------- Home: start a thread in any project ----------
+function home() {
+  crumb("New thread");
+  const ps = data.projects || [];
+  const last = localStorage.getItem("lastProject");
+  page(`<div class="start home"><h1>What should we work on?</h1>
+    <p class="sub">Claude Code or Codex runs in the project you pick, on your plan, and starts with what Gyoza knows.</p>
+    ${composer(true)}
+    <div class="pick"><label>Project<select id="proj">${ps.map((p, i) => `<option value="${i}" ${p.path === last ? "selected" : ""}>${esc(p.name)}  ·  ${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</option>`).join("")}
+      <option value="new">Another folder or a GitHub repo…</option></select></label></div></div>
+    ${(data.agents || []).length ? `<div class="section" style="margin-top:44px">Agents that keep working</div>
+      ${data.agents.map((x) => `<a class="chat-row" href="#/agents/${encodeURIComponent(x.name)}">${icon(x.name)}<span class="t">${esc(x.name)}<span class="about">${esc(x.goal)}</span></span><span class="when">${ago(x.last)}</span></a>`).join("")}` : ""}
+    <div class="section" style="margin-top:34px">Recent threads</div>
+    ${ps.flatMap((p) => p.chats.map((c) => ({ ...c, project: p.name }))).sort((x, y) => y.time - x.time).slice(0, 8)
+      .map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}<span class="about">${esc(c.project)}</span></span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
+  $("composer").classList.add("top");
+  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; };
+  wire(async (text, tool) => {
+    const p = ps[+$("proj").value];
+    if (!p) return;
+    localStorage.setItem("lastProject", p.path);
+    startChat(p.path, p.name); $("say").value = text;
+    $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit();
   });
 }
 
@@ -542,7 +583,7 @@ function empty(big, small) {
 function route() {
   clearEmpty();
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
-  const [, kind, arg] = (location.hash || "#/you").match(/^#\/([^/]*)\/?(.*)$/) || [];
+  const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   mark();
   main.scrollTop = 0;
   if (kind === "agents" && arg === "new") return newAgent();
@@ -552,7 +593,8 @@ function route() {
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "chat") return chat(decodeURIComponent(arg));
   if (kind === "activity") return activity();
-  return you();
+  if (kind === "you") return you();
+  return home();
 }
 // ---------- Updates: the engine (`gyoza update`) and the app itself, from one control ----------
 const appUpdate = (install) => window.__TAURI__.core.invoke("app_update", { install });
