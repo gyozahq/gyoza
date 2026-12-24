@@ -966,7 +966,7 @@ function route() {
   if (kind === "levels" || kind === "you") return levels(kind === "levels" ? arg : "");
   if (kind === "curator") return curatorPage();
   if (kind === "team") return teamPage();
-  if (kind === "settings") return connections();
+  if (kind === "settings") return window.settingsPage(arg || "general");
   if (kind === "connectors") return connectorsPage();
   if (kind === "threads") return threadsPage(arg);
   if (kind === "shared") return threadsPage("shared");
