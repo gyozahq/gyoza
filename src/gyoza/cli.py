@@ -155,6 +155,33 @@ def update(dry: bool) -> int:
     return 0
 
 
+def transfer(argv: list[str]) -> int:
+    """`gyoza export` writes every level as a plain folder; `gyoza import` brings one back."""
+    import subprocess
+
+    from . import knowledge
+
+    p = argparse.ArgumentParser(prog=f"gyoza {argv[0]}")
+    if argv[0] == "export":
+        p.add_argument("--out", default=None, help="the folder to write (default ~/Gyoza-export-<date>)")
+        p.add_argument("--reveal", default=None, help="open an export folder in the file manager")
+        a = p.parse_args(argv[1:])
+        if a.reveal:
+            folder = Path(a.reveal).expanduser()
+            if not (folder / "README.md").is_file() or "Gyoza export" not in (folder / "README.md").read_text():
+                raise SystemExit(f"not a Gyoza export: {folder}")
+            subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(folder)], check=False)
+            return 0
+        print(json.dumps({"path": str(knowledge.export(Path(a.out) if a.out else None))}))
+        return 0
+    p.add_argument("folder")
+    p.add_argument("--dry-run", action="store_true", help="print what would change, change nothing")
+    a = p.parse_args(argv[1:])
+    lines = knowledge.import_(Path(a.folder), a.dry_run)
+    print(("Dry run, nothing changed. Would import:\n" if a.dry_run else "Imported, as new and untested:\n") + "\n".join(lines))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from knowledge_factory.config import apply_env
 
@@ -185,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.levels(["claude-code", "codex"]), default=str))
         return 0
+    if argv[:1] in (["export"], ["import"]):
+        return transfer(argv)
     if argv[:2] == ["view", "activity"]:
         from . import knowledge
 
