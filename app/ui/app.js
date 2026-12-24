@@ -771,8 +771,7 @@ function home() {
   main.parentElement.classList.add("home");
   const ps = data.projects || [];
   const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
-  page(`<canvas class="wall" id="wall"></canvas><div class="hm">${composer(true)}</div>`);
-  window.terrain?.mount($("wall"));
+  page(`<div class="hm">${composer(true)}</div>`);
   const f = $("composer");
   f.classList.add("top");
   // The project is picked inside the box, beside the model.

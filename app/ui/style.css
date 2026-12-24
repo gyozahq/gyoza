@@ -803,12 +803,8 @@ a.tlr:hover { background: #ffffff0a; }
 #turns .md, #turns .md p, #turns .md li { font-size: 14.5px; line-height: 1.7; }
 #turns > section { margin-bottom: 30px; }
 
-/* Home: only the chat box, over the brand terrain. Hover lifts a terrace, a click moves the yuzu to it. */
-main.home .wall { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; border-radius: inherit; }
-main.home::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit;
-  background: radial-gradient(circle, rgba(255,255,255,.07) .7px, transparent 1.1px) 0 0 / 4px 4px; mix-blend-mode: overlay; }
-main.home::before { opacity: .55; mix-blend-mode: screen; z-index: 1; }
-main.home .hm { position: relative; z-index: 2; justify-content: center; }
+/* Home: only the chat box; the girl sits faint in the bottom right */
+main.home::before { opacity: .42; }
 main.home .hm h1 { display: none; }
 main.home .composer { width: min(720px, 86%); }
 
@@ -827,11 +823,3 @@ main.home .composer { width: min(720px, 86%); }
 .sn.ag:hover .gav i { transform: rotate(-8deg); transition: transform .2s var(--ease); }
 #ctx .head { display: flex; align-items: center; justify-content: space-between; }
 #ctx .head .plus { color: var(--dim-text); font-size: 15px; padding: 0 4px; }
-main.home .bar { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: none; border: 0; }
-main.home .page { position: static; transform: none; animation: none; height: 100%; }
-main.home { position: relative; }
-main.home .wall { animation: fadein .9s var(--ease) both; }
-main.home { grid-template-rows: 1fr; }
-main.home .page { grid-row: 1; max-width: none; padding: 0; }
-main.home .hm { height: 100%; padding: 0 40px; }
-main.home::before { z-index: 3; opacity: .7; }
