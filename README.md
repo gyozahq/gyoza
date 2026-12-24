@@ -14,7 +14,7 @@ Everything runs on your Mac. Your chats and lessons stay in your own accounts.
 Paste this into Claude Code or Codex:
 
 ```
-Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza, run `uv sync` in it, then follow SETUP.md from https://github.com/gyozahq/knowledge-factory using `uv run gyoza` wherever it says `kf`.
+Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
 
 ## What is inside

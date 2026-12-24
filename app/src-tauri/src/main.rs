@@ -34,10 +34,16 @@ async fn gyoza(args: Vec<String>) -> Result<String, String> {
 }
 
 fn main() {
-    // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait
-    thread::spawn(|| {
+    // one loop: agents get their turn every 5 minutes, learning runs every 15, both after a short wait.
+    // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
+    let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Library/LaunchAgents/dev.gyoza.daytime.plist");
+    thread::spawn(move || {
         for tick in 1u64.. {
             thread::sleep(Duration::from_secs(5 * 60));
+            if job.exists() {
+                continue;
+            }
             let _ = run(&["agent".into(), "turn".into()]);
             if tick % 3 == 0 {
                 let _ = run(&["watch".into()]);
