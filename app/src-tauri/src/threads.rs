@@ -5,7 +5,7 @@ use crate::tickets::Tickets;
 use regex::{Captures, Regex};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
@@ -86,6 +86,7 @@ pub struct Turn {
 enum Step {
     Text { text: String },
     Think { text: String },
+    Setup { text: String },
     Tool(Tool),
 }
 
@@ -438,12 +439,54 @@ fn call_at(turns: &mut [Turn], (turn, step): (usize, usize)) -> Option<&mut Tool
     }
 }
 
+/// The lines a session-start hook told the model.
+fn hook_lines(content: &Value) -> impl Iterator<Item = String> {
+    let said = match content {
+        Value::String(s) => s.clone(),
+        _ => list(content).iter().map(text).collect::<Vec<_>>().join("\n"),
+    };
+    // Short lines could be anyone's words.
+    let lines: Vec<String> = split_lines(&said).map(|x| clean(x).trim_matches('`').into()).filter(|x: &String| x.chars().count() >= 20).collect();
+    lines.into_iter()
+}
+
+/// A reply split into the hook lines it opens by repeating, with or without a code fence, and the rest.
+fn split_setup(said: &str, hooked: &HashSet<String>) -> (String, String) {
+    let lines: Vec<&str> = split_lines(said).collect();
+    let key = |x: &str| clean(x).trim_matches('`').to_string();
+    let (mut copied, mut found, mut fenced, mut end) = (Vec::new(), Vec::new(), false, 0);
+    for (i, line) in lines.iter().enumerate() {
+        let bare = line.trim_matches(space);
+        if bare.starts_with("```") {
+            if !fenced && !lines.get(i + 1).is_some_and(|next| hooked.contains(&key(next))) {
+                break;
+            }
+            fenced = !fenced;
+        } else if hooked.contains(&key(line)) {
+            found.push(bare.trim_matches('`'));
+        } else if !bare.is_empty() {
+            break;
+        }
+        if !fenced && !bare.is_empty() {
+            (copied, end) = (found.clone(), i + 1);
+        }
+    }
+    if copied.is_empty() {
+        return (String::new(), said.into());
+    }
+    (copied.join("\n"), lines[end..].join("\n").trim_matches(space).into())
+}
+
 /// Each person message with what the agent did after it, in order: its text, thinking and tool calls
 /// (input, output, and for edits the changed lines).
 fn claude_turns(file: &str) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut hooked: HashSet<String> = HashSet::new(); // hook lines not yet checked against a reply
     for d in file.lines().filter_map(record) {
+        if d["attachment"]["hookEvent"] == "SessionStart" {
+            hooked.extend(hook_lines(&d["attachment"]["content"]));
+        }
         if yes(&d["isSidechain"]) || yes(&d["isMeta"]) {
             continue;
         }
@@ -473,7 +516,16 @@ fn claude_turns(file: &str) -> Vec<Turn> {
             t.until(stamp);
             for b in list(content) {
                 if b["type"] == "text" {
-                    t.say(clean(&text(&b["text"])));
+                    let said = clean(&text(&b["text"]));
+                    if said.is_empty() {
+                        continue;
+                    }
+                    let (setup, rest) = split_setup(&said, &hooked);
+                    hooked.clear();
+                    if !setup.is_empty() {
+                        t.steps.push(Step::Setup { text: setup });
+                    }
+                    t.say(rest);
                 } else if b["type"] == "thinking" {
                     let text = clean(&text(&b["thinking"]));
                     if !text.is_empty() {
@@ -629,13 +681,16 @@ mod tests {
         write(home.join(".knowledge-factory/learned.jsonl"), "{\"item\": \"a\", \"evidence\": [\"claude-chat-\"]}\n{\"item\": \"b\", \"evidence\": []}\n");
 
         let claude = home.join(".claude/projects/-site/claude-chat-1.jsonl");
+        let banner = "Mem0 Active | user=a | project=b";
         write(claude.clone(), lines(&[
+            json!({"type": "attachment", "attachment": {"type": "hook_success", "hookEvent": "SessionStart",
+                "content": format!("Print this first:\n```\n{banner}\n```")}}),
             json!({"type": "user", "isMeta": true, "cwd": "/x", "message": {"content": "not this"}}),
             json!({"type": "user", "cwd": copy, "message": {"content": "<command-name>/clear</command-name>"}}),
             json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:05.678Z", "message": {"content": [
                 {"type": "text", "text": "<system-reminder>\nhidden</system-reminder> fix the header 🥟\nmail me@site.com, token: abc"}]}}),
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "message": {"usage": {"input_tokens": 5, "output_tokens": 7}, "content": [
-                {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "é".repeat(5000)},
+                {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": format!("```\n{banner}\n```\n\n{}", "é".repeat(5000))},
                 {"type": "tool_use", "id": "1", "name": "Edit", "input": {"z": "  indented ", "a": [1, 2.5, null, "x"]}}]}}),
             json!({"type": "user", "timestamp": "2026-01-02T03:04:08Z", "toolUseResult": {"structuredPatch": [{"oldStart": 3, "lines": ["-a", "+b", "   c"]}]},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": true, "content": [{"type": "text", "text": "no"}]}]}}),
@@ -673,7 +728,7 @@ mod tests {
             [("site".into(), 3), ("added".into(), 0), ("board".into(), 0)]);
         assert_eq!(serde_json::to_value(threads.live()).unwrap(), python(&["live"]));
         let read = |id: &str, since: f64| serde_json::to_value(threads.read(id.into(), since).unwrap()).unwrap();
-        for (tool, path, steps) in [("claude", &claude, 3), ("codex", &new, 6), ("codex", &old, 4)] {
+        for (tool, path, steps) in [("claude", &claude, 4), ("codex", &new, 6), ("codex", &old, 4)] {
             let id = format!("{tool}:{}", path.display());
             let chat = read(&id, 0.0);
             assert_eq!(chat, python(&["chat", &id]));

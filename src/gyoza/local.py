@@ -167,16 +167,50 @@ def _finish(out: list[dict]) -> list[dict]:
     return out
 
 
+def hook_lines(said: str) -> set[str]:
+    """The lines a session-start hook told the model, from its plain or JSON output."""
+    try:
+        said = json.loads(said)["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        pass
+    lines = (importer.clean(x).strip().strip("`") for x in str(said).splitlines())
+    return {x for x in lines if len(x) >= 20}  # short lines could be anyone's words
+
+
+def split_setup(text: str, hooked: set[str]) -> tuple[str, str]:
+    """A reply split into the hook lines it opens by repeating, with or without a code fence, and the rest."""
+    lines = text.splitlines()
+    key = lambda x: importer.clean(x).strip().strip("`")
+    copied, found, fenced, end = [], [], False, 0
+    for i, line in enumerate(lines):
+        if line.strip().startswith("```"):
+            if not fenced and not (i + 1 < len(lines) and key(lines[i + 1]) in hooked):
+                break
+            fenced = not fenced
+        elif key(line) in hooked:
+            found.append(line.strip().strip("`"))
+        elif line.strip():
+            break
+        if not fenced and line.strip():
+            copied, end = list(found), i + 1
+    return ("\n".join(copied), "\n".join(lines[end:]).strip()) if copied else ("", text)
+
+
 def _claude_turns(path: Path) -> list[dict]:
     """Each person message with what the agent did after it, in order: its text, thinking and tool calls
     (input, output, and for edits the changed lines)."""
     out: list[dict] = []
     calls: dict[str, dict] = {}
+    hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
+        a = d.get("attachment") or {}
+        if a.get("hookEvent") == "SessionStart":
+            c = a.get("content") or ""
+            hooked |= hook_lines("\n".join(map(str, c)) if isinstance(c, list) else c)
         if d.get("isSidechain") or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
             continue
         msg, stamp = d.get("message") or {}, d.get("timestamp")
@@ -203,7 +237,12 @@ def _claude_turns(path: Path) -> list[dict]:
                 if not isinstance(b, dict):
                     continue
                 if b.get("type") == "text" and (x := importer.clean(b.get("text", ""))):
-                    t["steps"].append({"t": "text", "text": x})
+                    setup, x = split_setup(x, hooked)
+                    hooked.clear()
+                    if setup:
+                        t["steps"].append({"t": "setup", "text": setup})
+                    if x:
+                        t["steps"].append({"t": "text", "text": x})
                 elif b.get("type") == "thinking" and (x := importer.clean(b.get("thinking", ""))):
                     t["steps"].append({"t": "think", "text": x})
                 elif b.get("type") == "tool_use":

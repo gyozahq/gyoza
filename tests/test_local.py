@@ -39,6 +39,11 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert site["name"] == "site" and {c["tool"] for c in site["chats"]} == {"claude", "codex"}
     assert local.chat(site["chats"][0]["id"])["turns"][0]["request"] in ("fix the header", "add a footer")
     assert local.chat("claude:/etc/passwd")["turns"] == []
+    # A banner that a session-start hook asks for is a setup step, not the reply.
+    hooked, banner = set(), "Mem0 Active | user=a | project=b"
+    list(chat._claude({"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "output": f"Print:\n{banner}"}, hooked))
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": f"{banner}\n\nDone."}]}}
+    assert list(chat._claude(said, hooked)) == [{"t": "setup", "text": banner}, {"t": "text", "text": "Done."}]
 
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
     box = json.loads(edit[edit.index("--settings") + 1])["sandbox"]
