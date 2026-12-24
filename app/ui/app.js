@@ -897,6 +897,33 @@ function act(s, cwd) {
   return { verb: verb[0]?.toUpperCase() + verb.slice(1), target: shortArgs(a) };
 }
 
+// Images in a chat: small ones that load when they come into view and open full size on a click.
+const isPic = (p) => /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
+const pics = new Map(); // path -> the loaded picture, kept while one chat is open so a redraw does not flicker
+const thumbs = (paths) => (paths?.length ? `<div class="pics">${paths.map((p) => `<button type="button" class="pic" data-pic="${esc(p)}" title="${esc(p)}">${pics.has(p) ? `<img src="${pics.get(p)}" alt="${esc(p.split("/").pop())}">` : ""}</button>`).join("")}</div>` : "");
+const inView = new IntersectionObserver((es) => es.forEach(async ({ isIntersecting, target: b }) => {
+  if (!isIntersecting) return;
+  inView.unobserve(b);
+  const path = b.dataset.pic, name = path.split("/").pop();
+  try {
+    if (!pics.has(path)) pics.set(path, (await json(["view", "image", path])).src);
+    b.innerHTML = `<img src="${pics.get(path)}" alt="${esc(name)}">`;
+  } catch { b.disabled = true; b.textContent = `Could not show ${name}`; }
+}), { root: main, rootMargin: "300px" });
+new MutationObserver(() => main.querySelectorAll(".pic:empty:not([data-seen])").forEach((b) => { b.dataset.seen = "1"; inView.observe(b); }))
+  .observe(main, { childList: true, subtree: true });
+document.addEventListener("click", (e) => {
+  const img = e.target.closest?.(".pic")?.querySelector("img");
+  if (!img) return;
+  const d = document.createElement("dialog");
+  d.className = "viewer";
+  d.append(img.cloneNode());
+  d.onclick = (x) => (x.target === d ? d.close() : d.classList.toggle("actual")); // the picture switches between fitted and real size
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+});
+
 // Long text shows its first lines with a button for the rest.
 const capped = (text, cls = "", html = esc(text)) => {
   const n = String(text).split("\n").length;
@@ -911,7 +938,7 @@ function row(s, cwd) {
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
   const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
-  return body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`;
+  return (body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`) + thumbs(s.images);
 }
 
 // Steps in order: text as paragraphs, runs of tool calls as one list.
@@ -925,8 +952,8 @@ function stepsHtml(steps, cwd) {
 }
 
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length;
-  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}`;
+  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
 async function chat(id) {
@@ -936,6 +963,7 @@ async function chat(id) {
   const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
   page(BUN);
+  pics.clear();
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
@@ -973,11 +1001,11 @@ async function chat(id) {
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
-    return `<div class="msg"><div>${esc(t.request)}</div></div>
+    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1194,8 +1222,8 @@ async function doneNotice(title, body) {
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
-  const sending = $("composer")?.sending || [];
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
+  const sending = $("composer")?.sending || [], files = sending.filter((p) => !isPic(p));
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -1213,23 +1241,29 @@ function stream(tool, folder, text, resume, box) {
     ch.onmessage = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
+      e.images?.forEach((p) => pics.delete(p)); // the file was just written, so an older picture of it is out of date
       if (e.t === "knowledge") {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
       } else if (e.t === "tool") {
         park();
-        const step = { t: "tool", name: e.name, input: e.input };
+        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
         steps.push(step);
         list().insertAdjacentHTML("beforeend", row(step, folder));
         wl.textContent = workLabel(steps, 0, true);
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = calls.querySelector(".tools:last-child > .tool:last-child");
-        if (step && el) { Object.assign(step, { out: e.text, error: e.error }); el.outerHTML = row(step, folder); }
+        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
+        if (step && el) {
+          Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
+          el.nextElementSibling?.remove(); // its images, drawn again with the row
+          el.outerHTML = row(step, folder);
+          wl.textContent = workLabel(steps, 0, true);
+        }
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said, folder);
+        out.innerHTML = md(said, folder) + thumbs(e.images);
       } else if (e.t === "error") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1260,11 +1294,10 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const files = $("composer")?.sending || [];
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });

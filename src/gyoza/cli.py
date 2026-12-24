@@ -253,6 +253,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2])))
         return 0
+    if argv[:2] == ["view", "image"] and len(argv) == 3:
+        from . import images
+
+        try:
+            print(json.dumps({"src": images.data_url(argv[2])}))
+        except (ValueError, OSError) as e:
+            print(f"Could not show the image: {e}", file=sys.stderr)
+            return 1
+        return 0
     if argv[:2] == ["view", "knowledge"]:
         from . import knowledge
 
