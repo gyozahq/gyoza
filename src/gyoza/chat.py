@@ -45,13 +45,20 @@ def _short(v) -> str:
     return s if len(s) <= SHORT else s[:SHORT] + " …"
 
 
-def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "") -> list[str]:
-    """The CLI call for one message. Edits inside the folder are allowed; nothing asks for approval mid-run."""
+# How much a thread may do: plan (read and propose only), edit (change files in the folder), full (anything).
+ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
+          "full": ("bypassPermissions", "danger-full-access")}
+
+
+def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
+            access: str = "edit") -> list[str]:
+    """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run."""
+    claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     if tool == "codex":
-        head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", "workspace-write", "-C", folder]
+        head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", codex_box, "-C", folder]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
-    return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"] + (
+    return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode] + (
         ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
 
@@ -142,7 +149,8 @@ def saved(tool: str, session: str) -> str:
     return f"{tool}:{hits[0]}" if hits else ""
 
 
-def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "") -> int:
+def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
+         access: str = "edit") -> int:
     """Run one message and print its events as they happen."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -150,7 +158,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     start, session, done = time.time(), resume, None
     env = _env()
-    cmd = command(tool, folder, text, resume, model, effort)
+    cmd = command(tool, folder, text, resume, model, effort, access)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -197,8 +205,13 @@ def changes(folder: str, limit: int = 400_000) -> dict:
     for x in files:  # new files, shown without touching git's index
         if x["status"] == "??" and len(diff) < limit:
             diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
+    from .git import is_copy, main_repo
+
+    copy = is_copy(f)
     return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
-            "diff": diff[:limit], "cut": len(diff) > limit}
+            "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
+            "repo": str(main_repo(f) or f) if copy else str(f),
+            "remote": bool(git("remote").stdout.strip())}
 
 
 def connectors() -> list[dict]:

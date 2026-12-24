@@ -846,6 +846,7 @@ function home() {
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
 }
+const BRANCH = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M5 6.5c0 2 6 1 6 4.5M11 3v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/></svg>`;
 const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
 // ---------- Talking to Claude Code or Codex ----------
@@ -858,6 +859,7 @@ const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
 const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
 const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -872,10 +874,13 @@ async function fillModels(f) {
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
+    const acc = f.elements.access.value;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
-    pop.innerHTML = `<div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+    const access = f.elements.access.value;
+    pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
+      <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -888,6 +893,7 @@ async function fillModels(f) {
     if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
     draw();
   };
+  f.elements.access.value = localStorage.getItem("pick:access") || "edit";
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
   set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
@@ -896,6 +902,7 @@ async function fillModels(f) {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); pop.hidden = true; }
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
   };
@@ -903,7 +910,7 @@ async function fillModels(f) {
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
-    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort">
+    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
     <div class="crow"><span></span><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
@@ -960,8 +967,8 @@ function stream(tool, folder, text, resume, box) {
     };
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
-    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value;
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])], id: run, onEvent: ch })
+    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : [])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
@@ -992,10 +999,21 @@ function startChat(folder, name) {
   acts(folder);
   page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div id="turns" class="fresh"></div>${composer(true)}`);
-  let tool = "", resume = "";
+  let tool = "", resume = "", own = localStorage.getItem("ownCopy") === "1";
+  // A thread can work in its own copy of the repo, so agents in other threads don't clash with it.
+  const sw = $("composer").querySelector(".crow > span");
+  sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
+  $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
   wire(async (text, picked) => {
     tool = tool || picked || "claude";
-    if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; }
+    if (!resume && own) {
+      try {
+        const c = await json(["git", "copy", folder, text.slice(0, 40)]);
+        folder = c.path; acts(folder);
+        $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${BRANCH} Working in its own copy on <b>${esc(c.branch)}</b>, from ${esc(c.base)}</div>`);
+      } catch (err) { $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
+    }
+    if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; $("owncopy")?.setAttribute("disabled", ""); }
     const e = await stream(tool, folder, text, resume, $("turns"));
     if (e.chat) {
       resume = sessionOf(e.chat);
@@ -1041,16 +1059,51 @@ async function showChanges(folder) {
   let d;
   try { d = await json(["view", "changes", folder]); } catch (e) { c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
   if (!d.git) { c.innerHTML = `<div class="ch-head">Changes</div><p class="none">This folder is not a git repo, so there is nothing to compare.</p>`; return; }
-  if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>`; return; }
+  if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); return; }
   const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
-    const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1];
+    const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1].replace(/^dev\/null$/, "");
     const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
     const body = chunk.split("\n").filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(l))
       .map((l) => `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</div>`).join("");
-    return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span></summary><div class="diff">${body}</div></details>`;
+    return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
   });
-  c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-re">Refresh</button></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
+  c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-re">Refresh</button></div>
+    <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>
+    <div class="ch-err" id="ch-err"></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
+  wireChanges(folder, d);
+}
+// After a commit the pane offers the next step: a pull request, or merging a thread's copy back.
+function finishBar(folder, d) {
+  const bits = [d.remote ? `<button class="act" id="ch-pr">Open pull request</button>` : "",
+    d.copy ? `<button class="act" id="ch-merge">Merge into the project</button>` : ""].join("");
+  return bits ? `<div class="ch-do">${bits}</div>` : "";
+}
+function wireChanges(folder, d) {
+  const c = $("changes"), err = (e) => ($("ch-err").textContent = String(e).replace(/^Error: /, ""));
   $("ch-re").onclick = () => showChanges(folder);
+  c.querySelectorAll(".undo").forEach((b) => (b.onclick = async (e) => {
+    e.preventDefault(); e.stopPropagation(); b.disabled = true;
+    try { await json(["git", "undo", folder, b.dataset.path]); showChanges(folder); } catch (x) { err(x); b.disabled = false; }
+  }));
+  $("ch-do").onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = e.target.msg.value.trim() || "Changes from Gyoza";
+    try { const r = await json(["git", "commit", folder, msg]); c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">Committed ${esc(r.commit)}.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); }
+    catch (x) { err(x); }
+  };
+}
+function wireFinish(folder, d) {
+  const err = (e) => ($("ch-err").textContent = String(e).replace(/^Error: /, ""));
+  if ($("ch-pr")) $("ch-pr").onclick = async () => {
+    $("ch-pr").disabled = true; $("ch-pr").textContent = "Opening…";
+    try { const r = await json(["git", "pr", folder]); $("ch-pr").outerHTML = `<a class="act" href="${esc(r.url)}" target="_blank">${esc(r.url.replace(/^https:\/\/github.com\//, ""))}</a>`; }
+    catch (x) { err(x); $("ch-pr").disabled = false; $("ch-pr").textContent = "Open pull request"; }
+  };
+  if ($("ch-merge")) $("ch-merge").onclick = async () => {
+    $("ch-merge").disabled = true;
+    try { const r = await json(["git", "merge", folder]); $("ch-merge").outerHTML = `<span class="none">Merged into ${esc(r.into)}. The copy is removed.</span>`; loadSide(); }
+    catch (x) { err(x); $("ch-merge").disabled = false; }
+  };
 }
 
 // ---------- Empty state ----------

@@ -1,0 +1,29 @@
+import subprocess
+
+from gyoza import git
+
+
+def test_thread_copy_undo_commit_merge(tmp_path, monkeypatch):
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a, cwd=repo: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (repo / "a.txt").write_text("one\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+
+    copy = git.isolate(str(repo), "Fix the title")
+    w = tmp_path / "copies" / "app" / "fix-the-title"
+    assert copy["path"] == str(w) and copy["branch"] == "gyoza/fix-the-title" and copy["base"] == "main"
+
+    (w / "a.txt").write_text("two\n")
+    (w / "junk.txt").write_text("x\n")
+    git.undo(str(w), "junk.txt")
+    assert not (w / "junk.txt").exists()
+
+    git.commit(str(w), "Change a")
+    assert git.merge_back(str(w))["into"] == "main"
+    assert (repo / "a.txt").read_text() == "two\n" and not w.exists()
