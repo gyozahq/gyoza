@@ -146,4 +146,4 @@ def due(now: float | None = None) -> list[str]:
 
 
 def overview() -> list[dict]:
-    return [{**c, "log": log(c["name"], 40)} for c in _all()]
+    return [{**c, "workspace": str(root() / c["name"] / "workspace"), "log": log(c["name"], 40)} for c in _all()]

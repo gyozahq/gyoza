@@ -55,7 +55,11 @@ function agentState(a) {
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
-function md(src) {
+function fileLink(folder, path, line = "") {
+  return `<a class="lnk" href="#" data-open-file="${esc(path)}" data-folder="${esc(folder)}" data-line="${esc(line)}">${esc(path)}${line ? ":" + esc(line) : ""}</a>`;
+}
+
+function md(src, folder) {
   const out = [], lines = esc(src).split("\n");
   const inline = (s) => s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -98,8 +102,29 @@ function md(src) {
       out.push(`<p>${inline(para.join("<br>"))}</p>`);
     }
   }
-  return `<div class="md">${out.join("")}</div>`;
+  const html = `<div class="md">${out.join("")}</div>`;
+  if (!folder || !src.includes("`")) return html;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const code of template.content.querySelectorAll(":not(pre) > code")) {
+    const match = code.textContent.match(/^([\w.@+/-]+)(?::([1-9]\d*))?$/);
+    if (!match) continue;
+    const [, path, line] = match;
+    if (path.startsWith("/") || path.endsWith("/") || path.split("/").includes("..")) continue;
+    if (path.includes("/") || /\.(py|js|jsx|ts|tsx|html?|css|rs|go|java|c|cpp|h|sh|json|ya?ml|toml|md|txt|sql|lock|svg)$/i.test(path))
+      code.innerHTML = fileLink(folder, path, line);
+  }
+  return template.innerHTML;
 }
+
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.("[data-open-file]");
+  if (!link) return;
+  e.preventDefault();
+  const { folder, openFile, line } = link.dataset;
+  link.removeAttribute("title");
+  kf(["open", folder, openFile, ...(line ? [line] : [])]).catch((err) => { link.title = String(err); });
+});
 
 // Copy buttons on code blocks, and "show all" on long tool output.
 document.addEventListener("click", (e) => {
@@ -593,8 +618,8 @@ function agent(name) {
       : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
     `<div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
-        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "")}</div></details>`).join("")}</div></details>` : ""}
-      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "")}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
+        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
+      ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
       <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
@@ -734,7 +759,7 @@ function row(s, cwd) {
 function stepsHtml(steps, cwd) {
   let html = "", run = "";
   for (const s of steps) {
-    if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text)}</div>`; }
+    if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text, cwd)}</div>`; }
     else run += row(s, cwd);
   }
   return html + (run ? `<div class="tools">${run}</div>` : "");
@@ -785,7 +810,7 @@ async function chat(id) {
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${steps.length ? `<div class="reply">
       ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
-      ${last >= 0 ? md(steps[last].text) : ""}
+      ${last >= 0 ? md(steps[last].text, t.cwd || p?.path) : ""}
       <div class="foot">${foot}${TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -801,7 +826,7 @@ async function chat(id) {
     const list = d.querySelector(".calls");
     if (list.innerHTML) return;
     const t = c.turns[+d.closest("section").dataset.i], last = t.steps.findLastIndex((x) => x.t === "text");
-    list.innerHTML = stepsHtml(t.steps.filter((_, k) => k !== last), t.cwd);
+    list.innerHTML = stepsHtml(t.steps.filter((_, k) => k !== last), t.cwd || p?.path);
   }, true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
@@ -975,7 +1000,7 @@ function stream(tool, folder, text, resume, box) {
   // Tool calls join the current list; a text followed by more work moves into the fold.
   const list = () => (calls.lastElementChild?.classList.contains("tools") ? calls.lastElementChild
     : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
-  const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said)}</div>`); said = ""; out.innerHTML = ""; };
+  const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
   follow();
   return new Promise((done) => {
     const ch = new window.__TAURI__.core.Channel();
@@ -998,7 +1023,7 @@ function stream(tool, folder, text, resume, box) {
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said);
+        out.innerHTML = md(said, folder);
       } else if (e.t === "error") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1222,7 +1247,7 @@ async function showChanges(folder) {
   if (!d.git) { c.innerHTML = `<div class="ch-head">Changes</div><p class="none">This folder is not a git repo, so there is nothing to compare.</p>`; return; }
   if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); return; }
   const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
-    const name = (chunk.match(/^diff --git a\/(.+?) b\//) || chunk.match(/^\+\+\+ b\/(.+)$/m) || [, "file"])[1].replace(/^dev\/null$/, "");
+    const name = (chunk.match(/^rename to (.+)$/m) || chunk.match(/^\+\+\+ b\/([^\t\n]+)/m) || chunk.match(/^diff --git a\/(.+?) b\//) || [, "file"])[1].replace(/^dev\/null$/, "");
     const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
     let ln = 0;  // the line number in the new file, from each hunk header
     const body = chunk.split("\n").filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode)/.test(l))
@@ -1231,7 +1256,8 @@ async function showChanges(folder) {
         const at = l.startsWith("-") ? ln : ++ln;
         return `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : ""}" data-file="${esc(name)}" data-line="${at}">${esc(l) || " "}</div>`;
       }).join("");
-    return `<details class="cf" open><summary>${CHEV}<span class="f">${esc(name)}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
+    const label = /^deleted file mode /m.test(chunk) ? esc(name) : fileLink(folder, name);
+    return `<details class="cf" open><summary>${CHEV}<span class="f">${label}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
   });
   c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-send" hidden></button><button class="act" id="ch-re">Refresh</button></div>
     <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>

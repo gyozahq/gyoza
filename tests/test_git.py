@@ -1,6 +1,8 @@
 import subprocess
 
-from gyoza import git, tickets
+import pytest
+
+from gyoza import cli, git, tickets
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
@@ -31,6 +33,11 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
     (w / "junk.txt").write_text("x\n")
     git.undo(str(w), "junk.txt")
     assert not (w / "junk.txt").exists()
+
+    monkeypatch.setenv("GYOZA_EDITOR", "true")
+    assert cli.main(["open", str(w), "a.txt", "2"]) == 0
+    with pytest.raises(SystemExit, match="outside the folder"):
+        cli.main(["open", str(w), str(repo / "a.txt")])
 
     git.commit(str(w), "Change a")
     assert git.merge_back(str(w))["into"] == "main"

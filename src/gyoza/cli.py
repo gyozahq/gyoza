@@ -96,6 +96,36 @@ def daytime(dry: bool) -> str:
     return f"cron: {line}"
 
 
+def open_file(folder: str, path: str, line: str | None = None) -> int:
+    import shlex
+    import shutil
+    import subprocess
+
+    root = Path(folder).expanduser().resolve()
+    target = (root / path).resolve()
+    if not root.is_dir() or not target.is_relative_to(root):
+        raise SystemExit("file is outside the folder")
+    if not target.is_file():
+        raise SystemExit(f"no such file: {path}")
+    if line is not None and not (line.isascii() and line.isdecimal() and int(line) > 0):
+        raise SystemExit("line must be a positive integer")
+
+    configured = os.environ.get("GYOZA_EDITOR")
+    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or "open"]
+    if not cmd:
+        raise SystemExit("empty editor command")
+    if line and Path(cmd[0]).name in ("cursor", "code"):
+        cmd += ["-g", f"{target}:{line}"]
+    else:
+        if line and configured and Path(cmd[0]).name != "open":
+            cmd.append(f"+{line}")
+        cmd.append(str(target))
+    try:
+        return subprocess.run(cmd).returncode
+    except OSError as e:
+        raise SystemExit(str(e)) from e
+
+
 def add_project(where: str) -> Path:
     """A folder to chat in: an existing folder, or a git repo copied into ~/Projects (or home) the first time."""
     import re
@@ -194,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["open"]:
+        if len(argv) not in (3, 4):
+            raise SystemExit("usage: gyoza open <folder> <path> [line]")
+        return open_file(*argv[1:])
     if argv[:1] == ["web"]:
         from . import web
 

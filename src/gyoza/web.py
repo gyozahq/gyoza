@@ -50,6 +50,7 @@ def allowed(args: list) -> bool:
     if not args or not all(isinstance(a, str) for a in args):
         return False
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args == ["export"]
+            or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)

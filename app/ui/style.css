@@ -381,7 +381,7 @@ details.learnt summary .chev, details.learnt[open] summary .chev { color: #0a0a0
 .md table { border-collapse: collapse; font-size: 13px; }
 .md th, .md td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .md th { font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
-.md .lnk { color: var(--text); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px; }
+.md .lnk, .cf .lnk { color: var(--text); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px; }
 .md blockquote { margin: 0 0 10px; padding: 2px 0 2px 14px; border-left: 2px solid var(--line-2); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .md s { color: var(--dim); }
