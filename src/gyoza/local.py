@@ -12,6 +12,9 @@ from pathlib import Path
 from knowledge_factory import importer
 from knowledge_factory.sync import START
 
+from . import tickets
+
+ADDED = Path.home() / ".gyoza" / "projects.jsonl"
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
 OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
@@ -80,15 +83,31 @@ def chats(days: int = 60) -> list[dict]:
     return sorted(out, key=lambda c: -c["time"])
 
 
+def _added() -> set[str]:
+    try:
+        return {json.loads(line) for line in ADDED.read_text().splitlines()}
+    except FileNotFoundError:
+        return set()
+
+
+def remember_project(folder: Path) -> None:
+    if str(folder) not in _added():
+        ADDED.parent.mkdir(parents=True, exist_ok=True)
+        with ADDED.open("a") as f:
+            f.write(json.dumps(str(folder)) + "\n")
+
+
 def projects(days: int = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
-    by: dict[str, dict] = {}
+    by: dict[str, list] = {}
     for c in chats(days):
-        home = _home_of(c["cwd"])
-        p = by.setdefault(home, {"path": home, "name": Path(home).name, "time": c["time"], "chats": [],
-                                 "synced": _synced(Path(home))})
-        p["chats"].append(c)
-    return list(by.values())
+        by.setdefault(_home_of(c["cwd"]), []).append(c)
+    folders = _added() | {t["project"] for t in tickets.all_tickets()}
+    for folder in sorted(folders - by.keys()):
+        if Path(folder).is_dir():
+            by[folder] = []
+    return [{"path": path, "name": Path(path).name, "time": cs[0]["time"] if cs else 0,
+             "chats": cs, "synced": _synced(Path(path))} for path, cs in by.items()]
 
 
 def chat(chat_id: str) -> dict:
