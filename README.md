@@ -1,3 +1,5 @@
+<img src="docs/banner.png" alt="gyoza" width="100%">
+
 # Gyoza
 
 Your own agents, learning from how you use them.
