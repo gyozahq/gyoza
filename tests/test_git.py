@@ -1,5 +1,8 @@
 import json
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -69,3 +72,11 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()
+
+    # Runs started at the same moment all keep their ticket, and the file stays valid.
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(Path(tickets.__file__).parents[1])}
+    adding = "import sys; from gyoza import tickets; tickets.add(sys.argv[1], 'Parallel')"
+    procs = [subprocess.Popen([sys.executable, "-c", adding, str(repo)], env=env) for _ in range(20)]
+    assert [p.wait() for p in procs] == [0] * 20
+    saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
+    assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
