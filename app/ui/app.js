@@ -192,6 +192,12 @@ function drawSide() {
 function mark() {
   const h = location.hash || "#/new", sec = SECTION();
   document.querySelectorAll("#nav .it").forEach((a) => a.classList.toggle("on", a.dataset.s === PLACE()));
+  // The yuzu strip slides to the place you picked.
+  const nav = $("nav"), on = nav.querySelector(".it.on");
+  let strip = nav.querySelector(".strip");
+  if (!strip) { strip = document.createElement("i"); strip.className = "strip"; nav.prepend(strip); }
+  strip.style.opacity = on ? 1 : 0;
+  if (on) strip.style.transform = `translateY(${on.offsetTop}px)`;
   document.querySelectorAll("#ctx .pt, #ctx .pn, #ctx .ag").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === h));
 }
 
@@ -828,15 +834,17 @@ async function fillModels(f) {
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : "Default")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     pop.innerHTML = `<div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
-      ${[{ id: "", name: "Default" }, ...g.models].map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
+      ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
   };
   const set = (tool, model, effort) => {
+    const ms = list.find((x) => x.tool === tool)?.models || [];
+    if (!ms.some((x) => x.id === model)) model = ms[0]?.id || "";
     Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
     localStorage.setItem(`pick:${tool}`, JSON.stringify({ model, effort: f.elements.effort.value }));
     if (!f.dataset.tool) localStorage.setItem("pick:last", tool);

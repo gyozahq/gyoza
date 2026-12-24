@@ -48,18 +48,20 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .brand { padding: 44px 18px 18px; }
 .brand a { display: inline-flex; align-items: center; gap: 10px; }
 .brand img { width: 30px; }
-.brand b { font: 700 25px/1 var(--font); letter-spacing: -.065em; }
+.brand b { font: 600 25px/1 var(--font); letter-spacing: -.05em; }
 .newt { display: flex; align-items: center; gap: 10px; height: 36px; margin: 0 12px 10px; padding: 0 10px; border: 1px solid var(--line-2); color: var(--text); font-size: 13.5px; }
 .newt i { width: 8px; height: 8px; background: var(--yuzu); }
 .newt kbd { margin-left: auto; font: 10.5px var(--mono); color: var(--dim-text); }
 .newt:hover { border-color: var(--yuzu); }
-#nav { display: grid; }
+#nav { display: grid; position: relative; }
+#nav .strip { position: absolute; left: 0; right: 0; top: 0; height: 32px; background: var(--yuzu); transition: transform .38s cubic-bezier(.3,1.25,.5,1), opacity .2s; pointer-events: none; }
+#nav .it { position: relative; }
 .it { display: flex; align-items: center; gap: 11px; height: 32px; padding: 0 18px; color: var(--text-2); font-size: 13.5px; }
 .it svg { width: 15px; height: 15px; flex: none; color: var(--dim); }
 .it em { margin-left: auto; font: normal 500 10.5px var(--mono); color: var(--dim); letter-spacing: .06em; }
 .it em.y { color: var(--yuzu); }
 .it:hover { color: var(--text); background: var(--hover); }
-.it.on { background: var(--yuzu); color: #0a0a0a; font-weight: 500; }
+.it.on { color: #0a0a0a; font-weight: 500; transition: color .2s .08s; }
 .it.on svg, .it.on em, .it.on em.y { color: #0a0a0a; }
 .sh { display: flex; align-items: center; justify-content: space-between; padding: 0 18px; }
 .sh b { font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); padding-top: 22px; }
@@ -165,8 +167,15 @@ a:hover > .gav .body, .acard:hover .gav .body, .gav.big:hover .body { animation:
 .update button:hover { color: var(--text); }
 
 /* Floating panels are the only glass: deep blur, a lit top edge */
-.menu, .mpop, .composer { background: rgba(18,18,18,.9); backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%);
-  border: 1px solid var(--line-2); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 24px 60px rgba(0,0,0,.55); }
+.menu, .mpop, .composer { background: rgba(22,22,22,.72); backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255,255,255,.1); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 28px 70px rgba(0,0,0,.6); }
+/* Glass panels get lit corner brackets, like the brand card */
+.composer::after, .menu::after, .mpop::after { content: ""; position: absolute; inset: -1px; pointer-events: none; --k: rgba(255,255,255,.55);
+  background: linear-gradient(var(--k),var(--k)) 0 0 / 12px 1px, linear-gradient(var(--k),var(--k)) 0 0 / 1px 12px,
+    linear-gradient(var(--k),var(--k)) 100% 0 / 12px 1px, linear-gradient(var(--k),var(--k)) 100% 0 / 1px 12px,
+    linear-gradient(var(--k),var(--k)) 0 100% / 12px 1px, linear-gradient(var(--k),var(--k)) 0 100% / 1px 12px,
+    linear-gradient(var(--k),var(--k)) 100% 100% / 12px 1px, linear-gradient(var(--k),var(--k)) 100% 100% / 1px 12px; background-repeat: no-repeat; }
+.composer:focus-within::after { --k: var(--yuzu); }
 
 /* ---------- Main pane ---------- */
 main { position: relative; display: grid; grid-template-rows: 46px 1fr; min-width: 0; overflow: hidden; }
@@ -257,11 +266,11 @@ main.home::before { content: ""; position: absolute; right: 0; bottom: 0; width:
   -webkit-mask: radial-gradient(120% 100% at 100% 100%, #000 38%, transparent 78%); mask: radial-gradient(120% 100% at 100% 100%, #000 38%, transparent 78%);
   animation: fadein 1.2s var(--ease) both; }
 main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
-.hm { height: 100%; display: flex; align-items: center; justify-content: center; }
+.hm { height: 100%; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
 .hm .composer { width: min(700px, 100%); }
 
 /* The chat box: a sharp glass box with a yuzu cursor while it is empty */
-.composer { position: sticky; bottom: 18px; z-index: 3; background-color: #121212; margin-top: 30px; padding: 14px 10px 10px 18px; }
+.composer { position: sticky; bottom: 18px; z-index: 3; background: rgba(17,17,17,.97); margin-top: 30px; padding: 14px 10px 10px 18px; }
 .composer.top { position: relative; bottom: auto; margin-top: 0; }
 .composer:focus-within { border-color: rgba(255,255,255,.28); }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; color: var(--text); font: 15px/1.5 var(--font); padding: 2px 0 10px; max-height: 220px; caret-color: var(--yuzu); user-select: text; -webkit-user-select: text; }
@@ -549,3 +558,4 @@ details[open] > :not(summary) { animation: rise .25s var(--ease) both; }
 .it, .sn, .pt, .newt, .btn, .pill, .send, .mpick, .ppick, .tlr, .krow, .acard, .chat-row, .mo, .ef { transition: color .15s, background-color .15s, border-color .15s, transform .12s var(--ease); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .page:has(.acards) header.top { border-bottom: 0; margin-bottom: 0; }
+main.home .composer { background: rgba(22,22,22,.62); }
