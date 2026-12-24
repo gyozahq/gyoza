@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from gyoza import cli, git, tickets
+from gyoza import chat, cli, git, tickets
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
@@ -16,6 +16,8 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
     (repo / "a.txt").write_text("one\n")
     run("add", ".")
     run("commit", "-qm", "init")
+    run("checkout", "-qb", "work")
+    run("commit", "-qm", "Earlier work", "--allow-empty")
 
     monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
     t = tickets.add(str(repo), "Fix the title")
@@ -39,8 +41,15 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="outside the folder"):
         cli.main(["open", str(w), str(repo / "a.txt")])
 
+    # Committed work shows since the branch the copy was made from, beside files that are not committed.
     git.commit(str(w), "Change a")
-    assert git.merge_back(str(w))["into"] == "main"
+    (w / "new file.txt").write_text("x\n")
+    seen = chat.changes(str(w))
+    assert seen["branch"] == copy["branch"] and seen["base"] == "work" and [c["title"] for c in seen["commits"]] == ["Change a"]
+    assert {f["path"]: f["committed"] for f in seen["files"]} == {"a.txt": True, "new file.txt": False}
+    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"]
+    git.undo(str(w), "new file.txt")
+    assert git.merge_back(str(w))["into"] == "work"
     tickets.merged(str(w))
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two\n" and not w.exists()

@@ -876,13 +876,14 @@ async function chat(id) {
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
   const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
-  if (p) acts(folder);
+  folder ? acts(folder) : noActs();
   page(BUN);
   let c;
   try { c = await json(["view", "chat", id]); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
+  if (!folder && c.turns[0].cwd) acts(c.turns[0].cwd); // a thread that is not in the project list
   // Problems the factory noted, placed on the turn whose message holds the person's quote.
   const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
   const at = {}, loose = [];
@@ -1318,7 +1319,8 @@ function newProject() {
   };
 }
 
-// ---------- Changes: the folder's git diff beside the thread ----------
+// ---------- Changes: what the folder's branch adds, beside the thread ----------
+function noActs() { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
 // The side pane shows either the folder's changes or its run pane.
 function acts(folder) {
   $("acts").innerHTML = `<button class="act" id="act-run">Run</button><button class="act" id="act-changes">Changes</button>`;
@@ -1396,10 +1398,15 @@ async function showChanges(folder) {
   const c = $("changes");
   if (c.dataset.mode === "run") return showRun(folder);
   c.innerHTML = BUN;
+  c.dataset.folder = folder;
+  const moved = () => c.dataset.folder !== folder || c.dataset.mode === "run"; // the pane shows something else by now
   let d;
-  try { d = await json(["view", "changes", folder]); } catch (e) { c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
+  try { d = await json(["view", "changes", folder]); } catch (e) { if (!moved()) c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
+  if (moved()) return;
+  d.commits ||= []; // an older engine does not send them
   if (!d.git) { c.innerHTML = `<div class="ch-head">Changes</div><p class="none">This folder is not a git repo, so there is nothing to compare.</p>`; return; }
-  if (!d.files.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">No changes since the last commit.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); return; }
+  if (!d.files.length && !d.commits.length) { c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">${d.base ? `No changes on this branch since it left ${esc(d.base)}.` : "No changes since the last commit."}</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); return; }
+  const pending = new Set(d.files.filter((x) => !x.committed).map((x) => x.path));
   const files = d.diff.split(/^(?=diff --git )/m).filter(Boolean).map((chunk) => {
     const name = (chunk.match(/^rename to (.+)$/m) || chunk.match(/^\+\+\+ b\/([^\t\n]+)/m) || chunk.match(/^diff --git a\/(.+?) b\//) || [, "file"])[1].replace(/^dev\/null$/, "");
     const add = (chunk.match(/^\+(?!\+\+)/gm) || []).length, del = (chunk.match(/^-(?!--)/gm) || []).length;
@@ -1411,11 +1418,12 @@ async function showChanges(folder) {
         return `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : ""}" data-file="${esc(name)}" data-line="${at}">${esc(l) || " "}</div>`;
       }).join("");
     const label = /^deleted file mode /m.test(chunk) ? esc(name) : fileLink(folder, name);
-    return `<details class="cf" open><summary>${CHEV}<span class="f">${label}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
+    return `<details class="cf" open><summary>${CHEV}<span class="f">${label}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span>${pending.has(name) ? `<button class="undo" data-path="${esc(name)}" title="Put this file back as it is in the last commit">Undo</button>` : ""}</summary><div class="diff">${body}</div></details>`;
   });
+  const commits = d.commits.length ? `<details class="cf" open><summary>${CHEV}<span class="f">${plural(d.commits.length, "commit")} since ${esc(d.base)}</span></summary><div class="diff">${d.commits.map((x) => `<div>${esc(x.id)} ${esc(x.title)}</div>`).join("")}</div></details>` : "";
   c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-send" hidden></button><button class="act" id="ch-re">Refresh</button></div>
-    <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>
-    <div class="ch-err" id="ch-err"></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
+    ${pending.size ? `<form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>` : finishBar(folder, d)}
+    <div class="ch-err" id="ch-err"></div>${commits}${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
   wireChanges(folder, d);
 }
 // After a commit the pane offers the next step: a pull request, or merging a thread's copy back.
@@ -1466,10 +1474,11 @@ function wireChanges(folder, d) {
     e.preventDefault(); e.stopPropagation(); b.disabled = true;
     try { await json(["git", "undo", folder, b.dataset.path]); showChanges(folder); } catch (x) { err(x); b.disabled = false; }
   }));
-  $("ch-do").onsubmit = async (e) => {
+  wireFinish(folder, d);
+  if ($("ch-do")) $("ch-do").onsubmit = async (e) => {
     e.preventDefault();
     const msg = e.target.msg.value.trim() || "Changes from Gyoza";
-    try { const r = await json(["git", "commit", folder, msg]); c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)}</span></div><p class="none">Committed ${esc(r.commit)}.</p>${finishBar(folder, d)}<div class="ch-err" id="ch-err"></div>`; wireFinish(folder, d); }
+    try { await json(["git", "commit", folder, msg]); showChanges(folder); }
     catch (x) { err(x); }
   };
 }
@@ -1527,7 +1536,7 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 function route() {
   clearEmpty();
   main.parentElement.classList.remove("home");
-  if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) { $("acts").innerHTML = ""; $("changes").hidden = true; main.parentElement.classList.remove("split"); }
+  if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) noActs();
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   drawSide();
   main.scrollTop = 0;
