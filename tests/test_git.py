@@ -1,11 +1,12 @@
+import json
 import subprocess
 
 import pytest
 
-from gyoza import cli, git, tickets
+from gyoza import chat, cli, git, tickets
 
 
-def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
+def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
     repo = tmp_path / "app"
     repo.mkdir()
@@ -40,7 +41,21 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch):
         cli.main(["open", str(w), str(repo / "a.txt")])
 
     git.commit(str(w), "Change a")
-    assert git.merge_back(str(w))["into"] == "main"
-    tickets.merged(str(w))
+    (repo / "a.txt").write_text("three\n")
+    run("commit", "-qam", "Change a too")
+    capsys.readouterr()
+    assert cli.main(["git", "merge", str(w)]) == 0  # both changed the same line: nothing moves in the project
+    assert json.loads(capsys.readouterr().out)["conflicts"] == ["a.txt"]
+    assert (repo / "a.txt").read_text() == "three\n" and not (repo / ".git" / "MERGE_HEAD").exists()
+    assert w.exists() and tickets.all_tickets()[0]["status"] == "doing"
+
+    assert git.update(str(w)) == {"from": "main", "conflicts": ["a.txt"]}
+    assert chat.changes(str(w))["conflicts"] == ["a.txt"]
+    with pytest.raises(SystemExit, match="Still in conflict: a.txt"):
+        git.commit(str(w), "Too early")
+    (w / "a.txt").write_text("two and three\n")
+    head = git.commit(str(w), "Resolve a")["commit"]
+    assert cli.main(["git", "merge", str(w)]) == 0
+    assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
-    assert (repo / "a.txt").read_text() == "two\n" and not w.exists()
+    assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()

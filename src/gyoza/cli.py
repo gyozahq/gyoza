@@ -219,7 +219,8 @@ def transfer(argv: list[str]) -> int:
 def _merged(result: dict, copy: str) -> dict:
     from . import tickets
 
-    tickets.merged(str(Path(copy).expanduser()))
+    if result["merged"]:
+        tickets.merged(str(Path(copy).expanduser()))
     return result
 
 
@@ -402,10 +403,11 @@ def main(argv: list[str] | None = None) -> int:
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
               "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
+              "update": lambda: git.update(argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|pr|merge|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|undo|commit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

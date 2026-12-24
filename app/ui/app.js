@@ -1414,6 +1414,7 @@ async function showChanges(folder) {
     return `<details class="cf" open><summary>${CHEV}<span class="f">${label}</span><span class="n"><b>+${add}</b> <i>−${del}</i></span><button class="undo" data-path="${esc(name)}" title="Put this file back as it was">Undo</button></summary><div class="diff">${body}</div></details>`;
   });
   c.innerHTML = `<div class="ch-head">Changes<span>${esc(d.branch)} · ${d.files.length} file${d.files.length === 1 ? "" : "s"}</span><button class="act" id="ch-send" hidden></button><button class="act" id="ch-re">Refresh</button></div>
+    ${d.conflicts.length ? conflictBox(`Conflicts with ${d.base || "the other branch"}. Resolve them here, then commit.`, d.conflicts, $("say") ? `<button class="act" id="ch-ask">Ask the agent to resolve</button>` : "") : ""}
     <form class="ch-do" id="ch-do"><input name="msg" placeholder="Commit message" autocomplete="off"><button class="act" name="go" value="commit">Commit</button></form>
     <div class="ch-err" id="ch-err"></div>${files.join("")}${d.cut ? `<p class="none">Diff cut short; open the folder to see the rest.</p>` : ""}`;
   wireChanges(folder, d);
@@ -1424,6 +1425,8 @@ function finishBar(folder, d) {
     d.copy ? `<button class="act" id="ch-merge">Merge into the project</button>` : ""].join("");
   return bits ? `<div class="ch-do">${bits}</div>` : "";
 }
+// The files a merge stopped on, with the next step.
+const conflictBox = (text, files, action) => `<div id="ch-conf"><p class="none">${esc(text)}</p><div class="diff">${files.map((f) => `<div class="d">${esc(f)}</div>`).join("")}</div>${action ? `<div class="ch-do">${action}</div>` : ""}</div>`;
 // Notes on diff lines: click a line, write what to change, then send every note to the agent at once.
 const notes = [];
 function drawNotes() {
@@ -1461,6 +1464,11 @@ function wireNotes() {
 function wireChanges(folder, d) {
   const c = $("changes"), err = (e) => ($("ch-err").textContent = String(e).replace(/^Error: /, ""));
   wireNotes();
+  if ($("ch-ask")) $("ch-ask").onclick = () => {
+    const say = $("say");
+    say.value = `Bringing ${d.base || "the other branch"} into this branch left conflicts. Please resolve them, keeping what both sides meant, and leave no conflict markers:\n` + d.conflicts.map((f) => `- ${f}`).join("\n");
+    say.form.requestSubmit();
+  };
   $("ch-re").onclick = () => showChanges(folder);
   c.querySelectorAll(".undo").forEach((b) => (b.onclick = async (e) => {
     e.preventDefault(); e.stopPropagation(); b.disabled = true;
@@ -1482,8 +1490,29 @@ function wireFinish(folder, d) {
   };
   if ($("ch-merge")) $("ch-merge").onclick = async () => {
     $("ch-merge").disabled = true;
-    try { const r = await json(["git", "merge", folder]); $("ch-merge").outerHTML = `<span class="none">Merged into ${esc(r.into)}. The copy is removed.</span>`; loadSide(); }
-    catch (x) { err(x); $("ch-merge").disabled = false; }
+    try {
+      const r = await json(["git", "merge", folder]);
+      if (r.conflicts.length) return showConflicts(folder, r);
+      $("ch-conf")?.remove();
+      $("ch-merge").outerHTML = `<span class="none">Merged into ${esc(r.into)}. The copy is removed.</span>`;
+      loadSide();
+    } catch (x) { err(x); $("ch-merge").disabled = false; }
+  };
+}
+// A merge that conflicts changes nothing in the project; the way on is to bring its branch into the copy.
+function showConflicts(folder, r) {
+  $("ch-err").textContent = "";
+  $("ch-conf")?.remove();
+  $("ch-err").insertAdjacentHTML("beforebegin", conflictBox(`Not merged: these files also changed in ${r.into}. The project is untouched.`, r.conflicts,
+    `<button class="act" id="ch-latest">Bring in the latest from ${esc(r.into)}</button>`));
+  $("ch-latest").onclick = async () => {
+    $("ch-latest").disabled = true;
+    try {
+      const u = await json(["git", "update", folder]);
+      if (u.conflicts.length) return showChanges(folder);
+      $("ch-conf").innerHTML = `<p class="none">Brought in the latest from ${esc(u.from)}. You can merge now.</p>`;
+      $("ch-merge").disabled = false;
+    } catch (x) { $("ch-err").textContent = String(x).replace(/^Error: /, ""); $("ch-latest").disabled = false; }
   };
 }
 

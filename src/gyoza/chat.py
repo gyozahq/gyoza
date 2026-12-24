@@ -221,11 +221,12 @@ def changes(folder: str, limit: int = 400_000) -> dict:
     for x in files:  # new files, shown without touching git's index
         if x["status"] == "??" and len(diff) < limit:
             diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
-    from .git import is_copy, main_repo
+    from .git import base, conflicts, is_copy, main_repo
 
     copy = is_copy(f)
     return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
             "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
+            "conflicts": conflicts(f), "base": base(f) if copy else "",
             "repo": str(main_repo(f) or f) if copy else str(f),
             "remote": bool(git("remote").stdout.strip())}
 

@@ -16,6 +16,10 @@ knowledge-factory = { git = "https://github.com/gyozahq/knowledge-factory" }
 [dependency-groups]
 dev = ["pytest>=9.0"]
 
+# Tests always import this folder's own code, even when PYTHONPATH or a shared environment points at another checkout.
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+
 [build-system]
 requires = ["uv_build>=0.11.14,<0.12.0"]
 build-backend = "uv_build"
