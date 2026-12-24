@@ -30,19 +30,6 @@ code { font: 12px var(--mono); color: var(--text); }
 .head, .section, .meta, .crumb, .foot, .tag, span.new, .when, .tlh, .k, .mg, .sgt, .soon, .sv, form.new label, form.new .lab, .ch-head, .hs span, .loop, .cs, .sst {
   font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; }
 
-/* The window frame: ruler ticks along the top and left edge, a yuzu mark at two corners */
-body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50;
-  background:
-    repeating-linear-gradient(90deg, rgba(255,255,255,.22) 0 1px, transparent 1px 12px) top left / 100% 4px no-repeat,
-    repeating-linear-gradient(90deg, rgba(255,255,255,.4) 0 1px, transparent 1px 60px) top left / 100% 7px no-repeat,
-    repeating-linear-gradient(180deg, rgba(255,255,255,.22) 0 1px, transparent 1px 12px) 0 40px / 4px 100% no-repeat,
-    repeating-linear-gradient(180deg, rgba(255,255,255,.4) 0 1px, transparent 1px 60px) 0 40px / 7px 100% no-repeat; }
-body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50;
-  background:
-    linear-gradient(var(--yuzu), var(--yuzu)) 248px 10px / 1px 11px, linear-gradient(var(--yuzu), var(--yuzu)) 243px 15px / 11px 1px,
-    linear-gradient(var(--yuzu), var(--yuzu)) calc(100% - 15px) calc(100% - 10px) / 1px 11px, linear-gradient(var(--yuzu), var(--yuzu)) calc(100% - 10px) calc(100% - 15px) / 11px 1px;
-  background-repeat: no-repeat; }
-
 /* ---------- Sidebar ---------- */
 #side { display: grid; grid-template-rows: auto auto auto auto 1fr auto; min-height: 0; border-right: 1px solid var(--line); background: var(--bg); }
 .brand { padding: 44px 18px 18px; }
@@ -198,7 +185,7 @@ header.top .tacts { display: flex; gap: 8px; }
 .none, .hint { color: var(--dim-text); font-size: 13px; margin: 10px 0; }
 .hint code { color: var(--text-2); }
 .err { color: var(--red); font-size: 12.5px; user-select: text; -webkit-user-select: text; }
-span.new { color: var(--yuzu); white-space: nowrap; }
+span.new { color: var(--dim-text); white-space: nowrap; }
 .tag { color: var(--dim); }
 .loading { height: 120px; margin: 40px 0; border: 1px solid var(--line); animation: pulse 1.4s ease-in-out infinite; }
 .chev { display: inline-block; width: 10px; color: var(--dim); transition: transform .2s var(--ease); }
@@ -249,12 +236,12 @@ form.new .ptab:has(input:checked)::after { display: none; }
 
 /* Threads page: search, then threads grouped by day */
 input.search { width: 100%; height: 40px; margin: 18px 0 6px; padding: 0 14px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: 13.5px; outline: none; }
-input.search:focus { border-color: var(--yuzu); }
+input.search:focus { border-color: var(--line-2); }
 input.search::placeholder { color: var(--dim); }
 .tabs { margin-top: 6px; }
 .tlh { padding: 26px 4px 8px; color: var(--dim); }
 a.tlr { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 4px; font-size: 14px; }
-a.tlr .mk { width: 14px; display: inline-flex; } a.tlr .mk svg { width: 13px; height: 13px; }
+a.tlr .mk { width: 14px; display: inline-flex; } a.tlr .mk svg { width: 13px; height: 13px; filter: grayscale(1); opacity: .45; }
 a.tlr .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.tlr .pj { flex: none; font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim-text); }
 a.tlr .wh { flex: none; width: 34px; text-align: right; font: 11px var(--mono); color: var(--dim); }
@@ -408,14 +395,12 @@ main.split > .scroll { margin-right: min(46%, 520px); }
 form.new { display: grid; gap: 18px; margin-top: 30px; max-width: 580px; }
 form.new label, form.new .lab { display: grid; gap: 8px; color: var(--dim); }
 form.new input, form.new textarea { padding: 11px 14px; border: 1px solid var(--line-2); background: none; color: var(--text); font: 14px/1.45 var(--font); text-transform: none; letter-spacing: 0; outline: none; user-select: text; -webkit-user-select: text; }
-form.new input:focus, form.new textarea:focus { border-color: var(--yuzu); }
+form.new input:focus, form.new textarea:focus { border-color: rgba(255,255,255,.3); }
 form.new input::placeholder, form.new textarea::placeholder { color: var(--dim); }
 form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 
 /* ---------- What it learned: the lessons banner, then the feed ---------- */
 .banner { display: grid; grid-template-columns: minmax(0,1fr) 260px; height: 280px; margin-top: 30px; background: var(--yuzu); color: #0a0a0a; position: relative; overflow: hidden; }
-.banner::after { content: ""; position: absolute; left: 0; right: 260px; bottom: 0; height: 10px; pointer-events: none;
-  background: repeating-linear-gradient(90deg, rgba(0,0,0,.45) 0 1px, transparent 1px 12px) bottom / 100% 5px no-repeat, repeating-linear-gradient(90deg, rgba(0,0,0,.8) 0 1px, transparent 1px 60px) bottom / 100% 10px no-repeat; }
 .bt { display: flex; flex-direction: column; padding: 30px 32px 28px; min-width: 0; }
 .bt .k { font-size: 10.5px; color: rgba(10,10,10,.7); }
 .bn { margin-top: 14px; font: 300 clamp(56px, 5.8vw, 100px)/.9 var(--font); letter-spacing: -.06em; white-space: nowrap; }
@@ -427,7 +412,7 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .loop span:last-child { background: var(--yuzu); border-color: var(--yuzu); color: #0a0a0a; }
 .loop i { font-style: normal; color: var(--dim); }
 .waits { display: grid; gap: 8px; margin: 4px 0 10px; }
-.wait { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid rgba(217,255,61,.35); font-size: 13.5px; color: var(--text-2); }
+.wait { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line-2); font-size: 13.5px; color: var(--text-2); }
 .wait b { color: var(--text); font-weight: 500; }
 .wait .wf { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .wait .wf code { font-size: 11px; color: var(--dim-text); }
@@ -446,7 +431,7 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .lvpage { display: block; }
 .reads { margin: 22px 0 14px; font-size: 13.5px; color: var(--text-2); }
 .reads b { color: var(--text); font-weight: 500; }
-.waitline { display: inline-block; margin: 0 0 16px; padding: 7px 11px; border: 1px solid rgba(217,255,61,.35); font-size: 12.5px; color: var(--text); }
+.waitline { display: inline-block; margin: 0 0 16px; padding: 7px 11px; border: 1px solid var(--line-2); font-size: 12.5px; color: var(--text); }
 .ktop { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 8px; border-bottom: 1px solid var(--line); }
 .ktop .ptabs { border: 0; }
 .ktop #export { margin-bottom: 8px; }

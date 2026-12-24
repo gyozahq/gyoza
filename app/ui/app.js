@@ -374,7 +374,6 @@ async function curatorPage() {
       <div class="bn">${n} ${n === 1 ? "lesson" : "lessons"}</div>
       <div class="bf">${wn ? `<span class="bb">${wn} waiting for your OK</span>` : `<span class="bb">Tested at night against past chats</span>`}</div></div>
       <img class="bart" src="art/halo-field.png" alt=""></div>
-    <div class="loop"><span>Chats</span><i>→</i><span>Patterns</span><i>→</i><span>Knowledge and memory</span><i>→</i><span>Tested at night</span><i>→</i><span>Live</span></div>
     ${waits ? `<div class="section">Waiting</div><div class="waits">${waits}</div>` : ""}
     <div class="section">What it changed</div>${changes}
     <div class="section">What it noticed</div>${noticed}
