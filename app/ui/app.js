@@ -687,14 +687,24 @@ async function chat(id) {
 function home() {
   crumb("New thread");
   const ps = data.projects || [];
-  const last = localStorage.getItem("lastProject");
-  page(`<div class="start home"><h1>What should we work on?</h1>
-    <p class="sub">Claude Code or Codex runs in the project you pick, on your plan, and starts with what Gyoza knows.</p>
-    ${composer(true)}
-    <div class="pick"><label>Project<select id="proj">${ps.map((p, i) => `<option value="${i}" ${p.path === last ? "selected" : ""}>${esc(p.name)}  ·  ${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</option>`).join("")}
-      <option value="new">Another folder or a GitHub repo…</option></select></label></div></div>`);
-  $("composer").classList.add("top");
-  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; };
+  const last = Math.max(0, ps.findIndex((p) => p.path === localStorage.getItem("lastProject")));
+  page(`<div class="hero"><h1>What should we work on?</h1>${composer(true)}<p class="knows" id="knows"></p></div>`);
+  const f = $("composer");
+  f.classList.add("top");
+  // The project is picked inside the box, beside the model.
+  f.querySelector(".crow > span").outerHTML = `<label class="ppick" title="Project">${FOLDER}<span id="pname"></span>${DOWN}
+    <select id="proj">${ps.map((p, i) => `<option value="${i}" ${i === last ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="new">Add a folder or GitHub repo…</option></select></label>`;
+  const knows = () => {
+    const p = ps[+$("proj").value];
+    $("pname").textContent = p ? p.name : "Pick a project";
+    const count = (scope) => (data.lessons || []).filter((l) => scope(l.scope)).reduce((n, l) => n + l.lessons.length, 0);
+    const me = count((x) => x.startsWith("person:")), here = p ? count((x) => x === `project:${p.name.toLowerCase()}`) : 0, team = count((x) => x === "org" || x.startsWith("team:"));
+    const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
+    const bits = [me && `${me} notes about you`, here && `${here} notes for ${esc(p.name)}`, team && `${team} from your workspace`].filter(Boolean);
+    $("knows").innerHTML = bits.length ? `Starts with what Gyoza knows: ${bits.join(", ")}.${waiting ? ` <a href="#/levels">${waiting} wait for your OK</a>` : ""}` : "Gyoza learns from this chat and brings it to the next one.";
+  };
+  $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; else knows(); };
+  knows();
   wire(async (text, tool) => {
     const p = ps[+$("proj").value];
     if (!p) return;
@@ -703,6 +713,7 @@ function home() {
     $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
 }
+const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 
 // ---------- Talking to Claude Code or Codex ----------
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.

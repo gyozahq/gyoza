@@ -613,3 +613,15 @@ a.tlr .pj { margin-left: auto; flex: none; color: var(--dim-text); font-size: 12
 a.tlr .wh { flex: none; width: 34px; text-align: right; color: var(--dim-text); font-size: 11.5px; }
 a.trow .tt .meta { text-transform: none; letter-spacing: 0; font-family: inherit; }
 .menu .update { padding: 0; margin: 0; } .menu .update > * { margin: 0 !important; padding-left: 10px !important; }
+/* New thread: one centred box, project and model inside it, one line on what Gyoza knows */
+.hero { max-width: 640px; margin: 0 auto; min-height: calc(100vh - 160px); display: flex; flex-direction: column; justify-content: center; padding-bottom: 8vh; }
+.hero h1 { font-size: 26px; font-weight: 500; letter-spacing: -.01em; text-align: center; margin: 0 0 22px; }
+.hero .composer { padding: 12px 12px 10px 16px; border-radius: 16px; }
+.hero .composer textarea { min-height: 52px; }
+.ppick { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
+.ppick:hover { background: #1e1e1e; color: var(--text); }
+.ppick svg { width: 14px; height: 14px; } .ppick .dn { width: 10px; height: 10px; }
+.ppick select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.hero .knows { margin: 14px 4px 0; text-align: center; color: var(--dim-text); font-size: 12.5px; }
+.hero .knows a { color: var(--text-2); border-bottom: 1px solid #333; }
+.hero .knows a:hover { color: var(--yuzu); border-color: var(--yuzu); }
