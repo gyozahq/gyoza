@@ -86,7 +86,12 @@ pub struct Tickets {
 impl Tickets {
     pub fn open() -> Result<Self> {
         let home = std::env::var("HOME").map_err(|_| "HOME is not set.")?;
-        Ok(Self { file: Path::new(&home).join(".gyoza/tickets.json") })
+        Ok(Self::at(Path::new(&home)))
+    }
+
+    /// The tickets kept under this home folder.
+    pub fn at(home: &Path) -> Self {
+        Self { file: home.join(".gyoza/tickets.json") }
     }
 
     /// No file means no tickets. A file that can't be read is an error, so it is never saved over.
