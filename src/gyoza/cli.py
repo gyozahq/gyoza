@@ -317,6 +317,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.connectors()))
         return 0
+    if argv[:2] == ["view", "loads"]:
+        from . import chat
+
+        print(json.dumps(chat.loads()))
+        return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
 
@@ -378,8 +383,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
+            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
             a = p.parse_args(rest)
-            return tk.run(a.id, a.tool, a.access, a.model, say=a.say)
+            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
@@ -450,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
+        c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -457,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach)
+        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
+                         without=a.without.split(","))
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:
