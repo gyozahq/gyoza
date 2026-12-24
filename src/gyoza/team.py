@@ -74,12 +74,16 @@ def inbox(name: str, peek: bool = False) -> list[dict]:
 HUMAN_ONLY = ("approve_knowledge", "approve_test", "pull_knowledge")  # a yes from the person, or a write on this Mac
 
 
-def server(me: str, cloud: bool = False):
-    """The factory's tools plus the team tools, for one member. Cloud members can't approve or write here."""
+def server(me: str, cloud: bool = False, team_only: bool = False):
+    """The factory's tools plus the team tools, for one member. Cloud members can't approve or write here.
+    `team_only` leaves out the factory's tools, for agents that already have them."""
+    from mcp.server.mcpserver import MCPServer
+
     from knowledge_factory.mcp_server import build
 
-    s = build()
-    for t in HUMAN_ONLY if cloud else ():
+    s = MCPServer("gyoza-team", instructions="Check your inbox when you start work. Use list_team and "
+                  "send_message to ask another of the person's agents for help.") if team_only else build()
+    for t in HUMAN_ONLY if cloud and not team_only else ():
         s.remove_tool(t)
 
     @s.tool(name="list_team", description="Everyone on the team: the person's agents on their Mac, "
@@ -105,7 +109,7 @@ def server(me: str, cloud: bool = False):
 
 def serve_local() -> None:
     """For Claude Code or Codex on this Mac, over stdio. GYOZA_MEMBER says which one."""
-    server(os.environ.get("GYOZA_MEMBER", "claude")).run()
+    server(os.environ.get("GYOZA_MEMBER", "claude"), team_only=True).run()
 
 
 def http_app():
