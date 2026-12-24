@@ -39,7 +39,13 @@ def add_cloud(name: str, about: str = "") -> str:
     return key
 
 
-ADDRESS = "https://team.example.com/mcp"
+def address() -> str:
+    """The public address of this Mac's team server: GYOZA_TEAM_URL, or the one saved in ~/.gyoza/team/address."""
+    f = root() / "address"
+    url = os.environ.get("GYOZA_TEAM_URL") or (f.read_text().strip() if f.exists() else "")
+    if not url:
+        raise SystemExit("No public address for the team server yet. Put it in ~/.gyoza/team/address, e.g. https://team.example.com/mcp")
+    return url
 
 
 def seen() -> dict:
@@ -50,7 +56,7 @@ def seen() -> dict:
 def link(name: str) -> str:
     """The address a cloud agent connects to, with its key. Shown only to the person, to paste into that agent."""
     key = next((k for k, v in keys().items() if v["name"] == name), "") or add_cloud(name)
-    return f"{os.environ.get('GYOZA_TEAM_URL', ADDRESS)}?key={key}"
+    return f"{address()}?key={key}"
 
 
 def messages(limit: int = 50) -> list[dict]:

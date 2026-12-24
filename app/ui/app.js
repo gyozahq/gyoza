@@ -115,8 +115,6 @@ function currentProject() {
 
 function drawSide() {
   drawNeeds();
-  const lessons = data.lessons.flatMap((s) => s.lessons);
-  $("you-count").textContent = lessons.length || "";
   $("agents").innerHTML = data.agents.map((a) => {
     const st = agentState(a);
     return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "")}
@@ -136,20 +134,14 @@ function drawSide() {
     if (location.hash === a.getAttribute("href")) { e.preventDefault(); opened.has(path) ? opened.delete(path) : opened.add(path); keepOpened(); drawSide(); return; }
     opened.add(path); keepOpened();
   }));
-  const plans = data.connections.filter((c) => c.name === "Claude Code" || c.name === "Codex");
-  $("plans").innerHTML = plans.map((c) => `<button class="plan">${MARK[c.name === "Codex" ? "codex" : "claude"]}${c.name === "Codex" ? "Codex" : "Claude"}
-      <span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "–"}</span></button>`).join("") +
-    `<div class="pop" id="pop" hidden>${data.connections.map((c) => `<div class="c"><span class="s ${c.ok ? "ok" : ""}"></span><b>${esc(c.name)}</b>
-      <span>${esc(c.detail)}${c.ok ? "" : ", not set up"}</span></div>`).join("")}</div>`;
-  $("plans").querySelectorAll(".plan").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); $("pop").hidden = !$("pop").hidden; }));
   mark();
 }
-document.addEventListener("click", () => $("pop") && ($("pop").hidden = true));
 
 function mark() {
   const h = location.hash || "#/new";
   document.querySelectorAll("aside a.row, aside a.nav, aside a.thread").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")
     || (a.classList.contains("nav") && a.getAttribute("href") !== "#/new" && h.startsWith(a.getAttribute("href") + "/"))));
+  document.querySelector('aside a.dk[href="#/levels"]')?.classList.toggle("on", /^#\/(levels|curator|data)/.test(h));
 }
 function chatProjectHref(h) {
   const id = decodeURIComponent(h.slice(7));
@@ -157,6 +149,9 @@ function chatProjectHref(h) {
   return i < 0 ? "" : `#/projects/${i}`;
 }
 
+// The knowledge pages share one header: a tab per view.
+const KTABS = [["levels", "Levels"], ["curator", "Curator"], ["data", "Data"]];
+const ktabs = (on, ...rest) => ($("crumb").innerHTML = `<span class="ktabs">${KTABS.map(([k, n]) => `<a href="#/${k}" class="${k === on ? "on" : ""}">${n}</a>`).join("")}</span>${rest.map((r) => `<span class="sep">/</span><b>${r}</b>`).join("")}`);
 const crumb = (...parts) => ($("crumb").innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${p}</b>` : p)).join(`<span class="sep">/</span>`));
 const page = (html, wide) => (main.innerHTML = `<div class="page ${wide ? "wide" : ""}">${html}</div>`);
 const clearEmpty = () => document.querySelector("main > .empty")?.remove();
@@ -189,7 +184,7 @@ function reads(l, L) {
 }
 let lvl = "", tab = "knowledge", open = "";
 async function levels(arg) {
-  crumb("Knowledge factory", "Levels");
+  ktabs("levels");
   if (arg) lvl = decodeURIComponent(arg);
   if (!data.knowledge) page(`<div class="loading">Loading levels…</div>`);
   const [k, w] = await Promise.allSettled([json(["view", "knowledge"]), json(["view", "waiting"])]);
@@ -203,7 +198,7 @@ function drawLevels() {
   if (!L.length) return empty("No levels yet", "Set up the knowledge factory, then chat as usual.");
   const cur = L.find((l) => l.scope === lvl) || L.find((l) => l.scope.startsWith("person:")) || L[0];
   lvl = cur.scope;
-  crumb("Knowledge factory", "Levels", esc(levelName(cur)));
+  ktabs("levels", esc(levelName(cur)));
   const mem = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.notes.length + (l.memory.profile?.preferences?.length || 0);
   const kn = (l) => l.files.filter((f) => KINDS.some(([, , t]) => t(f.path)));
   const item = (l) => `<a class="lv ${l === cur ? "on" : ""} d${LEVEL_ORDER(l.scope)}" href="#/levels/${encodeURIComponent(l.scope)}">
@@ -275,7 +270,7 @@ function chatLink(key) {
 
 // The curator: reads chats, spots patterns that repeat, writes knowledge and memory, tests them at night.
 async function curatorPage() {
-  crumb("Knowledge factory", "Curator");
+  ktabs("curator");
   page(`<div class="loading">Loading the curator's work…</div>`);
   let d;
   try { d = await json(["view", "curator"]); } catch (e) { return page(`<p class="sub">Could not load: ${esc(e)}</p>`); }
@@ -343,33 +338,54 @@ async function teamPage() {
   };
 }
 
-// ---------- Connections: the plans this Mac is signed in to, and agents that connect from the cloud ----------
+// ---------- Connections: the plans you bring, and what each one carries ----------
+const LOGO = { notion: "notion", slack: "slack", vercel: "vercel", "google-drive": "googledrive", "claude-docs": "claude", codex_app: "openai", node_repl: "nodedotjs" };
+const logo = (name) => name === "gyoza-team" ? `<img class="lg img" src="mark.svg" alt="">`
+  : LOGO[name] ? `<i class="lg" style="--u:url(logos/${LOGO[name]}.svg)"></i>` : `<i class="lg tile">${esc(name[0].toUpperCase())}</i>`;
+const PLANLOGO = { claude: `<i class="lg big" style="--u:url(logos/claude.svg)"></i>`, codex: `<i class="lg big" style="--u:url(logos/openai.svg)"></i>`, grok: `<i class="lg big tile">G</i>` };
+const STATE = { on: "On", "sign-in": "Sign in", off: "Off" };
+let connP;
+const connectorList = (fresh) => ((fresh || !connP) ? (connP = json(["view", "connectors"]).catch(() => [])) : connP);
+
 async function connections() {
-  crumb("Settings", "Connections");
+  crumb("Connections");
   page(`<div class="loading">Checking your plans…</div>`);
-  const [ps, ms, cs] = await Promise.all([plans(), json(["team"]).catch(() => []), json(["view", "connectors"]).catch(() => [])]);
+  const [ps, ms, cs] = await Promise.all([plans(), json(["team"]).catch(() => []), connectorList()]);
   if (!location.hash.startsWith("#/settings")) return;
-  const cloud = ms.filter((m) => m.where === "cloud");
+  const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
+  const has = (k) => cs.filter((c) => c[k] && c[k] !== "off");
+  const chips = (k) => `<div class="chips">${has(k).map((c) => `<a class="cchip ${c[k]}" href="#/connectors" title="${esc(c.name)}: ${STATE[c[k]]}">${logo(c.name)}<span>${esc(c.name)}</span></a>`).join("")}</div>`;
+  const card = (tool, name, plan, ok, body) => `<div class="plancard"><div class="ph">${PLANLOGO[tool]}<div class="grow"><b>${name}</b><div class="about">${plan}</div></div>
+    <span class="cs ${ok ? "on" : ""}">${ok ? "Connected" : "Not connected"}</span></div>${body}</div>`;
   page(`<h1>Connections</h1>
-    <p class="sub">Gyoza runs the official Claude Code and Codex on your own plans. It never sees your login.</p>
-    <div class="section">Your plans</div>
-    ${ps.map((p) => `<div class="feed"><span class="when"><span class="s ${p.signed_in ? "ok" : ""}"></span></span><div class="grow">
-      <div><b>${esc(p.name)}</b> <span class="lvl">${p.signed_in ? esc(p.plan || "signed in") : "not signed in"}</span></div>
-      <div class="about">${p.signed_in ? `${p.models.length} models to pick from: ${p.models.slice(0, 5).map((m) => esc(m.name)).join(", ")}${p.models.length > 5 ? "…" : ""}`
-        : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`}</div></div></div>`).join("")}
-    <div class="section">Connectors</div>
-    <p class="hint">Every connector your agents can use, and which agent has it.</p>
-    <table class="grid"><tr><th></th><th>Claude Code</th><th>Codex</th><th>Cloud agents</th></tr>
-      ${cs.map((c) => `<tr><td>${esc(c.name)}</td>${["claude", "codex", "cloud"].map((k) => `<td><span class="cs ${c[k] || "none"}">${{ on: "On", off: "Off", "sign-in": "Sign in" }[c[k]] || "–"}</span></td>`).join("")}</tr>`).join("")}</table>
-    <div class="section">Cloud agents</div>
-    ${(cloud.length ? cloud : [{ name: "grok", about: "Grok Bot", seen: 0 }]).map((m) => `<div class="feed"><span class="when"><span class="s ${m.seen ? "ok" : ""}"></span></span><div class="grow">
-      <div><b>${esc(m.name === "grok" ? "Grok Bot" : m.name)}</b> <span class="lvl">${m.seen ? `last here ${ago(m.seen)}` : "not connected yet"}</span></div>
-      <div class="about">In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link. Its key only reads knowledge and messages; it can't approve changes or touch files.</div>
-      <div class="froms"><button class="copybtn sm" data-link="${esc(m.name)}">Copy connect link</button></div></div></div>`).join("")}`);
+    <p class="sub">The plans you bring. Gyoza runs each tool on your own login and never sees it.</p>
+    ${ps.map((p) => card(p.tool, esc(p.name), p.signed_in ? `${esc(cap(p.plan || "Signed in"))} · ${p.models.length} models` : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> to sign in`, p.signed_in,
+      `<div class="pl">Connectors in ${esc(p.name)}</div>${chips(p.tool)}`)).join("")}
+    ${card("grok", "Grok Bot", grok.seen ? `Last here ${ago(grok.seen)}` : "A cloud agent. It joins through one link.", !!grok.seen,
+      `<div class="pl">Connectors in Grok Bot</div><div class="chips"><a class="cchip on" href="#/connectors">${logo("gyoza-team")}<span>gyoza-team</span></a></div>
+      <p class="hint">Grok Bot keeps its other connectors in its own cloud, so they can't be listed here.</p>
+      <p class="hint">In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link. Its key reads knowledge and messages only.</p>
+      <button class="copybtn sm" data-link="${esc(grok.name)}">Copy connect link</button>`)}`);
   main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
     const url = String(await kf(["team", "link", b.dataset.link])).trim();
     await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
   }));
+}
+
+// ---------- Connectors: every connector on this Mac, once, with which plan has it ----------
+async function connectorsPage(fresh = false) {
+  crumb("Connectors");
+  page(`<div class="loading">Checking connectors…</div>`);
+  const cs = await connectorList(fresh);
+  if (!location.hash.startsWith("#/connectors")) return;
+  const WHO = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]];
+  const signin = cs.filter((c) => WHO.some(([k]) => c[k] === "sign-in")).length;
+  page(`<div class="hrow"><h1>Connectors</h1><button class="copybtn sm" id="recheck">Check again</button></div>
+    <p class="sub">${cs.length} connectors across your plans${signin ? ` · ${signin} need a sign-in` : ""}. Each tool keeps its own logins; Gyoza only reads names and states.</p>
+    <div class="cgrid">${cs.map((c) => `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>
+      <div class="cw">${WHO.filter(([k]) => c[k]).map(([k, n]) => `<span class="cs ${c[k]}">${n}${c[k] === "on" ? "" : ` · ${STATE[c[k]]}`}</span>`).join("")}</div></div>`).join("")}</div>
+    ${signin ? `<p class="hint">To sign in: in Claude Code type <code>/mcp</code>, in Codex run <code>codex mcp login &lt;name&gt;</code>.</p>` : ""}`);
+  $("recheck").onclick = () => connectorsPage(true);
 }
 
 // ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
@@ -390,7 +406,7 @@ function bars(rows, keys, colors, label, h = 150) {
 }
 
 async function activity() {
-  crumb("Knowledge factory", "Data");
+  ktabs("data");
   if (!data.activity) page(`<div class="loading">Loading activity…</div>`);
   try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return page(`<p class="sub">Could not load activity: ${esc(e)}</p>`); }
   if (!/^#\/(activity|data)/.test(location.hash)) return;
@@ -609,11 +625,11 @@ async function chat(id) {
   }
   const KIND = { saved: "Lesson saved", proposed: "Lesson proposed", remembered: "Remembered", deleted: "Lesson removed" };
   const taught = c.taught || [];
-  const summary = taught.length || (c.moments || []).length ? `<div class="learnt">
-      <div class="lt-head">What Gyoza learned from this chat</div>
+  const nm = (c.moments || []).length, line = [taught.length && `learned ${taught.length} thing${taught.length === 1 ? "" : "s"}`, nm && `noticed ${nm} moment${nm === 1 ? "" : "s"} to improve`].filter(Boolean).join(" and ");
+  const summary = taught.length || nm ? `<details class="learnt"><summary>${CHEV}Gyoza ${line} here</summary>
       ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
       ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
-    </div>` : "";
+    </details>` : "";
   page(`${summary}<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
@@ -623,7 +639,7 @@ async function chat(id) {
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
-      ${steps.length ? `<div class="reply"><b class="who">${MARK[meta?.tool] || ""}${who}</b>
+      ${steps.length ? `<div class="reply">
       ${work.length ? `<details class="worked"><summary>${CHEV}${workLabel(work, t.ms)}</summary><div class="calls"></div></details>` : ""}
       ${last >= 0 ? md(steps[last].text) : ""}
       ${foot ? `<div class="foot">${foot}</div>` : ""}</div>` : ""}`;
@@ -661,12 +677,7 @@ function home() {
     <p class="sub">Claude Code or Codex runs in the project you pick, on your plan, and starts with what Gyoza knows.</p>
     ${composer(true)}
     <div class="pick"><label>Project<select id="proj">${ps.map((p, i) => `<option value="${i}" ${p.path === last ? "selected" : ""}>${esc(p.name)}  ·  ${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</option>`).join("")}
-      <option value="new">Another folder or a GitHub repo…</option></select></label></div></div>
-    ${(data.agents || []).length ? `<div class="section" style="margin-top:44px">Agents that keep working</div>
-      ${data.agents.map((x) => `<a class="chat-row" href="#/agents/${encodeURIComponent(x.name)}">${icon(x.name)}<span class="t">${esc(x.name)}<span class="about">${esc(x.goal)}</span></span><span class="when">${ago(x.last)}</span></a>`).join("")}` : ""}
-    <div class="section" style="margin-top:34px">Recent threads</div>
-    ${ps.flatMap((p) => p.chats.map((c) => ({ ...c, project: p.name }))).sort((x, y) => y.time - x.time).slice(0, 8)
-      .map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}<span class="about">${esc(c.project)}</span></span><span class="when">${ago(c.time)}</span></a>`).join("")}`);
+      <option value="new">Another folder or a GitHub repo…</option></select></label></div></div>`);
   $("composer").classList.add("top");
   $("proj").onchange = (e) => { if (e.target.value === "new") location.hash = "#/projects/new"; };
   wire(async (text, tool) => {
@@ -674,7 +685,7 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     startChat(p.path, p.name); $("say").value = text;
-    $("composer").querySelector(`input[value="${tool}"]`).checked = true; $("composer").requestSubmit();
+    $("composer").elements.tool.value = tool; $("composer").requestSubmit();
   });
 }
 
@@ -685,37 +696,62 @@ const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
 const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
-// Models each signed-in plan offers, read once from the tools themselves. The last pick per tool is kept.
+// Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
-function modelOptions(tool, list) {
-  const p = list.find((x) => x.tool === tool);
-  if (!p || !p.models.length) return `<option value="">Default model</option>`;
-  const kept = localStorage.getItem(`model:${tool}`) || "";
-  return `<option value="">Default model</option>` + p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === kept ? "selected" : ""}>${esc(m.name)}</option>`).join("");
-}
+const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
+const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
+const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ARROW = `<svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg>`;
+
 async function fillModels(f) {
-  const sel = f.querySelector('select[name="model"]');
-  if (!sel) return;
-  const list = await plans();
-  const tool = () => new FormData(f).get("tool") || f.dataset.tool;
-  const fill = () => { sel.innerHTML = modelOptions(tool(), list); const p = list.find((x) => x.tool === tool()); sel.title = p ? `${p.name}: ${p.signed_in ? p.plan || "signed in" : "not signed in"}` : ""; };
-  fill();
-  f.querySelectorAll('input[name="tool"]').forEach((r) => (r.onchange = fill));
-  sel.onchange = () => localStorage.setItem(`model:${tool()}`, sel.value);
+  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop");
+  if (!btn) return;
+  const list = (await plans()).filter((p) => p.signed_in);
+  const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
+  const draw = () => {
+    const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
+    const m = p?.models.find((x) => x.id === model);
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : "Default")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${DOWN}`;
+    btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
+    const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
+    pop.innerHTML = `<div class="mg">Effort</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Auto"}</button>`).join("")}</div>`
+      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
+      ${[{ id: "", name: "Default" }, ...g.models].map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
+;
+  };
+  const set = (tool, model, effort) => {
+    Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
+    localStorage.setItem(`pick:${tool}`, JSON.stringify({ model, effort: f.elements.effort.value }));
+    if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
+    draw();
+  };
+  const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
+  set(list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude", k.model || "", k.effort || "");
+  f.lock = (tool) => { f.dataset.tool = tool; draw(); };
+  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
+  pop.onclick = (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); pop.hidden = true; }
+    else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
+  };
 }
+document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
 function composer(pick, tool = "") {
-  return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything in this folder" : "Reply"}"></textarea>
-    <div class="crow">${pick ? `<div class="ptabs sm"><label class="ptab"><input type="radio" name="tool" value="claude" checked>Claude</label><label class="ptab"><input type="radio" name="tool" value="codex">Codex</label></div>` : "<span></span>"}
-    ${pick || tool ? `<select class="model" name="model" aria-label="Model"><option value="">Default model</option></select>` : ""}
-    <button class="pill" id="send">Send</button></div></form>`;
+  return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
+    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort">
+    <div class="crow"><span></span><button type="button" class="mpick" aria-label="Model"></button>
+    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
 }
 
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude";
   box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}</div></div>
-    <div class="reply"><b class="who">${MARK[tool] || ""}${who}</b>
+    <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
   const s = box.lastElementChild, fold = s.querySelector(".worked"), calls = s.querySelector(".calls"), out = s.querySelector(".out"), wl = s.querySelector(".wl");
@@ -755,8 +791,7 @@ function stream(tool, folder, text, resume, box) {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        const picked = $("composer")?.querySelector('select[name="model"]');
-        s.querySelector(".foot").textContent = footer({ ...e, ms, plan: `${who} plan`, model: e.model || (picked?.value ? picked.selectedOptions[0].text : "") });
+        s.querySelector(".foot").textContent = footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" });
         if (!$("changes").hidden) showChanges(folder);
         done(e);
       }
@@ -764,8 +799,8 @@ function stream(tool, folder, text, resume, box) {
     };
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
-    const model = $("composer")?.querySelector('select[name="model"]')?.value;
-    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : [])], id: run, onEvent: ch })
+    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value;
+    window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
   });
 }
@@ -779,13 +814,13 @@ function wire(go) {
   t.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!f.dataset.busy) f.requestSubmit(); } };
   f.onsubmit = async (e) => {
     e.preventDefault();
-    if (f.dataset.busy) { b.textContent = "Stopping"; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
+    if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
     const text = t.value.trim();
     if (!text) return;
     const tool = new FormData(f).get("tool");
-    b.classList.add("stop"); b.textContent = "Stop"; t.value = ""; grow();
+    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop"; t.value = ""; grow();
     f.dataset.busy = "1";
-    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.textContent = "Send"; t.focus(); }
+    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; t.focus(); }
   };
   t.focus();
 }
@@ -799,7 +834,7 @@ function startChat(folder, name) {
   let tool = "", resume = "";
   wire(async (text, picked) => {
     tool = tool || picked || "claude";
-    if (!resume) { const tabs = document.querySelector("#composer .ptabs"); if (tabs) tabs.replaceWith(document.createElement("span")); $("say").placeholder = "Reply"; }
+    if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; }
     const e = await stream(tool, folder, text, resume, $("turns"));
     if (e.chat) {
       resume = sessionOf(e.chat);
@@ -887,6 +922,7 @@ function route() {
   if (kind === "curator") return curatorPage();
   if (kind === "team") return teamPage();
   if (kind === "settings") return connections();
+  if (kind === "connectors") return connectorsPage();
   return home();
 }
 // ---------- Updates: the engine (`gyoza update`) and the app itself, from one control ----------

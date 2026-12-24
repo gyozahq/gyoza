@@ -232,9 +232,9 @@ canvas.band { display: block; width: 100%; height: 132px; border-radius: 10px; m
 
 /* Message box */
 .composer { position: sticky; bottom: 14px; margin-top: 30px; padding: 10px 10px 10px 16px; border-radius: 12px; background: #161616; box-shadow: inset 0 0 0 1px #262626, 0 -18px 30px #111; z-index: 2; }
-.composer.top { position: static; margin-top: 0; box-shadow: inset 0 0 0 1px #262626; }
-.composer:focus-within { box-shadow: inset 0 0 0 1px #d9ff3d66, 0 -18px 30px #111; }
-.composer.top:focus-within { box-shadow: inset 0 0 0 1px #d9ff3d66; }
+.composer.top { position: relative; margin-top: 0; box-shadow: inset 0 0 0 1px #262626; }
+.composer:focus-within { box-shadow: inset 0 0 0 1px #333, 0 -18px 30px #111; }
+.composer.top:focus-within { box-shadow: inset 0 0 0 1px #333; }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; color: var(--text); font: 14.5px/1.5 var(--font); padding: 6px 0 10px; max-height: 220px; }
 .composer textarea::placeholder { color: var(--dim-text); }
 .composer .crow { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -454,3 +454,90 @@ table.grid td { padding: 9px 10px; border-bottom: 1px solid var(--line); color: 
 .feed .s.ok { background: var(--yuzu); }
 .nav.need .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--yuzu); margin: 0 6px 0 4px; flex: none; }
 .nav.need .lbl { color: var(--text); }
+
+/* Header: plain words, the knowledge pages as tabs */
+.crumb { font: 13px var(--font); text-transform: none; letter-spacing: 0; color: var(--dim-text); }
+.crumb .sep { margin: 0 8px; }
+.ktabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: #161616; box-shadow: inset 0 0 0 1px var(--line); vertical-align: middle; }
+.ktabs a { padding: 4px 11px; border-radius: 6px; color: var(--text-2); font-size: 12.5px; }
+.ktabs a:hover { color: var(--text); }
+.ktabs a.on { background: #222; color: var(--text); }
+
+/* Sidebar bottom: the four places that are not projects */
+.dock { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 8px 10px 4px; border-top: 1px solid var(--line); }
+.dock .dk { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--text-2); font-size: 12.5px; }
+.dock .dk svg { width: 15px; height: 15px; flex: none; }
+.dock .dk:hover { color: var(--text); background: #171717; }
+.dock .dk.on { color: var(--text); background: #1c1c1c; }
+.update { min-height: 30px; padding: 0 14px 8px 20px; font-size: 11px; }
+
+/* Message box: model as a small label, send as a round arrow */
+.composer { padding: 10px 10px 10px 14px; border-radius: 14px; }
+.composer .crow { gap: 6px; }
+.mpick { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 7px; color: var(--text-2); font-size: 12.5px; }
+.mpick:hover { background: #1f1f1f; color: var(--text); }
+.mpick .mark { width: 13px; height: 13px; }
+.mpick .mark.claude { color: #d97757; }
+.mpick .me { color: var(--dim-text); }
+.mpick .dn { width: 10px; height: 10px; color: var(--dim-text); }
+.send { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--bg); flex: none; }
+.send svg { width: 15px; height: 15px; }
+.send:hover { background: #fff; }
+.send.stop { background: #262626; color: var(--text); }
+.mpop { position: absolute; right: 10px; bottom: 48px; width: 250px; max-height: 420px; overflow: auto; padding: 6px; border-radius: 12px; background: #151515;
+  box-shadow: inset 0 0 0 1px #2a2a2a, 0 18px 40px #000a; z-index: 5; }
+.mpop .mg { display: flex; align-items: center; gap: 7px; padding: 9px 8px 5px; font-size: 11.5px; color: var(--dim-text); }
+.mpop .mg span { margin-left: auto; }
+.mpop .mg .mark { width: 12px; height: 12px; }
+.mpop .mo { display: flex; width: 100%; padding: 7px 8px 7px 27px; border-radius: 7px; font-size: 13px; color: var(--text-2); text-align: left; }
+.mpop .mo:hover { background: #1f1f1f; color: var(--text); }
+.mpop .mo.on { color: var(--text); }
+.mpop .mo.on::after { content: "✓"; margin-left: auto; color: var(--yuzu); }
+.mpop .effs { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 6px 6px; }
+.mpop .ef { padding: 4px 9px; border-radius: 6px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px #2a2a2a; }
+.mpop .ef:hover { color: var(--text); }
+.mpop .ef.on { background: var(--text); color: var(--bg); box-shadow: none; }
+
+/* Chat: what was learned is one quiet line */
+details.learnt { margin: 0 0 22px; padding: 0; box-shadow: none; color: var(--dim-text); font-size: 12.5px; }
+details.learnt summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; }
+details.learnt summary::-webkit-details-marker { display: none; }
+details.learnt summary:hover { color: var(--text-2); }
+details.learnt[open] .chev { transform: rotate(90deg); }
+details.learnt .lt { margin: 8px 0 0 14px; }
+
+/* Logos: brand marks drawn in the text colour */
+.lg { display: inline-block; width: 18px; height: 18px; flex: none; background: var(--text); -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat; }
+.lg.big { width: 26px; height: 26px; }
+.lg.img { background: none; -webkit-mask: none; mask: none; object-fit: contain; }
+.lg.tile { -webkit-mask: none; mask: none; background: #222; color: var(--text-2); border-radius: 5px; font: 600 10px/18px var(--font); text-align: center; font-style: normal; }
+.lg.big.tile { font-size: 13px; line-height: 26px; border-radius: 7px; }
+
+/* Connections: one card per plan */
+.plancard { margin: 0 0 14px; padding: 18px; border-radius: 12px; background: #141414; box-shadow: inset 0 0 0 1px var(--line); }
+.plancard .ph { display: flex; align-items: center; gap: 14px; }
+.plancard .ph b { font-size: 15px; font-weight: 600; }
+.plancard .pl { margin: 16px 0 8px; font-size: 11.5px; color: var(--dim-text); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cchip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 8px; border-radius: 99px; background: #1b1b1b; font-size: 12px; color: var(--text-2); }
+.cchip .lg { width: 13px; height: 13px; }
+.cchip .lg.tile { line-height: 13px; font-size: 8px; border-radius: 3px; }
+.cchip.sign-in { color: var(--dim-text); box-shadow: inset 0 0 0 1px #2a2a2a; background: none; }
+.cchip:hover { color: var(--text); }
+.plancard .hint { margin: 12px 0 0; }
+.plancard .copybtn { margin-top: 12px; }
+
+/* Connectors: one card each */
+.hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 18px 0; }
+.ccard { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; background: #141414; box-shadow: inset 0 0 0 1px var(--line); }
+.ccard .lg { width: 22px; height: 22px; }
+.ccard .lg.tile { line-height: 22px; font-size: 11px; }
+.ccard b { font-size: 14px; font-weight: 500; }
+.ccard .cw { display: flex; flex-wrap: wrap; gap: 5px; }
+.ccard .cs { padding: 3px 8px; border-radius: 6px; background: #1b1b1b; font: 11px var(--font); }
+.ccard .cs.sign-in { background: none; box-shadow: inset 0 0 0 1px #2a2a2a; color: var(--text-2); }
+.ccard .cs.off { background: none; color: var(--dim-text); }
+.composer .crow .mpick { margin-left: auto; }
+.composer.top .mpop { bottom: auto; top: calc(100% + 6px); }
+.plancard .ph .grow { flex: 1; }

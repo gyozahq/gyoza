@@ -207,9 +207,9 @@ def connectors() -> list[dict]:
     import re
     import subprocess
 
-    def run(*a: str) -> str:
+    def run(*a: str) -> str:  # from home: Claude skips its check in folders it was not told to trust
         try:
-            return subprocess.run(a, capture_output=True, text=True, timeout=90).stdout
+            return subprocess.run(a, capture_output=True, text=True, timeout=90, cwd=Path.home()).stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
