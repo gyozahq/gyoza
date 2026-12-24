@@ -19,7 +19,7 @@
   }
   const root = document.documentElement.style, css = getComputedStyle(document.documentElement);
   const rgb = (name) => { const h = css.getPropertyValue(name).trim().replace('#', ''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
-  const accent = rgb('--accent'), shade = rgb('--bg').map((v) => Math.round(v * .55));
+  const accent = rgb('--accent'), line = rgb('--dim'), shade = rgb('--bg').map((v) => Math.round(v * .55));
   root.setProperty('--dither-down', ditherStrip(36, shade, 210));
   root.setProperty('--dither-up', ditherStrip(44, accent, 70));
 
@@ -71,7 +71,7 @@
     ctx.lineWidth = 1;
     for (let k = 1; k < 16; k++) {
       const lv = k / 16;
-      ctx.strokeStyle = `rgba(${accent},${k % 4 ? .16 : .3})`;
+      ctx.strokeStyle = `rgba(${line},${k % 4 ? .14 : .28})`;
       ctx.beginPath();
       for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
         const a = val[j * cols + i], b = val[j * cols + i + 1], c = val[(j + 1) * cols + i + 1], d = val[(j + 1) * cols + i];

@@ -16,11 +16,11 @@ const ago = (t) => {
 const inMin = (m) => (m <= 0 ? "due now" : m < 60 ? `in ${Math.round(m)} min` : `in ${Math.round(m / 60)} h`);
 const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `every ${m / 60} h`);
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
-// Each agent gets a metal tile: one of the three template finishes, its light moved and tinted by its name.
+// Each agent gets a smoked glass tile: one of three rim lights, its highlight and angle moved by its name.
 const icon = (name, size = "") => {
   const h = hue(name), k = (h % 3) + 1, x = (h * 7) % 23 - 11, y = (h * 13) % 19 - 9;
-  const base = { 1: [4, 5], 2: [90, -2], 3: [18, 93] }[k];
-  return `<span class="icon i${k} ${size}" aria-hidden="true" style="--x:${base[0] + x}%;--y:${base[1] + y}%;--h:${(h % 37) - 18}deg"></span>`;
+  const base = { 1: [30, 10], 2: [70, 8], 3: [24, 20] }[k];
+  return `<span class="icon i${k} ${size}" aria-hidden="true" style="--x:${base[0] + x}%;--y:${base[1] + y}%;--h:${140 + (h % 61)}deg"></span>`;
 };
 const CHEV = `<span class="chev">›</span>`;
 const MARK = {

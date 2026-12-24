@@ -18,6 +18,8 @@ uniform vec2 radius;
 uniform float focus;
 uniform float cellSize;
 uniform vec4 scan;
+uniform vec3 accent;
+uniform vec3 deep;
 float g(float x){return exp(-x*x);}
 vec2 rotate2(vec2 p,float r){
   float s=sin(r),c=cos(r);
@@ -41,16 +43,16 @@ vec3 chrome(vec3 ray,float t){
   float y=ray.y+.23*ray.x+.12*ray.z;
   float x=ray.x-.2*ray.z;
   float light=.55+.45*cos(3.1*x+.92*ray.z+t*.45);
-  vec3 tint=mix(vec3(.50,.48,.57),vec3(.37,.245,.88),.5+.5*sin(3.6*x-1.6*y+.8*t));
-  vec3 col=vec3(.034,.031,.052);
+  vec3 tint=mix(vec3(.47,.46,.44),accent*.62,.32+.32*sin(3.6*x-1.6*y+.8*t));
+  vec3 col=vec3(.026,.025,.024);
   col+=tint*(.36*g((y+.53)*3.8)+.24*g((y-.74)*3.5));
-  col+=vec3(.16,.107,.32)*g((x-.6)*4.)*g((y-.34)*2.4);
-  col+=vec3(.42,.38,.55)*g((y-.47)*6.)*(.2+.8*light);
-  col+=vec3(.61,.64,.69)*smoothstep(.44,.47,y)*(1.-smoothstep(.48,.645,y))*light;
-  col+=vec3(.54,.54,.68)*g((y-.43)*47.)*light;
-  col+=vec3(.65,.61,.76)*g((x+.69)*22.)*g((y+.19)*2.9);
-  col+=vec3(.3,.24,.59)*g((y+.71)*19.)*(.7-.51*x);
-  col+=vec3(.54,.56,.69)*g((y+.724)*90.)*(.7-.51*x);
+  col+=deep*.3*g((x-.6)*4.)*g((y-.34)*2.4);
+  col+=vec3(.40,.39,.37)*g((y-.47)*6.)*(.2+.8*light);
+  col+=vec3(.60,.59,.56)*smoothstep(.44,.47,y)*(1.-smoothstep(.48,.645,y))*light;
+  col+=vec3(.56,.55,.52)*g((y-.43)*47.)*light;
+  col+=vec3(.62,.60,.56)*g((x+.69)*22.)*g((y+.19)*2.9);
+  col+=deep*.55*g((y+.71)*19.)*(.7-.51*x);
+  col+=accent*.75*g((y+.724)*90.)*(.7-.51*x);
   return col;
 }
 // Ordered thresholds stay fixed in screen space as the metal flows beneath.
@@ -120,12 +122,12 @@ void main(){
   vec3 ray=reflect(normalize(vec3(raw*.32,-1.)),n);
   vec3 col=chrome(ray,t);
   // A brushed silver highlight follows the wet curvature of the surface.
-  col+=vec3(.11,.096,.14)*g((ray.z-.55)*7.)*smoothstep(-.4,.8,ray.x);
-  col*=.84;
-  col+=vec3(.22,.17,.38)*pow(1.-n.z,2.);
-  col+=vec3(.13,.10,.24)*g(reach*5.)*mouse.z;
-  col+=vec3(.24,.19,.46)*length(wake);
-  col+=vec3(.32,.29,.49)*g((ray.y+.3*ray.x+.21)*36.)*g((ray.x-.27)*2.)*mouse.z*g(reach*3.4);
+  col+=vec3(.105,.10,.095)*g((ray.z-.55)*7.)*smoothstep(-.4,.8,ray.x);
+  col*=.74;
+  col+=accent*.3*pow(1.-n.z,2.);
+  col+=accent*.1*g(reach*5.)*mouse.z;
+  col+=accent*.22*length(wake);
+  col+=accent*.3*g((ray.y+.3*ray.x+.21)*36.)*g((ray.x-.27)*2.)*mouse.z*g(reach*3.4);
   // Refract the stroke with the moving metal. Older ink opens out into
   // two filaments and dissolves as the height field settles.
   vec2 bend=.035*ray.xy+.063*wake;
@@ -158,6 +160,11 @@ void main(){
   const u = (name) => gl.getUniformLocation(program, name);
   const time = u('time'), resolution = u('resolution'), mouse = u('mouse'), lens = u('lens[0]'), radius = u('radius');
   const focus = u('focus'), cellSize = u('cellSize'), scan = u('scan');
+  // The surface takes its colours from the app's palette.
+  const css = getComputedStyle(document.documentElement);
+  const rgb = (name) => { const h = css.getPropertyValue(name).trim().replace('#', ''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255); };
+  gl.uniform3f(u('accent'), ...rgb('--accent'));
+  gl.uniform3f(u('deep'), ...rgb('--accent-deep'));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const still = new URLSearchParams(location.search).get('t');
   let t = Number(still) || 0, scale = 1, last = 0, frame = 0, dirty = true;
