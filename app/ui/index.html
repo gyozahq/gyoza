@@ -10,22 +10,32 @@
 </head>
 <body>
   <aside id="side" data-glass>
-    <div class="drag top" data-tauri-drag-region><img class="brand" src="mark.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>gyoza</span></div>
+    <div class="drag top" data-tauri-drag-region><img class="brand" src="mark.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>gyoza</span>
+      <span class="tops"><a href="#/threads" title="Search threads"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 10.2L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a><a href="#/new" title="New task"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h-6a1 1 0 00-1 1v9a1 1 0 001 1h9a1 1 0 001-1v-6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.3 1.9l1.8 1.8-6 6-2.3.5.5-2.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a></span></div>
     <div class="scroll">
-      <a class="nav newthread" id="nav-new" href="#/new"><span class="icon plus-i" aria-hidden="true">+</span><span class="lbl">New task</span></a>
       <div id="needs"></div>
-      <div class="head"><span>Projects</span><a class="plus" href="#/projects/new" title="Add a project">+</a></div>
-      <div id="projects"></div>
-      <div class="head"><span>Always-on agents</span><a class="plus" href="#/agents/new" title="New agent">+</a></div>
+      <div class="head"><span>Agents</span><a class="plus" href="#/agents/new" title="New agent">+</a></div>
       <div id="agents"></div>
+      <div class="head"><span>Threads</span><a class="plus" href="#/new" title="New task">+</a></div>
+      <div id="threads"></div>
     </div>
-    <nav class="dock">
-      <a class="nav dk" href="#/levels" title="Knowledge"><svg viewBox="0 0 16 16"><path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Knowledge</a>
-      <a class="nav dk" href="#/team" title="Team"><svg viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 13.5c.5-2.4 2.2-3.7 4.2-3.7s3.7 1.3 4.2 3.7M10.6 3.4a2.3 2.3 0 010 4.3M12 9.9c1.2.5 2 1.7 2.3 3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Team</a>
-      <a class="nav dk" href="#/connectors" title="Connectors"><svg viewBox="0 0 16 16"><path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.6a3.8 3.8 0 01-7.6 0zM8 11.2v3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>Connectors</a>
-      <a class="nav dk" href="#/settings" title="Connections"><svg viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 6.5h12" stroke="currentColor" stroke-width="1.3"/></svg>Connections</a>
-    </nav>
-    <div class="update" id="update"></div>
+    <div class="bottom">
+      <button class="me" id="me" title="You">·</button>
+      <nav class="icons">
+        <a class="nav ic" href="#/threads" title="Threads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h8M5 8h8M5 12h8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="2.5" cy="4" r=".7" fill="currentColor"/><circle cx="2.5" cy="8" r=".7" fill="currentColor"/><circle cx="2.5" cy="12" r=".7" fill="currentColor"/></svg></a>
+        <a class="nav ic" href="#/levels" title="Knowledge"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="nav ic" href="#/shared" title="Shared with the workspace"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="nav ic" href="#/connectors" title="Connectors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.6a3.8 3.8 0 01-7.6 0zM8 11.2v3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      </nav>
+      <div class="menu" id="menu" hidden>
+        <div class="who" id="menu-who"></div>
+        <a href="#/settings">Settings<span>⌘,</span></a>
+        <a href="#/data">Usage</a>
+        <a href="#/team">Agent messages</a>
+        <button disabled>Switch workspace<span>Soon</span></button>
+        <div class="update" id="update"></div>
+      </div>
+    </div>
   </aside>
   <main data-glass>
     <div class="drag bar" data-tauri-drag-region><div class="crumb" id="crumb"></div><div class="acts" id="acts"></div></div>

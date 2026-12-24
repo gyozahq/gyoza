@@ -567,3 +567,49 @@ details.learnt .lt { margin: 8px 0 0 14px; }
 #tpick .lg.tile { line-height: 13px; font-size: 8px; border-radius: 3px; }
 .member .s { width: 6px; height: 6px; border-radius: 50%; background: #3a3a3a; display: inline-block; }
 .member .s.ok { background: var(--yuzu); }
+
+/* Sidebar: top icons, flat thread list, bottom account + icon row */
+.drag.top .tops { margin-left: auto; display: flex; gap: 2px; padding-right: 10px; }
+.drag.top .tops a, .icons .ic { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; color: var(--text-2); }
+.drag.top .tops a:hover, .icons .ic:hover, .icons .ic.on { background: #1a1a1a; color: var(--text); }
+.drag.top svg, .icons svg { width: 16px; height: 16px; }
+a.trow { display: block; padding: 7px 10px; border-radius: 8px; color: var(--text); }
+a.trow:hover, a.trow.on { background: #181818; }
+a.trow .tt { display: flex; gap: 8px; font-size: 13px; }
+a.trow .tt .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.trow .tt .meta { color: var(--dim-text); font-size: 11px; }
+a.trow .tp { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11.5px; color: var(--dim-text); white-space: nowrap; overflow: hidden; }
+a.trow .tp .tile { font: 500 9px/14px var(--mono); padding: 0 3px; border-radius: 3px; background: #1c1c1c; color: var(--text-2); }
+a.trow .tp .mark { width: 11px; height: 11px; opacity: .6; }
+a.trow.more { color: var(--text-2); font-size: 12px; }
+.side-empty { padding: 8px 10px; color: var(--dim-text); font-size: 12.5px; }
+#side { grid-template-rows: 58px 1fr auto; }
+.bottom { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px; border-top: 1px solid #1f1f1f; }
+.bottom .me { width: 28px; height: 28px; border-radius: 8px; border: 0; background: #1c1c1c; color: var(--text); font: 500 12px var(--sans, inherit); cursor: pointer; }
+.bottom .icons { display: flex; gap: 2px; margin-left: auto; }
+.menu { position: absolute; left: 8px; right: 8px; bottom: 52px; background: #151515; border: 1px solid #262626; border-radius: 12px; padding: 6px; box-shadow: 0 12px 40px #0008; z-index: 20; }
+.menu .who { display: grid; padding: 8px 10px 10px; border-bottom: 1px solid #222; margin-bottom: 4px; font-size: 13px; }
+.menu .who span { color: var(--dim-text); font-size: 11.5px; }
+.menu a, .menu button { display: flex; justify-content: space-between; width: 100%; padding: 8px 10px; border-radius: 7px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.menu a:hover { background: #1f1f1f; }
+.menu button:disabled { color: var(--dim-text); cursor: default; }
+.menu span { color: var(--dim-text); font-size: 11.5px; }
+.menu .update:empty { display: none; }
+/* Threads page */
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+.tabs a { padding: 6px 12px; border-radius: 8px; border: 1px solid #222; color: var(--text-2); font-size: 13px; }
+.tabs a.on { background: #1c1c1c; color: var(--text); }
+input.search { width: 100%; padding: 9px 12px; margin-bottom: 10px; border-radius: 9px; border: 1px solid #222; background: #0e0e0e; color: var(--text); font: inherit; font-size: 13px; outline: none; }
+input.search:focus { border-color: #333; }
+.chat-row .lock svg { width: 13px; height: 13px; color: var(--dim-text); }
+#lt-box { display: none; margin-bottom: 18px; }
+.show-learned #lt-box { display: block; }
+a.tlr { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 8px; color: var(--text); font-size: 13.5px; }
+a.tlr:hover { background: #161616; }
+a.tlr .mk { width: 14px; display: inline-flex; opacity: .7; } a.tlr .mk svg, a.tlr .mk img { width: 13px; height: 13px; }
+a.tlr .tt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.tlr .lock { display: inline-flex; flex: none; } a.tlr .lock svg { width: 12px; height: 12px; color: var(--dim-text); }
+a.tlr .pj { margin-left: auto; flex: none; color: var(--dim-text); font-size: 12px; }
+a.tlr .wh { flex: none; width: 34px; text-align: right; color: var(--dim-text); font-size: 11.5px; }
+a.trow .tt .meta { text-transform: none; letter-spacing: 0; font-family: inherit; }
+.menu .update { padding: 0; margin: 0; } .menu .update > * { margin: 0 !important; padding-left: 10px !important; }

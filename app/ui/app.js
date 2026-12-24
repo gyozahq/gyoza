@@ -113,6 +113,11 @@ function currentProject() {
   return -1;
 }
 
+// Every thread across projects, newest first, with its project.
+const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
+const trow = (c) => `<a class="trow" href="#/chat/${encodeURIComponent(c.id)}"><span class="tt"><span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></span>
+  <span class="tp"><span class="tile">${esc(c.project.slice(0, 2).toUpperCase())}</span>${esc(c.project)}${MARK[c.tool] ? ` · ${MARK[c.tool]}` : ""}</span></a>`;
+
 function drawSide() {
   drawNeeds();
   $("agents").innerHTML = data.agents.map((a) => {
@@ -120,28 +125,17 @@ function drawSide() {
     return `<a class="row" href="#/agents/${encodeURIComponent(a.name)}">${icon(a.name, "")}
       <span class="lbl">${esc(a.name)}</span>${st ? dither(st) : `<span class="meta">${ago(a.last)}</span>`}</a>`;
   }).join("") || `<div class="side-empty">None yet</div>`;
-  const here = currentProject();
-  $("projects").innerHTML = data.projects.map((p, i) => {
-    const show = opened.has(p.path) || i === here;
-    return `<div class="proj ${show ? "open" : ""}"><a class="row" href="#/projects/${i}" data-path="${esc(p.path)}"><span class="tile">${esc(p.name[0].toUpperCase())}</span>
-      <span class="lbl">${esc(p.name)}</span><span class="meta">${ago(p.time)}</span><span class="newt" title="New thread">+</span></a>
-      ${show ? `<div class="threads">${p.chats.slice(0, 6).map((c) => `<a class="thread" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="lbl">${esc(chatTitle(c.title))}</span><span class="meta">${ago(c.time)}</span></a>`).join("")}
-        ${p.chats.length > 6 ? `<a class="thread more" href="#/projects/${i}">All ${p.chats.length} threads</a>` : ""}</div>` : ""}</div>`;
-  }).join("") || `<div class="side-empty">No chats found</div>`;
-  $("projects").querySelectorAll(".proj > a.row").forEach((a) => (a.onclick = (e) => {
-    const path = a.dataset.path;
-    if (e.target.classList.contains("newt")) return; // the + opens the new thread screen
-    if (location.hash === a.getAttribute("href")) { e.preventDefault(); opened.has(path) ? opened.delete(path) : opened.add(path); keepOpened(); drawSide(); return; }
-    opened.add(path); keepOpened();
-  }));
+  const all = threadList();
+  $("threads").innerHTML = all.slice(0, 30).map(trow).join("") + (all.length > 30 ? `<a class="trow more" href="#/threads">All ${all.length} threads</a>` : "")
+    || `<div class="side-empty">No threads yet</div>`;
   mark();
 }
 
 function mark() {
   const h = location.hash || "#/new";
-  document.querySelectorAll("aside a.row, aside a.nav, aside a.thread").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")
+  document.querySelectorAll("aside a.row, aside a.nav, aside a.trow").forEach((a) => a.classList.toggle("on", h === a.getAttribute("href")
     || (a.classList.contains("nav") && a.getAttribute("href") !== "#/new" && h.startsWith(a.getAttribute("href") + "/"))));
-  document.querySelector('aside a.dk[href="#/levels"]')?.classList.toggle("on", /^#\/(levels|curator|data)/.test(h));
+  document.querySelector('aside a.ic[href="#/levels"]')?.classList.toggle("on", /^#\/(levels|curator)/.test(h));
 }
 function chatProjectHref(h) {
   const id = decodeURIComponent(h.slice(7));
@@ -647,7 +641,11 @@ async function chat(id) {
       ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
       ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
     </details>` : "";
-  page(`${summary}<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
+  page(`<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
+  if (summary) {
+    $("acts").insertAdjacentHTML("afterbegin", `<button class="copybtn sm ghost" id="learned">Learned</button>`);
+    $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
+  }
   const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
   let n = 0;
   const one = (t, i) => {
@@ -921,6 +919,25 @@ function empty(big, small) {
   document.querySelector("main").appendChild(e);
 }
 
+// ---------- Threads: every thread, searchable; the ones shared with the workspace ----------
+async function threadsPage(tab = "") {
+  crumb("Threads");
+  let shared = null;
+  if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
+  const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList();
+  page(`<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
+    <input class="search" id="q" placeholder="Search threads" autocomplete="off">
+    <div id="tl"></div>`);
+  const draw = (q = "") => ($("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) =>
+    `<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
+      ${tab ? "" : `<span class="lock" title="Only you">${LOCK}</span>`}<span class="pj">${esc(c.project)}</span><span class="wh">${ago(c.time)}</span></a>`).join("")
+    || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`);
+  draw();
+  $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
+  if (!tab) $("q").focus();
+}
+const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
+
 // ---------- Router: #/new, #/levels/<scope>, #/curator, #/data, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/chat/<id> ----------
 function route() {
   clearEmpty();
@@ -940,6 +957,8 @@ function route() {
   if (kind === "team") return teamPage();
   if (kind === "settings") return connections();
   if (kind === "connectors") return connectorsPage();
+  if (kind === "threads") return threadsPage(arg);
+  if (kind === "shared") return threadsPage("shared");
   return home();
 }
 // ---------- Updates: the engine (`gyoza update`) and the app itself, from one control ----------
@@ -974,6 +993,14 @@ async function runUpdate() {
   setTimeout(() => drawUpdate(), 6000);
   loadSide();
 }
+
+// The person's menu, bottom left: settings, usage, updates.
+$("me").onclick = (e) => { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
+$("menu").onclick = (e) => { e.stopPropagation(); if (e.target.closest("a")) $("menu").hidden = true; };
+document.addEventListener("click", () => ($("menu").hidden = true));
+document.addEventListener("keydown", (e) => { if (e.metaKey && e.key === ",") { e.preventDefault(); location.hash = "#/settings"; } });
+json(["view", "workspace"]).then((w) => { $("me").textContent = (w.me?.name || "?")[0].toUpperCase(); $("menu-who").innerHTML = `<b>${esc(w.me?.name || "")}</b><span>${esc(w.name || "")}</span>`; })
+  .catch(() => { $("me").textContent = "Y"; $("menu-who").innerHTML = `<b>You</b><span>This Mac</span>`; });
 
 window.addEventListener("hashchange", route);
 loadSide().then(route);
