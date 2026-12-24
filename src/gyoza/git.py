@@ -90,10 +90,45 @@ def undo(folder: str, path: str) -> dict:
     return {"ok": True}
 
 
+def conflicts(folder: str | Path) -> list[str]:
+    """Files an unfinished merge in this folder still has in conflict."""
+    return [p for p in _git(folder, "diff", "--name-only", "--diff-filter=U", "-z", check=False).split("\0") if p]
+
+
+def _merging(folder: str | Path) -> bool:
+    return bool(_git(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False))
+
+
+def _merge(folder: Path, ref: str, keep: bool = False) -> list[str]:
+    """Merge `ref` into the folder's branch and return the files in conflict. A merge that stops is
+    undone, unless `keep` leaves its conflicts in place to be resolved."""
+    if _merging(folder):
+        raise SystemExit(f"{folder.name} has an unfinished merge; finish it first.")
+    p = subprocess.run(["git", "-C", str(folder), "merge", "--no-edit", ref], capture_output=True, text=True, timeout=120)
+    if not p.returncode:
+        return []
+    files = conflicts(folder)
+    if _merging(folder) and not (files and keep):
+        _git(folder, "merge", "--abort")
+    if not files:
+        raise SystemExit((p.stderr or p.stdout).strip() or "git merge failed")
+    return files
+
+
+def base(copy: str | Path) -> str:
+    """What the main checkout is on now: its branch, or its commit when it is on none."""
+    repo = main_repo(copy)
+    return _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
+
+
 def commit(folder: str, message: str) -> dict:
     f = Path(folder).expanduser()
+    top = Path(_git(f, "rev-parse", "--show-toplevel"))
+    left = [p for p in conflicts(f) if (top / p).is_file() and b"\n<<<<<<< " in b"\n" + (top / p).read_bytes()]
+    if left:
+        raise SystemExit(f"Still in conflict: {', '.join(left)}")
     _git(f, "add", "-A")
-    if not _git(f, "diff", "--cached", "--name-only"):
+    if not _git(f, "diff", "--cached", "--name-only") and not _merging(f):
         raise SystemExit("Nothing to commit.")
     _git(f, "commit", "-m", message or "Changes from Gyoza")
     return {"commit": _git(f, "rev-parse", "--short", "HEAD")}
@@ -116,7 +151,8 @@ def pull_request(folder: str, title: str = "") -> dict:
 
 
 def merge_back(folder: str) -> dict:
-    """Merge a thread's copy into the branch it came from, in the main checkout, then remove the copy."""
+    """Merge a thread's copy into the main checkout's branch, then remove the copy. If they conflict,
+    nothing changes and the result lists the files."""
     f = Path(folder).expanduser().resolve()
     if not is_copy(f):
         raise SystemExit("This thread works in the project folder itself; there is no copy to merge.")
@@ -125,10 +161,28 @@ def merge_back(folder: str) -> dict:
     repo, branch = main_repo(f), _git(f, "branch", "--show-current")
     if _git(repo, "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit(f"{repo.name} has uncommitted changes; commit or stash them, then merge.")
-    _git(repo, "merge", "--no-edit", branch)
+    into, files = base(f), _merge(repo, branch)
+    if files:
+        return {"merged": "", "into": into, "repo": str(repo), "conflicts": files}
     _git(repo, "worktree", "remove", str(f))
     _git(repo, "branch", "-d", branch, check=False)
-    return {"merged": branch, "into": _git(repo, "branch", "--show-current"), "repo": str(repo)}
+    return {"merged": branch, "into": into, "repo": str(repo), "conflicts": []}
+
+
+def update(folder: str) -> dict:
+    """Merge the main checkout's branch into a thread's copy. Conflicts stay in the copy to be resolved;
+    an earlier merge whose conflicts are all resolved is finished first."""
+    f = Path(folder).expanduser().resolve()
+    if not is_copy(f):
+        raise SystemExit("This thread works in the project folder itself; there is no copy to update.")
+    source = base(f)
+    if _merging(f):
+        if left := conflicts(f):
+            return {"from": source, "conflicts": left}
+        commit(str(f), f"Merge {source}")
+    if _git(f, "status", "--porcelain"):
+        raise SystemExit("Commit or undo the changes in this copy first.")
+    return {"from": source, "conflicts": _merge(f, source, keep=True)}
 
 
 def checkpoint(folder: str) -> dict:

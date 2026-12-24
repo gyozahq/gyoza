@@ -211,9 +211,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
 def changes(folder: str, limit: int = 400_000) -> dict:
     """What changed in a folder: the files and one diff, new files included. On a branch that is everything
     since it left its base, committed or not, with its commits; elsewhere only what is not committed."""
-    from .git import branch_start, is_copy, main_repo
+    from . import git as repo_git
 
-    f = Path(folder).expanduser()
+    f =Path(folder).expanduser()
     git = lambda *a: subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", *a], capture_output=True, text=True, timeout=20)  # noqa: E731
     if git("rev-parse", "--is-inside-work-tree").returncode:
         return {"git": False, "files": [], "diff": ""}
@@ -226,7 +226,7 @@ def changes(folder: str, limit: int = 400_000) -> dict:
                 next(entries, None)  # the old name of a renamed file
     diff, branch = "", {}
     if git("rev-parse", "HEAD").returncode == 0:
-        branch = branch_start(f)
+        branch = repo_git.branch_start(f)
         since = branch.get("start") or "HEAD"
         diff = git("diff", since, "--no-color", "--no-ext-diff").stdout
         pending = {x["path"] for x in files}
@@ -235,11 +235,12 @@ def changes(folder: str, limit: int = 400_000) -> dict:
     for x in files:  # new files, shown without touching git's index
         if x["status"] == "??" and len(diff) < limit:
             diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
-    copy = is_copy(f)
+    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
     return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
             "base": branch.get("base", ""), "commits": branch.get("commits", []),
             "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
-            "repo": str(main_repo(f) or f) if copy else str(f),
+            "conflicts": repo_git.conflicts(f), "into": repo_git.base(f) if copy else "",
+            "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
             "remote": bool(git("remote").stdout.strip())}
 
 
