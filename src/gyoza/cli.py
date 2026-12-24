@@ -304,6 +304,15 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.projects() if argv[1] == "projects" else local.chat(argv[2]), default=str))
         return 0
+    if argv[:1] == ["scripts"] and len(argv) == 2:
+        from . import run
+
+        print(json.dumps(run.scripts(argv[1])))
+        return 0
+    if argv[:1] == ["exec"] and len(argv) == 3:
+        from . import run
+
+        return run.run(argv[1], argv[2])
     if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
         from . import knowledge
 

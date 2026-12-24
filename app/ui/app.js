@@ -1140,21 +1140,82 @@ function newProject() {
 }
 
 // ---------- Changes: the folder's git diff beside the thread ----------
+// The side pane shows either the folder's changes or its run pane.
 function acts(folder) {
-  $("acts").innerHTML = `<button class="act" id="act-changes">Changes</button>`;
-  $("act-changes").classList.toggle("on", !$("changes").hidden);
-  $("act-changes").onclick = () => {
-    const c = $("changes");
-    c.hidden = !c.hidden;
-    main.parentElement.classList.toggle("split", !c.hidden);
-    $("act-changes").classList.toggle("on", !c.hidden);
-    if (!c.hidden) showChanges(folder);
+  $("acts").innerHTML = `<button class="act" id="act-run">Run</button><button class="act" id="act-changes">Changes</button>`;
+  const c = $("changes");
+  const mark = () => {
+    $("act-changes").classList.toggle("on", !c.hidden && c.dataset.mode !== "run");
+    $("act-run").classList.toggle("on", !c.hidden && c.dataset.mode === "run");
   };
-  if (!$("changes").hidden) showChanges(folder);
+  const open = (mode) => {
+    const same = !c.hidden && (c.dataset.mode || "changes") === mode;
+    c.hidden = same; c.dataset.mode = mode;
+    main.parentElement.classList.toggle("split", !c.hidden);
+    mark();
+    if (!c.hidden) (mode === "run" ? showRun : showChanges)(folder);
+  };
+  $("act-changes").onclick = () => open("changes");
+  $("act-run").onclick = () => open("run");
+  mark();
+  if (!c.hidden) (c.dataset.mode === "run" ? showRun : showChanges)(folder);
+}
+
+// ---------- Run: the project's own commands, with output the agent can be handed ----------
+const runs = {};  // folder -> { id, cmd, lines, code, ms }, kept while you move between pages
+async function showRun(folder) {
+  const c = $("changes");
+  if (c.hidden || c.dataset.mode !== "run") return;
+  const r = runs[folder], recent = JSON.parse(localStorage.getItem(`runs:${folder}`) || "[]");
+  const list = c.dataset.scriptsFor === folder ? JSON.parse(c.dataset.scripts || "[]") : null;
+  c.innerHTML = `<div class="ch-head">Run<span>${esc(folder.split("/").filter(Boolean).pop())}</span></div>
+    <form class="run-cmd" id="run-form"><input name="cmd" placeholder="Any command, e.g. npm test" autocomplete="off" value="${esc(r && r.code == null ? r.cmd : "")}"><button class="act">${r && r.code == null ? "Stop" : "Run"}</button></form>
+    <div class="run-list">${list ? [...recent.map((x) => ({ name: x, cmd: x })), ...list.filter((x) => !recent.includes(x.cmd))].slice(0, 14)
+      .map((x) => `<button type="button" class="chip" data-cmd="${esc(x.cmd)}" title="${esc(x.cmd)}">${esc(x.name)}</button>`).join("") : BUN}</div>
+    ${r ? `<div class="run-state">${esc(r.cmd)} · ${r.code == null ? "running" : r.code === 0 ? `done in ${dur(r.ms)}` : r.code < 0 ? `stopped after ${dur(r.ms)}` : `exit ${r.code} after ${dur(r.ms)}`}
+      ${r.code != null && r.lines.length && $("say") ? `<button type="button" class="act" id="run-send">Send output to the agent</button>` : ""}</div>
+      <pre class="run-out" id="run-out">${esc(r.lines.slice(-800).join("\n"))}</pre>` : `<div class="side-empty">Pick a command or type one. Output shows here.</div>`}`;
+  const out = $("run-out");
+  if (out) out.scrollTop = out.scrollHeight;
+  if (!list) json(["scripts", folder]).catch(() => []).then((x) => { c.dataset.scriptsFor = folder; c.dataset.scripts = JSON.stringify(x); showRun(folder); });
+  const start = (cmd) => {
+    cmd = cmd.trim();
+    if (!cmd || (runs[folder] && runs[folder].code == null)) return;
+    localStorage.setItem(`runs:${folder}`, JSON.stringify([cmd, ...recent.filter((x) => x !== cmd)].slice(0, 6)));
+    const run = (runs[folder] = { id: crypto.randomUUID(), cmd, lines: [], code: null, ms: 0 });
+    const ch = new window.__TAURI__.core.Channel();
+    let queued = false;
+    ch.onmessage = (line) => {
+      let e;
+      try { e = JSON.parse(line); } catch { return; }
+      if (e.t === "out") run.lines.push(e.text);
+      if (e.t === "done") Object.assign(run, { code: e.code, ms: e.ms });
+      const o = $("run-out");
+      if (e.t === "out" && o && runs[folder] === run) { o.textContent += (o.textContent ? "\n" : "") + e.text; if (o.scrollHeight - o.scrollTop - o.clientHeight < 200) o.scrollTop = o.scrollHeight; }
+      else if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; showRun(folder); }); }
+    };
+    window.__TAURI__.core.invoke("exec", { args: [folder, cmd], id: run.id, onEvent: ch })
+      .catch((err) => { run.lines.push(String(err)); run.code ??= -1; showRun(folder); });
+    showRun(folder);
+  };
+  $("run-form").onsubmit = (e) => {
+    e.preventDefault();
+    const now = runs[folder];
+    if (now && now.code == null) return window.__TAURI__.core.invoke("stop", { id: now.id });
+    start(e.target.elements.cmd.value);
+  };
+  c.querySelectorAll(".run-list .chip").forEach((b) => (b.onclick = () => start(b.dataset.cmd)));
+  if ($("run-send")) $("run-send").onclick = () => {
+    const say = $("say");
+    say.value = `I ran \`${r.cmd}\` and it ${r.code === 0 ? "finished" : `exited with code ${r.code}`}. Output (last lines):\n\`\`\`\n${r.lines.slice(-120).join("\n").slice(-12000)}\n\`\`\`\n${r.code === 0 ? "" : "Please fix it."}`;
+    say.dispatchEvent(new Event("input"));
+    say.focus();
+  };
 }
 
 async function showChanges(folder) {
   const c = $("changes");
+  if (c.dataset.mode === "run") return showRun(folder);
   c.innerHTML = BUN;
   let d;
   try { d = await json(["view", "changes", folder]); } catch (e) { c.innerHTML = `<p class="none">Could not read changes: ${esc(e)}</p>`; return; }
