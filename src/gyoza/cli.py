@@ -233,6 +233,30 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps(team.members()))
         return 0
+    if argv[:2] in (["view", "workspace"], ["view", "shared"]) or argv[:1] in (["workspace"], ["share"]):
+        from . import workspace as ws
+
+        if argv == ["view", "workspace"]:
+            print(json.dumps(ws.view()))
+        elif argv == ["view", "shared"]:
+            print(json.dumps(ws.shared()))
+        elif argv[:2] == ["share", "chat"] and len(argv) >= 4 and argv[3] in ("on", "off"):
+            ws.share_chat(argv[2], argv[3] == "on", " ".join(argv[4:]))
+            print(json.dumps(ws.shared()))
+        elif argv[1:2] == ["invite"]:
+            print(json.dumps(ws.invite()))
+        elif argv[1:2] in (["rename"], ["me"], ["revoke"], ["remove"]) and len(argv) >= 3:
+            fn = {"rename": ws.rename, "me": ws.set_me, "revoke": ws.revoke, "remove": ws.remove}[argv[1]]
+            fn(" ".join(argv[2:]) if argv[1] in ("rename", "me") else argv[2])
+            print(json.dumps(ws.view()))
+        elif argv[1:2] == ["sharing"] and len(argv) == 4:
+            ws.sharing(argv[2], argv[3])
+            print(json.dumps(ws.view()))
+        else:
+            print("usage: gyoza workspace invite|rename <name>|me <name>|revoke <code>|remove <member>|sharing <chats|skills|knowledge> <value>;"
+                  " gyoza share chat <id> on|off [title]; gyoza view workspace|shared", file=sys.stderr)
+            return 2
+        return 0
     if argv[:2] == ["view", "connectors"]:
         from . import chat
 
