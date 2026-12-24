@@ -97,6 +97,17 @@ def branch_start(folder: str | Path) -> dict:
     return {"base": base, "start": start, "commits": commits}
 
 
+def work(folder: str | Path) -> str:
+    """The work in a copy so far, as text: its commits, the size of its changes and its new files.
+    Empty when nothing was done yet."""
+    b = branch_start(folder)
+    parts = {"Commits": "\n".join(f"{c['id']} {c['title']}" for c in b.get("commits", [])[:40]),
+             "Changed files": _git(folder, "diff", "--stat", "--stat-count=40", b.get("start") or "HEAD", check=False),
+             "New files, not committed": "\n".join(
+                 _git(folder, "ls-files", "--others", "--exclude-standard", check=False).splitlines()[:40])}
+    return "\n\n".join(f"{name}:\n{text}" for name, text in parts.items() if text)
+
+
 def undo(folder: str, path: str) -> dict:
     """Put one file back the way it is in the last commit (a new file is deleted)."""
     f = Path(folder).expanduser()

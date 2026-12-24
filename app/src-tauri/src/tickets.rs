@@ -28,6 +28,7 @@ pub struct Ticket {
     pub branch: String,
     pub chat: String,
     pub session: String,
+    pub note: String,
     pub created: f64,
     pub updated: f64,
     #[serde(flatten)]
@@ -46,6 +47,7 @@ pub struct Fields {
     branch: Option<String>,
     chat: Option<String>,
     session: Option<String>,
+    note: Option<String>,
 }
 
 /// A ticket's own copy of the repo, as `gyoza git copy` prints it.
@@ -162,6 +164,7 @@ impl Tickets {
                 (&mut t.branch, fields.branch),
                 (&mut t.chat, fields.chat),
                 (&mut t.session, fields.session),
+                (&mut t.note, fields.note),
             ] {
                 if let Some(new) = new {
                     *old = new;
@@ -175,7 +178,7 @@ impl Tickets {
     /// Marks the ticket doing. `isolate` makes its copy of the repo from a folder and a name, only if it has none.
     pub fn begin(&self, id: &str, isolate: impl FnOnce(&str, &str) -> Result<RepoCopy>) -> Result<Begun> {
         let t = self.load()?.find(id)?.clone();
-        let mut fields = Fields { status: Some("doing".into()), ..Fields::default() };
+        let mut fields = Fields { status: Some("doing".into()), note: Some(String::new()), ..Fields::default() };
         if t.copy.is_empty() || !Path::new(&t.copy).exists() {
             let name: String = format!("{} {}", t.id, t.title).chars().take(40).collect();
             let made = isolate(&t.project, &name)?;
@@ -234,7 +237,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("gyoza-tickets-{}", std::process::id()));
         let file = home.join(".gyoza/tickets.json");
         fs::create_dir_all(home.join(".gyoza")).unwrap();
-        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "later": 7}]}"#).unwrap();
+        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "later": 7}]}"#).unwrap();
         let python = |code: &str| {
             let mut c = Command::new("python3");
             c.args(["-c", &format!("import json; from gyoza import tickets as t; {code}")])
@@ -265,7 +268,7 @@ mod tests {
         let seen = python("print(json.dumps(t.all_tickets('/x/app')))").output().unwrap();
         let seen: Value = serde_json::from_slice(&seen.stdout).unwrap();
         assert_eq!(seen, serde_json::to_value(tickets.list("/x/app").unwrap()).unwrap());
-        assert_eq!((&seen[0]["status"], &seen[0]["branch"], &seen[0]["later"]), (&"done".into(), &"APP-1 Old".into(), &7.into()));
+        assert_eq!((&seen[0]["status"], &seen[0]["branch"], &seen[0]["note"], &seen[0]["later"]), (&"done".into(), &"APP-1 Old".into(), &"".into(), &7.into()));
 
         fs::write(&file, "half a fi").unwrap();
         assert!(tickets.add("/x/app", "New", "").is_err() && fs::read(&file).unwrap() == b"half a fi");

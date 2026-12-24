@@ -750,7 +750,7 @@ async function drawTickets(folder) {
     const id = ticketChat(t), live = liveCopies.has(t.copy);
     return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
-      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
+      <span class="tk-end"><span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
   const of = (s) => list.filter((t) => t.status === s), done = of("done");
   $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
@@ -817,7 +817,7 @@ async function ticketPage(id) {
   fit(); showStart();
 }
 
-// Sends one message. In a ticket's copy the ticket follows the run: doing, then review (back to do if it failed).
+// Sends one message. In a ticket's copy the ticket follows the run: doing, then how the run ended.
 async function runTurn(tool, folder, text, resume, box) {
   const turn = stream(tool, folder, text, resume, box);
   if (!isCopy(folder)) return turn;
@@ -825,9 +825,9 @@ async function runTurn(tool, folder, text, resume, box) {
   liveCopies.add(folder);
   try {
     const t = await tk("list", { folder: "" }).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
-    if (t) await tk("set", { id: t.id, fields: { status: "doing", agent: tool } }).catch(problem);
+    if (t) await tk("set", { id: t.id, fields: { status: "doing", agent: tool, note: "" } }).catch(problem);
     const e = await turn;
-    if (t) await tk("set", { id: t.id, fields: { status: e.ok === false ? "todo" : "review", ...(e.chat ? { chat: e.chat } : {}) } }).catch(problem);
+    if (t) await json(["tickets", "end", t.id, `ok=${e.ok === false ? "" : 1}`, `agent=${tool}`, `chat=${e.chat || ""}`, `limit=${e.limit || ""}`]).catch(problem);
     return e;
   } finally { liveCopies.delete(folder); $("tickets")?.redraw?.(); }
 }
@@ -1124,6 +1124,8 @@ const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+let limits = {}; // tool -> { resets, text } for the plans at their usage limit
+const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
 const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
@@ -1146,7 +1148,7 @@ async function fillModels(f) {
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
-      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(cap(g.plan || " "))}</span></div>
+      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
   };
@@ -1164,7 +1166,7 @@ async function fillModels(f) {
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
   f.pickTool = (tool) => { const k = kept(tool); set(tool, k.model || "", k.effort || ""); };
-  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; };
+  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) readLimits().then(draw); };
   pop.onclick = (e) => {
     e.stopPropagation();
     const b = e.target.closest("button");
@@ -1232,7 +1234,7 @@ function stream(tool, folder, text, resume, box) {
         park();
         said = e.text;
         out.innerHTML = md(said, folder);
-      } else if (e.t === "error") {
+      } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
         const ms = e.ms || Date.now() - t0;
