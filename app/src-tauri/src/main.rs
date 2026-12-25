@@ -4,6 +4,7 @@
 mod images;
 mod threads;
 mod tickets;
+mod usage;
 
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
@@ -80,8 +81,8 @@ fn tickets_begin(id: String) -> Result<Begun, String> {
 }
 
 #[tauri::command(async)]
-fn threads_projects() -> Result<Vec<Project>, String> {
-    Ok(Threads::open()?.projects())
+fn threads_projects(older: Option<bool>) -> Result<Vec<Project>, String> {
+    Ok(Threads::open()?.projects(older.unwrap_or(false)))
 }
 
 #[tauri::command(async)]
@@ -92,6 +93,12 @@ fn threads_live() -> Result<Vec<Thread>, String> {
 #[tauri::command(async)]
 fn threads_read(id: String, since: f64) -> Result<Chat, String> {
     Threads::open()?.read(id, since)
+}
+
+/// Tokens and cost between two times (seconds); an empty project or agent means all of them.
+#[tauri::command(async)]
+fn usage_report(since: f64, until: f64, project: String, tool: String) -> Result<serde_json::Value, String> {
+    usage::report(&Threads::open()?, since, until, &project, &tool)
 }
 
 /// One chat message: runs `gyoza chat ...` and passes each line it prints to the window as it arrives.
@@ -196,7 +203,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, chat, exec, stop, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, app_update])
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

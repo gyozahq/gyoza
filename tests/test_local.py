@@ -120,3 +120,22 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)
     assert local.chat(first["id"], seen)["turns"]
+
+    # An archive-only project is reachable from Show older and from a search inside the chat.
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    old = claude / "-site/archive.jsonl"
+    old.write_text("\n".join(map(json.dumps, [
+        {"type": "user", "cwd": str(archive), "message": {"content": "Plan the move"}},
+        {"type": "assistant", "message": {"content": "Bring the blue folders"}},
+    ])))
+    os.utime(old, (1, 1))
+    assert all(p["path"] != str(archive) for p in local.projects())
+    capsys.readouterr()
+    assert cli.main(["view", "projects", "--all"]) == 0
+    project = next(p for p in json.loads(capsys.readouterr().out) if p["path"] == str(archive))
+    thread, = project["chats"]
+    assert local.chat(thread["id"])["turns"][0]["request"] == "Plan the move"
+    assert cli.main(["search", "blue folders"]) == 0
+    hit, = json.loads(capsys.readouterr().out)
+    assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
