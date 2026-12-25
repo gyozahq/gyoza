@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { BellIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
@@ -24,7 +24,7 @@ import {
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { gyoza, isLive, type Tool } from "@/lib/gyoza"
-import { split } from "@/lib/steps"
+import { edited, split } from "@/lib/steps"
 
 /** What a turn was started by: a person's words, or the harness itself. */
 function Request({ text, files = [] }: { text: string; files?: string[] }) {
@@ -76,14 +76,43 @@ function Rewind({ folder, id }: { folder: string; id: string }) {
   )
 }
 
-function TurnView({ turn, running, rewind }: { turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string } }) {
+function TurnView({ turn, running, rewind, folder, onFile }: {
+  turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string }; folder: string; onFile: (path: string) => void
+}) {
   const { work, reply } = split(turn.steps)
+  const files = edited(work)
+  const changes = useQuery({ queryKey: ["changes", folder], queryFn: () => gyoza.changes(folder), enabled: !!folder && files.length > 0 })
+  const known = new Set((changes.data?.files ?? []).flatMap((f) => [f.path, f.from].filter(Boolean) as string[]))
   return (
     <div className="flex flex-col gap-4">
       {turn.request && <Request text={turn.request} files={turn.files} />}
       {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
       {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
       <Work steps={work} running={running} ms={turn.ms} />
+      {files.length > 0 && (
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card text-sm">
+          {files.map((f) => {
+            const name = f.path.split("/").pop()
+            const rel = f.path.startsWith(`${folder}/`) ? f.path.slice(folder.length + 1) : f.path
+            const live = known.has(rel) || known.has(f.path)
+            return (
+              <li key={f.path}>
+                {live ? (
+                  <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted" onClick={() => onFile(rel)}>
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="shrink-0 text-xs tabular-nums"><span className="text-good">+{f.added}</span> <span className="text-destructive">−{f.removed}</span></span>
+                  </button>
+                ) : (
+                  <p className="flex items-center gap-2 px-3 py-1.5 text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="shrink-0 text-xs tabular-nums">+{f.added} −{f.removed}</span>
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
     </div>
   )
@@ -111,6 +140,8 @@ function ThreadView({ id }: { id: string }) {
   const limits = useLimits()
   const began = useRef(false)
   const [panel, setPanel] = useState(panelWasOpen)
+  const [wide, setWide] = useState(false)
+  const [focus, setFocus] = useState("")
 
   const chat = recent(projects.data).find((c) => c.id === saved)
   const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || ""
@@ -152,13 +183,14 @@ function ThreadView({ id }: { id: string }) {
   }
 
   const toggle = () => setPanel((panelWasOpen = !panel))
+  const openFile = (path: string) => { setFocus(path); setPanel((panelWasOpen = true)) }
   // What the panel sends is an ordinary reply, allowed to edit because it asks for a change.
   const ask = (text: string) => submit({
     text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
   })
   return (
     <ResizablePanelGroup className="min-h-0">
-      <ResizablePanel id="thread" minSize={360}>
+      {!(panel && wide) && <ResizablePanel id="thread" minSize={360}>
         <div className="flex h-full flex-col">
           <div className="flex items-center pr-3">
             <div className="min-w-0 flex-1">
@@ -173,7 +205,7 @@ function ThreadView({ id }: { id: string }) {
                   {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
                   {turns.map((t, n) => (
                     <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`}>
-                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} />
+                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openFile} />
                     </MessageScrollerItem>
                   ))}
                   {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
@@ -198,12 +230,12 @@ function ThreadView({ id }: { id: string }) {
             <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} onSend={submit} />
           </div>
         </div>
-      </ResizablePanel>
+      </ResizablePanel>}
       {panel && folder && (
         <>
-          <ResizableHandle />
-          <ResizablePanel id="changes" defaultSize="42%" minSize={320}>
-            <ThreadPanel folder={folder} busy={busy} onAsk={ask} />
+          {!wide && <ResizableHandle />}
+          <ResizablePanel id="changes" defaultSize={wide ? "100%" : "42%"} minSize={320}>
+            <ThreadPanel folder={folder} busy={busy} onAsk={ask} wide={wide} onWide={setWide} focus={focus} />
           </ResizablePanel>
         </>
       )}

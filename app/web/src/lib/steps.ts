@@ -22,6 +22,47 @@ export function describe(step: Step): Line {
   return { kind: "other", title: words[0].toUpperCase() + words.slice(1), detail: "" }
 }
 
+const lines = (text: unknown) => String(text ?? "").split("\n").filter((l, n, all) => l || n < all.length - 1).length
+
+function addEdit(into: Map<string, { added: number; removed: number }>, path: string, added: number, removed: number) {
+  if (!path) return
+  const now = into.get(path) ?? { added: 0, removed: 0 }
+  into.set(path, { added: now.added + added, removed: now.removed + removed })
+}
+
+function fromPatch(into: Map<string, { added: number; removed: number }>, patch: string) {
+  let path = ""
+  for (const line of patch.split("\n")) {
+    const named = line.match(/^\+\+\+ [ab]\/(.+)$/) ?? line.match(/^@@ (.+)$/)
+    if (named) { path = named[1]; continue }
+    if (!path || line.startsWith("+++") || line.startsWith("---")) continue
+    if (line.startsWith("+")) addEdit(into, path, 1, 0)
+    if (line.startsWith("-")) addEdit(into, path, 0, 1)
+  }
+}
+
+/** Files a turn edited, with how many lines it added and removed. */
+export function edited(steps: Step[]) {
+  const files = new Map<string, { added: number; removed: number }>()
+  for (const step of steps) {
+    if (step.t !== "tool") continue
+    const { name, input } = step
+    if (step.patch) fromPatch(files, step.patch)
+    if (Array.isArray(input.files)) for (const path of input.files) addEdit(files, String(path), 0, 0)
+    if (!/^(edit|write|multiedit|notebookedit|apply_patch|file_change|patch)/i.test(name) && !step.patch) continue
+    const path = String(input.file_path ?? input.path ?? "")
+    if (Array.isArray(input.edits)) {
+      for (const edit of input.edits as { old_string?: string; new_string?: string }[]) {
+        addEdit(files, path, lines(edit.new_string), lines(edit.old_string))
+      }
+    } else if (input.contents ?? input.content ?? input.new_string ?? input.old_string) {
+      addEdit(files, path, lines(input.contents ?? input.content ?? input.new_string), lines(input.old_string))
+    } else if (typeof input.patch === "string") fromPatch(files, input.patch)
+    else if (path) addEdit(files, path, 0, 0)
+  }
+  return [...files].map(([path, n]) => ({ path, ...n }))
+}
+
 /** The reply is what the agent wrote after its last action; everything before it is work. */
 export function split(steps: Step[]) {
   const last = steps.findLastIndex((s) => s.t !== "text")

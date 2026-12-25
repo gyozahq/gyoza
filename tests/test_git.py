@@ -55,8 +55,9 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     (w / "new file.txt").write_text("x\n")
     seen = chat.changes(str(w))
     assert seen["branch"] == copy["branch"] and seen["base"] == "work" and [c["title"] for c in seen["commits"]] == ["Change a"]
-    assert {f["path"]: f["committed"] for f in seen["files"]} == {"a.txt": True, "new file.txt": False}
-    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"]
+    assert seen["commits"][0]["author"] == "t" and seen["commits"][0]["time"] > 0 and seen["ahead"] == 1
+    assert {f["path"]: (f["committed"], f["status"]) for f in seen["files"]} == {"a.txt": (True, "M"), "new file.txt": (False, "A")}
+    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"] and "+x" in seen["pending"] and "+two" not in seen["pending"]
     git.undo(str(w), "new file.txt")
 
     (repo / "a.txt").write_text("three\n")
@@ -87,6 +88,39 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert [p.wait() for p in procs] == [0] * 20
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
+
+
+def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "Ada")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "old.txt").write_text("keep\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "work")
+    (repo / "a.txt").write_text("two\n")
+    run("commit", "-qam", "Change a")
+    run("mv", "old.txt", "renamed.txt")
+    (repo / "fresh.txt").write_text("x\n")
+
+    seen = chat.changes(str(repo))
+    assert {f["path"]: f for f in seen["files"] if not f["committed"]}["renamed.txt"]["from"] == "old.txt"
+    assert {f["path"]: f["status"] for f in seen["files"] if not f["committed"]} == {"renamed.txt": "R", "fresh.txt": "A"}
+    one = chat.changes(str(repo), commit=seen["commits"][0]["id"])
+    assert [f["path"] for f in one["files"]] == ["a.txt"] and "+two" in one["diff"] and "fresh.txt" not in one["diff"]
+    assert git.file_text(str(repo), "a.txt")["text"] == "two\n"
+    assert git.file_text(str(repo), "a.txt", "HEAD")["text"] == "two\n"
+
+    run("checkout", "-q", "main")
+    (repo / "a.txt").write_text("three\n")
+    run("commit", "-qam", "On main")
+    run("checkout", "-q", "work")
+    seen = chat.changes(str(repo))
+    assert seen["ahead"] == 1 and seen["behind"] == 1 and seen["base"] == "main"
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):

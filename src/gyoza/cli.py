@@ -267,10 +267,15 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
-    if argv[:2] == ["view", "changes"] and len(argv) == 3:
+    if argv[:2] == ["view", "changes"] and len(argv) in (3, 4):
         from . import chat
 
-        print(json.dumps(chat.changes(argv[2])))
+        print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
+        return 0
+    if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
+        from . import git
+
+        print(json.dumps(git.file_text(argv[2], argv[3], argv[4] if len(argv) == 5 else "")))
         return 0
     if argv[:2] == ["view", "image"] and len(argv) == 3:
         from . import images
