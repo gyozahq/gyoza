@@ -37,55 +37,63 @@ export function whereName(scope: string) {
   return name.endsWith("claude-code") ? "Claude Code" : name.endsWith("codex") ? "Codex" : "One agent"
 }
 
-export const MEMORY = "memory.json"
-
 export type TreeFile = {
-  key: string; scope: string; path: string; content: string; lines: number
-  status?: "production" | "untested"; loads?: Loads; memory?: boolean
+  key: string; scope: string; path: string; content: string; lines: number; name: string; about: string; kind: Kind
+  status?: "production" | "untested"; loads?: Loads
 }
 
-export type TreeGroup = { id: string; title: string; files: TreeFile[] }
+const KINDS = ["Goals", "Domains", "Skills", "Other files"] as const
+export type Kind = (typeof KINDS)[number]
 
-const order = (path: string) =>
-  path === "goals.md" ? 0 : path.startsWith("domain/") ? 1 : path.startsWith("skills/") ? 2 : path === MEMORY ? 4 : 3
+const kindOf = (path: string): Kind =>
+  path === "goals.md" ? "Goals" : path.startsWith("domain/") ? "Domains" : path.startsWith("skills/") ? "Skills" : "Other files"
+
+/** "domain/ai-evaluation-research.md" and "skills/publish-project/SKILL.md" as names people read. */
+export function nameOf(path: string) {
+  const stem = path.replace(/\/SKILL\.md$/, "").replace(/\.\w+$/, "").split("/").pop()!.replace(/[-_]+/g, " ")
+  return (stem[0].toUpperCase() + stem.slice(1)).replace(/\bAi\b/g, "AI").replace(/\blangchain\b/gi, "LangChain")
+}
 
 function treeFile(level: Level, file: KnowledgeFile): TreeFile {
+  const { fields, body } = splitHead(file.content)
+  const first = body.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.replace(/^[-*]\s+|[*`]/g, "") ?? ""
   return {
     key: `${level.scope}/${file.path}`, scope: level.scope, path: file.path, content: file.content,
-    lines: file.lines ?? (file.content ? file.content.split("\n").length : 0),
-    status: file.status, loads: file.loads,
+    name: nameOf(file.path), kind: kindOf(file.path), about: (fields?.description || first).replace(/^["']|["']$/g, "").replace(/^Covers: (.)/, (_, c: string) => c.toUpperCase()),
+    lines: file.lines ?? (file.content ? file.content.split("\n").length : 0), status: file.status, loads: file.loads,
   }
 }
 
-function memoryFile(level: Level): TreeFile {
-  const content = level.memory_file?.content ?? JSON.stringify(level.memory, null, 1)
-  return {
-    key: `${level.scope}/${MEMORY}`, scope: level.scope, path: MEMORY, content, memory: true,
-    lines: level.memory_file?.lines ?? (content ? content.split("\n").length : 0),
-    loads: level.memory_file?.loads,
-  }
+/** Every knowledge file. Memory is not here: it has its own page. */
+export const filesIn = (levels: Level[]): TreeFile[] =>
+  levels.flatMap((l) => l.files.filter((f) => !f.path.startsWith("proposals/")).map((f) => treeFile(l, f)))
+
+export const byKind = (files: TreeFile[]) =>
+  KINDS.map((kind) => ({ kind, files: files.filter((f) => f.kind === kind).sort((a, b) => a.name.localeCompare(b.name)) })).filter((g) => g.files.length)
+
+export const findFile = (levels: Level[], scope: string, path: string) => filesIn(levels).find((f) => f.scope === scope && f.path === path)
+
+export const MEMORIES = ["Preferences", "Facts", "Past work", "Notes", "About you"] as const
+export type Memory = { key: string; kind: (typeof MEMORIES)[number]; text: string; more?: string; scope: string; by?: string; at?: string; evidence: string[] }
+
+/** Everything remembered, at every level, as one list. */
+export function memoriesIn(levels: Level[]): Memory[] {
+  return levels.flatMap(({ scope, memory: m }) => {
+    const one = (kind: Memory["kind"]) => (text: string, n: number, rest: Partial<Memory> = {}): Memory => ({ key: `${scope}/${kind}/${n}`, kind, text, scope, evidence: [], ...rest })
+    return [
+      ...(m.profile.preferences ?? []).map((t, n) => one("Preferences")(t, n)),
+      ...m.facts.map((f, n) => one("Facts")(f.content, n, { evidence: f.evidence ?? [] })),
+      ...m.episodes.map((e, n) => one("Past work")(e.situation, n, { more: `Tried: ${e.tried}\nResult: ${e.outcome}`, evidence: e.evidence ?? [] })),
+      ...m.notes.map((x, n) => one("Notes")(x.text, n, { by: x.by, at: x.at, evidence: x.evidence ?? [] })),
+      ...(m.profile.context ?? []).map((t, n) => one("About you")(t, n)),
+    ]
+  })
 }
 
-function filesOf(level: Level): TreeFile[] {
-  return [...level.files.filter((f) => !f.path.startsWith("proposals/")).map((f) => treeFile(level, f)), memoryFile(level)]
-    .sort((a, b) => order(a.path) - order(b.path) || a.path.localeCompare(b.path))
-}
-
-/** You, then each project, then the workspace, then one agent. */
-export function groups(levels: Level[]): TreeGroup[] {
-  const of = (test: (scope: string) => boolean) => levels.filter((l) => test(l.scope))
-  const one = (id: string, title: string, list: Level[]): TreeGroup =>
-    ({ id, title, files: list.flatMap(filesOf) })
-  return [
-    one("you", "You", of((s) => s.startsWith("person:"))),
-    ...of((s) => s.startsWith("project:")).map((l) => one(l.scope, `Project ${l.scope.slice(8)}`, [l])),
-    one("workspace", "Your workspace", of((s) => s === "org" || s.startsWith("team:"))),
-    ...of((s) => s.startsWith("agent:")).map((l) => one(l.scope, whereName(l.scope), [l])),
-  ].filter((g) => g.files.length)
-}
-
-export function findFile(levels: Level[], scope: string, path: string) {
-  return groups(levels).flatMap((g) => g.files).find((f) => f.scope === scope && f.path === path)
+/** Every word typed has to be there, in any order. */
+export function has(text: string, query: string) {
+  const t = text.toLowerCase()
+  return query.toLowerCase().split(/\s+/).every((w) => t.includes(w))
 }
 
 /** Skill header fields, and the Markdown after them. */
