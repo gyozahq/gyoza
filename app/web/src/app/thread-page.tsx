@@ -12,6 +12,7 @@ import { PageHeader } from "@/app/page-header"
 import { ThreadFind } from "@/app/thread-find"
 import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
+import { look, ThreadLook } from "@/app/thread-looks"
 import { useShortcut } from "@/app/shortcuts"
 import { Work } from "@/app/work"
 import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/find"
@@ -143,7 +144,7 @@ function TurnView({ turn, running, rewind, folder, onFile, hit }: {
 
 export function ThreadPage() {
   const id = decodeURIComponent(useParams().id!)
-  return <ThreadView key={id} id={id} />
+  return look() ? <ThreadLook key={id} id={id} /> : <ThreadView key={id} id={id} />
 }
 
 type Start = Sent & { folder: string }

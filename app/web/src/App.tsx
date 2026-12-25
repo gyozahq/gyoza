@@ -11,6 +11,7 @@ import { KnowledgePage } from "@/app/knowledge-page"
 import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
 import { ShortcutsHost } from "@/app/shortcuts-host"
+import { look } from "@/app/thread-looks"
 import { ThreadPage } from "@/app/thread-page"
 import { ThreadsPage } from "@/app/threads-page"
 import { useBackdrop } from "@/lib/backdrop"
@@ -18,7 +19,8 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 
 export default function App() {
   useTint()
-  const home = useLocation().pathname === "/"
+  const path = useLocation().pathname
+  const home = path === "/" || (!!look() && path.startsWith("/thread/"))
   const scene = useBackdrop().kind !== "none" && home
   const [open, setOpen] = useState(() => localStorage.getItem("sidebar") !== "hidden")
   const fold = (next: boolean) => { localStorage.setItem("sidebar", next ? "shown" : "hidden"); setOpen(next) }
