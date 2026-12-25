@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query"
 import { SearchIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useSearchParams } from "react-router"
 
 import { findFile, groups, useLevels, why, type TreeFile } from "@/app/knowledge/data"
@@ -48,9 +48,6 @@ export function Everything() {
   const pick = (file: TreeFile) => setParams({ tab: "everything", scope: file.scope, path: file.path }, { replace: true })
   const level = open && (levels.data ?? []).find((l) => l.scope === open.scope)
 
-  useEffect(() => {
-    if (open && !path) setParams({ tab: "everything", scope: open.scope, path: open.path }, { replace: true })
-  }, [open, path, setParams])
 
   return (
     <Loaded view={levels} what="your knowledge">
