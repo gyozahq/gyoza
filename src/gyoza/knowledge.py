@@ -119,9 +119,11 @@ def _setup():
 
 
 def turn_on(email: str, key: str, endpoint: str = "") -> list[str]:
-    """Turns learning on, as `gyoza setup --nightly` does. Returns the steps that did not work."""
+    """Turns learning on, as `gyoza setup --nightly` does. Returns each step that did not work, with its command."""
     from knowledge_factory.setup import setup
     from langsmith import Client
+
+    from .cli import daytime, setup_link
 
     email, key, endpoint = email.strip(), key.strip(), endpoint.strip() or "https://api.smith.langchain.com"
     if "@" not in email or not key:
@@ -130,7 +132,11 @@ def turn_on(email: str, key: str, endpoint: str = "") -> list[str]:
         next(iter(Client(api_url=endpoint, api_key=key, auto_batch_tracing=False).list_projects(limit=1)), None)
     except Exception as e:  # noqa: BLE001 - a wrong key, a wrong address or no network
         raise SystemExit("LangSmith did not accept that key. Check the key, the address and your connection.") from e
-    return [line.strip() for line in setup(email, key, endpoint, run_nightly=True) if "(failed:" in line]
+    setup_link()
+    log = setup(email, key, endpoint, run_nightly=True)
+    daytime(dry=False)
+    # A failure line follows the "$ command" it belongs to.
+    return [f"{command.removeprefix('$ ')} {line.strip()}" for command, line in zip(log, log[1:]) if "(failed:" in line]
 
 
 LEVEL_TTL = 60
