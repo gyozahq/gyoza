@@ -1,14 +1,16 @@
 """A persistent agent's turn and a project lead's turn, end to end, with the models replaced by stand-ins."""
 
+import json
 import os
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from gyoza import agents, chat, cli, git, lead, tickets
+from gyoza import agents, chat, cli, git, lead, team, tickets
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -103,3 +105,68 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
     assert lead.alive({**tickets.all_tickets()[1], "updated": 0})
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
+
+
+# Stands in for both claude and codex: notes how it was run, sends a message of its own, then answers.
+STAND_IN = """#!{python}
+import json, os, sys, time
+sys.path.insert(0, {src!r})
+from gyoza import team
+me, args = os.path.basename(sys.argv[0]), " ".join(sys.argv[1:])
+with open({log!r}, "a") as f:
+    print(json.dumps([me, os.getcwd(), args]), file=f)
+time.sleep(1)
+if me == "codex":
+    os.environ.pop(team.RUN)  # Codex does not pass it to its tool servers
+team.send(me, "claude" if me == "codex" else "codex", "a message from inside the run")
+if "break" in args:
+    sys.exit("out of order")
+answer = "answer from " + me
+if me == "codex":
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}))
+    print(json.dumps({{"type": "turn.completed"}}))
+else:
+    print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": answer}}]}}}}))
+    print(json.dumps({{"type": "result", "subtype": "success"}}))
+"""
+
+
+def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))  # for the runs, which are processes of their own
+    monkeypatch.setenv("SHELL", "/usr/bin/true")  # a login shell that adds no PATH, so no real claude or codex is found
+    bin_, project, log = tmp_path / ".local/bin", tmp_path / "project", tmp_path / "runs.jsonl"
+    bin_.mkdir(parents=True)
+    project.mkdir()
+    src = str(Path(team.__file__).parents[1])
+    for name in ("claude", "codex"):
+        (bin_ / name).write_text(STAND_IN.format(python=sys.executable, src=src, log=str(log)))
+        (bin_ / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(project)
+    team.add_cloud("grok")
+
+    def replies(name, count):
+        for _ in range(200):
+            got = [r for r in team.messages() if r["to"] == name and "reply_to" in r]
+            if len(got) >= count:
+                return got
+            time.sleep(0.1)
+        raise AssertionError((team.root() / "runs.log").read_text())
+
+    assert "starting on it now" in team.send("claude", "codex", "What year is it?")
+    assert "handled next" in team.send("claude", "codex", "And break.")
+    first, second = replies("claude", 2)
+    assert first["text"] == "answer from codex" and "out of order" in second["text"]  # in order; a failure is said
+    assert "cannot be woken" in team.send("claude", "grok", "Are you there?")
+    team.send("grok", "claude", "Change something.", folder=str(project), cloud=True)
+    assert replies("grok", 1)[0]["text"] == "answer from claude"
+
+    ran = [json.loads(ln) for ln in log.read_text().splitlines()]
+    assert [r[0] for r in ran] == ["codex", "codex", "claude"]  # replies and messages sent by a run start nothing
+    assert ran[0][1] == str(project) and "-s workspace-write" in ran[0][2]
+    assert ran[2][1] == str(team.root() / "work/grok") and "--permission-mode plan" in ran[2][2]
+    status = {r["text"]: r["status"] for r in team.messages()}
+    assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
+    inside = [r["text"] for r in team.inbox("claude")]
+    assert "a message from inside the run" in inside and "What year is it?" not in inside

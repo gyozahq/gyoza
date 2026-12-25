@@ -492,14 +492,16 @@ async function teamPage() {
     : m.where === "cloud" ? [!!m.seen, m.seen ? `Cloud · last here ${ago(m.seen)}` : `Cloud · not connected yet, <a href="#/settings">paste its link</a>`]
     : [true, "Always-on agent"];
   const to = ms.filter((m) => m.name !== "you");
+  const status = (r) => r.status === "unread" ? `<span class="unread" title="Sent ${esc(new Date(r.at * 1000).toLocaleString())}">unread</span>`
+    : r.status ? `<span class="when ${r.status === "working" ? "y" : ""}">${r.status}</span>` : "";
   page(`<h1>Team</h1>
     <p class="sub">Your agents work as one team and read the same knowledge.</p>
-    <p class="how">Each agent gets two tools from Gyoza: <code>send_message</code> and <code>check_inbox</code>. A message waits in the inbox until that agent next checks. Grok Bot joins once you paste its link in <a href="#/settings">Connections</a>.</p>
+    <p class="how">Each agent gets two tools from Gyoza: <code>send_message</code> and <code>check_inbox</code>. A message to Claude Code or Codex starts a run right away, and its answer comes back as the reply. A cloud agent such as Grok Bot reads it when it next checks. Grok Bot joins once you paste its link in <a href="#/settings">Connections</a>.</p>
     <div class="section">Members</div>
     ${ms.map((m) => { const [ok, line] = state(m); return `<div class="member">${mlogo(m.name)}<div class="grow"><b>${esc(mname(m.name))}</b>
       <div class="about"><span class="s ${ok ? "ok" : ""}"></span>${line}</div></div>${m.unread ? `<span class="unread">${m.unread} unread</span>` : ""}</div>`; }).join("")}
     <div class="section">Messages</div>
-    <div class="thread">${msgs.map((r) => `<div class="tm ${r.from === "you" ? "mine" : ""}"><div class="th">${mlogo(r.from)}<b>${esc(mname(r.from))}</b><span>→ ${esc(mname(r.to))}</span><span class="t">${ago(r.at)}</span></div>
+    <div class="thread">${msgs.map((r) => `<div class="tm ${r.from === "you" ? "mine" : ""}"><div class="th">${mlogo(r.from)}<b>${esc(mname(r.from))}</b><span>→ ${esc(mname(r.to))}</span><span class="t">${ago(r.at)}</span>${status(r)}</div>
       <div class="tx">${esc(r.text)}</div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
     <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea><input type="hidden" name="to" value="${esc(to[0]?.name || "")}">
       <div class="crow"><span></span><button type="button" class="mpick" id="tpick"></button><button class="send" aria-label="Send">${ARROW}</button></div>
@@ -840,7 +842,7 @@ function project(i) {
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
   showUsed();
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text, "", [], $("composer")));
+  wire((text) => openThread(p.path, p.name, text, "", $("composer")));
   tickets(p.path);
   lead(p);
 }
@@ -946,7 +948,7 @@ async function startTicket(id) {
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
-  await openThread(t.copy, t.id, t.prompt, t.agent, ["connectors"]);
+  await openThread(t.copy, t.id, t.prompt, t.agent);
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
@@ -1042,16 +1044,14 @@ async function runTurn(tool, folder, text, resume, box) {
 }
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
-// `without` adds to what the person has chosen to start a new thread without.
 // `from` is the message box the text was sent from: its Browser switch and files go along.
-async function openThread(folder, name, text, tool = "", without = [], from = null) {
+async function openThread(folder, name, text, tool = "", from = null) {
   const browser = from?.elements.browser.value || "", files = from?.sending || [];
   startChat(folder, name);
   const f = $("composer"), say = $("say");
   f.elements.browser.value = browser; // before ready, so the model button is drawn with it
   await f.ready; // the new box has no model, access or trims until then
   if (tool) f.pickTool(tool);
-  f.dataset.without = without.join(",");
   say.value = text;
   f.addFiles(files);
   f.requestSubmit();
@@ -1327,7 +1327,7 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
-    await openThread(p.path, p.name, text, tool, [], $("composer"));
+    await openThread(p.path, p.name, text, tool, $("composer"));
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1557,8 +1557,7 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const without = resume ? "" : [...new Set([...skips(), ...(($("composer")?.dataset.without) || "").split(",").filter(Boolean)])].join(",");
-    if ($("composer")) delete $("composer").dataset.without;
+    const without = resume ? "" : skips().join(",");
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
