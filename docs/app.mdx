@@ -48,10 +48,15 @@ Keys: `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters 
 
 ## Changes panel
 
-- One diff of the branch since it left its base, plus uncommitted and new files.
+- Uncommitted files first, with the commit box above them. Below, the branch history: each commit's short hash, message, author and time. Opening a commit shows only that commit's files and diff.
+- Each file shows its Git letter (`M`, `A`, `D`, `R`) and, for a rename, the old and new names. Many files show as a folder tree.
+- The top bar names the branch, its base, and how many commits it is ahead and behind.
+- The diff has old and new line numbers, hunk headers, `+` and `-`, code colours, and changed words inside a line. Unchanged stretches can be opened. Unified or side-by-side is remembered.
+- The panel can open to full width, with next and previous file.
 - **Undo** puts one uncommitted file back.
 - Click a diff line to write a note; send all notes to the agent.
 - **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
+- In the thread, files a turn edited show as one list with `+` and `-` counts. A file still in the folder opens in this panel.
 
 ## Run panel
 

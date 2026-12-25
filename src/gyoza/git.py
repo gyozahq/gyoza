@@ -93,9 +93,81 @@ def branch_start(folder: str | Path) -> dict:
     start = _git(folder, "merge-base", "HEAD", *refs, check=False) if branch != base else ""
     if not start:
         return {}
-    log = _git(folder, "log", "--format=%h%x09%s", "HEAD", "--not", *refs)
-    commits = [dict(zip(("id", "title"), line.split("\t", 1))) for line in log.splitlines()]
-    return {"base": base, "start": start, "commits": commits}
+    commits = log(folder, "HEAD", "--not", *refs)
+    ahead = int(_git(folder, "rev-list", "--count", "HEAD", "--not", *refs, check=False) or 0)
+    behind = int(_git(folder, "rev-list", "--count", f"HEAD..{refs[0]}", check=False) or 0)
+    return {"base": base, "start": start, "commits": commits, "ahead": ahead, "behind": behind}
+
+
+def log(folder: str | Path, *rev: str, limit: int = 40) -> list[dict]:
+    """Commits as short hash, subject, author and unix time, newest first."""
+    text = _git(folder, "log", f"-{limit}", "--format=%h%x09%an%x09%at%x09%s", *rev, check=False)
+    rows = []
+    for line in text.splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4:
+            rows.append({"id": parts[0], "author": parts[1], "time": int(parts[2] or 0), "title": parts[3]})
+    return rows
+
+
+def letter(status: str) -> str:
+    """One Git status letter: M, A, D or R."""
+    code = (status or "").strip()[:1]
+    if code in "RC":
+        return "R"
+    if code in "AMD":
+        return code
+    return "A" if status.strip() in ("??", "A") else "M"
+
+
+def names(folder: str | Path, *diff: str) -> list[dict]:
+    """Files a diff touches, with Git's status letter and the old name of a rename."""
+    raw = _git(folder, "-c", "core.quotePath=false", "diff", "--name-status", "-M", "-z", *diff, check=False)
+    parts, files, i = [p for p in raw.split("\0") if p], [], 0
+    while i < len(parts):
+        status, i = parts[i], i + 1
+        if status[:1] in "RC" and i + 1 < len(parts):
+            files.append({"status": letter(status), "from": parts[i], "path": parts[i + 1]})
+            i += 2
+        elif i < len(parts):
+            files.append({"status": letter(status), "path": parts[i]})
+            i += 1
+    return files
+
+
+def commit_diff(folder: str | Path, commit: str, limit: int = 400_000) -> dict:
+    """One commit's files and diff. Empty files when that commit is not in this folder."""
+    if not re.fullmatch(r"[0-9a-fA-F]{4,40}", commit):
+        raise SystemExit("That commit is not in this folder.")
+    if not _git(folder, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False):
+        raise SystemExit("That commit is not in this folder.")
+    files = names(folder, f"{commit}^", commit) if _git(folder, "rev-parse", "--verify", "--quiet", f"{commit}^", check=False) else [
+        {"status": "A", "path": p} for p in _git(folder, "ls-tree", "-r", "--name-only", commit, check=False).splitlines() if p]
+    diff = _git(folder, "-c", "core.quotePath=false", "show", "--format=", "--no-color", "--no-ext-diff", "-M", commit, check=False)
+    return {"files": files, "diff": diff[:limit], "cut": len(diff) > limit}
+
+
+def file_text(folder: str, path: str, rev: str = "") -> dict:
+    """A file's text in the working tree, or at `rev` when given. Missing files come back empty."""
+    f = Path(folder).expanduser().resolve()
+    target = (f / path).resolve()
+    if f not in target.parents:
+        raise SystemExit("That file is outside the folder.")
+    if rev:
+        if rev != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{4,40}\^?", rev):
+            raise SystemExit("That commit is not in this folder.")
+        shown = subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", "show", f"{rev}:{path}"],
+                               capture_output=True, timeout=20)
+        if shown.returncode:
+            return {"text": ""}
+        try:
+            return {"text": shown.stdout.decode()}
+        except UnicodeDecodeError:
+            return {"text": ""}
+    try:
+        return {"text": target.read_text()}
+    except (OSError, UnicodeDecodeError):
+        return {"text": ""}
 
 
 def work(folder: str | Path) -> str:

@@ -469,40 +469,51 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     return 0 if code == 0 else 1
 
 
-def changes(folder: str, limit: int = 400_000) -> dict:
-    """What changed in a folder: the files and one diff, new files included. On a branch that is everything
-    since it left its base, committed or not, with its commits; elsewhere only what is not committed."""
+def changes(folder: str, limit: int = 400_000, commit: str = "") -> dict:
+    """What changed in a folder: uncommitted files and the branch's commits. On a branch that is everything
+    since it left its base; elsewhere only what is not committed. `commit` returns only that commit."""
     from . import git as repo_git
 
-    f =Path(folder).expanduser()
+    f = Path(folder).expanduser()
     git = lambda *a: subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", *a], capture_output=True, text=True, timeout=20)  # noqa: E731
     if git("rev-parse", "--is-inside-work-tree").returncode:
         return {"git": False, "files": [], "diff": ""}
+    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
+    branch = repo_git.branch_start(f) if git("rev-parse", "HEAD").returncode == 0 else {}
+    history = branch.get("commits") or (repo_git.log(f) if git("rev-parse", "HEAD").returncode == 0 else [])
+    meta = {"git": True, "branch": git("branch", "--show-current").stdout.strip(),
+            "base": branch.get("base", ""), "commits": history, "ahead": branch.get("ahead", 0),
+            "behind": branch.get("behind", 0), "copy": copy, "conflicts": repo_git.conflicts(f),
+            "into": repo_git.base(f) if copy else "", "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
+            "remote": bool(git("remote").stdout.strip())}
+    if commit:
+        one = repo_git.commit_diff(f, commit, limit)
+        return {**meta, "files": [{**x, "committed": True} for x in one["files"]], "diff": one["diff"],
+                "pending": "", "cut": one["cut"]}
     files = []
     entries = iter(git("status", "--porcelain=v1", "-uall", "-z").stdout.split("\0"))
     for e in entries:
         if e:
-            files.append({"status": e[:2].strip(), "path": e[3:], "committed": False})
+            row = {"status": repo_git.letter(e[:2]), "path": e[3:], "committed": False}
             if e[0] in "RC":
-                next(entries, None)  # the old name of a renamed file
-    diff, branch = "", {}
+                row["from"] = next(entries, "")  # the old name of a renamed file
+            files.append(row)
+    diff, pending = "", ""
     if git("rev-parse", "HEAD").returncode == 0:
-        branch = repo_git.branch_start(f)
         since = branch.get("start") or "HEAD"
-        diff = git("diff", since, "--no-color", "--no-ext-diff").stdout
-        pending = {x["path"] for x in files}
-        files += [{"status": "", "path": p, "committed": True} for p in
-                  git("diff", since, "--name-only", "-z").stdout.split("\0") if p and p not in pending]
+        diff = git("diff", since, "--no-color", "--no-ext-diff", "-M").stdout
+        pending = git("diff", "HEAD", "--no-color", "--no-ext-diff", "-M").stdout
+        held = {x["path"] for x in files}
+        files += [{**x, "committed": True} for x in repo_git.names(f, since) if x["path"] not in held]
     for x in files:  # new files, shown without touching git's index
-        if x["status"] == "??" and len(diff) < limit:
-            diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
-    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
-    return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
-            "base": branch.get("base", ""), "commits": branch.get("commits", []),
-            "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
-            "conflicts": repo_git.conflicts(f), "into": repo_git.base(f) if copy else "",
-            "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
-            "remote": bool(git("remote").stdout.strip())}
+        if x["status"] == "A" and not (f / x["path"]).is_dir() and git("ls-files", "--error-unmatch", "--", x["path"]).returncode:
+            extra = git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
+            if len(diff) < limit:
+                diff += extra
+            if len(pending) < limit:
+                pending += extra
+    return {**meta, "files": files, "diff": diff[:limit], "pending": pending[:limit],
+            "cut": len(diff) > limit or len(pending) > limit}
 
 
 def connectors() -> list[dict]:

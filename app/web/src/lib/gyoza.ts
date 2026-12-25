@@ -13,7 +13,7 @@ export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: n
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think"; text: string }
-  | { t: "tool"; name: string; input: Record<string, unknown> }
+  | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
 export type AgentEntry = { at: number } & (
@@ -86,10 +86,14 @@ export type Event =
   | { t: "knowledge" | "setup" | "output" | "error"; text: string }
   | { t: "limit"; tool: Tool; text: string }
   | { t: "done"; ok: boolean; chat?: string; limit?: string }
+export type FileChange = { path: string; status: string; committed: boolean; from?: string }
+export type Commit = { id: string; title: string; author: string; time: number }
 export type Changes = {
-  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean; diff: string
-  files: { path: string; status: string; committed: boolean }[]
-  commits: { id: string; title: string }[]
+  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean
+  diff: string; pending: string
+  files: FileChange[]
+  commits: Commit[]
+  ahead: number; behind: number
   conflicts: string[]
 }
 export type Script = { name: string; cmd: string }
@@ -213,7 +217,8 @@ export const gyoza = {
     ]
     return stream("chat", o.run, args, on)
   },
-  changes: (folder: string) => run<Changes>("view", "changes", folder),
+  changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
+  file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
   pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
