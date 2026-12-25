@@ -12,7 +12,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-UI = Path(__file__).resolve().parents[2] / "app" / "ui"
+APP = Path(__file__).resolve().parents[2] / "app"
+UI = APP / "web" / "dist" if (APP / "web" / "dist").is_dir() else APP / "ui"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 
@@ -100,7 +101,7 @@ def handler(token: str, port: int):
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
-                body = body.replace(b'<script src="app.js">', SHIM.encode() + b'  <script src="app.js">', 1)
+                body = body.replace(b"<head>", b"<head>" + SHIM.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
