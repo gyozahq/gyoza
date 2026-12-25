@@ -8,7 +8,7 @@ type Bridge = {
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
 
-export type Tool = "claude" | "codex"
+export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
@@ -29,7 +29,7 @@ export type Agent = {
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
 export type PlanModel = { id: string; name: string; efforts?: string[] }
-export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
+export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
@@ -120,6 +120,11 @@ export type Changes = {
 }
 export type Script = { name: string; cmd: string }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
+/** A thread's own copy of a repo. One that can't be read carries only its path and the error. */
+export type Copy = { path: string } & (
+  | { error: string }
+  | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
+)
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
@@ -131,7 +136,7 @@ const tickets = (folder: string) => bridge().invoke("tickets_list", { folder }) 
 const setTicket = (id: string, fields: Partial<Ticket>) => bridge().invoke("tickets_set", { id, fields }) as Promise<Ticket>
 
 /** A command that prints one event per line while it runs. */
-function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e: E) => void) {
+function stream<E>(command: "chat" | "exec" | "connect", id: string, args: string[], on: (e: E) => void) {
   const channel = new (bridge().Channel)()
   channel.onmessage = (line) => {
     try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
@@ -159,6 +164,9 @@ export const gyoza = {
       Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
   },
   copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
+  copies: () => run<Copy[]>("git", "copies"),
+  /** `seen` is the code from the warning about unsaved work; without it, only a clean copy goes. */
+  removeCopy: (folder: string, seen?: string) => run<{ warning?: string }>("git", "remove", folder, ...(seen ? ["--confirm", seen] : [])),
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
@@ -208,6 +216,8 @@ export const gyoza = {
   usage: (days: number, project: string, tool: string) =>
     bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
+  /** Runs a tool's own installer or sign-in, which opens the browser. */
+  connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
   stop: (id: string) => bridge().invoke("stop", { id }),
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),

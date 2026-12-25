@@ -58,13 +58,13 @@ export function useAskHere() {
     const ticket = tickets?.find((t) => t.id.toLowerCase() === name)
     if (name === "home") navigate("/")
     else if (PAGES.includes(name)) navigate(`/${name}`)
-    else if (/^(claude|codex):/.test(page)) navigate(threadPath({ id: page }))
+    else if (/^(claude|codex|grok):/.test(page)) navigate(threadPath({ id: page }))
     else if (ticket) navigate(`${projectPath(ticket.project)}?ticket=${ticket.id}`)
     else if (agents?.some((a) => a.name === page)) navigate(`/agent/${encodeURIComponent(page)}`)
     else if (page.startsWith("/")) navigate(projectPath(page))
   }
   return (text: string) => {
-    const signedIn = (plans ?? []).filter((p) => p.signed_in).map((p) => p.tool)
+    const signedIn = (plans ?? []).filter((p) => p.signed_in && p.tool !== "grok").map((p) => p.tool)
     const last = localStorage.getItem("pick:last") as Tool | null
     const order = [last, "claude", "codex"].filter((t): t is Tool => !!t && signedIn.includes(t as Tool))
     void ask(text, { about, queries, go, tool: order.find((t) => !limits?.[t]) ?? order[0] ?? "claude" })

@@ -110,7 +110,7 @@ export function ThreadsPage() {
           <div className="flex gap-2">
             <Filter value={project} onChange={setProject}
               options={{ "": "All projects", ...Object.fromEntries((projects ?? []).map((p) => [p.path, p.name])) }} />
-            <Filter value={agent} onChange={setAgent} options={AGENTS} />
+            <Filter value={agent} onChange={setAgent} options={projects?.some((p) => p.chats.some((c) => c.tool === "grok")) ? { ...AGENTS, grok: "Grok Build" } : AGENTS} />
           </div>
         )}
       </div>

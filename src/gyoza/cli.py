@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
         if sub == "run":
             p = argparse.ArgumentParser(prog="gyoza tickets run")
-            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
+            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex", "grok"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
             p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
@@ -469,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -485,13 +485,31 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv[:1] == ["exec"] and len(argv) == 3:
         from . import run
+        from .git import copy_lock
 
-        return run.run(argv[1], argv[2])
+        with copy_lock(argv[1]):
+            return run.run(argv[1], argv[2])
+    if argv[:1] == ["connect"]:
+        from . import connect
+
+        return connect.step(*[*argv[1:3], "", ""][:2])
     if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
         from . import knowledge
 
         msg = knowledge.remember(argv[2]) if argv[1] == "remember" else knowledge.wrong(argv[2], argv[3] if len(argv) > 3 else "")
         print(json.dumps({"text": msg}))
+        return 0
+    if argv == ["git", "copies"]:
+        from . import git
+
+        print(json.dumps(git.copies()))
+        return 0
+    if argv[:2] == ["git", "remove"]:
+        from . import git
+
+        if len(argv) != 3 and not (len(argv) == 5 and argv[3] == "--confirm"):
+            raise SystemExit("usage: gyoza git remove FOLDER [--confirm CODE]")
+        print(json.dumps(git.remove(argv[2], seen=argv[4] if len(argv) == 5 else "")))
         return 0
     if argv[:1] == ["prs"]:
         from . import pulls
@@ -505,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "credit": lambda: {"on": git.credit(argv[2], argv[3] if len(argv) > 3 else "")},
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
-              "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
+              "merge": lambda: _merged(git.merge_back(argv[2], manual=True), argv[2]),
               "update": lambda: git.update(argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
@@ -533,9 +551,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv[:1] == ["chat"]:
         from . import ask, chat
+        from .git import copy_lock
 
-        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
-        c.add_argument("tool", choices=["claude", "codex"])
+        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
+        c.add_argument("tool", choices=["claude", "codex", "grok"])
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
@@ -547,17 +566,21 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         a = c.parse_args(argv[1:])
+        if a.ask and a.tool == "grok":
+            c.error("--ask requires Claude Code or Codex")
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
-        try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
-            note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
-            print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
-        except Exception as e:  # noqa: BLE001
-            print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                         without=a.without.split(","), browser=a.browser)
+        with copy_lock(folder):
+            if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
+                try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
+                    note = _refresh(folder, "codex" if a.tool in ("codex", "grok") else "claude-code")
+                    print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+            return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
+                             without=a.without.split(","), browser=a.browser)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

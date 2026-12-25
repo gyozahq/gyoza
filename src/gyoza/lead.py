@@ -156,10 +156,15 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     """Commits, brings the base in, has the copy reviewed and merges it if it passes.
     Returns how it went, the text for the log, and the notes to send back to the ticket's agent."""
     copy = t["copy"]
+    try:  # a merge removes the copy, so don't review one that something is still running in
+        with git.copy_lock(copy, removing=True):
+            pass
+    except SystemExit:
+        return "waiting", "Not reviewed yet: a command or chat is still running in the copy.", ""
     if _dirty(copy):
         git.commit(copy, f"{t['title']} ({t['id']})")
     if files := git.update(copy)["conflicts"]:
-        notes = f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts, run the tests and commit."
+        notes = f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts and run the tests."
         return "sent back", notes, notes
     git.prepare(copy)  # the base branch may have brought new packages
     prompt = REVIEW.format(flow="", id=t["id"], base=git.base(copy), ticket=tickets.prompt(t), made=_made(t))
@@ -169,7 +174,7 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
         return status, ran, notes
     result = git.merge_back(copy)
     if result["conflicts"]:
-        notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve and commit."
+        notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve the conflicts and run the tests."
         return "sent back", notes, notes
     unmarked = tickets.merged(copy)
     if push:

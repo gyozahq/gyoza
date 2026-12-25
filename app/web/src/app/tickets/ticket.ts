@@ -15,8 +15,10 @@ export const useTicketList = (folder: string) =>
   useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder), refetchInterval: 10_000 })
 
 /** The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py). */
-export const ticketModel = (model: string, tool: Tool) =>
-  model && /^(claude|opus|sonnet|haiku|fable)/.test(model) === (tool === "claude") ? model : tool === "claude" ? "sonnet" : ""
+export function ticketModel(model: string, tool: Tool) {
+  const owner = /^(claude|opus|sonnet|haiku|fable)/.test(model) ? "claude" : model?.startsWith("grok") ? "grok" : "codex"
+  return model && owner === tool ? model : tool === "claude" ? "sonnet" : ""
+}
 
 /** Every thread the ticket has had, oldest first. Old records stored one thread per agent. */
 export function ticketThreads(t: Ticket): TicketThread[] {

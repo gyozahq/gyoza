@@ -7,15 +7,16 @@ stateDiagram-v2
   todo: To do
   [*] --> todo
   todo --> Doing: Start
-  Doing --> Review: finished, or changed something
-  Doing --> todo: failed, no changes
+  Doing --> Review: finished successfully
+  Doing --> todo: stopped or failed
   Review --> Doing: reply or run again
   Review --> Done: merge
 ```
 
 - Ids come from the folder name, like `APP-3`. You can set any state by hand.
 - Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock. If the file can't be read, you get an error and it is left as it is. A merge still goes through, and says the ticket was not marked done.
-- A failed run leaves a note, such as a plan limit.
+- A stopped run returns to **To do** with a note, even if files changed. Its copy and thread stay available.
+- If the agent reports **Not done:** or **Blocked:** in its final reply, the ticket shows what it needs under **Your check**. The lead waits for you. Reply in the thread to continue.
 - The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.
 - A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run.
@@ -35,7 +36,7 @@ stateDiagram-v2
 
 ## Merge
 
-1. **Commit** in the Changes panel.
+1. Gyoza asks the agent to leave edits in the ticket copy. After a successful editing run, Gyoza commits pending changes on the ticket branch before review. A clean copy needs no commit. A commit error stops the run and leaves a note. Use **Commit** in the Changes panel for later edits.
 2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
 3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
 
@@ -66,9 +67,9 @@ Turn it off in **Settings, General**, or for one repo: `git config gyoza.coautho
 
 ## Run without the app
 
-`gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
+`gyoza tickets run ID claude|codex|grok` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
 
-- Codex: always.
+- Codex and Grok Build resume when the saved thread is available.
 - Claude: last reply under an hour old, or session up to 80,000 tokens.
 
 Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply. The ticket keeps the earlier thread, and a later resume still uses the newest one for that agent.
@@ -77,7 +78,7 @@ This command does not write fresh knowledge into the copy. The app does.
 
 ## Model
 
-A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`, Codex its default.
+A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`. Codex and Grok Build use their CLI defaults.
 
 ## Code
 

@@ -118,6 +118,12 @@ async fn exec(args: Vec<String>, id: String, on_event: Channel<String>) -> Resul
     pipe("exec", args, id, on_event).await
 }
 
+/// Installs an agent's own tool or starts its own sign-in.
+#[tauri::command]
+async fn connect(args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
+    pipe("connect", args, id, on_event).await
+}
+
 async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut child = Command::new(bin())
@@ -239,7 +245,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
         .setup(|app| {
             let handle = app.handle().clone();
             // A click on a thread notification brings the window forward and opens that thread.
