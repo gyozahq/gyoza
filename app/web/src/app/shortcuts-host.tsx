@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Kbd } from "@/components/ui/kbd"
 import { Rows } from "@/app/page"
 import { Row } from "@/app/settings/parts"
+import { resetTextSize, stepTextSize } from "@/lib/text-size"
 
 /** The shortcuts list: every action and the keys it uses now. */
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -77,10 +78,10 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
         stopTurn()
         return
       }
-      if (open && !matches(e, binding("shortcuts"))) return
-
-      const hit = ACTIONS.find((a) => !a.fixed && a.id !== "recall" && a.id !== "escape" && matches(e, binding(a.id)))
-      if (!hit) return
+      // Plus is Shift and = on many keyboards, so Larger text takes either.
+      const hit = ACTIONS.find((a) => !a.fixed && a.id !== "recall" && a.id !== "escape"
+        && (matches(e, binding(a.id)) || (a.id === "textBigger" && matches(e, { ...binding(a.id), shift: true }))))
+      if (!hit || (open && hit.id !== "shortcuts" && !hit.id.startsWith("text"))) return
       e.preventDefault()
       const run: Partial<Record<ActionId, () => void>> = {
         shortcuts: () => setListing((v) => !v),
@@ -91,6 +92,9 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
         ask: () => fire("ask"),
         settings: () => navigate("/settings"),
         sidebar: () => toggleSidebar(),
+        textBigger: () => stepTextSize(1),
+        textSmaller: () => stepTextSize(-1),
+        textReset: resetTextSize,
         back: () => navigate(-1),
         forward: () => navigate(1),
         changes: () => fire("changes"),

@@ -3,12 +3,14 @@ import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import { openShell } from "@/lib/gyoza"
+import { textSize, watchTextSize } from "@/lib/text-size"
 
 export default function TerminalPane({ folder }: { folder: string }) {
   const host = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = host.current!
-    const term = new Terminal({ fontSize: 13, cursorBlink: true })
+    const fontSize = () => (13 * textSize()) / 16
+    const term = new Terminal({ fontSize: fontSize(), cursorBlink: true })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(el)
@@ -26,8 +28,13 @@ export default function TerminalPane({ folder }: { folder: string }) {
       if (el.closest("[data-current]")) term.focus()
     })
     observer.observe(el)
+    const unwatch = watchTextSize(() => {
+      term.options.fontSize = fontSize()
+      if (el.clientWidth && el.clientHeight) fit.fit()
+    })
     return () => {
       observer.disconnect()
+      unwatch()
       shell?.close()
       term.dispose()
     }
