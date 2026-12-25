@@ -1,8 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { BellIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
-import { Streamdown } from "streamdown"
 
 import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
@@ -11,10 +10,10 @@ import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from 
 import { PageHeader } from "@/app/page-header"
 import { ThreadFind } from "@/app/thread-find"
 import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { Stage } from "@/app/thread-stage"
+import { Story } from "@/app/thread-story"
 import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
-import { look, ThreadLook } from "@/app/thread-looks"
 import { useShortcut } from "@/app/shortcuts"
-import { Work } from "@/app/work"
 import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/find"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -29,7 +28,7 @@ import {
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { chatTitle, gyoza, isLive, type Tool } from "@/lib/gyoza"
-import { edited, split } from "@/lib/steps"
+import { cn } from "@/lib/utils"
 
 /** What a turn was started by: a person's words, or the harness itself. */
 function Request({ text, files = [] }: { text: string; files?: string[] }) {
@@ -98,53 +97,44 @@ function CopyReply({ text }: { text: string }) {
   )
 }
 
-function TurnView({ turn, running, rewind, folder, onFile, hit }: {
-  turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string }; folder: string; onFile: (path: string) => void; hit?: Hit
-}) {
-  const { work, reply } = split(turn.steps)
-  const files = edited(work)
-  const changes = useQuery({ queryKey: ["changes", folder], queryFn: () => gyoza.changes(folder), enabled: !!folder && files.length > 0 })
-  const known = new Set((changes.data?.files ?? []).flatMap((f) => [f.path, f.from].filter(Boolean) as string[]))
-  const reveal = !!hit && (hit.where === "work" || hit.where === "tool")
+/** What was asked, under the title. Long requests fold. */
+function Ask({ text, files = [] }: { text: string; files?: string[] }) {
+  const [all, setAll] = useState(false)
   return (
-    <div className="flex flex-col gap-4">
-      {turn.request && <Request text={turn.request} files={turn.files} />}
+    <div className="flex flex-col gap-3">
+      <Attachments files={files} />
+      {text && <button type="button" onClick={() => setAll(!all)} className={cn("max-w-prose text-left text-base leading-relaxed whitespace-pre-wrap text-muted-foreground select-text", !all && "line-clamp-3")}>{all ? text : text.replace(/\s+/g, " ")}</button>}
+    </div>
+  )
+}
+
+function TurnView({ turn, first, title, newest, running, rewind, folder, tool, onFile, onOpen, hit }: {
+  turn: SentTurn; first: boolean; title: string; newest: boolean; running?: boolean; rewind?: { folder: string; id: string }; folder: string; tool?: Tool
+  onFile: (path: string) => void; onOpen: (step: number) => void; hit?: Hit
+}) {
+  const reply = replyMarkdown(turn)
+  const [line, ...rest] = turn.request.trim().split("\n")
+  const same = chatTitle(line) === title // the title already says it
+  return (
+    <div className="flex flex-col gap-5">
+      {first ? (
+        <header className="mb-2 flex flex-col gap-3">
+          <h1 className="line-clamp-3 text-4xl leading-[1.12] font-semibold tracking-[-0.03em] text-balance">{title.replace(/^[A-Z]+-\d+: /, "")}</h1>
+          <Ask text={same && title.length < 110 ? rest.join("\n").trim() : turn.request.trim()} files={turn.files} />
+        </header>
+      ) : turn.request && <Request text={turn.request} files={turn.files} />}
       {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
       {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
-      <Work steps={work} running={running} ms={turn.ms} reveal={reveal} revealStep={hit?.step} />
-      {files.length > 0 && (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card text-sm">
-          {files.map((f) => {
-            const name = f.path.split("/").pop()
-            const rel = f.path.startsWith(`${folder}/`) ? f.path.slice(folder.length + 1) : f.path
-            const live = known.has(rel) || known.has(f.path)
-            return (
-              <li key={f.path}>
-                {live ? (
-                  <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted" onClick={() => onFile(rel)}>
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <span className="shrink-0 text-xs tabular-nums"><span className="text-good">+{f.added}</span> <span className="text-destructive">−{f.removed}</span></span>
-                  </button>
-                ) : (
-                  <p className="flex items-center gap-2 px-3 py-1.5 text-muted-foreground">
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <span className="shrink-0 text-xs tabular-nums">+{f.added} −{f.removed}</span>
-                  </p>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
-      {reply && !running && <CopyReply text={replyMarkdown(turn) || reply} />}
+      <Story turn={turn} tool={tool} newest={newest} running={running} folder={folder} hit={hit} onFile={onFile} onOpen={onOpen}>
+        {reply && !running && <div className="mt-3 -ml-2"><CopyReply text={reply} /></div>}
+      </Story>
     </div>
   )
 }
 
 export function ThreadPage() {
   const id = decodeURIComponent(useParams().id!)
-  return look() ? <ThreadLook key={id} id={id} /> : <ThreadView key={id} id={id} />
+  return <ThreadView key={id} id={id} />
 }
 
 type Start = Sent & { folder: string }
@@ -171,6 +161,7 @@ function ThreadView({ id }: { id: string }) {
   const [query, setQuery] = useState("")
   const [at, setAt] = useState(0)
   const [saveNote, setSaveNote] = useState("")
+  const [stage, setStage] = useState<{ turn: number; step: number } | null>(null)
   const board = useRef<HTMLDivElement>(null)
 
   const chat = recent(projects.data).find((c) => c.id === saved)
@@ -242,6 +233,15 @@ function ThreadView({ id }: { id: string }) {
       setTimeout(() => setSaveNote(""), 1200)
     } catch { setSaveNote("Could not save") }
   }
+  // A saved thread opens at the top of its newest answer.
+  const placed = useRef(false)
+  useEffect(() => {
+    if (placed.current || !turns.length) return
+    placed.current = true
+    if (busy) return
+    const t = window.setTimeout(() => board.current?.querySelector(`[data-turn="${turns.length - 1}"]`)?.scrollIntoView({ block: "start" }), 60)
+    return () => window.clearTimeout(t)
+  }, [turns.length, busy])
   const { limit, plan } = state
   const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])
 
@@ -268,28 +268,35 @@ function ThreadView({ id }: { id: string }) {
   const ask = (text: string) => submit({
     text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
   })
+  const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread")
+  const composer = (
+    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+      onReview={() => { setStage(null); if (!panel) toggle() }} />
+  )
+  if (stage && turns[stage.turn] && !find)
+    return <Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} />
   return (
     <ResizablePanelGroup className="min-h-0">
       {!(panel && wide) && <ResizablePanel id="thread" minSize={360}>
         <div className="flex h-full flex-col">
           <div className="flex items-center pr-3">
             <div className="min-w-0 flex-1">
-              <PageHeader folder={folder} title={chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread")} />
+              <PageHeader folder={folder} />
             </div>
             {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
             {saved && <Button variant="ghost" size="sm" onClick={() => void save()}>Save</Button>}
             {saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
             {folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
           </div>
-          <MessageScrollerProvider defaultScrollPosition="end" autoScroll>
+          <MessageScrollerProvider defaultScrollPosition="last-anchor" autoScroll>
             <MessageScroller className="flex-1">
-              <MessageScrollerViewport className="px-6">
+              <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
                 <div ref={board}>
-                <MessageScrollerContent className="mx-auto w-full max-w-2xl gap-8 pt-4 pb-10">
+                <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
                   {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
                   {turns.map((t, n) => (
-                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} data-turn={n}>
-                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openFile} hit={hit?.turn === n ? hit : undefined} />
+                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
+                      <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openFile} hit={hit?.turn === n ? hit : undefined} />
                     </MessageScrollerItem>
                   ))}
                   {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
@@ -311,9 +318,8 @@ function ThreadView({ id }: { id: string }) {
               <MessageScrollerButton />
             </MessageScroller>
           </MessageScrollerProvider>
-          <div className="mx-auto w-full max-w-[45rem] px-6 pb-5">
-            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
-              onReview={() => { if (!panel) toggle() }} />
+          <div className="mx-auto w-full max-w-[51rem] px-6 pb-5">
+            {composer}
           </div>
         </div>
       </ResizablePanel>}

@@ -107,3 +107,30 @@ export function took(ms: number) {
   const s = Math.round(ms / 1000)
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
+
+export type Chapter = { title: string; more: string; steps: { step: Step; n: number }[]; from: number }
+
+/** What the agent said before each stretch of work heads the steps that follow it. */
+export function chapters(work: Step[]): Chapter[] {
+  const out: Chapter[] = []
+  work.forEach((step, n) => {
+    if (step.t === "text") {
+      const said = step.text.trim().replace(/[*`]/g, "")
+      const title = said.split(/(?<=[.!?:])\s/)[0]
+      const last = out.at(-1)
+      if (last && !last.steps.length) last.more = `${last.more} ${said}`.trim()
+      else out.push({ title: title.replace(/[.:]$/, ""), more: said.slice(title.length).trim(), steps: [], from: n })
+    } else if (step.t === "tool") {
+      if (!out.length) out.push({ title: "Getting started", more: "", steps: [], from: n })
+      out.at(-1)!.steps.push({ step, n })
+    }
+  })
+  return out
+}
+
+/** The first paragraph of a reply when it reads as a plain sentence, and the rest. */
+export function leadOf(reply: string) {
+  const [first, ...rest] = reply.trim().split(/\n\s*\n/)
+  const plain = first.length <= 320 && !/^\s*([#>|`-]|\d+\.|\* )/.test(first) && !first.includes("\n")
+  return plain ? { lead: first, rest: rest.join("\n\n") } : { lead: "", rest: reply }
+}

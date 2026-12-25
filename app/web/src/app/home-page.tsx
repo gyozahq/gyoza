@@ -109,7 +109,7 @@ export function HomePage() {
           )}>
             <Rows>
               {unread > 0 && <Waiting to="/agents" text={`${unread} unread from your agents`} />}
-              {approvals.map((w, n) => <Waiting key={n} to="/knowledge" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />)}
+              {approvals.map((w, n) => <Waiting key={n} to="/learning" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />)}
               {marked.map((c) => (
                 <Item key={c.id} size="sm" className="flex-nowrap rounded-none" render={<Link to={`/thread/${encodeURIComponent(c.id)}`} />}>
                   <ItemMedia variant="icon"><span className={`size-2 rounded-full ${needs[c.id] === "failed" ? "bg-destructive" : needs[c.id] === "waiting" ? "bg-wait" : "bg-good"}`} /></ItemMedia>
