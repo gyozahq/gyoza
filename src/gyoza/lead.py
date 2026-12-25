@@ -99,9 +99,7 @@ def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
 
 
 def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
-    with chat.without_own_env():
-        system = f"{LEAD}\n{agents.TALK}"
-        return agents.subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
+    return agents._lead(plan, f"{LEAD}\n{agents.TALK}", prompt, cwd, model)
 
 
 def _dirty(copy: str) -> bool:

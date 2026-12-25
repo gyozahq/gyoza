@@ -9,13 +9,15 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import subscription
 
-from .chat import limit_event, without_own_env
+from .chat import _own, limit_event
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
@@ -250,21 +252,87 @@ def _instructions(cfg: dict) -> str:
     return "\n\n".join(parts)
 
 
-@without_own_env()
+# The calls are made here, not through the factory's helpers, which do not hand back what a call used.
+# Each call has its own environment and output, so runs can overlap. None keeps a chat file.
+
+
+def _record(cwd: Path, step: str, tool: str, model: str, usage: dict) -> None:
+    """Saves one call's tokens next to the agent whose workspace is `cwd`, for the Usage page."""
+    with (cwd.parent / "usage.jsonl").open("a") as f:
+        f.write(json.dumps({"at": time.time(), "step": step, "tool": tool, "model": model, "usage": usage}) + "\n")
+
+
+def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subprocess.CompletedProcess:
+    """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`."""
+    env = {**{k: v for k, v in os.environ.items() if not _own(k) and k != drop}, **env}
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout,
+                          stdin=subprocess.DEVNULL, check=False)
+
+
+def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
+    cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
+           "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
+    done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false")
+    try:
+        out = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        out = {"is_error": True, "result": (done.stdout + done.stderr)[-2000:]}
+    if usage := out.get("usage"):
+        models = out.get("modelUsage") or {}  # side calls are listed too; the one that wrote most did the work
+        used = max(models, key=lambda m: models[m].get("outputTokens", 0), default=model)
+        _record(cwd, step, "claude", used, usage)
+    if out.get("is_error"):  # a usage limit or login problem, never an answer
+        raise subscription.SubscriptionError(str(out.get("result", "")).strip() or "claude -p failed")
+    return str(out.get("result", ""))
+
+
+def _codex_model() -> str:
+    """The person's configured model, since Codex does not print the one it used."""
+    config = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+    return (tomllib.loads(config.read_text()).get("model", "") if config.exists() else "") or "Codex default model"
+
+
+def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "") -> str:
+    with tempfile.TemporaryDirectory(prefix="gyoza-codex-") as work:
+        cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", sandbox, "-C", str(cwd)]
+        cmd += ["-c", f"developer_instructions={json.dumps(system)}"] if system else []
+        cmd += ["-m", model] if model else []
+        done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY",
+                    CODEX_HOME=str(subscription._codex_home(Path(work), model, None)))
+    text, error = "", ""
+    for line in (done.stdout + ("\n" + done.stderr if done.returncode else "")).splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+            text = item.get("text", "")
+        elif event.get("type") == "turn.completed":
+            _record(cwd, step, "codex", model or _codex_model(), event.get("usage") or {})
+        elif event.get("type") in ("turn.failed", "error"):
+            error = json.dumps(event.get("error") or event.get("message") or event)[:2000]
+    if error or not text:
+        raise subscription.SubscriptionError(error or "codex exec gave no answer")
+    return text
+
+
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> str:
-    return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
+    """A lead's thinking: it can read the workspace and change nothing."""
+    if plan == "codex":
+        return _codex(prompt, cwd, model, "lead", 1800, "read-only", system)
+    read = "Read,Grep,Glob"
+    return _claude(prompt, cwd, model, "lead", 1800, ["--tools", read, "--allowedTools", read,
+                                                      "--permission-mode", "dontAsk", "--system-prompt", system])
 
 
-@without_own_env()
 def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
     """One worker on the person's plan, able to change files and run commands only inside the workspace."""
     if plan == "codex":
-        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
-    out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
-                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS,
-                                     "--disallowedTools", WORKER_DENY, "--permission-mode", "acceptEdits",
-                                     "--settings", json.dumps(WORKER_SETTINGS)])
-    return str(out.get("result", ""))[-4000:]
+        return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")[-4000:]
+    return _claude(prompt, cwd, model, "worker", 1200,
+                   ["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--disallowedTools", WORKER_DENY,
+                    "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])[-4000:]
 
 
 def _plan_json(text: str) -> dict:

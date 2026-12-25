@@ -1259,6 +1259,15 @@ mod tests {
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));
         assert!((used["all"]["cost"].as_f64().unwrap() - 0.00305).abs() < 1e-9);
 
+        // A persistent agent's turns count too, under its name and its project, and are not threads.
+        write(home.join(".gyoza/agents/scout/agent.json"), json!({"project": site}).to_string());
+        write(home.join(".gyoza/agents/scout/usage.jsonl"), lines(&[json!({"at": 5.0, "tool": "claude", "model": "claude-sonnet-5-6",
+            "usage": {"input_tokens": 200_000, "output_tokens": 1000}})]));
+        let with = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
+        assert_eq!((&with["all"]["total"], &with["sessions"]), (&json!(202_612), &used["sessions"]));
+        let one = crate::usage::report(&threads, 0.0, f64::MAX, site.to_str().unwrap(), "").unwrap();
+        assert_eq!(one["byAgent"]["scout"]["total"], 201_000);
+
         // Images: attached, inside the chat file, written by a command and named in the closing text.
         let at = |s: u64| UNIX_EPOCH + std::time::Duration::from_secs(1_767_323_045 + s); // 2026-01-02T03:04:05Z
         let png = "\u{89}PNG";

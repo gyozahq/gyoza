@@ -86,6 +86,7 @@ export type Usage = {
   agents: { tool: Tool; sessions: number; sum: Sum }[]
   hours: [time: number, tool: Tool, tokens: number, cost: number][]
   projects: string[]
+  byAgent: Record<string, Sum>
   tickets: Record<string, Sum>
   top: { id: string; title: string; sum: Sum }[]
   runs: Partial<Record<"new" | "resumed" | "limit" | "failed", [runs: number, tokens: number]>>
