@@ -304,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
         return 0
+    if argv[:1] == ["recurring"] or argv[:2] == ["view", "recurring"]:
+        from . import recurring
+
+        return recurring.main(argv)
     if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
         from . import git
 
