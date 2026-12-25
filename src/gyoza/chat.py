@@ -7,6 +7,7 @@ Prints one JSON event per line while the agent works:
   (text, tool and output also carry "images": paths of the pictures to show with them)
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
+  One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
 """
 
 from __future__ import annotations
@@ -348,6 +349,22 @@ def saved(tool: str, session: str) -> str:
     return f"{tool}:{hits[0]}" if hits else ""
 
 
+def _add_done(done: dict | None, ev: dict) -> dict:
+    """Adds one result to the run. Tokens and time add up, cost keeps the latest total, a failure stays."""
+    if done is None:
+        return ev
+    a, b = done.get("tokens") or {}, ev.get("tokens") or {}
+    keys = set(a) | set(b)
+    cost = ev.get("value_usd") or done.get("value_usd")
+    if done.get("value_usd") and ev.get("value_usd"):
+        cost = max(done["value_usd"], ev["value_usd"])
+    out = {**ev, "ok": done["ok"] and ev["ok"], "tokens": {k: a.get(k, 0) + b.get(k, 0) for k in keys},
+           "value_usd": cost, "model": ev.get("model") or done.get("model", "")}
+    if "ms" in done or "ms" in ev:
+        out["ms"] = done.get("ms", 0) + ev.get("ms", 0)
+    return out
+
+
 def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> None:
     """Puts the images to show on one live event. `calls` keeps each tool call's input until its output comes."""
     call, result = ev.pop("id", None), ev.pop("result", None)
@@ -436,7 +453,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                     SKIPPED.parent.mkdir(parents=True, exist_ok=True)
                     SKIPPED.write_text(json.dumps({**_skipped(), session: without}))
             if ev["t"] == "done":
-                done = ev
+                done = _add_done(done, ev)
                 continue
             if ev["t"] == "error":
                 if ev["text"] == error:
@@ -452,11 +469,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         err = (p.stderr.read() or "").strip().splitlines()
         print(json.dumps({"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}), file=out, flush=True)
     done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
-    if done["ok"]:
-        _keep_limit(tool, None)
-    elif limit:
+    if limit:
+        done["ok"] = False
         done["limit"] = limit["text"]
         _keep_limit(tool, limit)
+    elif done["ok"]:
+        _keep_limit(tool, None)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     done["start"], done["without"] = started, without
