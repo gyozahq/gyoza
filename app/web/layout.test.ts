@@ -7,6 +7,10 @@ test("two chats and a terminal can be split, moved, closed and read back", () =>
   const chat: Tree = { id: "a", kind: "page", path: "/" }
   let tree = add(chat, "a", "right", { id: "b", kind: "page", path: "/thread/x" })
   tree = add(tree, "b", "down", { id: "t", kind: "terminal", folder: "/p" })
+  tree = add(tree, "a", "right", { id: "e", kind: "empty", folder: "/p" })
+  assert.deepEqual(panes(tree).map((p) => p.id), ["a", "e", "b", "t"])
+  assert.deepEqual(parse(JSON.parse(JSON.stringify(tree))), tree)
+  tree = remove(tree, "e")!
   assert.deepEqual(panes(tree).map((p) => p.id), ["a", "b", "t"])
   assert.equal(next(tree, "t", "up")?.id, "b")
   assert.equal(next(tree, "t", "left")?.id, "a")

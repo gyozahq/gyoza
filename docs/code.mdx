@@ -52,7 +52,7 @@ Change twins together.
 
 The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
-`src/app/workspace.tsx` owns the project layout and opens `ThreadView` from `thread-page.tsx` for each chat. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
+`src/app/workspace.tsx` owns the window layout and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-pick.tsx` fills an empty half, `src/lib/pick.ts` lists what can go there, `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
 
 ## `app/ui/app.js`
 

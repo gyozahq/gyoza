@@ -4,6 +4,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react"
 export type Chord = { code: string; key: string; meta: boolean; shift: boolean; alt: boolean }
 
 export type ActionId =
+  | "paneCutRight" | "paneCutDown"
   | "paneMenu" | "paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
   | "modelMenu" | "accessMenu" | "newThread" | "search" | "settings" | "sidebar"
@@ -39,6 +40,8 @@ export const ACTIONS: Action[] = [
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },
+  { id: "paneCutRight", title: "Cut pane right", chord: chord("KeyD", "d", { meta: true }) },
+  { id: "paneCutDown", title: "Cut pane down", chord: chord("KeyD", "d", { meta: true, shift: true }) },
   { id: "paneMenu", title: "Arrange panes", chord: chord("KeyP", "p", { meta: true, alt: true }) },
   { id: "paneNext", title: "Focus next pane", chord: chord("Period", ".", { meta: true, alt: true }) },
   { id: "paneFill", title: "Fill or restore pane", chord: chord("Enter", "Enter", { meta: true, alt: true }) },

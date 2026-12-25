@@ -83,8 +83,8 @@ function Lead({ folder, name }: { folder: string; name: string }) {
   )
 }
 
-export function ProjectPage() {
-  const path = decodeURIComponent(useParams().path!)
+export function ProjectPage({ folder, inPane }: { folder?: string; inPane?: boolean }) {
+  const path = folder ?? decodeURIComponent(useParams().path!)
   const projects = useProjects()
   const project = projects.data?.find((p) => p.path === path)
   const name = project?.name ?? path.split("/").pop()!
@@ -97,8 +97,8 @@ export function ProjectPage() {
 
   return (
     <>
-      <PageHeader title={name} />
-      <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
+      {!inPane && <PageHeader title={name} />}
+      <div className={inPane ? "h-full overflow-y-auto px-6 scrollbar-thin" : "flex-1 overflow-y-auto px-6 scrollbar-thin"}>
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-8 pb-12">
           <div className="flex flex-col gap-2">
             <Composer placeholder={`Ask about ${name}, or describe what you want done`} folder={path} onSend={(m) => start(path, m)}>
