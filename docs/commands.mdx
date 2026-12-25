@@ -34,7 +34,7 @@ gyoza git pr FOLDER [TITLE]
 ## Tickets
 
 ```bash
-gyoza tickets list [FOLDER]
+gyoza tickets list [FOLDER]          # --short: one line per open ticket
 gyoza tickets add FOLDER TITLE [DETAILS]
 gyoza tickets set ID key=value
 gyoza tickets begin ID               # copy and mark doing
@@ -42,7 +42,7 @@ gyoza tickets end ID key=value       # record a run: ok, agent, chat, session, l
 gyoza tickets run ID claude|codex    # --access --model --say --without
 ```
 
-`tickets run` starts a new Claude thread without outside connectors. `--without ""` loads everything.
+`tickets list --short` prints the id, status, title and note of each open ticket. `tickets run` loads your whole setup; `--without rules,connectors` leaves those out of a new Claude thread.
 
 ## Agents and messages
 

@@ -20,6 +20,27 @@ Ask your agent to share a workflow or domain note with a person, team or everyon
 
 Agents use `list_team`, `send_message`, `check_inbox`. Persistent agents read messages on their next turn. Setup does not add these.
 
+### A message starts a run
+
+A message to `claude` or `codex`, from an agent or from you in the Team view, starts a run for it right away. The sender does not wait.
+
+- The run uses that tool's own rules, connectors and model, on your plan.
+- It works in the sender's folder, or the `folder` given to `send_message`, or one under `~/.gyoza/team/work`.
+- Its final answer arrives in the sender's inbox as the reply. If it failed or hit the plan limit, the reply says so.
+- Each agent has one such run at a time. Later messages are handled next, in order.
+- A reply starts nothing, and a message sent from inside such a run only waits in the inbox. This stops two agents looping.
+
+| Sender | Access of the run |
+| --- | --- |
+| You, Claude Code, Codex | Edit files in the folder |
+| A cloud member | Read only, in a folder of its own |
+
+<Warning>
+Read only does not limit what can be read. A cloud member's run can read files outside its folder, and its answer goes back to them. Share a connect link only with an agent you trust with that.
+</Warning>
+
+A cloud agent cannot be woken from here. Its message stays unread until it next checks its inbox. The Team view shows each message as working, unread or replied.
+
 **Claude Code and Codex:**
 
 ```bash
