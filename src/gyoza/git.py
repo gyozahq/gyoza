@@ -5,6 +5,7 @@ commit, open a pull request, or merge the copy back and remove it.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -311,7 +312,6 @@ def update(folder: str) -> dict:
 def checkpoint(folder: str) -> dict:
     """A snapshot of every file in the folder (new files too) before an agent turn, without touching
     the branch, the commits or what is staged. Returns the snapshot's id."""
-    import os
     import tempfile
 
     f = Path(folder).expanduser()
@@ -337,3 +337,36 @@ def rewind(folder: str, snapshot: str) -> dict:
     if keep:
         _git(f, "restore", f"--source={snapshot}", "--worktree", "--", ".")
     return {"restored": len(keep), "removed": len(now - keep)}
+
+
+LISTED = 20_000
+
+
+def _listed_names(folder: Path) -> list[str]:
+    """Tracked files plus untracked files that gitignore does not hide. Outside git, up to LISTED
+    files, leaving out hidden folders and installed packages, so a home folder stays quick."""
+    p = subprocess.run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                       capture_output=True, timeout=30)
+    if p.returncode == 0:
+        names = [n for n in p.stdout.decode("utf-8", "replace").split("\0") if n]
+    else:
+        names = []
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = [d for d in dirnames if d[0] != "." and d != "node_modules"]
+            rel = Path(dirpath).relative_to(folder)
+            for name in filenames:
+                names.append(name if rel == Path(".") else str(rel / name).replace("\\", "/"))
+            if len(names) >= LISTED:
+                break
+    return [n.replace("\\", "/") for n in names if n != ".git" and not n.startswith(".git/")]
+
+
+def listed(folder: str) -> dict:
+    """Files and folders in a project, for the message box `@` picker."""
+    f = Path(folder).expanduser().resolve()
+    if not f.is_dir():
+        raise SystemExit(f"no such folder: {folder}")
+    files = sorted(set(_listed_names(f)))
+    folders = sorted({"/".join(n.split("/")[:i]) for n in files for i in range(1, n.count("/") + 1)})
+    items = [{"path": p, "dir": True} for p in folders] + [{"path": p, "dir": False} for p in files]
+    return {"items": items}

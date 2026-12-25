@@ -277,6 +277,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(git.file_text(argv[2], argv[3], argv[4] if len(argv) == 5 else "")))
         return 0
+    if argv[:2] == ["view", "files"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.listed(argv[2])))
+        return 0
     if argv[:2] == ["view", "image"] and len(argv) == 3:
         from . import images
 

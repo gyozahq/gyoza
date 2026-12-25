@@ -10,7 +10,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `chat.py`: runs Claude Code and Codex, models, limits, changes (including one commit), connectors. `reply_cost` prices one reply from its tokens.
 - `local.py`: finds and reads chats, search, Markdown export of one thread.
 - `images.py`: images in chats.
-- `git.py`: copies, rewind, merge, pull request, commit history and one file's text.
+- `git.py`: copies, rewind, merge, pull request, commit history and one file's text. listing files for `@`.
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents.
 - `lead.py`: a project lead's turn.
@@ -66,7 +66,7 @@ One file, split by `// ----------` comments. Search for a function name.
 | Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
 | Reading a chat | `act`, `row`, `stepsHtml`, `chat`, `threadMatches`, `copyReply` |
 | Home | `home` |
-| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `composer`, `stream`, `wire`, `startChat`, `newProject` |
+| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `triggerAt`, `matchPath`, `rankItems`, `drawAutocomplete`, `composer`, `stream`, `wire`, `startChat`, `newProject` |
 | Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
 | Run | `showRun` |
 | Empty state | `empty` |

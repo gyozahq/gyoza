@@ -113,7 +113,8 @@ kf import claude|codex    # --days --folder --person --project --send
 
 ## Views (JSON for the app)
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, FOLDER`, `files FOLDER [QUERY]`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+`view files` lists the project's files and folders: tracked files and untracked files that `.gitignore` does not hide. `.git/` is left out. `QUERY` keeps paths that contain those letters, including nested paths.
 
 No command prints tokens or cost; see [token use](/token-use). `view limits` is when a full plan resets. `view activity` is the weekly numbers.
 
