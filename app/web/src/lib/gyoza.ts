@@ -21,6 +21,27 @@ export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
 }
+export type KnowledgeFile = { path: string; status: "production" | "untested"; content: string }
+export type Level = {
+  scope: string; label: string; files: KnowledgeFile[]
+  memory: {
+    profile: { preferences?: string[] }
+    facts: { content: string }[]
+    episodes: { situation: string; tried: string; outcome: string }[]
+    notes: { text: string; evidence?: string[] }[]
+  }
+}
+export type Change = {
+  at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
+}
+export type Learning = {
+  changes: Change[]
+  noticed: { chat: string; at: number; count: number; first: string }[]
+  runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
+}
+export type Waiting = {
+  scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
+}
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
@@ -35,8 +56,8 @@ export type Changes = {
 export type Script = { name: string; cmd: string }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 
-const text = (...args: string[]) => bridge().invoke("gyoza", { args })
-const run = async <T>(...args: string[]) => JSON.parse(String(await text(...args))) as T
+const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
+const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
 
 /** Whether a thread works in this folder as its own copy of a repo. */
 export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
@@ -103,12 +124,20 @@ export const gyoza = {
   agentSay: (name: string, message: string) => text("agent", "say", name, message),
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, "--push", push ? "on" : "off"),
-  waiting: () => run<{ kind: string }[]>("view", "waiting"),
   team: () => run<{ name: string; unread?: number }[]>("team"),
   appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
   updateEngine: () => text("update"),
   plans: () => run<Plan[]>("view", "models"),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
+  levels: () => run<Level[]>("view", "knowledge"),
+  learning: () => run<Learning>("view", "curator"),
+  waiting: () => run<Waiting[]>("view", "waiting"),
+  approve: (w: Waiting) => text("approve", w.kind === "test" ? "test" : "live", w.scope),
+  drop: (scope: string, path: string) => text("drop", "--scope", scope, "--path", path),
+  remember: (text: string) => run<{ text: string }>("teach", "remember", text),
+  wrong: (text: string, where: string) => run<{ text: string }>("teach", "wrong", text, where),
+  exportKnowledge: () => run<{ path: string }>("export"),
+  reveal: (path: string) => text("export", "--reveal", path),
   stop: (id: string) => bridge().invoke("stop", { id }),
   send,
   changes: (folder: string) => run<Changes>("view", "changes", folder),
