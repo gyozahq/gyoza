@@ -840,7 +840,7 @@ function project(i) {
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
   showUsed();
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text));
+  wire((text) => openThread(p.path, p.name, text, "", [], $("composer")));
   tickets(p.path);
   lead(p);
 }
@@ -1043,13 +1043,17 @@ async function runTurn(tool, folder, text, resume, box) {
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
 // `without` adds to what the person has chosen to start a new thread without.
-async function openThread(folder, name, text, tool = "", without = []) {
+// `from` is the message box the text was sent from: its Browser switch and files go along.
+async function openThread(folder, name, text, tool = "", without = [], from = null) {
+  const browser = from?.elements.browser.value || "", files = from?.sending || [];
   startChat(folder, name);
   const f = $("composer"), say = $("say");
-  await f.ready;
+  f.elements.browser.value = browser; // before ready, so the model button is drawn with it
+  await f.ready; // the new box has no model, access or trims until then
   if (tool) f.pickTool(tool);
   f.dataset.without = without.join(",");
   say.value = text;
+  f.addFiles(files);
   f.requestSubmit();
 }
 
@@ -1281,6 +1285,7 @@ async function chat(id) {
     setTimeout(watch, live ? 2000 : 10000);
   };
   setTimeout(watch, 2000);
+  if (folder) setBrowser($("composer"), localStorage.getItem(`browser:${sessionOf(id)}`) || "", sessionOf(id));
   if (folder) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
     await runTurn(tool, folder, text, sessionOf(id), box);
@@ -1322,10 +1327,7 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
-    startChat(p.path, p.name);
-    const f = $("composer");
-    await f.ready; // the new box has no model, access or trims until then
-    $("say").value = text; f.pickTool(tool); f.requestSubmit();
+    await openThread(p.path, p.name, text, tool, [], $("composer"));
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1400,12 +1402,13 @@ async function fillModels(f, folder = "") {
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
     const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Runs in auto mode.">${n}</button>`).join("")}</div>` : "")
       + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
         ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
@@ -1434,6 +1437,7 @@ async function fillModels(f, folder = "") {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
+    if ("browser" in b.dataset) { setBrowser(f, b.dataset.browser); draw(); return; }
     if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) {
       set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
@@ -1447,9 +1451,15 @@ async function fillModels(f, folder = "") {
   };
 }
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+// Browser use is off unless switched on in a thread; the choice is kept by the thread's session id.
+function setBrowser(f, on, session = f.dataset.session) {
+  f.elements.browser.value = on;
+  f.dataset.session = session || "";
+  if (session) on ? localStorage.setItem(`browser:${session}`, "1") : localStorage.removeItem(`browser:${session}`);
+}
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
-    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
+    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit"><input type="hidden" name="browser">
     <div class="atts" hidden></div>
     <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
@@ -1492,6 +1502,9 @@ function stream(tool, folder, text, resume, box) {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
+      } else if (e.t === "session") {
+        const f = $("composer");
+        if (f?.dataset.run === run) setBrowser(f, f.elements.browser.value, e.id);
       } else if (e.t === "setup") {
         const step = { t: "setup", text: e.text };
         steps.push(step);
@@ -1549,7 +1562,7 @@ function stream(tool, folder, text, resume, box) {
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && fe?.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });
