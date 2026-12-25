@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
 import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
 export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; without: string[] }
@@ -167,7 +168,9 @@ async function turn(e: Entry, message: Message) {
     keepBrowser(resume)
     if (!e.state.stopping) {
       await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser }, (event) => {
-        if (event.t === "text" || event.t === "think" || event.t === "tool") change((t) => ({ ...t, steps: [...t.steps, event] }))
+        if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
+          change((t) => ({ ...t, steps: place([...t.steps], event) }))
+        }
         else if (event.t === "setup") note(event.text)
         else if (event.t === "knowledge") {
           if (event.text.startsWith("Updated")) note("Started with what Gyoza knows")

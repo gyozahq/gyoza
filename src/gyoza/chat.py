@@ -3,8 +3,9 @@
 Each message runs the real CLI, so the chat is saved where that tool always saves it, the knowledge
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
-  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "id", "name", "input"}  {"t": "output", "id", "text"}
   (text, tool and output also carry "images": paths of the pictures to show with them)
+  tool, output and a helper's own text also carry "parent_tool_use_id" when a subagent produced them
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
   One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
@@ -313,9 +314,17 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
         LIMITS.write_text(json.dumps(d))
 
 
+def _under(ev: dict, parent) -> dict:
+    """Marks an event that a helper produced, so the page can put it under that helper's call."""
+    if parent:
+        ev["parent_tool_use_id"] = parent
+    return ev
+
+
 def _claude(d: dict, hooked: set[str]):
     """Events for one line of Claude's output. `hooked` holds session-start hook lines until the first reply."""
     t = d.get("type")
+    parent = d.get("parent_tool_use_id")
     if t == "assistant" and d.get("error"):  # the CLI's own message about a failed request
         yield {"t": "error", "text": _short(importer._text((d.get("message") or {}).get("content")) or d["error"])}
         return
@@ -331,15 +340,15 @@ def _claude(d: dict, hooked: set[str]):
                 setup, text = split_setup(b["text"], hooked)
                 hooked.clear()
                 if setup:
-                    yield {"t": "setup", "text": setup}
+                    yield _under({"t": "setup", "text": setup}, parent)
                 if text:
-                    yield {"t": "text", "text": text}
+                    yield _under({"t": "text", "text": text}, parent)
             elif b.get("type") == "tool_use":
-                yield {"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}
+                yield _under({"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}, parent)
             elif b.get("type") == "tool_result":
                 c = b.get("content")
-                yield {"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
-                       "error": bool(b.get("is_error")), "result": c}
+                yield _under({"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
+                              "error": bool(b.get("is_error")), "result": c}, parent)
     elif t == "result":
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
@@ -352,21 +361,76 @@ def _claude(d: dict, hooked: set[str]):
                "value_usd": reply_cost(model, u), "model": model}
 
 
-def _codex(d: dict):
+def _codex_parent(d: dict, it: dict, state: dict):
+    """The spawn call a child thread belongs to, if this event is that child's."""
+    thread = d.get("thread_id") or it.get("thread_id") or ""
+    session = state.get("session") or ""
+    if thread and session and thread != session:
+        return state.get("kids", {}).get(thread)
+    return None
+
+
+def _codex_spawn(it: dict, state: dict):
+    """A Codex spawn_agent call: remember each child thread, and show the helper as a tool."""
+    kids = state.setdefault("kids", {})
+    for child in it.get("receiver_thread_ids") or []:
+        kids[child] = it.get("id")
+    prompt = it.get("prompt") or ""
+    return {"t": "tool", "id": it.get("id"), "name": "spawn_agent",
+            "input": trim({"description": prompt, "prompt": prompt} if prompt else {"tool": "spawn_agent"})}
+
+
+def _codex_spawn_out(it: dict) -> dict:
+    """The spawn's result: each child's last message, or that it is still running."""
+    bits, running = [], False
+    for child, st in (it.get("agents_states") or {}).items():
+        status, message = (st.get("status"), st.get("message")) if isinstance(st, dict) else (st, None)
+        if status in ("running", "pending_init", "in_progress"):
+            running = True
+        if message:
+            bits.append(str(message))
+        elif status:
+            bits.append(f"{child}: {status}")
+    text = "\n".join(bits) or (it.get("status") or "")
+    ev = {"t": "output", "id": it.get("id"), "text": trim(text), "error": it.get("status") in ("failed", "interrupted")}
+    if running or (not bits and it.get("status") in ("in_progress", "completed", None)):
+        ev["running"] = True  # spawn_agent often completes as soon as the child exists
+    return ev
+
+
+def _codex(d: dict, state: dict | None = None):
+    state = state if state is not None else {}
     t, it = d.get("type"), d.get("item") or {}
     kind = it.get("type")
+    parent = _codex_parent(d, it, state)
     if t == "thread.started":
+        state["session"] = d.get("thread_id", "")
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":
-        yield {"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}
+        yield _under({"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}, parent)
     elif t == "item.completed" and kind == "command_execution":
-        yield {"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
-               "error": it.get("exit_code") not in (0, None)}
+        yield _under({"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
+                      "error": it.get("exit_code") not in (0, None)}, parent)
     elif t == "item.completed" and kind == "agent_message" and it.get("text", "").strip():
-        yield {"t": "text", "text": it["text"]}
+        yield _under({"t": "text", "text": it["text"]}, parent)
+    elif t == "item.started" and kind == "collab_tool_call" and it.get("tool") == "spawn_agent":
+        state.setdefault("spawned", set()).add(it.get("id"))
+        yield _codex_spawn(it, state)
+    elif t == "item.completed" and kind == "collab_tool_call" and it.get("tool") == "spawn_agent":
+        if it.get("id") not in state.setdefault("spawned", set()):
+            state["spawned"].add(it.get("id"))
+            yield _codex_spawn(it, state)
+        out = _codex_spawn_out(it)
+        if not out.pop("running", False):
+            yield out
+    elif t == "item.completed" and kind == "sub_agent_activity" and it.get("kind") in ("completed", "interrupted"):
+        child = it.get("agent_thread_id")
+        if call := state.get("kids", {}).get(child):
+            yield {"t": "output", "id": call, "text": "", "error": it.get("kind") == "interrupted"}
     elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
-        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
-               "result": it.get("result")}
+        yield _under({"t": "tool", "id": it.get("id"), "name": kind.replace("_", " "),
+                      "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
+                      "result": it.get("result")}, parent)
     elif t == "turn.completed":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
@@ -401,7 +465,7 @@ def _add_done(done: dict | None, ev: dict) -> dict:
 
 def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> None:
     """Puts the images to show on one live event. `calls` keeps each tool call's input until its output comes."""
-    call, result = ev.pop("id", None), ev.pop("result", None)
+    call, result = ev.get("id"), ev.pop("result", None)
     if ev["t"] == "text":
         ev["images"] = images.written(ev["text"], folder, start, time.time())
     elif ev["t"] == "tool" and call:
@@ -464,7 +528,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     # Stop from the window ends this process; take the agent down with it.
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
     hooked: set[str] = set()
-    parse = _codex if tool == "codex" else lambda d: _claude(d, hooked)
+    kids: dict = {}
+    parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
     for line in p.stdout:

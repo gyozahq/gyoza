@@ -137,7 +137,7 @@ fn is_zero(n: &f64) -> bool {
     *n == 0.0
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Step {
     Text {
@@ -150,10 +150,12 @@ enum Step {
     Tool(Tool),
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct Tool {
     name: String,
     input: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     out: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +164,12 @@ struct Tool {
     patch: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     images: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<Step>,
+    #[serde(skip)]
+    agent: Option<String>,
+    #[serde(skip)]
+    child: Option<String>,
 }
 
 pub struct Threads {
@@ -254,9 +262,9 @@ impl Threads {
         let text = String::from_utf8_lossy(&text);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let (turns, session) = if tool == "codex" {
-            (codex_turns(&text, &self.home), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
+            (codex_turns(path, &text, &self.home, &self.codex), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
         } else {
-            (claude_turns(&text, &self.home), &*stem)
+            (claude_turns(path, &text, &self.home), &*stem)
         };
         let (moments, taught) = self.noticed(session);
         let mark = self.marks().remove(&id).unwrap_or_default();
@@ -631,8 +639,12 @@ fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
 }
 
 /// Each person message with what the agent did after it, in order: its text, thinking and tool calls
-/// (input, output, and for edits the changed lines).
-fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
+/// (input, output, and for edits the changed lines). A helper's own file is all sidechain records.
+fn claude_turns(path: &Path, file: &str, home: &Path) -> Vec<Turn> {
+    claude_turns_from(path, file, home, false)
+}
+
+fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> Vec<Turn> {
     let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
@@ -642,7 +654,7 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
         if d["attachment"]["hookEvent"] == "SessionStart" {
             hooked.extend(hook_lines(&d["attachment"]["content"]));
         }
-        if yes(&d["isSidechain"]) || yes(&d["isMeta"]) {
+        if (yes(&d["isSidechain"]) && !sidechain) || yes(&d["isMeta"]) {
             continue;
         }
         let (msg, stamp) = (&d["message"], d["timestamp"].as_str().map(String::from));
@@ -671,6 +683,9 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                         [format!("@@ {start}")].into_iter().chain(list(&h["lines"]).iter().map(text))
                     }));
                 }
+                if let Some(agent) = d["toolUseResult"]["agentId"].as_str() {
+                    call.agent = Some(agent.into());
+                }
             }
         } else if d["type"] == "assistant" {
             let turn = out.len().wrapping_sub(1);
@@ -695,7 +710,12 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                     }
                 } else if b["type"] == "tool_use" {
                     calls.insert(text(&b["id"]), (turn, t.steps.len()));
-                    t.tool(Tool { name: b["name"].as_str().unwrap_or("?").into(), input: input(&b["input"]), ..Tool::default() });
+                    t.tool(Tool {
+                        id: b["id"].as_str().map(String::from),
+                        name: b["name"].as_str().unwrap_or("?").into(),
+                        input: input(&b["input"]),
+                        ..Tool::default()
+                    });
                 }
             }
             if !msg["usage"].is_null() {
@@ -705,12 +725,15 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
             }
         }
     }
+    if !sidechain {
+        attach_claude_helpers(path, &mut out, home);
+    }
     finish(out, home)
 }
 
 /// claude_turns() for a Codex session file. Newer files record each finished step on its own;
 /// older ones only hold the scripts the agent ran, so commands are read out of those.
-fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
+fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
     let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
@@ -752,6 +775,7 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
             }
             ("event_msg", "item_completed") => {
                 let Some(mut tool) = codex_item(&p["item"]) else { continue };
+                tool.id = p["item"]["id"].as_str().map(String::from);
                 add_images(&mut tool, span, &t.cwd, &p["item"]["result"], &mut shown, home);
                 if p["item"]["type"] == "ImageView" {
                     // shown even if the file is older than this turn
@@ -765,7 +789,8 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
                 t.tool(tool);
             }
             ("response_item", "function_call" | "custom_tool_call") if !items => {
-                for tool in codex_script(p) {
+                for mut tool in codex_script(p) {
+                    tool.id = p["call_id"].as_str().map(String::from);
                     calls.insert(text(&p["call_id"]), (turn, t.steps.len()));
                     t.tool(tool);
                 }
@@ -776,11 +801,18 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
                 if let Some(call) = calls.get(&text(&p["call_id"])).and_then(|at| call_at(&mut out, *at)) {
                     call.out = Some(trim_text(&said, OUT));
                     add_images(call, span, &cwd, &p["output"], &mut shown, home);
+                    if call.name == "spawn_agent" {
+                        if let Some(got) = record(&said) {
+                            call.child = got["agent_id"].as_str().or(got["thread_id"].as_str()).map(String::from);
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
+    let mut seen = HashSet::from([path.to_path_buf()]);
+    attach_codex_helpers(&mut out, home, root, &mut seen);
     finish(out, home)
 }
 
@@ -813,8 +845,102 @@ fn codex_item(it: &Value) -> Option<Tool> {
             ..tool(it["tool"].as_str().unwrap_or("?"), input(&it["arguments"]))
         },
         "ImageView" => tool("view image", json!({ "path": text(&it["path"]).trim_start_matches("file://") })),
+        "CollabAgentToolCall" if it["tool"] == "spawn_agent" => {
+            let prompt = text(&it["prompt"]);
+            let mut spawn = tool("spawn_agent", if prompt.is_empty() { json!({}) } else { json!({ "description": prompt, "prompt": prompt }) });
+            spawn.child = list(&it["receiver_thread_ids"]).first().map(text);
+            spawn
+        }
         _ => return None,
     })
+}
+
+/// Every helper trace under this Claude session, nested under the Agent call that started it.
+fn attach_claude_helpers(path: &Path, turns: &mut [Turn], home: &Path) {
+    let folder = path.with_extension("").join("subagents");
+    let Ok(entries) = fs::read_dir(&folder) else { return };
+    let mut traces: HashMap<String, Vec<Step>> = HashMap::new();
+    let mut by_call: HashMap<String, String> = HashMap::new();
+    for entry in entries.flatten() {
+        let trace = entry.path();
+        let name = trace.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !name.starts_with("agent-") || !name.ends_with(".jsonl") {
+            continue;
+        }
+        let agent = name.trim_start_matches("agent-").trim_end_matches(".jsonl").to_string();
+        let Ok(text) = fs::read_to_string(&trace) else { continue };
+        let steps = claude_turns_from(&trace, &text, home, true).into_iter().flat_map(|t| t.steps).collect();
+        traces.insert(agent.clone(), steps);
+        let meta = fs::read_to_string(folder.join(format!("agent-{agent}.meta.json"))).ok().and_then(|s| record(&s));
+        if let Some(call) = meta.as_ref().and_then(|m| m["toolUseId"].as_str()) {
+            by_call.insert(call.into(), agent);
+        }
+    }
+    for t in turns {
+        fill_claude(&mut t.steps, &traces, &by_call);
+    }
+}
+
+fn fill_claude(steps: &mut [Step], traces: &HashMap<String, Vec<Step>>, by_call: &HashMap<String, String>) {
+    for step in steps {
+        let Step::Tool(tool) = step else { continue };
+        let agent = tool.id.as_ref().and_then(|id| by_call.get(id)).cloned().or_else(|| tool.agent.clone());
+        if let Some(kids) = agent.as_ref().and_then(|a| traces.get(a)) {
+            let mut nested = kids.clone();
+            fill_claude(&mut nested, traces, by_call);
+            tool.steps = nested;
+        } else {
+            fill_claude(&mut tool.steps, traces, by_call);
+        }
+        tool.agent = None;
+    }
+}
+
+fn codex_file(root: &Path, thread: &str) -> Option<PathBuf> {
+    let mut found = None;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "jsonl") && p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(thread)) {
+                found = Some(p);
+            }
+        }
+    }
+    found
+}
+
+fn attach_codex_helpers(turns: &mut [Turn], home: &Path, root: &Path, seen: &mut HashSet<PathBuf>) {
+    for t in turns.iter_mut() {
+        attach_codex_steps(&mut t.steps, home, root, seen);
+    }
+}
+
+fn attach_codex_steps(steps: &mut [Step], home: &Path, root: &Path, seen: &mut HashSet<PathBuf>) {
+    for step in steps {
+        let Step::Tool(tool) = step else { continue };
+        attach_codex_steps(&mut tool.steps, home, root, seen);
+        if tool.name != "spawn_agent" {
+            continue;
+        }
+        let Some(child) = tool.child.take() else { continue };
+        let Some(other) = codex_file(root, &child) else { continue };
+        if !seen.insert(other.clone()) {
+            continue;
+        }
+        let Ok(file) = fs::read_to_string(&other) else { continue };
+        let mut nested = codex_turns(&other, &file, home, root);
+        attach_codex_helpers(&mut nested, home, root, seen);
+        if tool.out.is_none() {
+            tool.out = nested.iter().rev().flat_map(|t| t.steps.iter().rev()).find_map(|s| match s {
+                Step::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+        }
+        tool.steps = nested.into_iter().flat_map(|t| t.steps).collect();
+    }
 }
 
 /// The commands in a tool call of an older Codex file, or the call itself when it holds none.
