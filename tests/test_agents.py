@@ -170,3 +170,58 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
     inside = [r["text"] for r in team.inbox("claude")]
     assert "a message from inside the run" in inside and "What year is it?" not in inside
+
+
+def _flag(extra, name):
+    return extra[extra.index(name) + 1]
+
+
+def test_claude_workers_run_sandboxed_commands_and_deny_destructive_ones(monkeypatch, tmp_path):
+    seen = {}
+
+    def claude(prompt, **kw):
+        seen["prompt"], seen["extra"] = prompt, kw["extra"]
+        return {"result": "filed the ticket"}
+
+    def codex(prompt, **kw):
+        seen["codex"] = kw
+        return {"result": "ok"}
+
+    monkeypatch.setattr(agents.subscription, "claude", claude)
+    monkeypatch.setattr(agents.subscription, "codex", codex)
+    assert agents._worker("claude-code", "File a ticket for the broken login.", tmp_path) == "filed the ticket"
+    extra = seen["extra"]
+    assert "Bash" in _flag(extra, "--tools") and "Bash" in _flag(extra, "--allowedTools")
+    denied = _flag(extra, "--disallowedTools")
+    assert "Bash(sudo *)" in denied and "Bash(git push *)" in denied and "Bash(rm -rf *)" in denied
+    box = json.loads(_flag(extra, "--settings"))
+    assert box["sandbox"]["enabled"] and box["sandbox"]["allowUnsandboxedCommands"] is False
+    assert box["sandbox"]["failIfUnavailable"] is True
+    assert "BLOCKED:" in seen["prompt"] and "File a ticket for the broken login." in seen["prompt"]
+    agents._worker("codex", "same", tmp_path)
+    assert seen["codex"]["sandbox"] == "workspace-write"
+
+
+def test_a_claude_worker_that_cannot_run_a_command_is_logged_blocked(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    agents.new("scout", "Keep the login page working.")
+    seen = []
+
+    def lead(plan, system, prompt, cwd, model):
+        seen.append(prompt)
+        return '{"note": "need a ticket", "tasks": [{"title": "file", "prompt": "File a ticket."}]}' if len(seen) == 1 \
+            else '{"note": "handed off", "tasks": []}'
+
+    def worker(plan, prompt, cwd, model):
+        return "BLOCKED: sudo is not allowed for this worker."
+
+    agents.turn("scout", lead, worker)
+    row = next(r for r in agents.log("scout") if r["kind"] == "worker")
+    assert row["status"] == "blocked"
+    assert "BLOCKED:" in row["result"] and "sudo" in row["result"]
+    agents.turn("scout", lead, worker)
+    assert "file [blocked]" in seen[1]  # the next lead sees the handoff, not a finished task
+    long = "BLOCKED: sudo is not allowed.\n" + ("x" * 5000)
+    monkeypatch.setattr(agents.subscription, "claude", lambda *a, **kw: {"result": long})
+    kept = agents._worker("claude-code", "need root", tmp_path)
+    assert kept.startswith("BLOCKED:") and len(kept) == 4000  # the handoff stays visible after the cut

@@ -8,7 +8,7 @@ title: Persistent agents
 2. A **lead** reads the goal, last 30 log entries, file list, other agents and new messages.
 3. It writes a note and at most 3 tasks.
 4. A fresh **worker** does each, in order. A task can instead message another agent.
-5. All of it is logged.
+5. All of it is logged. A worker that cannot run a needed command is logged blocked, not done.
 
 ## State
 
@@ -29,8 +29,8 @@ Default every 60 minutes. After a failure: retry in 5 minutes once, then the usu
 ## Limits
 
 - Time: lead 30 minutes, worker 20.
-- Kept from a worker: last 4,000 characters.
-- Claude workers: read, write, edit, search, web. No shell. Codex workers write only in the workspace.
+- Kept from a worker: last 4,000 characters, or the first 4,000 when the reply starts with `BLOCKED`.
+- Claude workers: read, write, edit, search, web, and sandboxed commands in the workspace. Destructive commands (sudo, ssh, git push, killing processes, force-deleting) are blocked. A worker that cannot run a needed command replies `BLOCKED` and the task is logged blocked, not done. Codex workers write and run commands only in the workspace.
 - No token budget.
 - Lead and workers are not saved as chats, so nothing is learned from them.
 

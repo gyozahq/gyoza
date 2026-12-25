@@ -22,13 +22,37 @@ LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it,
 WORKERS = 3
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
-WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
+WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch,Bash"
+# Destructive or escaping commands a worker cannot run, even inside the sandbox.
+WORKER_DENY = (
+    "Bash(sudo *),Bash(su *),Bash(doas *),Bash(ssh *),Bash(scp *),Bash(sftp *),"
+    "Bash(git push *),Bash(shutdown *),Bash(reboot *),Bash(halt *),"
+    "Bash(mkfs *),Bash(dd *),Bash(kill *),Bash(killall *),Bash(pkill *),"
+    "Bash(launchctl *),Bash(crontab *),Bash(rm -rf *),Bash(rm -fr *)"
+)
+# Same sandbox as an edit-access Claude thread: commands stay in the workspace, unsandboxed retries are off.
+WORKER_SETTINGS = {
+    "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
+                "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+                "filesystem": {"allowRead": ["~/.local/bin/uv", "~/.local/share/uv/python"]}},
+    "permissions": {"blockReadsOutsideWorkingDirectories": True},
+}
+WORKER_LIMITS = """You work only in this folder. You may read and write files here, search the web,
+and run commands in a sandbox that cannot write outside this folder. Destructive commands
+(sudo, ssh, git push, killing processes, changing scheduled jobs, force-deleting) are blocked.
+If a command you need is blocked or unavailable, stop at once. Start your reply with BLOCKED:
+and name the command and why. Do not report the task as done.
+
+"""
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
-agent that can read and write files in the workspace and search the web, and sees only your
-prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
+agent that can read and write files in the workspace, search the web, and run sandboxed commands
+in the workspace. Destructive commands are blocked. A worker that cannot run a command it needs
+starts its reply with BLOCKED; that task is not done. Each worker sees only your prompt, so write
+each prompt complete. When the goal is met or nothing is useful now, give no tasks.
 To ask one of the other agents listed below for something instead, add a task with "agent": its name
 and the message as "prompt"; it reads the message on its next turn and you see its answer in its notes.
+A task marked failed or blocked did not get done: read why, and do not treat it as finished.
 Reply with JSON only: {{"note": "one line on where things stand", "tasks": [{{"title": "...", "prompt": "...", "agent": ""}}]}}"""
 
 
@@ -134,14 +158,27 @@ def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> st
     return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
 
 
+def _kept(text: str) -> str:
+    """Last 4,000 characters, unless the worker said BLOCKED up front, which must stay visible."""
+    return text.strip()[:4000] if text.strip().upper().startswith("BLOCKED") else text[-4000:]
+
+
+def _outcome(text: str) -> str:
+    """A worker that starts with BLOCKED could not run a command it needed."""
+    return "blocked" if text.strip().upper().startswith("BLOCKED") else "done"
+
+
 @without_own_env()
 def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
-    """One worker on the person's plan, able to change files only inside the workspace."""
+    """One worker on the person's plan, able to change files and run sandboxed commands in the workspace."""
+    prompt = WORKER_LIMITS + prompt
     if plan == "codex":
-        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
+        return _kept(subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"])
     out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
-                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--permission-mode", "acceptEdits"])
-    return str(out.get("result", ""))[-4000:]
+                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS,
+                                     "--disallowedTools", WORKER_DENY, "--permission-mode", "acceptEdits",
+                                     "--settings", json.dumps(WORKER_SETTINGS)])
+    return _kept(str(out.get("result", "")))
 
 
 def _plan_json(text: str) -> dict:
@@ -219,7 +256,8 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             continue
         start = time.time()
         try:
-            out, status = worker(cfg["plan"], t["prompt"], ws, model(cfg)), "done"
+            out = worker(cfg["plan"], t["prompt"], ws, model(cfg))
+            status = _outcome(out)
         except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""
