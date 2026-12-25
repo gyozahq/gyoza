@@ -10,6 +10,16 @@ title: Threads and projects
 - `⌘K` and 3 or more characters searches what was said, across all dates.
 - A chat written in the last 30 seconds shows **live**.
 
+## Rename, pin, archive
+
+Use **⋯** on a thread's row or in its header.
+
+- **Rename** changes the name Gyoza shows. Save it empty to get the first message back.
+- **Pin to top** lists it first, even when it is older than 60 days.
+- **Archive** takes it out of the thread lists and the `⌘K` names. Find it under **Threads → Archived** and choose **Bring back**. Searching what was said still finds it.
+- These are kept in `~/.gyoza/threads.json`. The Claude Code and Codex chat files are never changed, so those tools show their own names.
+- From a terminal: `gyoza thread <id> title="New name" pinned=on archived=on`. An empty value undoes one.
+
 ## A message, to merge
 
 ```mermaid
