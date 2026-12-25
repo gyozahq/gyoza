@@ -29,6 +29,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Rust, `app/src-tauri/src/`
 
 - `main.rs`: window, commands below, background loop.
+- `engine.rs`: uses the person's `gyoza`, else unpacks the engine the app carries (packed by `app/engine.sh`) into `~/.gyoza/engine`.
 - `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
 - `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
@@ -39,6 +40,7 @@ Change twins together.
 
 ## App commands (`main.rs`)
 
+- `engine_open`: get the engine ready, with progress.
 - `gyoza`: run any `gyoza` command.
 - `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
 - `threads_projects`, `threads_live`, `threads_read`.

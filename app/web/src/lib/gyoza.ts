@@ -146,6 +146,15 @@ function stream<E>(command: "chat" | "exec" | "connect", id: string, args: strin
 }
 
 export const gyoza = {
+  /** Resolves when the engine is ready; the first open unpacks it and reports percent done. */
+  engineOpen(on: (percent: number) => void) {
+    const channel = new (bridge().Channel)()
+    channel.onmessage = (p) => on(Number(p))
+    return bridge().invoke("engine_open", { onEvent: channel }) as Promise<void>
+  },
+  learningState: () => run<{ on: boolean }>("view", "learning"),
+  turnOnLearning: async (email: string, key: string, endpoint: string) =>
+    JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,

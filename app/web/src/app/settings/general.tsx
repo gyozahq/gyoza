@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useSyncExternalStore } from "react"
 
 import { setPref, usePrefs } from "@/app/attention"
+import { LearningSettings } from "@/app/learning-setup"
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
 import { BackdropRows } from "@/app/settings/backdrop-rows"
@@ -84,6 +85,7 @@ export function General() {
         </Rows>
         {awakeNote && <p className="text-sm text-muted-foreground">{awakeNote}</p>}
       </Section>
+      <LearningSettings />
       <ShortcutsSettings />
       <Section title="Git">
         <Rows>
