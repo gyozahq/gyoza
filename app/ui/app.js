@@ -853,7 +853,7 @@ function project(i) {
   threads();
   listChanged = threads;
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text, "", $("composer")));
+  wire((text) => openThread(p.path, p.name, text, "", $("composer")), p.path);
   tickets(p.path);
   lead(p);
 }
@@ -1651,6 +1651,73 @@ function stream(tool, folder, text, resume, box, f) {
   })();
 }
 
+// The folder this message box is for: the thread's, or the project picked on Home.
+const boxFolder = (folder) => folder || data.projects?.[$("proj")?.value]?.path || "";
+const slashOpen = (folder) => !!(folder || $("proj") || location.hash.startsWith("#/chat/"));
+// `/` at the start, still naming the command: no space yet, so the list can filter.
+const slashQuery = (text) => {
+  const m = String(text || "").match(/^\/([^\s]*)$/);
+  return m ? m[1].toLowerCase() : null;
+};
+const slashFail = (f, msg) => {
+  f.querySelector(".cerr")?.remove();
+  f.insertAdjacentHTML("beforeend", `<p class="cerr">${esc(msg)}</p>`);
+};
+// Gyoza's own slash actions. Compact is left for Claude; the rest never go to the agent.
+async function takeSlash(f, text, folder) {
+  const m = text.match(/^\/(model|access|review|compact|fork|rename)(?:\s+([\s\S]+))?$/i);
+  if (!m) return false;
+  const name = m[1].toLowerCase(), arg = (m[2] || "").trim();
+  f.querySelector(".cerr")?.remove();
+  if (name === "compact") {
+    if ((f.elements.tool?.value || "claude") !== "claude") { slashFail(f, "Compact works with Claude."); return "fail"; }
+    return false;
+  }
+  if (name === "model") {
+    if (!arg) { slashFail(f, "Name a model, e.g. /model sonnet"); return "fail"; }
+    await f.ready;
+    const tool = f.elements.tool.value, list = (await plans()).find((p) => p.tool === tool)?.models || [];
+    const hit = list.find((x) => x.id === arg || x.name.toLowerCase() === arg.toLowerCase());
+    if (!hit) { slashFail(f, `No model named ${arg}`); return "fail"; }
+    f.elements.model.value = hit.id;
+    f.thread.pick = { ...(f.thread.pick || {}), model: hit.id };
+    f.redrawPick?.();
+    return true;
+  }
+  if (name === "access") {
+    const level = { plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" }[arg.toLowerCase()];
+    if (!level) { slashFail(f, "Access is plan, edit, or full."); return "fail"; }
+    f.setAccess?.(level);
+    return true;
+  }
+  if (name === "review") {
+    if (!folder) { slashFail(f, "Review works in a project."); return "fail"; }
+    const c = $("changes");
+    if (!c) { slashFail(f, "Review works in a thread."); return "fail"; }
+    c.hidden = false; c.dataset.mode = "changes";
+    main.parentElement.classList.add("split");
+    showChanges(folder);
+    return true;
+  }
+  if (name === "fork") {
+    const b = $("owncopy");
+    if (b?.disabled) { slashFail(f, "This thread has already started."); return "fail"; }
+    localStorage.setItem("ownCopy", "1");
+    if (b && !b.classList.contains("on")) b.click();
+    return true;
+  }
+  const id = decodeURIComponent((location.hash.match(/^#\/chat\/(.+)$/) || [])[1] || "");
+  if (!id) { slashFail(f, "Rename works in a thread."); return "fail"; }
+  if (!arg) { slashFail(f, "Give the thread a name."); return "fail"; }
+  try {
+    await kf(["thread", id, `title=${arg}`]);
+    data.projects = await th("projects");
+    drawSide();
+    listChanged?.({ title: arg });
+  } catch (e) { slashFail(f, String(e).replace(/^Error: /, "")); return "fail"; }
+  return true;
+}
+
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
 function wire(go, folder = "") {
   const f = $("composer"), t = $("say"), b = $("send");
@@ -1660,7 +1727,40 @@ function wire(go, folder = "") {
   f.ready = fillModels(f, folder);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.value = thread.draft; grow();
-  t.oninput = () => { thread.draft = t.value; grow(); };
+  const here = () => boxFolder(folder);
+  let cmds = [], pick = 0, slashWait;
+  f.insertAdjacentHTML("beforeend", `<div class="mpop cpop" hidden></div>`);
+  const cpop = f.querySelector(".cpop");
+  const hideSlash = () => { cpop.hidden = true; };
+  const drawSlash = () => {
+    const q = slashQuery(t.value);
+    if (q === null || !slashOpen(here())) return hideSlash();
+    const rows = cmds.filter((c) => !q || c.name.toLowerCase().includes(q) || (c.insert || "").toLowerCase().includes(q));
+    pick = Math.max(0, Math.min(pick, rows.length - 1));
+    cpop.hidden = false;
+    cpop.innerHTML = rows.length ? rows.map((c, i) => `<button type="button" class="mo ${i === pick ? "on" : ""}" data-i="${i}"><span>${esc(c.insert || `/${c.name}`)}</span><span class="about">${esc(c.about || "")}</span></button>`).join("")
+      : `<p class="about">No matching command</p>`;
+    cpop._rows = rows;
+  };
+  const loadSlash = () => {
+    const tool = f.elements.tool?.value || "claude", path = here();
+    json(["view", "commands", path || ".", tool]).then((list) => { cmds = list; drawSlash(); }).catch((e) => slashFail(f, String(e).replace(/^Error: /, "")));
+  };
+  const chooseSlash = (row) => {
+    if (!row) return;
+    hideSlash();
+    if (row.kind === "gyoza" && ["review", "fork"].includes(row.name)) {
+      t.value = `/${row.name}`;
+      thread.draft = t.value;
+      f.requestSubmit();
+      return;
+    }
+    t.value = `${row.insert || `/${row.name}`} `;
+    thread.draft = t.value; grow(); t.focus();
+  };
+  cpop.onmousedown = (e) => e.preventDefault();
+  cpop.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) chooseSlash(cpop._rows[+b.dataset.i]); };
+  t.oninput = () => { thread.draft = t.value; grow(); pick = 0; drawSlash(); if (slashQuery(t.value) !== null) { clearTimeout(slashWait); slashWait = setTimeout(loadSlash, 80); } };
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
   const { queue } = thread;
   f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
@@ -1676,6 +1776,21 @@ function wire(go, folder = "") {
   drawQueue();
   qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
   t.onkeydown = (e) => {
+    if (!cpop.hidden) {
+      if (e.key === "Escape") { e.preventDefault(); hideSlash(); return; }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const n = cpop._rows?.length || 0;
+        if (n) pick = (pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+        drawSlash();
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        chooseSlash(cpop._rows?.[pick]);
+        return;
+      }
+    }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     send();
@@ -1720,6 +1835,13 @@ function wire(go, folder = "") {
     if (f.saving && !(await f.saving)) return;
     const text = t.value.trim();
     if (!text) return;
+    hideSlash();
+    const took = slashOpen(here()) && await takeSlash(f, text, here());
+    if (took === "fail") return;
+    if (took) {
+      thread.draft = t.value = ""; grow();
+      return;
+    }
     const message = { text, files: f.attached.splice(0) };
     thread.draft = t.value = ""; grow(); drawAtts();
     if (thread.run) { queue.push(message); redraw(); return; }

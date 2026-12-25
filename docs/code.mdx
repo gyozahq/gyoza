@@ -8,7 +8,8 @@ The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts
 
 - `cli.py`: routes commands, background job, update.
 - `chat.py`: runs Claude Code and Codex, models, limits, changes, connectors.
-- `local.py`: finds and reads chats, search.
+- `local.py`: finds and reads chats, search. A slash-command turn is shown as `/name` plus its arguments.
+- `commands.py`: the `/` list for one agent in one folder.
 - `images.py`: images in chats.
 - `git.py`: copies, rewind, merge, pull request.
 - `tickets.py`: tickets and resuming.
@@ -61,7 +62,7 @@ One file, split by `// ----------` comments. Search for a function name.
 | Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
 | Reading a chat | `act`, `row`, `stepsHtml`, `chat` |
 | Home | `home` |
-| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `composer`, `stream`, `wire`, `startChat`, `newProject` |
+| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `composer`, `stream`, `wire`, `takeSlash`, `startChat`, `newProject` |
 | Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
 | Run | `showRun` |
 | Empty state | `empty` |

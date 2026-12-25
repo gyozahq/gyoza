@@ -28,7 +28,7 @@ import { split } from "@/lib/steps"
 
 /** What a turn was started by: a person's words, or the harness itself. */
 function Request({ text, files = [] }: { text: string; files?: string[] }) {
-  if (/^<(task-notification|system-reminder|command-)/.test(text.trim())) {
+  if (/^<(task-notification|system-reminder)/.test(text.trim())) {
     return (
       <Marker>
         <MarkerIcon><BellIcon /></MarkerIcon>
@@ -195,7 +195,8 @@ function ThreadView({ id }: { id: string }) {
             </MessageScroller>
           </MessageScrollerProvider>
           <div className="mx-auto w-full max-w-[45rem] px-6 pb-5">
-            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} onSend={submit} />
+            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+              onReview={() => { if (!panel) toggle() }} />
           </div>
         </div>
       </ResizablePanel>

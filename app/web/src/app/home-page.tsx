@@ -80,7 +80,7 @@ export function HomePage() {
       <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-2xl font-semibold tracking-tight">What should we work on?</h1>
-          <Composer placeholder="Ask, or describe what you want done" onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
+          <Composer placeholder="Ask, or describe what you want done" folder={project?.path ?? ""} onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
                 <FolderIcon /> {project?.name ?? "Project"} <ChevronDownIcon className="opacity-50" />

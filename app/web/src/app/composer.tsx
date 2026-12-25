@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
 import { ArrowUpIcon, BrainIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useLocation } from "react-router"
 
@@ -6,6 +7,7 @@ import { Attachments, useAttach } from "@/app/attachments"
 import { useLimits, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
+import { SlashList, useSlash, type Slash } from "@/app/slash"
 import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,12 +30,14 @@ const word = (effort: string) => (!effort ? "Default" : effort === "xhigh" ? "Ex
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
-export function Composer({ placeholder, thread, tool: started, folder = "", onSend, children }: {
+export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, children }: {
   placeholder: string
   thread?: string // which thread this box belongs to; other pages are told apart by their address
   tool?: Tool // a thread stays with the agent it started with
   folder?: string
+  chat?: string // saved chat id, for /rename
   onSend: (m: Message) => void
+  onReview?: () => void
   children?: React.ReactNode
 }) {
   const address = useLocation().pathname
@@ -75,12 +79,74 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
     choose({ without: next })
   }
 
+  const slash = useSlash(folder, tool, state.draft)
+  const [note, setNote] = useState("")
+  const fail = (text: string) => { slash.setError(""); setNote(text) }
+
+  const takeSlash = async (text: string) => {
+    const m = text.match(/^\/(model|access|review|compact|fork|rename)(?:\s+([\s\S]+))?$/i)
+    if (!m) return false
+    const name = m[1].toLowerCase(), arg = (m[2] || "").trim()
+    setNote("")
+    if (name === "compact") {
+      if (tool !== "claude") { fail("Compact works with Claude."); return "fail" as const }
+      return false
+    }
+    if (name === "model") {
+      if (!arg) { fail("Name a model, e.g. /model sonnet"); return "fail" as const }
+      const hit = plan?.models.find((x) => x.id === arg || x.name.toLowerCase() === arg.toLowerCase())
+      if (!hit) { fail(`No model named ${arg}`); return "fail" as const }
+      pickModel(tool, hit.id)
+      return true
+    }
+    if (name === "access") {
+      const level = ({ plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
+      if (!level) { fail("Access is plan, edit, or full."); return "fail" as const }
+      localStorage.setItem("pick:access", level)
+      choose({ access: level })
+      return true
+    }
+    if (name === "review") {
+      if (!onReview) { fail("Review works in a thread."); return "fail" as const }
+      onReview()
+      return true
+    }
+    if (name === "fork") {
+      if (started) { fail("This thread has already started."); return "fail" as const }
+      localStorage.setItem("ownCopy", "1")
+      choose({ own: true })
+      return true
+    }
+    if (!chat) { fail("Rename works in a thread."); return "fail" as const }
+    if (!arg) { fail("Give the thread a name."); return "fail" as const }
+    try {
+      await gyoza.markThread(chat, { title: arg })
+      await queries.invalidateQueries({ queryKey: ["projects"] })
+    } catch (e) { fail(String(e).replace(/^Error: /, "")); return "fail" as const }
+    return true
+  }
+
+  const pickSlash = (row: Slash) => {
+    slash.setPick(0)
+    if (row.kind === "gyoza" && (row.name === "review" || row.name === "fork")) {
+      update(key, { draft: "" })
+      void takeSlash(`/${row.name}`)
+      return
+    }
+    update(key, { draft: `${row.insert} ` })
+  }
+
   const ready = !!state.draft.trim() && !attach.saving
   const send = () => {
     if (!ready) return
-    const files = state.files
-    update(key, { draft: "", files: [] })
-    onSend({ text: state.draft.trim(), files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
+    const text = state.draft.trim()
+    void takeSlash(text).then((taken) => {
+      if (taken === "fail") return
+      if (taken) { update(key, { draft: "" }); return }
+      const files = state.files
+      update(key, { draft: "", files: [] })
+      onSend({ text, files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
+    })
   }
 
   return (
@@ -100,6 +166,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           ))}
         </Rows>
       )}
+      <div className="relative">
+      {slash.open && <SlashList rows={slash.rows} pick={slash.pick} loading={slash.loading} up={!!thread} onPick={pickSlash} />}
       <InputGroup className="rounded-2xl bg-card shadow-sm has-[[data-slot=input-group-control]:focus-visible]:border-foreground/25 has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-card">
         {!!state.files.length && (
           <InputGroupAddon align="block-start" className="px-4 pt-3.5">
@@ -114,6 +182,20 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           onChange={(e) => update(key, { draft: e.target.value })}
           onPaste={attach.paste}
           onKeyDown={(e) => {
+            if (slash.open) {
+              if (e.key === "Escape") { e.preventDefault(); slash.close(); return }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault()
+                const n = slash.rows.length
+                if (n) slash.setPick((slash.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n)
+                return
+              }
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                pickSlash(slash.rows[slash.pick])
+                return
+              }
+            }
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
             e.preventDefault()
             send()
@@ -233,7 +315,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </span>
         </InputGroupAddon>
       </InputGroup>
-      {attach.problem && <p className="px-2 text-xs text-destructive">{attach.problem}</p>}
+      </div>
+      {(note || slash.error || attach.problem) && <p className="px-2 text-xs text-destructive">{note || slash.error || attach.problem}</p>}
     </div>
   )
 }
