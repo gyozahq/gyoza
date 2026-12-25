@@ -371,7 +371,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 
-        print(json.dumps(local.projects() if argv[1] == "projects" else local.live(), default=str))
+        if argv[1] == "projects":
+            result = local.projects(None) if "--all" in argv[2:] else local.projects()
+        else:
+            result = local.live()
+        print(json.dumps(result, default=str))
         return 0
     if argv[:2] == ["view", "chat"]:
         from . import local
@@ -387,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
-            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+            p.add_argument("--without", default="connectors", help='start a Claude thread without: rules,connectors ("" loads everything)')
             a = p.parse_args(rest)
             return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),

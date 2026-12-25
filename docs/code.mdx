@@ -2,7 +2,7 @@
 title: Code map
 ---
 
-The app (`app/ui/`) calls Rust. Rust does tickets and chat reading itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
 
 ## Python, `src/gyoza/`
 
@@ -15,7 +15,7 @@ The app (`app/ui/`) calls Rust. Rust does tickets and chat reading itself, and r
 - `agents.py`: persistent agents.
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
-- `knowledge.py`: levels, approvals, export, usage.
+- `knowledge.py`: levels, approvals, export, weekly numbers.
 - `run.py`: project commands.
 - `web.py`: the app in a browser; allows only listed commands.
 - `__init__.py`: empty package file.
@@ -26,6 +26,7 @@ The app (`app/ui/`) calls Rust. Rust does tickets and chat reading itself, and r
 - `threads.rs`: projects and chats. Twin of `local.py`.
 - `images.rs`: twin of `images.py`.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
+- `usage.rs`: tokens and cost from chat files and ticket runs. List prices are at the top. No Python twin.
 
 Change twins together.
 
@@ -34,6 +35,7 @@ Change twins together.
 - `gyoza`: run any `gyoza` command.
 - `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
 - `threads_projects`, `threads_live`, `threads_read`.
+- `usage_report`: tokens and cost between two times, for one project or agent, or all.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
 - `app_update`: check for or install a new app.

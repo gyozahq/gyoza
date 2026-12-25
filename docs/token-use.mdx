@@ -14,11 +14,31 @@ A new Claude thread can start without your `~/.claude/rules`, or without connect
 
 Model menu, **Thread loads**, or `--without rules,connectors`.
 
+Ticket runs start without outside connectors by default, from the app or the command. To load everything from the command, pass `--without ""`.
+
 ## Usage numbers
 
-- **Under a reply:** time, tokens in and out, tokens before any work, API price (covered by your plan).
-- **Ticket row:** in, cache write, time; hover for cache read and out. Saved per run in `tickets.json`. Codex has no cache writes.
-- **Settings, Usage:** chats per day; weekly chats, problems and tokens from LangSmith.
-- **Factory:** end of `nightly.log`, split by step.
+Tokens come from the chat files on your Mac. Cost is at API list price; your plan covers it.
 
-Code: `src/gyoza/chat.py`, `tickets.py`, `knowledge.py`.
+- **Under a reply:** time, new input, cached input, output, cost. A reply you just ran also shows tokens before any work.
+- **Thread:** a total under the chat, helper agents included.
+- **Thread and ticket rows:** total tokens and cost. Ticket rows add run time.
+
+## Settings, Usage
+
+Pick a project, an agent and 24 hours, 7, 30 or 90 days.
+
+- **Cost** and **Tokens:** totals by agent, by hour or day, by token type, and what the cache saved.
+- Top tickets and largest threads.
+- Tokens lost to plan limits and merge clashes.
+- Ticket runs: new, resumed, stopped or failed, with tokens per run.
+- What a new session loads before its first reply.
+- **Limits:** Codex shows how much of each plan window is used. Claude Code only shows when one is full.
+
+Grok Bot has no token counts. A model with no list price is named and left out of cost.
+
+Below that: weekly chats, problems and tokens from LangSmith. Factory runs also total their tokens at the end of `nightly.log`.
+
+Code: `app/src-tauri/src/usage.rs`, `usagePage` in `app/ui/app.js`.
+
+Check: `cargo test` in `app/src-tauri`.

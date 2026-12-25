@@ -42,6 +42,8 @@ gyoza tickets end ID key=value       # record a run: ok, agent, chat, session, l
 gyoza tickets run ID claude|codex    # --access --model --say --without
 ```
 
+`tickets run` starts a new Claude thread without outside connectors. `--without ""` loads everything.
+
 ## Agents and messages
 
 ```bash
@@ -101,6 +103,8 @@ kf import claude|codex    # --days --folder --person --project --send
 ## Views (JSON for the app)
 
 `gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+
+No command prints tokens or cost; see [token use](/token-use). `view limits` is when a full plan resets. `view activity` is the weekly numbers.
 
 ## Environment
 

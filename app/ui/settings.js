@@ -106,7 +106,7 @@
         ]) + (ws.local_only ? `<p class="snote">Local only for now: the workspace lives on this Mac. Syncing with teammates comes next.</p>` : "");
     },
     async usage() {
-      return head("Usage", "How much you work with agents, and how often a chat runs into something Gyoza can learn from.") + `<div id="usage-box"><div class="loading"></div></div>`;
+      return head("Usage", "Tokens and cost across your agents, and how often a chat runs into something Gyoza can learn from.") + `<div id="usage-box"><div class="loading"></div></div>`;
     },
     async privacy() {
       return head("Privacy", "Nothing leaves this Mac today, unless you connect a cloud agent.") + group("", [

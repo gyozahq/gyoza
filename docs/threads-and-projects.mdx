@@ -2,8 +2,12 @@
 title: Threads and projects
 ---
 
-- A **thread** is one Claude Code or Codex chat, read from the files those tools write.
-- A **project** is a folder with a chat in the last 60 days, a ticket, or added by you. Temporary and Gyoza folders are left out.
+- A **thread** is one Claude Code or Codex chat, read from the files those tools write. Gyoza keeps no second copy.
+- A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
+- A chat in a ticket's copy counts under the original repo.
+- Temporary and Gyoza folders are left out, except ticket and thread copies.
+- **My threads** shows the last 60 days. **Show older** adds all dates, including projects with only older threads. In one project's list, it adds that project's older threads.
+- `⌘K` and 3 or more characters searches what was said, across all dates.
 - A chat written in the last 30 seconds shows **live**.
 
 ## A message, to merge
@@ -44,5 +48,6 @@ No level asks for approval mid-run.
 
 ```bash
 uv run gyoza view projects
+uv run gyoza view projects --all
 uv run gyoza chat claude . "Say hello" --access plan   # uses your plan
 ```
