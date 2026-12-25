@@ -121,6 +121,22 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     os.utime(path)
     assert local.chat(first["id"], seen)["turns"]
 
+    # A thread of each tool can be renamed, pinned and archived, and its own file stays as it was.
+    monkeypatch.setattr(local, "MARKS", tmp_path / ".gyoza" / "threads.json")
+    for c in (first, second):
+        own = local._file(c["id"])
+        was, at_ = own.read_bytes(), own.stat().st_mtime
+        os.utime(own, (1, 1))  # a pinned thread is listed however old it is
+        assert web.allowed(["thread", c["id"], "pinned=on"])
+        assert cli.main(["thread", c["id"], "title= New  name ", "pinned=on", "archived=on"]) == 0
+        assert cli.main(["thread", c["id"], "archived="]) == 0
+        kept = next(x for p in local.projects() for x in p["chats"] if x["id"] == c["id"])
+        assert (kept["title"], kept["pinned"], "archived" in kept) == ("New name", True, False)
+        assert local.chat(c["id"])["title"] == "New name"
+        assert cli.main(["thread", c["id"], "title=", "pinned="]) == 0 and c["id"] not in local.marks()
+        assert own.read_bytes() == was
+        os.utime(own, (at_, at_))
+
     # An archive-only project is reachable from Show older and from a search inside the chat.
     archive = tmp_path / "archive"
     archive.mkdir()
