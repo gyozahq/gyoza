@@ -34,6 +34,41 @@ from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
 
+# List prices in US dollars per million tokens: input, 5 minute cache write, 1 hour cache write,
+# cache read, output. Same Claude rates as app/src-tauri/src/usage.rs, so a live reply matches a reopened one.
+PRICES = {
+    "claude-fable-5-2": (8.0, 10.0, 16.0, 0.20, 40.0),
+    "claude-fable-5-1": (10.0, 12.5, 20.0, 0.25, 50.0),
+    "claude-fable-5": (10.0, 12.5, 20.0, 1.0, 50.0),
+    "claude-opus-5-6": (4.0, 5.0, 8.0, 0.20, 20.0),
+    "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
+    "claude-opus-5": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-opus-4-8": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-sonnet-5-6": (2.0, 2.5, 4.0, 0.10, 10.0),
+    "claude-sonnet-5-5": (2.0, 2.5, 4.0, 0.10, 10.0),
+    "claude-sonnet-5": (2.0, 2.5, 4.0, 0.20, 10.0),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
+    "claude-haiku-4-5": (1.0, 1.25, 2.0, 0.10, 5.0),
+}
+
+
+def reply_cost(model: str, usage: dict) -> float:
+    """This reply's cost at list price, from the tokens in its result usage."""
+    name = (model or "").split("[", 1)[0]
+    if len(name) > 9 and name[-9] == "-" and name[-8:].isdigit():
+        name = name[:-9]
+    rates = PRICES.get(name)
+    if not rates:
+        return 0.0
+    write = int(usage.get("cache_creation_input_tokens", 0) or 0)
+    hour = int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0) or 0)
+    tokens = (int(usage.get("input_tokens", 0) or 0), write - hour, hour,
+              int(usage.get("cache_read_input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0))
+    prompt = sum(tokens[:4])
+    if name == "claude-haiku-5-5" and prompt > 100_000:
+        rates = tuple(x * 5.0 for x in rates)
+    return round(sum(t * r for t, r in zip(tokens, rates)) / 1e6, 4)
+
 
 def _own(name: str) -> bool:
     """Whether a variable is for Gyoza's own process. An agent that got it would import Gyoza's code."""
@@ -309,11 +344,12 @@ def _claude(d: dict, hooked: set[str]):
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
             yield {"t": "error", "text": _short(d["result"])}
+        model = next(iter(d.get("modelUsage") or {}), "")
         yield {"t": "done", "ok": d.get("subtype") == "success" and not d.get("is_error"), "ms": d.get("duration_ms", 0),
                "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
                           "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0),
                           "cache_write": u.get("cache_creation_input_tokens", 0)},
-               "value_usd": round(d.get("total_cost_usd") or 0, 4), "model": next(iter(d.get("modelUsage") or {}), "")}
+               "value_usd": reply_cost(model, u), "model": model}
 
 
 def _codex(d: dict):
