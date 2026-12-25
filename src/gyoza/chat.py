@@ -225,9 +225,12 @@ def models() -> list[dict]:
     """Each plan this Mac is signed in to, read from the tools' own status commands, with the models it can pick."""
     import subprocess
 
+    env = _env()
+    here = lambda tool: bool(shutil.which(tool, path=env["PATH"]))  # noqa: E731
+
     def run(*a: str) -> str:
         try:
-            r = subprocess.run(a, capture_output=True, text=True, timeout=30)
+            r = subprocess.run(a, capture_output=True, text=True, timeout=30, env=env)
             return r.stdout + r.stderr if a[1] == "login" else r.stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""
@@ -238,7 +241,7 @@ def models() -> list[dict]:
     except json.JSONDecodeError:
         st = {}
     claude_efforts = ["low", "medium", "high", "xhigh", "max"]
-    out.append({"tool": "claude", "name": "Claude", "signed_in": bool(st.get("loggedIn")),
+    out.append({"tool": "claude", "name": "Claude", "installed": here("claude"), "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
                 "models": [{"id": m, "name": m.title(), "efforts": claude_efforts} for m in ("opus", "sonnet", "haiku", "fable")],
                 "efforts": claude_efforts})
@@ -247,12 +250,12 @@ def models() -> list[dict]:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
     except json.JSONDecodeError:
         ms = []
-    out.append({"tool": "codex", "name": "Codex", "signed_in": "Logged in" in status,
+    out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": "Logged in" in status,
                 "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if "Logged in" in status else ""),
                 "models": [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
                             "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms],
                 "efforts": []})
-    return out + grok.plans(os.environ)
+    return out + grok.plans(env)
 
 
 LIMITS = Path.home() / ".gyoza" / "limits.json"
