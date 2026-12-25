@@ -106,6 +106,12 @@ def _idle_copy(copy: Path, repo: Path, manual: bool, chats: list | None = None):
             yield owners
 
 
+def _rebuilt(path: Path) -> bool:
+    """Whether an ignored path is something a tool writes again."""
+    tauri = path.parts[-2:] == ("src-tauri", "gen")  # a `gen` folder elsewhere may be someone's work
+    return bool(REBUILT & set(path.parts)) or path.name == "Cargo.lock" or tauri
+
+
 def _loss(copy: Path, repo: Path, branch: str):
     status = subprocess.run(["git", "-C", str(copy), "status", "--porcelain", "-z", "--untracked-files=all",
                              "--ignored=matching", "--ignore-submodules=none"],
@@ -116,7 +122,7 @@ def _loss(copy: Path, repo: Path, branch: str):
     for entry in filter(None, entries):
         if "R" in entry[:2] or "C" in entry[:2]:
             next(entries, None)  # the name it had before
-        if not (entry.startswith("!! ") and REBUILT & set(Path(entry[3:]).parts)):
+        if not (entry.startswith("!! ") and _rebuilt(Path(entry[3:]))):
             files.append(entry)
     base = _git(copy, "config", f"branch.{branch}.gyoza-base", check=False) if branch else ""
     base_id = _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False) if base else ""

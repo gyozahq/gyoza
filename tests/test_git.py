@@ -11,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, git, local, tickets, web
+from gyoza import chat, cli, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -119,6 +119,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
             cli.main(["git", "merge", str(clean)])
         with pytest.raises(SystemExit, match="in progress"):
             git.remove(str(clean), seen="x")
+        assert lead._review({"copy": str(clean)}, "codex", "", False, None)[0] == "waiting"  # no review is paid for
         return 0
 
     with monkeypatch.context() as m:
@@ -129,9 +130,9 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     with pytest.raises(SystemExit, match="in progress"):
         git.remove(str(clean), seen="x")
     tickets.update(t["id"], status="review")
-    (repo / ".git" / "info" / "exclude").write_text(".venv/\n*.pyc\n")  # packages and compiled files are not work
-    for made in (".venv/lib.py", "pkg/__pycache__/x.pyc"):
-        (clean / made).parent.mkdir(parents=True)
+    (repo / ".git" / "info" / "exclude").write_text(".venv/\n*.pyc\nCargo.lock\ngen/\n")  # build output is not work
+    for made in (".venv/lib.py", "pkg/__pycache__/x.pyc", "src-tauri/Cargo.lock", "src-tauri/gen/schema.json"):
+        (clean / made).parent.mkdir(parents=True, exist_ok=True)
         (clean / made).write_text("x\n")
     assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
     capsys.readouterr()

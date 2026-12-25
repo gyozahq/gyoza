@@ -120,7 +120,7 @@
             c.commits.length && `${c.commits.length} unmerged commits`].filter(Boolean).join(" · ") || "Clean";
           const details = [...c.files, ...c.commits];
           return row(esc(c.branch || "Detached HEAD"), `${owner}<br>${esc(c.path)} · ${(c.size / 1048576).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB` +
-            (details.length ? `<details><summary>${state}</summary>${details.map(esc).join("<br>")}</details>` : `<br>${state}`),
+            (details.length ? `<details><summary>${CHEV} ${state}</summary>${details.map(esc).join("<br>")}</details>` : `<br>${state}`),
             btn("Remove", `data-copy="${esc(c.path)}" ${c.running ? "disabled" : ""}`));
         }) : [row("No copies", "")]);
       } catch (e) { return title + row("Could not load copies", esc(e)); }

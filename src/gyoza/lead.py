@@ -103,6 +103,11 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     """Commits, brings the base in, has the copy reviewed and merges it if it passes.
     Returns how it went, the text for the log, and the notes to send back to the ticket's agent."""
     copy = t["copy"]
+    try:  # a merge removes the copy, so don't review one that something is still running in
+        with git.copy_lock(copy, removing=True):
+            pass
+    except SystemExit:
+        return "waiting", "Not reviewed yet: a command or chat is still running in the copy.", ""
     if _dirty(copy):
         git.commit(copy, f"{t['title']} ({t['id']})")
     if files := git.update(copy)["conflicts"]:
