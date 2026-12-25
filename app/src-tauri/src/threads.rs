@@ -62,6 +62,8 @@ pub struct Thread {
     title: String,
     time: f64,
     state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watching: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pinned: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -72,6 +74,8 @@ pub struct Thread {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mark {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watching: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
@@ -90,6 +94,7 @@ impl Thread {
             if let Some(title) = &m.title {
                 self.title.clone_from(title);
             }
+            self.watching.clone_from(&m.watching);
             (self.pinned, self.archived) = (m.pinned, m.archived);
         }
         self
@@ -422,7 +427,7 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         return None;
     }
     let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false })
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false, watching: None })
 }
 
 /// The last records of a chat file, enough to see how the latest turn ended.
@@ -1228,7 +1233,7 @@ mod tests {
         File::options().write(true).open(&old).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
         // One thread of each tool renamed; the Codex one is also pinned, so it is listed although old.
         let mut marks = Map::new();
-        marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true}));
+        marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true, "watching": "Watching: CI on main", "ci": {}}));
         marks.insert(format!("codex:{}", old.display()), json!({"title": "Old run", "pinned": true}));
         write(home.join(".gyoza/threads.json"), Value::Object(marks).to_string());
         let projects = serde_json::to_value(threads.projects(false)).unwrap();

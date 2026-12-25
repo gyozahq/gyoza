@@ -88,6 +88,42 @@ cat "{example}"
     assert len(turns) == 3 and turns[-1]["steps"][0]["out"] == "Title"
     assert tickets._last_reply(t) == "Updated the title."
 
+    # Wake that same thread, without starting another ticket run.
+    from gyoza import ci, cli
+
+    monkeypatch.setattr(local, "MARKS", tmp_path / "threads.json")
+    monkeypatch.setattr(ci.pulls, "_repo", lambda cwd: "example/app")
+    runs = []
+
+    def github(repo, path="", **kwargs):
+        assert repo == "example/app"
+        if not path:
+            return {"default_branch": "main"}
+        if path.startswith("/actions/runs?branch=main&"):
+            return {"workflow_runs": runs}
+        if "/jobs?" in path:
+            return {"jobs": [{"id": 7, "name": "linux", "conclusion": "failure"}]}
+        assert path == "/actions/jobs/7/logs"
+        return "test_title: AssertionError"
+
+    monkeypatch.setattr(ci, "api", github)
+    assert cli.main(["ci", "on", t["chat"]]) == 0
+    assert local.chat(t["chat"])["watching"] == "Watching: CI on main"
+    run = {"head_branch": "main", "head_repository": {"full_name": "example/app"}, "workflow_id": 42,
+           "name": "tests", "updated_at": "2099-01-01T00:00:00Z", "html_url": "https://example.org/run",
+           "head_sha": "abc123", "run_attempt": 1, "conclusion": "failure"}
+    runs.extend([dict(run, id=1, head_branch="topic"), dict(run, id=2), dict(run, id=3)])
+    assert cli.main(["ci", "poll"]) == cli.main(["ci", "poll"]) == 0
+    args = (bins / "args").read_text()
+    assert all(x in args for x in ("--resume", "example-1", "read-only", "linux", "test_title", "abc123"))
+    assert len(local.chat(t["chat"])["turns"]) == 4
+    runs.extend([dict(run, id=4, conclusion="success"), dict(run, id=5)])
+    assert cli.main(["ci", "poll"]) == 0
+    assert len(local.chat(t["chat"])["turns"]) == 5
+    assert cli.main(["ci", "off", t["chat"]]) == 0
+    assert "watching" not in local.chat(t["chat"])
+    assert tickets.all_tickets()[0]["runs"] == t["runs"]
+
 
 def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeypatch):
     bins = _ticket(tmp_path, monkeypatch)

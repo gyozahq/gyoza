@@ -248,6 +248,9 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["ci"]:
+        from . import ci
+        return ci.main(argv[1:])
     if argv[:1] == ["open"]:
         if len(argv) not in (3, 4):
             raise SystemExit("usage: gyoza open <folder> <path> [line]")
