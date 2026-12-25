@@ -318,6 +318,30 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.limits()))
         return 0
+    if argv == ["view", "accounts"]:
+        from . import accounts
+
+        print(json.dumps(accounts.overview()))
+        return 0
+    if argv[:2] == ["view", "account"] and len(argv) == 4:
+        from . import accounts
+
+        print(json.dumps({"name": accounts.of_thread(argv[2], argv[3])}))
+        return 0
+    if argv[:1] == ["accounts"]:
+        from . import accounts, chat
+
+        if argv[1:2] == ["add"] and len(argv) == 4:
+            print(json.dumps(accounts.add(argv[2], argv[3])))
+        elif argv[1:2] == ["remove"] and len(argv) == 4:
+            accounts.remove(argv[2], argv[3])
+            print(json.dumps(accounts.names(argv[2])))
+        elif argv[1:2] == ["limit"] and len(argv) in (4, 5):
+            print(chat.set_limit(argv[2], argv[3], float(argv[4]) if len(argv) > 4 else 10))
+        else:
+            print("gyoza accounts add|remove claude|codex <name>, or limit claude|codex <name> [minutes, 0 clears]", file=sys.stderr)
+            return 2
+        return 0
     if argv[:2] == ["view", "people"]:
         from . import knowledge
 

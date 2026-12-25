@@ -1075,6 +1075,12 @@ async function chat(id) {
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   }, folder);
+  const tool = meta?.tool || "claude", f = $("composer");
+  if (p) json(["view", "account", tool, sessionOf(id)]).then(async ({ name }) => {
+    if (!name) return;
+    await f.ready;
+    f.account = { tool, name }; f.redrawPick?.();
+  }).catch(() => {});
 }
 
 // ---------- Home: start a thread in any project ----------
@@ -1151,7 +1157,7 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
 const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+const footer = (e) => [e.plan, e.account, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
@@ -1177,13 +1183,14 @@ async function fillModels(f, folder = "") {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
-    btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
+    const account = f.account?.tool === tool ? f.account.name : ""; // only set when the agent has several
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${account ? `<span class="me">${esc(account)}</span>` : ""}${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
+    btn.title = p ? (account ? `${p.name}, account ${account}` : `${p.name} on your ${p.plan || "plan"}`) : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
-      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
+      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || (f.account?.tool === g.tool ? `On ${f.account.name}` : cap(g.plan || " ")))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
   };
@@ -1265,6 +1272,10 @@ function stream(tool, folder, text, resume, box) {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
+      } else if (e.t === "account") {
+        const f = $("composer");
+        if (f && box.isConnected) { f.account = { tool, name: e.name }; f.redrawPick?.(); }
+        if (e.text) fold.insertAdjacentHTML("beforebegin", `<div class="kn"><span class="s"></span>${esc(e.text)}</div>`);
       } else if (e.t === "tool") {
         park();
         const step = { t: "tool", name: e.name, input: e.input };

@@ -6,6 +6,7 @@ Prints one JSON event per line while the agent works:
   {"t": "session", "id"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
+  {"t": "account", "name", "text"} the account in use, when the agent has more than one; "text" says why it changed
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from knowledge_factory import importer
 
+from . import accounts
 from .local import trim
 
 SHORT = 600  # characters of an error message shown live
@@ -174,16 +176,23 @@ def _resets(text: str) -> float:
     return (at if at > now - timedelta(minutes=1) else at + timedelta(days=1)).timestamp()
 
 
+def clock(at: float) -> str:
+    """A time as "2:30 AM", with the date if it is not today."""
+    t = datetime.fromtimestamp(at)
+    day = "" if t.date() == datetime.now().date() else f"{t:%b} {t.day}, "
+    return f"{day}{t.hour % 12 or 12}:{t:%M %p}"
+
+
 def limit_event(tool: str, error: str, resets: float = 0) -> dict | None:
     """The event for an error that says the plan's usage limit is reached, or None for any other error."""
     if not LIMIT.search(error):
         return None
-    resets, when = resets or _resets(error), ""
-    if resets:
-        at = datetime.fromtimestamp(resets)
-        day = "" if at.date() == datetime.now().date() else f"{at:%b} {at.day}, "
-        when = f", resets {day}{at.hour % 12 or 12}:{at:%M %p}"
+    resets = resets or _resets(error)
+    when = f", resets {clock(resets)}" if resets else ""
     return {"t": "limit", "tool": tool, "resets": resets, "text": f"{tool.title()}: limit reached{when}"}
+
+
+RETRY = 3600  # seconds before an account with an unknown reset time is tried again
 
 
 def _saved_limits() -> dict:
@@ -193,20 +202,67 @@ def _saved_limits() -> dict:
         return {}
 
 
+def _key(tool: str, name: str) -> str:
+    return tool if name == accounts.MAIN else f"{tool}/{name}"
+
+
+def limit_of(tool: str, name: str) -> dict | None:
+    """The account's limit if it is still at it."""
+    v = _saved_limits().get(_key(tool, name))
+    if not v:
+        return None
+    until = v["resets"] or v.get("at", 0) + RETRY
+    return v if until > time.time() else None
+
+
 def limits() -> dict:
-    """The plans at their limit now, by tool. One without a known reset time stays until a run works again."""
-    return {k: v for k, v in _saved_limits().items() if not v["resets"] or v["resets"] > time.time()}
+    """The agents with every account at its limit now, by tool, with the limit that ends first."""
+    out = {}
+    for tool in accounts.TOOLS:
+        found = [limit_of(tool, n) for n in accounts.names(tool)]
+        if all(found):
+            out[tool] = min(found, key=lambda v: v["resets"] or float("inf"))
+    return out
 
 
-def _keep_limit(tool: str, ev: dict | None) -> None:
-    """Remembers a plan's limit, or forgets it after a run that worked."""
-    d = _saved_limits()
-    if ev or tool in d:
-        d.pop(tool, None)
+def _keep_limit(tool: str, name: str, ev: dict | None) -> None:
+    """Remembers an account's limit, or forgets it after a run that worked."""
+    d, key = _saved_limits(), _key(tool, name)
+    if ev or key in d:
+        d.pop(key, None)
         if ev:
-            d[tool] = {"resets": ev["resets"], "text": ev["text"]}
+            d[key] = {"resets": ev["resets"], "text": ev["text"], "at": time.time()}
         LIMITS.parent.mkdir(parents=True, exist_ok=True)
         LIMITS.write_text(json.dumps(d))
+
+
+def set_limit(tool: str, name: str, minutes: float) -> str:
+    """Marks an account limited without using it up, to try out the switch. 0 minutes clears it."""
+    if name not in accounts.names(tool):
+        raise SystemExit(f"No {tool} account {name}.")
+    at = time.time() + minutes * 60
+    ev = {"resets": at, "text": f"{tool.title()}: limit reached, resets {clock(at)}"} if minutes > 0 else None
+    _keep_limit(tool, name, ev)
+    return ev["text"] if ev else f"{tool.title()} {name}: ready"
+
+
+def _free(tool: str, tried: set[str]) -> str:
+    """The next account that is not at its limit and has not been tried for this message."""
+    return next((n for n in accounts.names(tool) if n not in tried and not limit_of(tool, n)), "")
+
+
+def _summary(tool: str, session: str, text: str) -> str:
+    """The message for a new thread that takes over from one that could not be continued."""
+    from knowledge_factory import importer
+
+    path = saved(tool, session).partition(":")[2]
+    try:
+        turns = (importer.codex_turns if tool == "codex" else importer.turns)(Path(path)) if path else []
+    except OSError:
+        turns = []
+    said = [r for t in turns for r in t["replies"] if not LIMIT.search(r)]
+    last = f"\n\nThe last reply there was:\n{said[-1][-2000:]}" if said else ""
+    return f"This carries on an earlier thread that could not be continued here.{last}\n\nThe message now:\n{text}"
 
 
 def _claude(d: dict):
@@ -296,29 +352,20 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
         print(f"The ticket was not updated: {e}", file=sys.stderr)
 
 
-def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None) -> int:
-    """Run one message and print its events as they happen."""
-    folder = str(Path(folder).expanduser())
-    if not Path(folder).is_dir():
-        print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
-        return 1
-    start, session, done = time.time(), resume, None
-    limit, resets, error = None, 0, ""
-    env = _env()
-    if access == "edit":
-        env |= _project_env(folder)
-    cmd = command(tool, folder, text, resume, model, effort, access, attach)
+def _emit(out, ev: dict) -> None:
+    print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
+
+
+def _attempt(tool: str, cmd: list[str], folder: str, env: dict, out, session: str, spare: bool, retryable: bool) -> dict:
+    """One run of the CLI, printing its events. With another account to go to (`spare`), a limit is
+    not printed. With `retryable`, errors are held back until the agent has answered something."""
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
-    try:
-        p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, bufsize=1)
-    except FileNotFoundError:
-        print(json.dumps({"t": "error", "text": f"{tool} is not installed on this Mac"}), file=out, flush=True)
-        return 1
+    p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, bufsize=1)
     # Stop from the window ends this process; take the agent down with it.
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
     parse = _codex if tool == "codex" else _claude
+    done, limit, resets, error, answered, held = None, None, 0, "", False, []
     for line in p.stdout:
         try:
             d = json.loads(line)
@@ -339,24 +386,83 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                     continue  # both tools report one failure twice
                 error = ev["text"]
                 if found := limit_event(tool, error, resets):
-                    limit = ev = found
-            print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
+                    limit = found
+                    if not spare:
+                        _emit(out, found)
+                    continue
+                if retryable and not answered:
+                    held.append(ev)
+                    continue
+            answered = answered or ev["t"] in ("text", "tool")
+            _emit(out, ev)
     code = p.wait()
     if code and not done and not error:
         err = (p.stderr.read() or "").strip().splitlines()
-        print(json.dumps({"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}), file=out, flush=True)
+        ev = {"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}
+        held.append(ev) if retryable and not answered else _emit(out, ev)
     done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
+    return {"done": done, "limit": limit, "code": code, "session": session, "answered": answered, "held": held}
+
+
+def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
+         access: str = "edit", attach: list[str] | None = None) -> int:
+    """Run one message and print its events as they happen. When an account is at its limit, the
+    same message goes to the next free one."""
+    folder = str(Path(folder).expanduser())
+    if not Path(folder).is_dir():
+        _emit(out, {"t": "error", "text": f"no such folder: {folder}"})
+        return 1
+    start, session = time.time(), resume
+    env = _env()
+    if access == "edit":
+        env |= _project_env(folder)
+    # A thread stays on its account until that one is at its limit.
+    before = accounts.of_thread(tool, resume) if resume else ""
+    name = before if before and not limit_of(tool, before) else _free(tool, set()) or before or accounts.MAIN
+    several, tried, switched = len(accounts.names(tool)) > 1, set(), False
+    why = ""
+    if before and name != before:
+        why, switched = f"{before} is at its limit. This message uses {name}.", True
+    message = text
+    while True:
+        tried.add(name)
+        if several:
+            _emit(out, {"t": "account", "name": name, "text": why})
+        cmd = command(tool, folder, message, resume, model, effort, access, attach) + accounts.connector_args(tool, name)
+        try:
+            r = _attempt(tool, cmd, folder, accounts.use(env, tool, name), out, session,
+                         spare=bool(_free(tool, tried)), retryable=switched and bool(resume))
+        except FileNotFoundError:
+            _emit(out, {"t": "error", "text": f"{tool} is not installed on this Mac"})
+            return 1
+        session = r["session"]
+        accounts.keep_thread(tool, session, name)
+        if r["limit"]:
+            _keep_limit(tool, name, r["limit"])
+            if nxt := _free(tool, tried):
+                why = f"{name}: {r['limit']['text'].partition(': ')[2]}. Continuing on {nxt}."
+                name, switched, resume = nxt, True, session
+                continue
+        elif switched and resume and r["code"] and not r["answered"]:
+            why = f"{name} could not continue the thread, so it starts a new one with a summary."
+            message, resume, session = _summary(tool, resume, text), "", ""
+            continue
+        break
+    for ev in r["held"]:
+        _emit(out, ev)
+    done, limit, code = r["done"], r["limit"], r["code"]
     if done["ok"]:
-        _keep_limit(tool, None)
+        _keep_limit(tool, name, None)
     elif limit:
         done["limit"] = limit["text"]
-        _keep_limit(tool, limit)
+    if several:
+        done["account"] = name
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     used = done.get("tokens") or {}
     _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
                                   **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
-    print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
+    _emit(out, done)
     return 0 if code == 0 else 1
 
 

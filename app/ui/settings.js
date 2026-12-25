@@ -48,16 +48,22 @@
     },
     async you(fresh) {
       await loadWs();
-      const [ps, ms, cs] = await Promise.all([plans(), json(["team"]).catch(() => []), connectorList(fresh)]);
+      const [ps, ms, cs, acc] = await Promise.all([plans(), json(["team"]).catch(() => []), connectorList(fresh), json(["view", "accounts"]).catch(() => ({}))]);
       const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
       const planRow = (p) => row(`${PLANLOGO[p.tool]}${esc(p.name)}`, p.signed_in ? `${esc(cap(p.plan || "signed in"))} · ${p.models.map((m) => esc(m.name)).join(", ")}`
         : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`, `<span class="sst ${p.signed_in ? "on" : ""}">${p.signed_in ? "Connected" : "Not connected"}</span>`);
+      const accounts = ps.map((p) => `<div class="sg"><div class="sgt">${esc(p.name)} accounts</div><div class="sgc">${[
+        ...(acc[p.tool] || []).map((a) => row(esc(a.name), esc(a.who), `<span class="sst ${a.state === "ready" ? "on" : ""}">${esc(cap(a.text))}</span>`
+          + (a.name === "main" ? "" : btn("Remove", `data-drop="${p.tool}" data-name="${esc(a.name)}"`)))),
+        row("Add an account", "Opens the tool's own sign-in in your browser. Gyoza switches to it when another account hits its limit.",
+          `<input class="si" data-new="${p.tool}" placeholder="Name, e.g. work" maxlength="21">${btn("Add account", `data-add="${p.tool}"`)}`),
+      ].join("")}</div></div>`).join("");
       const W = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]], ST = { on: "On", "sign-in": "Sign in", off: "Off" };
       return head("You") + engineNote() + group("", [
         row("Name", "How teammates see you in the workspace.", `<input class="si" data-set="me" value="${esc(ws.me.name)}" ${wsLive ? "" : "disabled"}>`),
       ]) + group("Plans and models", [...ps.map(planRow),
         row(`${PLANLOGO.grok}Grok Bot`, grok.seen ? `Cloud agent · last here ${ago(grok.seen)}` : "In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.", btn("Copy connect link", `data-link="${esc(grok.name)}"`)),
-      ]) + `<p class="hint">Gyoza runs each tool on your own login and never sees it.</p>`
+      ]) + accounts + `<p class="hint">Gyoza runs each tool on your own login and never sees it.</p>`
         + `<div class="shead sgt2"><div class="sgt">Connectors</div>${btn("Check again", 'id="s-recheck"')}</div>`
         + `<div class="sgc">${cs.map((c) => row(`${logo(c.name)}${esc(c.name)}`, "", W.filter(([x]) => c[x]).map(([x, n]) => `<span class="sst ${c[x]}">${n}${c[x] === "on" ? "" : ` · ${ST[c[x]]}`}</span>`).join(""))).join("")}</div>`
         + `<p class="hint">Each tool keeps its own connector logins. To sign in: in Claude Code type <code>/mcp</code>, in Codex run <code>codex mcp login &lt;name&gt;</code>.</p>`;
@@ -135,6 +141,14 @@
     main.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = () => set(["workspace", "revoke", b.dataset.revoke])));
     const inv = $("s-invite");
     if (inv) inv.onclick = async () => { const r = await json(["workspace", "invite"]).catch(() => null); if (r?.link) { await navigator.clipboard.writeText(r.link); inv.textContent = "Copied"; } await loadWs(); };
+    main.querySelectorAll("[data-add]").forEach((b) => (b.onclick = async () => {
+      const name = main.querySelector(`input[data-new="${b.dataset.add}"]`).value.trim().toLowerCase();
+      if (!name) return;
+      b.disabled = true; b.textContent = "Finish signing in in your browser";
+      try { await kf(["accounts", "add", b.dataset.add, name]); await render(sec); }
+      catch (e) { alertLine(String(e)); b.disabled = false; b.textContent = "Add account"; }
+    }));
+    main.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = () => set(["accounts", "remove", b.dataset.drop, b.dataset.name])));
     main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
       const url = String(await kf(["team", "link", b.dataset.link])).trim();
       await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";

@@ -10,7 +10,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, git, tickets
+from gyoza import accounts, chat, cli, git, tickets
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -173,3 +173,51 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
+
+
+def test_a_message_moves_to_the_next_account_when_one_hits_its_limit(tmp_path, monkeypatch):
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    monkeypatch.setattr(chat, "LIMITS", tmp_path / "limits.json")
+    monkeypatch.setattr(accounts, "ROOT", tmp_path / "accounts")
+    monkeypatch.setattr(accounts, "THREADS", tmp_path / "threads.json")
+    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+    (accounts.ROOT / "claude" / "work").mkdir(parents=True)
+
+    def claude(main_says, other_says="ok"):
+        """A stand-in CLI that answers by the account folder it was run with, and logs each call."""
+        def lines(say):
+            start = {"type": "system", "subtype": "init", "session_id": "s1"}
+            if say == "lost":
+                return "echo 'No conversation found' >&2; exit 1"
+            text = "You've hit your 5-hour limit" if say == "limit" else "done"
+            reply = {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}} | ({"error": "rate_limit"} if say == "limit" else {})
+            end = {"type": "result", "subtype": "success", "is_error": say == "limit"}
+            return "cat <<'END'\n" + "\n".join(json.dumps(e) for e in (start, reply, end)) + "\nEND"
+
+        resumed = f'case "$*" in *--resume*)\n{lines(other_says)}\n;;\n*)\n{lines("ok")}\n;;\nesac'
+        (bins / "claude").write_text(f"#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR:-main}} $*\" >> '{tmp_path}/calls'\n"
+                                     f"if [ -z \"$CLAUDE_CONFIG_DIR\" ]; then\n{lines(main_says)}\nelse\n{resumed}\nfi\n")
+        (bins / "claude").chmod(0o755)
+
+    def send(resume=""):
+        out, calls = io.StringIO(), tmp_path / "calls"
+        calls.write_text("")
+        chat.send("claude", str(tmp_path), "Fix it", resume, out=out)
+        return [json.loads(x) for x in out.getvalue().splitlines()], calls.read_text()
+
+    claude("limit")
+    events, calls = send()
+    assert [e["t"] for e in events] == ["account", "session", "account", "session", "text", "done"]
+    assert events[2]["name"] == "work" and events[-1]["ok"] and events[-1]["account"] == "work"
+    assert calls.splitlines()[1].startswith(str(accounts.ROOT / "claude" / "work")) and "--resume s1" in calls
+    assert (accounts.ROOT / "claude" / "work" / "projects").is_symlink()
+    assert chat.limit_of("claude", "main") and chat.limits() == {}  # one account is still free
+    assert accounts.of_thread("claude", "s1") == "work"
+
+    # A thread that another account cannot continue starts again there with a summary.
+    chat.set_limit("claude", "main", 0)
+    accounts.keep_thread("claude", "s1", "main")
+    claude("limit", other_says="lost")
+    events, calls = send("s1")
+    assert events[-1]["ok"] and "carries on an earlier thread" in calls and not [e for e in events if e["t"] == "error"]
