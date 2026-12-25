@@ -47,9 +47,11 @@ An agent with a project works that project's [tickets](/tickets). Make one with 
 
 A turn reads the queue and your [conversation](#messages). The model then picks:
 
-1. **Review** one finished ticket. The lead commits any remaining edits and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. The whole notes stay on the ticket until the next review, so a run that starts later gets them, from the lead or from **Start**. A check the reviewer can't run in its sandbox, such as opening a page, is not a fail: the ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
+1. **Review** up to 2 finished tickets, side by side if they changed different files. For each, the lead commits any remaining edits and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. The whole notes stay on the ticket until the next review, so a run that starts later gets them, from the lead or from **Start**. A check the reviewer can't run in its sandbox, such as opening a page, is not a fail: the ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
 3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
+
+Runs start before the reviews, so a long review does not hold them up. A run that touches the same files as a ticket under review waits for that ticket to merge. Merges happen one at a time. If the base branch moved after a review started, it is brought into the copy and the tests run again before the merge. A lead runs one turn at a time, so a run slot that frees up during a review is filled on a later turn.
 
 The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) and their conflicts. It skips covered tickets. With push enabled it can spend its review on a group of pull requests to the same branch. Drafts, forks and pull requests matched to another person's tickets need manual intake.
 
