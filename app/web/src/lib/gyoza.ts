@@ -292,13 +292,13 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]
+    without: string[]; browser: boolean; files: string[]; fork?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
-      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...flag("--model", o.model),
-      ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), ...(o.browser ? ["--browser"] : []),
-      ...o.files.flatMap((f) => ["--attach", f]),
+      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...(o.fork ? ["--fork"] : []),
+      ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")),
+      ...(o.browser ? ["--browser"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
     return stream("chat", o.run, args, on)
   },

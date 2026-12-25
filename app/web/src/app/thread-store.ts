@@ -25,10 +25,11 @@ type State = {
   session: string // the agent's own id for the thread
   chat: string // the saved chat's id
   lastSent: string // the last message sent from this box, for Up in an empty box
+  forkFrom: string // the thread this one is copied from, until the first message starts the new session
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
-const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "" }
+const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "", forkFrom: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
 function entry(key: string) {
@@ -165,10 +166,11 @@ async function turn(e: Entry, message: Message) {
     if (snapshot.id) set(e, { marks: [...e.state.marks, { at: from, text, id: snapshot.id, folder }] })
 
     const resume = e.state.session
-    const without = resume ? [] : message.without
+    const fork = !!e.state.forkFrom && resume === sessionOf(e.state.forkFrom)
+    const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork }, (event) => {
         if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
           change((t) => ({ ...t, steps: place([...t.steps], event) }))
         }

@@ -48,3 +48,10 @@ export function useNewThread() {
   const navigate = useNavigate()
   return (folder: string, message: Message) => navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), { state: { ...message, folder } })
 }
+
+/** Opens a fork of a thread: the conversation so far, then the next message starts a new session. */
+export function useForkThread() {
+  const navigate = useNavigate()
+  return (from: Chat, folder: string) =>
+    navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), { state: { forkFrom: from.id, folder, tool: from.tool } })
+}
