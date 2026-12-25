@@ -1,7 +1,9 @@
 // How the work area is divided: a tree whose leaves are panes and whose branches sit side by side or stacked.
 
 export type Pane =
-  | { id: string; kind: "page"; path: string; folder?: string }
+  | { id: string; kind: "page"; path: string; folder?: string; tool?: string }
+  /** A new half of the screen, waiting to be told what goes in it. `from` is the pane it was cut from. */
+  | { id: string; kind: "empty"; folder: string; thread?: string; from?: string }
   | { id: string; kind: "terminal"; folder: string }
   | { id: string; kind: "changes" | "run"; folder: string; thread?: string }
   | { id: string; kind: "file"; folder: string; path?: string }
@@ -35,6 +37,24 @@ export function add(tree: Tree, at: string, side: Side, pane: Pane): Tree {
     return { ...tree, kids: tree.kids.toSpliced(where, 0, pane), sizes: tree.sizes.toSpliced(n, 1, half).toSpliced(where, 0, half) }
   }
   return { ...tree, kids: tree.kids.map((k) => add(k, at, side, pane)) }
+}
+
+/** Whether a screen holds more than one plain page, so there is something to come back to. */
+export const arranged = (tree: Tree) => isSplit(tree) || tree.kind !== "page"
+
+/**
+ * Shows a page on a screen. A pane already on it is picked. Otherwise the page takes the place of the
+ * selected chat or empty half. A shell or tool is never replaced: the page goes beside it.
+ */
+export function open(tree: Tree, selected: string, pane: Extract<Pane, { kind: "page" }>): { tree: Tree; id: string } {
+  const all = panes(tree)
+  const found = all.find((p) => p.kind === "page" && p.path === pane.path)
+  if (found) return { tree, id: found.id }
+  const chat = (p: Pane) => p.kind === "page" && p.path.startsWith("/thread/")
+  const current = all.find((p) => p.id === selected) ?? all[0]
+  const target = current.kind === "empty" || chat(current) ? current
+    : all.find(chat) ?? [current, ...all].find((p) => p.kind === "page" || p.kind === "empty")
+  return { tree: target ? change(tree, target.id, () => pane) : add(tree, current.id, "right", pane), id: pane.id }
 }
 
 /** The tree without one pane, or undefined when nothing is left. */
@@ -103,7 +123,7 @@ export function parse(saved: unknown): Tree | undefined {
     return node.kids.every((k) => parse(k)) && node.sizes.every((s) => Number.isFinite(s) && s > 0) ? (node as Split) : undefined
   }
   if (node.kind === "page") return typeof node.path === "string" && (node.folder === undefined || typeof node.folder === "string") ? (node as Pane) : undefined
-  return ["terminal", "changes", "run", "file"].includes(node.kind ?? "") && typeof node.folder === "string" ? (node as Pane) : undefined
+  return ["terminal", "changes", "run", "file", "empty"].includes(node.kind ?? "") && typeof node.folder === "string" ? (node as Pane) : undefined
 }
 
 /** Web layouts omit shells and reclaim their space. */

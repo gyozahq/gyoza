@@ -12,6 +12,8 @@ import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
+import { PaneIcon, paneName } from "@/app/pane-label"
+import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
 import { format, useChord, useShortcut } from "@/app/shortcuts"
 import { inOrder, ThreadMenu } from "@/app/thread-list"
@@ -20,10 +22,11 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Kbd } from "@/components/ui/kbd"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu,
-  SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton,
+  SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
-import { ago, chatTitle, gyoza, isLive } from "@/lib/gyoza"
+import { ago, chatTitle, gyoza, isLive, type Chat } from "@/lib/gyoza"
+import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
 const PAGES = [["/", "New thread", SquarePenIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/memory", "Memory", BrainIcon], ["/learning", "Learning", SproutIcon]] as const
@@ -59,6 +62,25 @@ function Group({ name, to, action, children }: { name: string; to?: string; acti
         </CollapsibleContent>
       </SidebarGroup>
     </Collapsible>
+  )
+}
+
+/** The panes of a project's screen, once it holds more than one plain page. */
+function Panes({ project, chats }: { project: string; chats: Chat[] }) {
+  const screen = useScreen(project)
+  const here = decodeURIComponent(useLocation().pathname) === `/screen/${project}`
+  if (!screen || !arranged(screen.tree)) return null
+  return (
+    <SidebarMenuSub>
+      {panes(screen.tree).filter((p) => p.kind !== "empty").map((p) => (
+        <SidebarMenuSubItem key={p.id}>
+          <SidebarMenuSubButton isActive={here && screen.selected === p.id} render={<Link to={screenPath(project)} state={{ pane: p.id }} />}>
+            <PaneIcon pane={p} chats={chats} />
+            <span>{paneName(p, chats)}</span>
+          </SidebarMenuSubButton>
+        </SidebarMenuSubItem>
+      ))}
+    </SidebarMenuSub>
   )
 }
 
@@ -158,6 +180,7 @@ export function AppSidebar() {
                 <span>{p.name}</span>
               </SidebarMenuButton>
               <SidebarMenuBadge className="font-normal text-muted-foreground">{inOrder(p.chats).length || ""}</SidebarMenuBadge>
+              <Panes project={p.path} chats={chats} />
             </SidebarMenuItem>
           ))}
         </Group>,

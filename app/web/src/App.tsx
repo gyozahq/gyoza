@@ -1,24 +1,15 @@
 import { useState } from "react"
-import { Route, Routes, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
-import { AgentPage } from "@/app/agent-page"
-import { AgentsPage } from "@/app/agents-page"
 import { Ask } from "@/app/ask"
 import { AppSidebar } from "@/app/app-sidebar"
 import { Attention } from "@/app/attention"
 import { Backdrop, useTint } from "@/app/backdrop"
-import { HomePage } from "@/app/home-page"
-import { LearningPage } from "@/app/learning-page"
-import { MemoryPage } from "@/app/memory-page"
-import { KnowledgePage } from "@/app/knowledge-page"
-import { ProjectPage } from "@/app/project-page"
-import { SettingsPage } from "@/app/settings-page"
 import { ShortcutsHost } from "@/app/shortcuts-host"
 import { Workspace } from "@/app/workspace"
 import { Dock } from "@/app/dock"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { ThreadsPage } from "@/app/threads-page"
 import { useBackdrop } from "@/lib/backdrop"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 
@@ -52,19 +43,7 @@ export default function App() {
             <ResizablePanel id="work">
               <div className="flex h-full">
                 <SidebarInset className="relative min-w-0 overflow-hidden">
-                  <Routes>
-                    <Route path="/" element={<HomePage />} />
-                    <Route path="/project/:path" element={<ProjectPage />} />
-                    <Route path="/thread/:id" element={<Workspace />} />
-                    <Route path="/threads" element={<ThreadsPage />} />
-                    <Route path="/knowledge" element={<KnowledgePage />} />
-                    <Route path="/memory" element={<MemoryPage />} />
-                    <Route path="/learning" element={<LearningPage />} />
-                    <Route path="/agents" element={<AgentsPage />} />
-                    <Route path="/agent/:name" element={<AgentPage />} />
-                    <Route path="/settings/:section?" element={<SettingsPage />} />
-                    <Route path="*" element={<HomePage />} />
-                  </Routes>
+                  <Workspace />
                   <Ask />
                 </SidebarInset>
               </div>

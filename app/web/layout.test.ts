@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { add, change, loadLayout, move, next, panes, parse, remove, savedChat, type Tree } from "./src/lib/layout.ts"
+import { add, arranged, change, loadLayout, move, open,next, panes, parse, remove, savedChat, type Tree } from "./src/lib/layout.ts"
 
 test("two chats and a terminal can be split, moved, closed and read back", () => {
   const chat: Tree = { id: "a", kind: "page", path: "/" }
@@ -35,6 +35,16 @@ test("two chats and a terminal can be split, moved, closed and read back", () =>
     { id: "draft", kind: "page", path: "/thread/tool%3Aa%2Fb" },
     { id: "run", kind: "run", folder: "/p", thread: "tool:a/b" },
   ])
+
+  // An empty half is filled by what is opened next, and a shell is never replaced.
+  const cut = add(chat, "a", "right", { id: "e", kind: "empty", folder: "/p", from: "a" })
+  assert.equal(arranged(chat), false)
+  assert.equal(arranged(cut), true)
+  assert.deepEqual(parse(JSON.parse(JSON.stringify(cut))), cut)
+  const y = { id: "y", kind: "page", path: "/thread/y" } as const
+  assert.deepEqual(panes(open(cut, "e", y).tree).map((p) => p.id), ["a", "y"])
+  assert.equal(open(cut, "e", { ...y, path: "/" }).id, "a")
+  assert.deepEqual(panes(open({ id: "t", kind: "terminal", folder: "/p" }, "t", y).tree).map((p) => p.id), ["t", "y"])
 
   assert.deepEqual(remove(remove(tree, "t")!, "b"), chat)
   assert.equal(parse({ id: "x", dir: "row", kids: [chat], sizes: [100] }), undefined)

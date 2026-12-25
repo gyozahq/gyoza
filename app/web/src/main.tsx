@@ -23,7 +23,7 @@ theme()
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
 
 const resume = localStorage.getItem("resume-panes")
-if (!location.hash && resume?.startsWith("/thread/")) history.replaceState(null, "", "#" + resume)
+if (!location.hash && resume && /^\/(thread|screen)\//.test(resume)) history.replaceState(null, "", "#" + resume)
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
