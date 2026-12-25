@@ -16,8 +16,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { gyoza, type Tool, type Usage } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
-const NAMES: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" }
-const INK: Record<Tool, string> = { claude: "bg-foreground", codex: "bg-muted-foreground/60" }
+const NAMES: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
+const INK: Record<Tool, string> = { claude: "bg-foreground", codex: "bg-muted-foreground/60", grok: "bg-muted-foreground/30" }
 const TOOLS = Object.keys(NAMES) as Tool[]
 const DAYS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const
 
@@ -70,7 +70,7 @@ function buckets(hours: Usage["hours"], days: number) {
     if (days === 1) at.setHours(at.getHours() + i)
     else at.setDate(at.getDate() + i)
     const label = at.toLocaleString([], days === 1 ? { hour: "numeric" } : { month: "short", day: "numeric" })
-    return { at, label, tokens: { claude: 0, codex: 0 }, cost: { claude: 0, codex: 0 } }
+    return { at, label, tokens: { claude: 0, codex: 0, grok: 0 }, cost: { claude: 0, codex: 0, grok: 0 } }
   })
   for (const [time, tool, tokens, cost] of hours) {
     const row = rows.findLast((r) => r.at.getTime() <= time * 1000)
@@ -82,10 +82,11 @@ function buckets(hours: Usage["hours"], days: number) {
   return rows
 }
 
-const both = (v: Record<Tool, number>) => v.claude + v.codex
+const both = (v: Record<Tool, number>) => v.claude + v.codex + v.grok
 
 function Chart({ hours, days }: { hours: Usage["hours"]; days: number }) {
   const [view, setView] = useState<"tokens" | "cost">("tokens")
+  const tools = TOOLS.filter((t) => t !== "grok" || hours.some((h) => h[1] === t))
   const rows = buckets(hours, days)
   const show = view === "cost" ? money : count
   const max = Math.max(1e-9, ...rows.map((r) => both(r[view])))
@@ -103,15 +104,15 @@ function Chart({ hours, days }: { hours: Usage["hours"]; days: number }) {
           {rows.map((r) => (
             <Tooltip key={r.at.getTime()}>
               <TooltipTrigger render={<div tabIndex={0} aria-label={`${r.label}: ${show(both(r[view]))}`} />} className="flex min-w-0 flex-1 flex-col-reverse items-center gap-px outline-none hover:bg-muted focus-visible:bg-muted">
-                {TOOLS.map((t) => r[view][t] > 0 && <div key={t} className={cn("min-h-px w-full max-w-6 last:rounded-t-sm", INK[t])} style={{ height: `${(100 * r[view][t]) / max}%` }} />)}
+                {tools.map((t) => r[view][t] > 0 && <div key={t} className={cn("min-h-px w-full max-w-6 last:rounded-t-sm", INK[t])} style={{ height: `${(100 * r[view][t]) / max}%` }} />)}
               </TooltipTrigger>
-              <TooltipContent>{r.label}: {TOOLS.map((t) => `${NAMES[t]} ${show(r[view][t])}`).join(", ")}</TooltipContent>
+              <TooltipContent>{r.label}: {tools.map((t) => `${NAMES[t]} ${show(r[view][t])}`).join(", ")}</TooltipContent>
             </Tooltip>
           ))}
         </div>
         <div className="flex justify-between text-xs text-muted-foreground"><span>{rows[0].label}</span><span>{rows[rows.length - 1].label}</span></div>
         <div className="flex gap-4 text-xs text-muted-foreground">
-          {TOOLS.map((t) => <span key={t} className="flex items-center gap-1.5"><span className={cn("size-2 rounded-xs", INK[t])} />{NAMES[t]}</span>)}
+          {tools.map((t) => <span key={t} className="flex items-center gap-1.5"><span className={cn("size-2 rounded-xs", INK[t])} />{NAMES[t]}</span>)}
         </div>
       </div>
       <More title={`Each ${per} as a table`}>
@@ -244,7 +245,7 @@ export function UsageSection() {
         </Tabs>
         <span className="flex-1" />
         <Pick label="Project" value={project} onChange={setProject} options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p, label: last(p) }))]} />
-        <Pick label="Tool" value={tool} onChange={setTool} options={[{ value: "", label: "All tools" }, ...TOOLS.map((t) => ({ value: t, label: NAMES[t] }))]} />
+        <Pick label="Tool" value={tool} onChange={setTool} options={[{ value: "", label: "All tools" }, ...TOOLS.filter((t) => t !== "grok" || tool === t || u?.agents.some((g) => g.tool === t)).map((t) => ({ value: t, label: NAMES[t] }))]} />
         <Button variant="ghost" size="sm" disabled={report.isFetching} onClick={() => report.refetch()}>{report.isFetching && <Spinner />} Refresh</Button>
       </div>
       {report.isPending && <Loading rows={4} />}
@@ -284,7 +285,7 @@ export function UsageSection() {
           <Section title="Largest threads">
             <Table head={["Thread", "Tokens", "Cost"]} rows={u.top.map((t) => [
               <Link key={t.id} to={threadPath(t)} className="flex items-center gap-2 hover:underline">
-                <ToolLogo tool={t.id.startsWith("codex:") ? "codex" : "claude"} />
+                <ToolLogo tool={t.id.split(":")[0] as Tool} />
                 <span className="truncate">{t.title.replace(/<[^>]*>/g, " ").trim() || "Pasted text"}</span>
               </Link>,
               count(t.sum.total), money(t.sum.cost),

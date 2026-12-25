@@ -2,7 +2,7 @@
 title: Threads and projects
 ---
 
-- A **thread** is one Claude Code or Codex chat, read from the files those tools write. Gyoza keeps no second copy.
+- A **thread** is one chat. Gyoza reads Claude Code and Codex chats directly and saves the Grok Build threads you start here.
 - A turn started with a slash command is shown as that command, for example `/code-review the header`.
 - A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
 - A chat in a ticket's copy counts under the original repo.
@@ -29,7 +29,7 @@ Use **⋯** on a thread's row or in its header.
 flowchart TD
   A[Send] --> B[Snapshot folder]
   B --> C[Write knowledge into folder]
-  C --> D[Run claude or codex]
+  C --> D[Run claude, codex or grok]
   D --> E[Review Changes]
   E --> F[Commit]
   F --> G{Own copy?}
@@ -37,15 +37,21 @@ flowchart TD
   G -- no --> I[Done]
 ```
 
+## Grok Build
+
+Install the [official CLI](https://docs.x.ai/build/cli/reference) with `npm install -g @xai-official/grok` and run `grok login`. Check **Connections** and choose **Grok Build** in a new thread or ticket. Gyoza uses the CLI login or inherited environment. It never passes a key as an argument.
+
+Gyoza runs [headless sessions](https://docs.x.ai/build/cli/headless-scripting) and saves the messages, tool activity and token totals under `~/.gyoza/grok/` when the stream ends. Reopening a thread resumes its Grok session. Sessions started outside Gyoza stay in the CLI.
+
 ## Access levels
 
 No level asks for approval mid-run.
 
-| Level | Claude Code | Codex |
-| --- | --- | --- |
-| Plan | plan mode | read-only |
-| Edit files (default) | sandbox, stays in the folder | workspace-write |
-| Full access | no checks | no sandbox |
+| Level | Claude Code | Codex | Grok Build sandbox |
+| --- | --- | --- | --- |
+| Plan | plan mode | read-only | `read-only` |
+| Edit files (default) | sandbox, stays in the folder | workspace-write | `workspace` |
+| Full access | no checks | no sandbox | `off` with automatic approval |
 
 ## Safety
 

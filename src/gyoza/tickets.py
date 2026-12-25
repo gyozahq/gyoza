@@ -93,8 +93,9 @@ def prompt(t: dict) -> str:
 
 def model_for(t: dict, tool: str) -> str:
     """The ticket's model if it is one of this agent's, else the agent's default for tickets."""
-    model = t.get("model", "")
-    if model and model.startswith(CLAUDE_MODELS) == (tool == "claude"):
+    model = t.get("model") or ""
+    owner = "claude" if model.startswith(CLAUDE_MODELS) else "grok" if model.startswith("grok") else "codex"
+    if model and owner == tool:
         return model
     return DEFAULT_MODEL.get(tool, "")
 
@@ -280,7 +281,7 @@ def _old_session(chat_id: str) -> str:
                     continue
                 if tool == "codex" and event.get("type") == "session_meta":
                     return event["payload"]["id"]
-                if tool == "claude" and event.get("sessionId"):
+                if tool in ("claude", "grok") and event.get("sessionId"):
                     return event["sessionId"]
     except OSError:
         pass

@@ -111,10 +111,12 @@ def _codex_skills(folder: Path) -> list[dict]:
 
 def listed(folder: str, tool: str = "claude") -> list[dict]:
     """The `/` list for one agent in one folder, Gyoza's actions first."""
-    tool = "codex" if tool == "codex" else "claude"
+    tool = tool if tool in ("codex", "grok") else "claude"
     here = Path(folder).expanduser() if folder else Path()
     out = [{"name": name, "about": about, "kind": "gyoza", "insert": f"/{name}"}
            for name, about, only in GYOZA if not only or only == tool]
+    if tool == "grok":
+        return out
     seen = {item["name"] for item in out}
     extra = _codex_skills(here) if tool == "codex" else (
         [{"name": name, "about": about, "kind": "command", "insert": f"/{name}"} for name, about in CLAUDE]

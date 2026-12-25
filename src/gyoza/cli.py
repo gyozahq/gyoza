@@ -436,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
         sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
         if sub == "run":
             p = argparse.ArgumentParser(prog="gyoza tickets run")
-            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
+            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex", "grok"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
             p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
@@ -459,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -520,8 +520,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["chat"]:
         from . import ask, chat
 
-        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
-        c.add_argument("tool", choices=["claude", "codex"])
+        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
+        c.add_argument("tool", choices=["claude", "codex", "grok"])
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
@@ -533,12 +533,14 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         a = c.parse_args(argv[1:])
+        if a.ask and a.tool == "grok":
+            c.error("--ask requires Claude Code or Codex")
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
-            note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
+            note = _refresh(folder, "codex" if a.tool in ("codex", "grok") else "claude-code")
             print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)

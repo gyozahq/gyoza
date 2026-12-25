@@ -49,9 +49,9 @@ Turn it off in **Settings, General**, or for one repo: `git config gyoza.coautho
 
 ## Run without the app
 
-`gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
+`gyoza tickets run ID claude|codex|grok` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
 
-- Codex: always.
+- Codex and Grok Build resume when the saved thread is available.
 - Claude: last reply under an hour old, or session up to 80,000 tokens.
 
 Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply. The ticket keeps the earlier thread, and a later resume still uses the newest one for that agent.
@@ -60,7 +60,7 @@ This command does not write fresh knowledge into the copy. The app does.
 
 ## Model
 
-A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`, Codex its default.
+A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`. Codex and Grok Build use their CLI defaults.
 
 ## Code
 

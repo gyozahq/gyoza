@@ -8,7 +8,7 @@ type Bridge = {
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
 
-export type Tool = "claude" | "codex"
+export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }

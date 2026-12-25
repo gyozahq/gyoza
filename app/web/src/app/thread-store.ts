@@ -68,10 +68,6 @@ export function sessionOf(id: string) {
 }
 export const threadKey = (id: string) => (id.startsWith("new:") ? id : sessionOf(id))
 
-/** The model a ticket's runs use: its own if it is one of this agent's, else the default. */
-export const ticketModel = (t: Ticket, tool: Tool) =>
-  t.model && /^(claude|opus|sonnet|haiku|fable)/.test(t.model) === (tool === "claude") ? t.model : tool === "claude" ? "sonnet" : ""
-
 export async function ticketIn(folder: string) {
   const all = (await gyoza.tickets("")).filter((t) => t.copy === folder)
   return all.find((t) => t.status !== "done") ?? all.at(-1)

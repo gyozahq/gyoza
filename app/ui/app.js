@@ -48,6 +48,7 @@ const every = (m) => (m % 60 ? `every ${m} min` : m === 60 ? "every hour" : `eve
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
 const CHEV = `<span class="chev">›</span>`;
 const MARK = {
+  grok: `<span class="mark">G</span>`,
   claude: `<svg class="mark claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${[0, 45, 90, 135].map((a) => `<line x1="8" y1="2" x2="8" y2="14" transform="rotate(${a} 8 8)"/>`).join("")}</g></svg>`,
   codex: `<svg class="mark codex" viewBox="0 0 16 16"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 6.6l1.6 1.4L6 9.4M8.6 9.6h1.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
 };
@@ -263,7 +264,7 @@ function agentsSide() {
 }
 function connectorsSide() {
   plans().then((ps) => { if (SECTION() !== "connectors") return;
-    $("ctx").innerHTML = ps.map((p) => `<a class="sn" href="#/connectors"><i class="st ${p.signed_in ? "on" : ""}"></i><span class="lbl">${esc(p.name)}</span><span class="meta">${p.signed_in ? esc(cap(p.plan || "on")) : "off"}</span></a>`).join("")
+    $("ctx").innerHTML = ps.filter((p) => p.tool !== "grok").map((p) => `<a class="sn" href="#/connectors"><i class="st ${p.signed_in ? "on" : ""}"></i><span class="lbl">${esc(p.name)}</span><span class="meta">${p.signed_in ? esc(cap(p.plan || "on")) : "off"}</span></a>`).join("")
       + `<a class="sn" href="#/connectors"><i class="st"></i><span class="lbl">Grok Bot</span><span class="meta">link</span></a>`; });
   return "";
 }
@@ -549,8 +550,8 @@ async function connections() {
     <span class="cs ${ok ? "on" : ""}">${ok ? "Connected" : "Not connected"}</span></div>${body}</div>`;
   page(`<h1>Connections</h1>
     <p class="sub">The plans you bring. Gyoza runs each tool on your own login and never sees it.</p>
-    ${ps.map((p) => card(p.tool, esc(p.name), p.signed_in ? `${esc(cap(p.plan || "Signed in"))} · ${p.models.length} models` : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> to sign in`, p.signed_in,
-      `<div class="pl">Connectors in ${esc(p.name)}</div>${chips(p.tool)}`)).join("")}
+    ${ps.map((p) => card(p.tool, esc(p.name), p.signed_in ? `${esc(cap(p.plan || "Signed in"))} · ${p.models.length} models` : `Run <code>${p.tool === "claude" ? "claude" : p.tool === "grok" ? "grok login" : "codex login"}</code> to sign in`, p.signed_in,
+      p.tool === "grok" ? "" : `<div class="pl">Connectors in ${esc(p.name)}</div>${chips(p.tool)}`)).join("")}
     ${card("grok", "Grok Bot", grok.seen ? `Last here ${ago(grok.seen)}` : "A cloud agent. It joins through one link.", !!grok.seen,
       `<div class="pl">Connectors in Grok Bot</div><div class="chips"><a class="cchip on" href="#/connectors">${logo("gyoza-team")}<span>gyoza-team</span></a></div>
       <p class="hint">Grok Bot keeps its other connectors in its own cloud, so they can't be listed here.</p>
@@ -573,7 +574,7 @@ async function connectorsPage(fresh = false) {
   const [cs, ps, ms] = await Promise.all([connectorList(fresh), plans(), json(["team"]).catch(() => [])]);
   if (!location.hash.startsWith("#/connectors")) return;
   const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
-  const P = [...ps.map((p) => ({ k: p.tool, logo: p.tool, name: p.name, ok: p.signed_in, plan: p.plan })), { k: "cloud", logo: "grok", name: "Grok Bot", ok: !!grok.seen }];
+  const P = [...ps.filter((p) => p.tool !== "grok").map((p) => ({ k: p.tool, logo: p.tool, name: p.name, ok: p.signed_in, plan: p.plan })), { k: "cloud", logo: "grok", name: "Grok Bot", ok: !!grok.seen }];
   const sec = (p) => {
     const mine = cs.filter((c) => c[p.k] && c[p.k] !== "off");
     const how = p.k === "cloud"
@@ -620,20 +621,20 @@ const usedHtml = (u) => (u ? `<span class="when" title="${tokensLine(u)} at API 
 // Fills each thread row's tokens once they are read.
 const showUsed = () => usedBy().then((u) => u && main.querySelectorAll("[data-used]").forEach((x) => (x.innerHTML = usedHtml(u.chats[x.dataset.used]))));
 
-const AGENT = { claude: "Claude Code", codex: "Codex", grok: "Grok Bot" };
-const INK = { claude: "var(--text)", codex: "#6f6f69" };
+const AGENT = { claude: "Claude Code", codex: "Codex", grok: "Grok Build", cloud: "Grok Bot" };
+const INK = { claude: "var(--text)", codex: "#6f6f69", grok: "var(--text-2)" };
 const usagePick = { days: 7, project: "", tool: "", view: "tokens" };
 
 function lines(u, days, cost) {
   const step = days === 1 ? 3600e3 : 86400e3, n = days === 1 ? 24 : days;
   const start = new Date(Date.now() - (n - 1) * step);
   days === 1 ? start.setMinutes(0, 0, 0) : start.setHours(0, 0, 0, 0);
-  const rows = Array.from({ length: n }, (_, i) => ({ at: new Date(+start + i * step), claude: 0, codex: 0 }));
+  const rows = Array.from({ length: n }, (_, i) => ({ at: new Date(+start + i * step), claude: 0, codex: 0, grok: 0 }));
   for (const [t, tool, tokens, usd] of u.hours) {
     const i = rows.findLastIndex((r) => r.at <= t * 1000);
     if (i >= 0) rows[i][tool] += cost ? usd : tokens;
   }
-  const show = (v) => (cost ? money(v) : kilo(v)), tools = Object.keys(INK);
+  const show = (v) => (cost ? money(v) : kilo(v)), tools = Object.keys(INK).filter((k) => k !== "grok" || u.hours.some((h) => h[1] === k));
   const label = (r) => r.at.toLocaleString(undefined, days === 1 ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
   const W = 700, H = 150, max = Math.max(1e-9, ...rows.flatMap((r) => tools.map((k) => r[k]))), x = (i) => (i / (n - 1)) * W, y = (v) => H - (v / max) * H;
   return `<svg class="chart" viewBox="0 0 ${W + 44} ${H + 22}" preserveAspectRatio="none">
@@ -682,16 +683,16 @@ function usageHtml(u, tickets) {
 }
 
 async function usagePage(into) {
-  const p = usagePick;
+  const p = usagePick, available = await plans();
   const tabs = (name, all) => `<div class="ptabs">${all.map(([k, n]) => `<label class="ptab"><input type="radio" name="${name}" value="${k}" ${String(p[name]) === String(k) ? "checked" : ""}>${n}</label>`).join("")}</div>`;
   const select = (name, all) => `<select class="ss" name="${name}">${all.map(([k, n]) => `<option value="${esc(k)}" ${p[name] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
-  into.innerHTML = `<form class="ubar">${select("project", [["", "All projects"]])}${select("tool", [["", "All agents"], ...Object.entries(AGENT)])}<span class="grow"></span><button type="button" class="sb">Refresh</button><span class="brk"></span>
+  into.innerHTML = `<form class="ubar">${select("project", [["", "All projects"]])}${select("tool", [["", "All agents"], ...Object.entries(AGENT).filter(([k]) => k !== "grok" || available.some((a) => a.tool === k))])}<span class="grow"></span><button type="button" class="sb">Refresh</button><span class="brk"></span>
     ${tabs("days", [[1, "24h"], [7, "7 days"], [30, "30 days"], [90, "90 days"]])}<span class="grow"></span>${tabs("view", [["cost", "Cost"], ["tokens", "Tokens"], ["limits", "Limits"]])}</form><div class="ubody"><div class="loading"></div></div>`;
   const form = into.querySelector("form"), body = into.querySelector(".ubody");
   let asked = 0;
   const draw = async () => {
     const mine = ++asked;
-    if (p.tool === "grok") return (body.innerHTML = `<p class="none" style="margin-top:28px">Grok Bot runs in the cloud. No token counts reach this Mac.</p>`);
+    if (p.tool === "cloud") return (body.innerHTML = `<p class="none" style="margin-top:28px">Grok Bot runs in the cloud. No token counts reach this Mac.</p>`);
     try {
       const [u, tickets] = await Promise.all([usageReport(p.days, p.project, p.tool), tk("list", { folder: "" }).catch(() => [])]);
       if (mine !== asked || !body.isConnected) return;
@@ -972,8 +973,11 @@ async function startTicket(id) {
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
-const TICKET_MODEL = { claude: "sonnet", codex: "" };
-const ticketModel = (t, tool) => (t.model && /^(claude|opus|sonnet|haiku|fable)/.test(t.model) === (tool === "claude") ? t.model : TICKET_MODEL[tool]);
+const TICKET_MODEL = { claude: "sonnet", codex: "", grok: "" };
+function ticketModel({ model }, tool) {
+  const owner = /^(claude|opus|sonnet|haiku|fable)/.test(model) ? "claude" : model?.startsWith("grok") ? "grok" : "codex";
+  return model && owner === tool ? model : TICKET_MODEL[tool];
+}
 // The ticket whose copy of the repo this folder is.
 async function ticketIn(folder) {
   const all = (await tk("list", { folder: "" })).filter((t) => t.copy === folder);
@@ -993,14 +997,18 @@ async function ticketPage(id) {
   const threads = ticketThreads(t), thread = ticketChat(t);
   const pi = data.projects.findIndex((p) => p.path === t.project), name = data.projects[pi]?.name || t.project.split("/").pop();
   crumb(`<a href="#/${pi < 0 ? `folder/${encodeURIComponent(t.project)}` : `projects/${pi}`}">${esc(name)}</a>`, esc(t.id));
-  const agent = t.agent || localStorage.getItem("pick:last") || "claude", live = liveCopies.has(t.copy);
+  const offered = await plans();
+  if (location.hash !== hash) return;
+  const agents = { claude: "Claude", codex: "Codex" };
+  if (t.agent === "grok" || offered.some((p) => p.tool === "grok" && p.signed_in)) agents.grok = "Grok Build";
+  const agent = t.agent || (localStorage.getItem("pick:last") in agents ? localStorage.getItem("pick:last") : "claude"), live = liveCopies.has(t.copy);
   const picks = (field, all, on) => `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="${field}" value="${k}" ${k === on ? "checked" : ""}>${n}</label>`).join("")}</div>`;
   const links = threads.length ? `<div class="lab">Threads</div>${[...threads].reverse().map((x, n) => `<a class="chat-row" href="#/chat/${encodeURIComponent(x.chat)}"><span>${MARK[x.agent] || ""}</span><span class="t">${esc(cap(x.agent || "claude"))}<span class="about">${n ? "Earlier thread" : "Current thread"}</span></span></a>`).join("")}` : "";
   page(`<form class="new" id="tk"><div class="path">${esc(t.id)} · added ${new Date(t.created * 1000).toLocaleDateString()}${t.branch ? ` · ${esc(t.branch)}` : ""}</div>
     <label>Title<input name="title" value="${esc(t.title)}" required autocomplete="off"></label>
     <label>Details<textarea name="body" rows="6">${esc(t.body)}</textarea></label>
     <div class="lab">Status${picks("status", TICKET, t.status)}</div>
-    <div class="tk-who"><div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
+    <div class="tk-who"><div class="lab">Agent${picks("agent", agents, agent)}</div>
     <div class="lab">Model<div id="tk-model"></div></div></div>
     ${links}
     <div class="tk-end">${thread ? `<a class="pill" href="#/chat/${encodeURIComponent(thread)}">Open thread</a>` : `<button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button>`}<span class="hint" id="tk-saved"></span></div>
@@ -1010,7 +1018,7 @@ async function ticketPage(id) {
   const fit = () => { body.style.height = "auto"; body.style.height = `${body.scrollHeight + 2}px`; };
   const showStart = () => { if (start) start.hidden = status.value === "done"; };
   // The chosen agent's models; `picked` stays null until the person chooses one.
-  let picked = null, offered = [];
+  let picked = null;
   const drawModels = () => {
     const who = f.elements.agent.value, on = ticketModel({ model: picked ?? t.model }, who);
     const all = Object.fromEntries(offered.find((p) => p.tool === who)?.models.map((m) => [m.id, m.name]) || []);
@@ -1019,7 +1027,6 @@ async function ticketPage(id) {
     $("tk-model").innerHTML = picks("model", all, on);
   };
   drawModels();
-  plans().then((list) => { offered = list; if (f.isConnected) drawModels(); });
   // Saves run one after another, each with only the fields that changed. The agent is kept once picked or started.
   let last = Promise.resolve();
   const save = (starting) => (last = last.then(async () => {
@@ -1301,7 +1308,7 @@ async function chat(id) {
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
-  const tool = c.tool === "codex" ? "codex" : "claude";
+  const tool = c.tool || "claude";
   if (!meta) {
     folder = c.turns[0].cwd;
     if (folder) acts(folder);
@@ -1351,7 +1358,7 @@ async function chat(id) {
     crumb(i < 0 ? "Chat" : `<a href="#/projects/${i}">${esc(data.projects[i].name)}</a>`, esc(chatTitle(mine.title).slice(0, 80)));
     header();
   };
-  const box = $("turns"), sentinel = $("more"), who = tool === "codex" ? "Codex" : "Claude";
+  const box = $("turns"), sentinel = $("more"), who = tool === "grok" ? "Grok Build" : tool === "codex" ? "Codex" : "Claude";
   let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
   const liveAt = (i) => live && i === c.turns.length - 1;
   // A turn's work and its closing text. While it runs, a text followed by more work counts as work.
@@ -1585,7 +1592,7 @@ const skips = () => (localStorage.getItem("pick:without") || "").split(",").filt
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
-const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
+const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"], grok: [] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
 const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ARROW = `<svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1770,7 +1777,7 @@ async function doneNotice(title, body) {
 function stream(tool, folder, text, resume, box, f) {
   const { thread } = f, { run, pick } = thread;
   run.box = box;
-  const who = tool === "codex" ? "Codex" : "Claude", planned = pick.access === "plan";
+  const who = tool === "grok" ? "Grok Build" : tool === "codex" ? "Codex" : "Claude", planned = pick.access === "plan";
   const sending = f.sending, files = sending.filter((p) => !isPic(p));
   box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
