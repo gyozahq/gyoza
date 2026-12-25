@@ -4,10 +4,12 @@ import { useState } from "react"
 import { Link } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { useAskHere } from "@/app/ask"
+import { useAsk } from "@/app/ask-store"
 import { needClass, needWords, useNeeds } from "@/app/attention"
 import { Composer } from "@/app/composer"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects, useNewThread } from "@/app/data"
-import { AgentMark } from "@/app/marks"
+import { AgentMark, Mark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
@@ -49,6 +51,8 @@ function Waiting({ to, text }: { to: string; text: string }) {
   )
 }
 
+const GYOZA = "gyoza" // the box talks to the app itself, not to a project's agent
+
 export function HomePage() {
   const projects = useProjects()
   const agents = useAgents()
@@ -60,6 +64,8 @@ export function HomePage() {
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
   const project = projects.data?.find((p) => p.path === picked) ?? projects.data?.[0]
+  const self = picked === GYOZA
+  const askGyoza = useAskHere(), { open: answering } = useAsk()
   const pick = (path: string) => { localStorage.setItem("lastProject", path); setPicked(path) }
 
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
@@ -85,19 +91,21 @@ export function HomePage() {
     ...(stopped.length > 1 ? [<Waiting key="stopped" to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />] : []),
   ]
 
+  if (answering) return <div className="h-8" data-tauri-drag-region /> // one message box at a time
   return (
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
       <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-center text-4xl font-semibold tracking-tight">What should we work on?</h1>
-          <Composer placeholder="Ask, or describe what you want done" folder={project?.path ?? ""} onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
+          <Composer plain={self} placeholder={self ? "Ask about anything, or say what to do" : "Ask, or describe what you want done"} folder={self ? "" : project?.path ?? ""} onSend={(m) => (self ? askGyoza(m.text) : project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
-                <FolderIcon /> {project?.name ?? "Project"} <ChevronDownIcon className="opacity-50" />
+                {self ? <><Mark className="w-4.5" /> Gyoza</> : <><FolderIcon /> {project?.name ?? "Project"}</>} <ChevronDownIcon className="opacity-50" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-56">
-                <DropdownMenuRadioGroup value={project?.path} onValueChange={pick}>
+                <DropdownMenuRadioGroup value={self ? GYOZA : project?.path} onValueChange={pick}>
+                  <DropdownMenuRadioItem closeOnClick value={GYOZA}><Mark className="w-4" /> Gyoza, about everything</DropdownMenuRadioItem>
                   {projects.data?.map((p) => <DropdownMenuRadioItem closeOnClick key={p.path} value={p.path}><FolderIcon /> {p.name}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />

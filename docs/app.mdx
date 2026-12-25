@@ -36,6 +36,17 @@ Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, p
 - **Files:** clip button, drop on the window, or paste. Type `@` and part of a name to pick a file or folder in the project; arrows, Enter or Tab choose, Esc closes. The path is written into the message and a file is attached.
 - **Image paste:** saved as PNG in `~/.gyoza/attachments/`. The agent may read that image's folder. A paste that also has text pastes the text.
 
+## Ask Gyoza
+
+`⌘I` on any page, or pick **Gyoza** in the box on Home. It knows the page you are on and the text you have selected. Say what you want:
+
+- "Which tickets are about login? Start the first one."
+- "What do you remember about how I write?"
+- "Add a ticket for what is left in this thread."
+- "What is every agent doing?"
+
+It answers with live tickets, threads, agents and memories. It runs on your own plan with only the app's own tools (`src/gyoza/ask.py`): it cannot change files, run commands, push, delete or approve knowledge. Work on code goes through a ticket.
+
 ## In a thread
 
 - **Worked** folds the tool calls. Images open full size; click again for real size.
