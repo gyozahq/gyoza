@@ -3,9 +3,9 @@ import { useLocation, useNavigate } from "react-router"
 
 import { recent, threadPath, useProjects } from "@/app/data"
 import { inOrder } from "@/app/thread-list"
-import { stopAny, threadKey } from "@/app/thread-store"
+import { stop, threadKey } from "@/app/thread-store"
 import {
-  ACTIONS, binding, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
+  ACTIONS, binding, closeTop, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
 } from "@/app/shortcuts"
 import { useSidebar } from "@/components/ui/sidebar"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -58,7 +58,10 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
       const next = list[(at < 0 ? (dir > 0 ? -1 : 0) : at) + dir] ?? list[dir > 0 ? 0 : list.length - 1]
       if (next) navigate(threadPath(next))
     }
-    const stopTurn = () => stopAny(currentThread(pathname) || undefined)
+    const stopTurn = () => {  // only ever the thread on screen
+      const here = currentThread(pathname)
+      if (here) stop(here)
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || recordingNow()) return
@@ -67,6 +70,7 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
       if (matches(e, binding("escape"))) {
         if (open) return
         if (listing) { setListing(false); e.preventDefault(); return }
+        if (closeTop()) { e.preventDefault(); e.stopPropagation(); return }
         stopTurn()
         return
       }

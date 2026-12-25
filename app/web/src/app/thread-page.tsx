@@ -209,7 +209,6 @@ function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
-      if (e.key === "Escape" && find) { e.preventDefault(); closeFind() }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)

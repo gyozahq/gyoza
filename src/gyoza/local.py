@@ -179,6 +179,8 @@ def remember_project(folder: Path) -> None:
 
 LIVE = 30  # seconds after its last write that a chat still counts as running
 STUCK = 3600  # the same, while a tool call has no result yet; after this it counts as stopped
+# user records nothing replies to: an interrupt, and what a local command printed
+QUIET = ("[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>")
 ASKS = ("AskUserQuestion", "ask_user_question", "ExitPlanMode")  # tools that wait for the person
 
 
@@ -224,6 +226,7 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
     """How a Claude chat's latest turn ended, and whether the file holds that end."""
     pending: dict[str, bool] = {}
     last_text, last_user, plan, ended, closed = "", "", False, "", False
+    unread = False  # a message or tool result the agent has not replied to yet
     for d in records:
         kind = d.get("type")
         if kind == "assistant" and not d.get("isSidechain"):
@@ -232,27 +235,29 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
                     continue
                 if b.get("type") == "tool_use":
                     pending[str(b.get("id") or "")] = b.get("name") in ASKS
+                    unread = False
                 elif b.get("type") == "text" and (x := str(b.get("text") or "").strip()):
-                    last_text, ended, closed = x, "", False
+                    last_text, ended, closed, unread = x, "", False, False
             if d.get("error"):  # after the text, which is the error message itself
                 ended, closed = "failed", True
         elif kind == "user" and not d.get("isMeta") and not d.get("isSidechain"):
             content = (d.get("message") or {}).get("content")
             results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
             if results:
+                unread = True
                 for b in results:
                     pending.pop(str(b.get("tool_use_id") or ""), None)
             else:
                 last_user = _claude_said(d)
                 plan = d.get("permissionMode") == "plan"
-                last_text, ended, closed = "", "", False
+                last_text, ended, closed, unread = "", "", False, not last_user.startswith(QUIET)
                 pending.clear()
         elif kind == "result":
             ended = "failed" if d.get("is_error") or d.get("subtype") not in (None, "success") else "done"
             closed = True
     if any(pending.values()):
         return "waiting", True
-    if pending and not closed:
+    if (pending or unread) and not closed:
         return "running", False
     if ended != "failed" and (_asked(last_text) or (plan and ended == "done")):
         return "waiting", True
@@ -267,6 +272,7 @@ def _codex_end(records: list[dict]) -> tuple[str, bool]:
     """How a Codex chat's latest turn ended, and whether the file holds that end."""
     last_text, last_user, ended, closed = "", "", "", False
     pending: set[str] = set()
+    unread = False
     for d in records:
         p = d.get("payload") or {}
         kind = p.get("type")
@@ -274,18 +280,24 @@ def _codex_end(records: list[dict]) -> tuple[str, bool]:
             text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)).strip()
             if p["role"] == "user" and text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
                 last_user, last_text, ended, closed = text, "", "", False
+                unread = not text.startswith(QUIET)
                 pending.clear()
             elif p["role"] == "assistant" and text:
-                last_text, ended, closed = text, "", False
+                last_text, ended, closed, unread = text, "", False, False
         elif d.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
             pending.add(str(p.get("call_id") or ""))
+            unread = False
         elif d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
             pending.discard(str(p.get("call_id") or ""))
+            unread = True
+        elif d.get("type") == "event_msg" and kind == "turn_aborted":
+            pending.clear()
+            unread = False
         elif d.get("type") == "event_msg" and kind == "task_complete":
             ended, closed = ("failed" if p.get("error") else "done"), True
         elif d.get("type") in ("turn.failed", "error") or kind in ("turn.failed", "error"):
             ended, closed = "failed", True
-    if pending and not closed:
+    if (pending or unread) and not closed:
         return "running", False
     if ended != "failed" and _asked(last_text):
         return "waiting", True

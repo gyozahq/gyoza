@@ -34,7 +34,13 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
     ended = {"type": "result", "subtype": "success", "is_error": False}
     question = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {}}]}}
     tool = lambda name: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": name, "input": {}}]}}  # noqa: E731
+    result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}}
+    stopped = {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
     for want, age, records in [
+        ("live", 120, [ask, say("Reading it."), tool("Read"), result]),
+        ("failed", 120, [ask, tool("Read"), result, stopped]),
+        ("live", 120, [ask]),
+        ("failed", 7200, [ask]),
         ("live", 120, [ask, say("Running the build."), tool("Bash")]),
         ("live", 120, [ask, tool("Bash")]),
         ("failed", 7200, [ask, tool("Bash")]),
@@ -52,5 +58,10 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
     call = {"type": "response_item", "payload": {"type": "function_call", "call_id": "1", "name": "shell", "arguments": "{}"}}
     running = _write(tmp_path / "running.jsonl", call, age=120)
     assert local.state(running, "codex", running.stat().st_mtime) == "live"
+    output = {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "1", "output": "ok"}}
+    aborted = {"type": "event_msg", "payload": {"type": "turn_aborted"}}
+    for want, records in [("live", [call, output]), ("done", [call, output, aborted])]:
+        running = _write(tmp_path / "running.jsonl", *records, age=120)
+        assert local.state(running, "codex", running.stat().st_mtime) == want
     codex = _write(tmp_path / "codex.jsonl", {"type": "event_msg", "payload": {"type": "task_complete", "error": {"message": "limit reached"}}})
     assert local.state(codex, "codex", codex.stat().st_mtime) == "failed"

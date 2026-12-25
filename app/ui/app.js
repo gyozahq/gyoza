@@ -1949,7 +1949,6 @@ function wire(go, folder = "") {
       if (e.key === "ArrowDown") { e.preventDefault(); pick = hits.length ? (pick + 1) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); pick = hits.length ? (pick - 1 + hits.length) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
       if ((e.key === "Enter" || e.key === "Tab") && hits[pick]) { e.preventDefault(); takePick(hits[pick]); return; }
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return; }
     }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();

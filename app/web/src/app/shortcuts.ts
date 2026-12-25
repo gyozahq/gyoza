@@ -26,7 +26,7 @@ const chord = (code: string, key: string, mods: Partial<Chord> = {}): Chord =>
 /** Every action the handler, the list and Settings read. */
 export const ACTIONS: Action[] = [
   { id: "shortcuts", title: "Show shortcuts", chord: chord("Slash", "/", { meta: true }) },
-  { id: "escape", title: "Close or stop", about: "Closes an open menu, then stops a running turn.", chord: chord("Escape", "Escape") },
+  { id: "escape", title: "Close or stop", about: "Closes what is open, then stops this thread's running turn.", chord: chord("Escape", "Escape") },
   { id: "nextThread", title: "Next thread", chord: chord("BracketRight", "]", { meta: true, shift: true }) },
   { id: "prevThread", title: "Previous thread", chord: chord("BracketLeft", "[", { meta: true, shift: true }) },
   { id: "changes", title: "Changes panel", chord: chord("KeyC", "c", { meta: true, shift: true }) },
@@ -172,6 +172,31 @@ export function overlayOpen() {
     '[role="menu"][data-open]',
     '[role="listbox"][data-open]',
   ].join(","))
+}
+
+const closers: (() => void)[] = []
+
+/** Registers something open that Escape closes before any run is stopped. Returns how to drop it. */
+export function closeOnEscape(close: () => void) {
+  const mine = () => close()
+  closers.push(mine)
+  return () => {
+    const at = closers.indexOf(mine)
+    if (at >= 0) closers.splice(at, 1)
+  }
+}
+
+/** Closes the newest of them. False when nothing is open. */
+export function closeTop() {
+  const close = closers.at(-1)
+  close?.()
+  return !!close
+}
+
+export function useEscape(open: boolean, close: () => void) {
+  const latest = useRef(close)
+  latest.current = close
+  useEffect(() => (open ? closeOnEscape(() => latest.current()) : undefined), [open])
 }
 
 export function useBindings() {

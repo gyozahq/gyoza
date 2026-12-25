@@ -18,6 +18,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 const DAYS: f64 = 60.0; // how far back the thread list goes
 const LIVE: f64 = 30.0; // seconds after its last write that a chat still counts as running
 const STUCK: f64 = 3600.0; // the same, while a tool call has no result yet; after this it counts as stopped
+// user records nothing replies to: an interrupt, and what a local command printed
+const QUIET: [&str; 4] = ["[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>"];
 const ASKS: [&str; 3] = ["AskUserQuestion", "ask_user_question", "ExitPlanMode"]; // tools that wait for the person
 const MESSAGE: usize = 4000; // characters kept of one message
 const OUT: usize = 4000; // characters kept of one tool's input text or output
@@ -449,16 +451,18 @@ fn claude_said(d: &Value) -> String {
 fn claude_end(records: &[Value]) -> (&'static str, bool) {
     let mut pending: HashMap<String, bool> = HashMap::new();
     let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
+    let mut unread = false; // a message or tool result the agent has not replied to yet
     for d in records {
         let kind = d["type"].as_str().unwrap_or("");
         if kind == "assistant" && !yes(&d["isSidechain"]) {
             for b in list(&d["message"]["content"]) {
                 if b["type"] == "tool_use" {
                     pending.insert(text(&b["id"]), b["name"].as_str().is_some_and(|n| ASKS.contains(&n)));
+                    unread = false;
                 } else if b["type"] == "text" {
                     let x = text(&b["text"]);
                     if !x.trim().is_empty() {
-                        (last_text, ended, closed) = (x.trim().into(), "", false);
+                        (last_text, ended, closed, unread) = (x.trim().into(), "", false, false);
                     }
                 }
             }
@@ -468,6 +472,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
         } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
             let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
             if !results.is_empty() {
+                unread = true;
                 for b in results {
                     pending.remove(&text(&b["tool_use_id"]));
                 }
@@ -475,6 +480,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
                 last_user = claude_said(d);
                 plan = d["permissionMode"] == "plan";
                 (last_text, ended, closed) = (String::new(), "", false);
+                unread = !QUIET.iter().any(|q| last_user.starts_with(q));
                 pending.clear();
             }
         } else if kind == "result" {
@@ -485,7 +491,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
     if pending.values().any(|asks| *asks) {
         return ("waiting", true);
     }
-    if !pending.is_empty() && !closed {
+    if (!pending.is_empty() || unread) && !closed {
         return ("running", false);
     }
     if ended != "failed" && (asked(&last_text) || (plan && ended == "done")) {
@@ -504,6 +510,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
 fn codex_end(records: &[Value]) -> (&'static str, bool) {
     let (mut last_text, mut last_user, mut ended, mut closed) = (String::new(), String::new(), "", false);
     let mut pending: HashSet<String> = HashSet::new();
+    let mut unread = false;
     for d in records {
         let p = &d["payload"];
         let kind = p["type"].as_str().unwrap_or("");
@@ -512,21 +519,27 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
             let said = said.trim();
             if p["role"] == "user" && !said.is_empty() && !said.starts_with("<environment_context>") && !said.starts_with("<user_instructions>") && !said.starts_with("# AGENTS.md") {
                 (last_user, last_text, ended, closed) = (said.into(), String::new(), "", false);
+                unread = !QUIET.iter().any(|q| said.starts_with(q));
                 pending.clear();
             } else if p["role"] == "assistant" && !said.is_empty() {
-                (last_text, ended, closed) = (said.into(), "", false);
+                (last_text, ended, closed, unread) = (said.into(), "", false, false);
             }
         } else if d["type"] == "response_item" && matches!(kind, "function_call" | "custom_tool_call") {
             pending.insert(text(&p["call_id"]));
+            unread = false;
         } else if d["type"] == "response_item" && matches!(kind, "function_call_output" | "custom_tool_call_output") {
             pending.remove(&text(&p["call_id"]));
+            unread = true;
+        } else if d["type"] == "event_msg" && kind == "turn_aborted" {
+            pending.clear();
+            unread = false;
         } else if d["type"] == "event_msg" && kind == "task_complete" {
             (ended, closed) = (if p["error"].is_object() || p["error"].is_string() { "failed" } else { "done" }, true);
         } else if matches!(d["type"].as_str(), Some("turn.failed" | "error")) || matches!(kind, "turn.failed" | "error") {
             (ended, closed) = ("failed", true);
         }
     }
-    if !pending.is_empty() && !closed {
+    if (!pending.is_empty() || unread) && !closed {
         return ("running", false);
     }
     if ended != "failed" && asked(&last_text) {
