@@ -666,6 +666,23 @@ def pull_request(folder: str, title: str = "") -> dict:
     return {"url": url}
 
 
+def stops_merge(folder: str | Path) -> str:
+    """Why merging this copy would bring along commits that are not its own; empty if it would not."""
+    f = Path(folder).expanduser().resolve()
+    repo, branch = _copy_repo(f), _git(f, "branch", "--show-current")
+    start = _git(repo, "config", f"branch.{branch}.gyoza-start", check=False) or branch_start(f).get("start", "")
+    has = lambda ref: _git(repo, "merge-base", start, ref, check=False) == start  # noqa: E731
+    if not start or not has(branch) or has("HEAD"):
+        return ""
+    source, into = _git(repo, "config", f"branch.{branch}.gyoza-base", check=False) or "another branch", base(f)
+    if source == into:
+        return (f"This copy started from {into}, but {into} was rewritten after the copy was made, so merging would "
+                f"bring the old commits back. In the copy, run `git rebase --onto {into} {start[:9]} {branch}`, "
+                "then merge again.")
+    return (f"This copy started from {source}, which has commits that {into} does not. Merging would bring them "
+            f"into {into}. Merge {source} into {into} first, or check out {source} in {repo.name} and merge there.")
+
+
 def merge_back(folder: str, *, manual: bool = False) -> dict:
     """Merge a thread's copy into the main checkout's branch, then remove the copy. If they conflict,
     nothing changes and the result lists the files. Stops if other commits would come along."""
@@ -675,13 +692,8 @@ def merge_back(folder: str, *, manual: bool = False) -> dict:
     repo = _copy_repo(f)
     with _idle_copy(f, repo, manual):
         branch = _git(f, "branch", "--show-current")
-        start = _git(repo, "config", f"branch.{branch}.gyoza-start", check=False) or branch_start(f).get("start", "")
-        has = lambda ref: _git(repo, "merge-base", start, ref, check=False) == start  # noqa: E731
-        if start and has(branch) and not has("HEAD"):
-            source = _git(repo, "config", f"branch.{branch}.gyoza-base", check=False) or "another branch"
-            raise SystemExit(f"This copy started from {source}, which has commits that {base(f)} does not. "
-                             f"Merging would bring them into {base(f)}. Merge {source} into {base(f)} first, "
-                             f"or check out {source} in {repo.name} and merge there.")
+        if why := stops_merge(f):
+            raise SystemExit(why)
         if _git(f, "status", "--porcelain"):
             raise SystemExit("Commit or undo the changes in this copy first.")
         if _git(repo, "status", "--porcelain", "--untracked-files=no"):

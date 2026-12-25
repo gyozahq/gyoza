@@ -11,6 +11,7 @@ import re
 import tempfile
 import time
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 
 from knowledge_factory import importer
@@ -131,8 +132,9 @@ def _head(path: Path, tool: str) -> dict | None:
         cwd, title, ended, closed = hit[2], hit[3], hit[4], hit[5]
     else:
         cwd, title = "", ""
+        history = _codex_history(path) if tool == "codex" else []
         with path.open(errors="replace") as f:
-            for i, line in enumerate(f):
+            for i, line in enumerate(chain([f.readline()], history, f)):
                 if i > 400 or (cwd and title):
                     break
                 try:
@@ -142,7 +144,7 @@ def _head(path: Path, tool: str) -> dict | None:
                 if tool == "codex":
                     p = d.get("payload") or {}
                     if d.get("type") == "session_meta":
-                        cwd = p.get("cwd", "")
+                        cwd = cwd or p.get("cwd", "")  # the file's own comes before its history's
                     elif p.get("type") == "message" and p.get("role") == "user":
                         text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
                         if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
@@ -640,14 +642,10 @@ def _codex_turns(path: Path) -> list[dict]:
     calls: dict[str, list] = {}
     shown: set = set()
     cwd = ""
-    items = False
-    with path.open(errors="replace") as scan:
-        for line in scan:
-            if '"item_completed"' in line:
-                items = True
-                break
+    lines = _codex_history(path) + path.read_text(errors="replace").split("\n")
+    items = any('"item_completed"' in line for line in lines)
     last = None
-    for line in path.open(errors="replace"):
+    for line in lines:
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
@@ -801,6 +799,25 @@ def _codex_file(thread: str) -> Path | None:
     """The rollout whose name ends with this thread id."""
     hits = list(importer.CODEX_ROOT.glob(f"*/*/*/*{thread}.jsonl"))
     return hits[0] if hits else None
+
+
+def _codex_history(path: Path, seen: set | None = None) -> list[str]:
+    """The lines a forked Codex thread took from its parent. Its own file starts after them
+    and only says how far into the parent they reach."""
+    seen = set() if seen is None else seen
+    try:
+        with path.open(errors="replace") as f:
+            base = json.loads(f.readline())["payload"]["history_base"]
+        thread, end = str(base["thread_id"]), int(base["end_byte_offset"])
+        parent = _codex_file(thread) if thread else None
+        if not parent or parent in seen:
+            return []
+        seen.add(parent)
+        with parent.open("rb") as f:
+            data = f.read(end)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return _codex_history(parent, seen) + data.decode(errors="replace").split("\n")
 
 
 def _attach_codex_helpers(path: Path, turns: list[dict], seen: set | None = None) -> None:
