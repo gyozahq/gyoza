@@ -10,6 +10,9 @@ Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step)
   `usage.rs` counts tokens and cost from the chat files; its list prices are at the top.
   `threads.rs` and `images.rs` read chats the way `local.py` and `images.py` do, which the command line still uses: change both together.
 
+Read the code map in `docs/code.mdx` first, then search for the function name instead of reading whole files. Update the map when a function moves.
+`gyoza tickets list [folder] --short` reads the queue in one line per open ticket.
+
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
 - A change to how the harness behaves updates its page in `docs/` in the same commit. Preview: `npx mint dev` from `docs/` (Node 22.20+, not 25); check links: `npx mint broken-links`.
