@@ -47,6 +47,9 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert (state["limit"], state["next"]) == (reset.timestamp(), pytest.approx(reset.timestamp() + 60, abs=5))
     assert state["good"] and "5-hour limit" in state["error"]
     assert agents.due(reset.timestamp()) == [] and agents.due(reset.timestamp() + 70) == ["scout"]
+    assert agents.due() == []
+    chat.LIMITS.unlink()  # the plan works again before that, as after signing in with another account
+    assert agents.due() == ["scout"]
     assert cli.main(["agent", "model", "scout", "opus"]) == 0 and agents.overview()[0]["model"] == "opus"
     later = []
     for _ in range(2):

@@ -146,6 +146,18 @@ def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeyp
     assert done["tokens"]["in"] == 12 and done["tokens"]["out"] == 4 and done["ms"] == 800_035
     assert run["failed"] and run["limit"] and run["in"] == 12 and run["out"] == 4
 
+    # The limit is that account's own: it ends when another one signs in, and holds when it can't be told.
+    who = {"orgId": "o", "email": "first"}
+    _claude(bins, who)
+    first = chat._account("claude")
+    with monkeypatch.context() as m:
+        m.setattr(chat, "_saved_limits", lambda: {"claude": {"resets": 0, "text": "", "account": first}})
+        assert first and "claude" in chat.limits()
+        _claude(bins, {**who, "email": "second"})
+        assert "claude" not in chat.limits()
+        _claude(bins, {})
+        assert "claude" in chat.limits()
+
 
     # Example error on the Grok Build stream.
     exe = bins / "grok"

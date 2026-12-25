@@ -112,8 +112,16 @@ CLAUDE_EDIT_SETTINGS = {
                 "allowUnsandboxedCommands": False, "failIfUnavailable": True,
                 # uv itself and the Pythons it installs, which a project's .venv points to.
                 "filesystem": {"allowRead": ["~/.local/bin/uv", "~/.local/share/uv/python"]}},
-    "permissions": {"blockReadsOutsideWorkingDirectories": True},
+    # Gyoza's own tools that only read. Sending a message is left to the permission check: it starts another agent.
+    "permissions": {"blockReadsOutsideWorkingDirectories": True,
+                    "allow": ["mcp__gyoza-team__list_team", "mcp__gyoza-team__check_inbox",
+                              "mcp__knowledge-factory__recall", "mcp__knowledge-factory__what_you_know"]},
 }
+# Told to Claude in Edit files mode, where nobody can approve a command.
+EDIT_NOTE = """Shell commands run sandboxed and nobody can approve one, so keep them plain.
+Often refused: $(...), backticks, subshells, loops, VAR=value before a command, cd joined with git.
+There is no network. The project's packages are already installed where that was possible.
+Shell commands can put temporary files in $TMPDIR, not /tmp."""
 
 def _edit_settings(folder: str) -> dict:
     """The Edit files sandbox. In a Rust project it may also read the toolchain and downloaded crates,
@@ -216,6 +224,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
     if settings:
         head += ["--settings", json.dumps(settings)]
+    if claude_mode == "acceptEdits" and not report:
+        head += ["--append-system-prompt", EDIT_NOTE]
     if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
@@ -314,6 +324,19 @@ def limit_event(tool: str, error: str, resets: float = 0) -> dict | None:
     return {"t": "limit", "tool": tool, "resets": resets, "text": f"{tool.title()}: limit reached{when}"}
 
 
+def _account(tool: str) -> str:
+    """Which login a tool uses now, as a fingerprint. Only Claude Code can say."""
+    if tool != "claude":
+        return ""
+    env = _env()
+    try:
+        st = json.loads(subprocess.run([shutil.which("claude", path=env["PATH"]) or "claude", "auth", "status"], env=env,
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10).stdout)
+        return hashlib.sha256(f"{st['orgId']} {st['email']}".encode()).hexdigest()[:12]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return ""
+
+
 def _saved_limits() -> dict:
     try:
         return json.loads(LIMITS.read_text())
@@ -322,8 +345,16 @@ def _saved_limits() -> dict:
 
 
 def limits() -> dict:
-    """The plans at their limit now, by tool. One without a known reset time stays until a run works again."""
-    return {k: v for k, v in _saved_limits().items() if not v["resets"] or v["resets"] > time.time()}
+    """The plans at their limit now, by tool. One without a known reset time stays until a run works again.
+    A limit belongs to the account that hit it, so signing in with another one ends it."""
+    out = {}
+    for tool, v in _saved_limits().items():
+        if v["resets"] and v["resets"] <= time.time():
+            continue
+        if (hit := v.pop("account", "")) and (now := _account(tool)) and now != hit:
+            continue
+        out[tool] = v
+    return out
 
 
 def _keep_limit(tool: str, ev: dict | None) -> None:
@@ -332,7 +363,7 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
     if ev or tool in d:
         d.pop(tool, None)
         if ev:
-            d[tool] = {"resets": ev["resets"], "text": ev["text"]}
+            d[tool] = {"resets": ev["resets"], "text": ev["text"], "account": _account(tool)}
         LIMITS.parent.mkdir(parents=True, exist_ok=True)
         LIMITS.write_text(json.dumps(d))
 

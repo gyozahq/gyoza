@@ -223,7 +223,8 @@ def manifests(folder: str | Path) -> list[Path]:
 
 def prepare(copy: str | Path) -> None:
     """Gets what a copy's tests need while there is still network, since an agent's sandbox has none:
-    a .venv for a uv project, the downloaded crates for a Rust one. Neither runs the Rust code.
+    a .venv for a uv project, the downloaded crates for a Rust one, node_modules for each npm one.
+    None of them runs the project's own install scripts.
     A copy whose packages can't be installed is still usable."""
     from .chat import _env
 
@@ -237,6 +238,9 @@ def prepare(copy: str | Path) -> None:
         if locked or _git(copy, "check-ignore", lock, check=False):
             fetch = ["cargo", "fetch", "--manifest-path", str(manifest), *(["--locked"] if locked else [])]
             calls.append((fetch, Path(copy.anchor)))
+    for lock in _git(copy, "ls-files", "package-lock.json", "*/package-lock.json", check=False).splitlines():
+        if not (copy / lock).with_name("node_modules").exists():
+            calls.append((["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], (copy / lock).parent))
     env = _env() if calls else {}
     for cmd, cwd in calls:
         try:
