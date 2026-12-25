@@ -19,7 +19,7 @@ export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
   | { kind: "lead"; status: "ok" | "failed"; note: string }
-  | { kind: "worker"; title: string; status: "done" | "failed" | "waiting" | "sent back"; result: string; prompt?: string; seconds: number }
+  | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
 )
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string

@@ -766,7 +766,7 @@ function agent(name) {
       : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
     `<div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
-        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
+        ${t.tasks.map((w) => `<details class="task"${w.status === "failed" || w.status === "blocked" ? " open" : ""}><summary>${CHEV}<span>${esc(w.title)}</span><span class="st${w.status === "failed" || w.status === "blocked" ? " bad" : ""}">${esc(w.status)} · ${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
@@ -886,7 +886,7 @@ async function lead(p) {
   box.innerHTML = head(`<button type="button" class="act" id="ld-pause">${a.paused ? "Resume" : "Pause"}</button><button type="button" class="act" id="ld-turn" ${busy ? "disabled" : ""}>Run a turn</button>`)
     + `<div class="quiet-line"><span class="s ${busy ? "ok" : ""}"></span><a href="#/agents/${encodeURIComponent(a.name)}">${esc(a.name)}</a> · ${esc(next)}</div>`
     + (failure(a) ? `<div class="err">${esc(failure(a))}</div>` : "")
-    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint">${esc(w.title)}${w.status === "done" ? "" : ` · ${esc(w.status)}`}</div>`).join("")}` : "")
+    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint${w.status === "failed" || w.status === "blocked" ? " err" : ""}">${esc(w.title)} · ${esc(w.status)}</div>`).join("")}` : "")
     + `<form class="tbox" id="ld-say"><input placeholder="Say something to the lead" autocomplete="off"><button class="act">Send</button></form>
       <div class="quiet-line"><button type="button" class="act ${a.push ? "on" : ""}" id="ld-push" aria-pressed="${!!a.push}">Push after merge: ${a.push ? "on" : "off"}</button></div><div class="err" id="ld-err"></div>`;
   $("ld-pause").onclick = () => send(["agent", a.paused ? "resume" : "pause", a.name]);
