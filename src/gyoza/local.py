@@ -113,10 +113,14 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": at, "state": state(path, tool, at)}
 
 
-def marks() -> dict:
-    """What the person set on threads: {thread id: {"title", "pinned", "archived"}}. Unset ones are left out."""
+def marks(*, internal=False) -> dict:
+    """Thread labels and flags. Only the poller needs the saved workflow results."""
     try:
-        return json.loads(MARKS.read_text())
+        every = json.loads(MARKS.read_text())
+        if not internal:
+            for mark in every.values():
+                mark.pop("ci", None)
+        return every
     except (FileNotFoundError, ValueError):
         return {}
 
@@ -135,13 +139,19 @@ def mark(chat_id: str, **changes: str) -> dict:
         raise ValueError(f"no such thread: {chat_id}")
     if unknown := set(changes) - {"title", "pinned", "archived"}:
         raise ValueError(f"a thread has a title, pinned and archived, not {', '.join(unknown)}")
+    return update_mark(chat_id, {k: " ".join(v.split())[:120] if k == "title" else v == "on" for k, v in changes.items()})
+
+
+def update_mark(chat_id: str, changes: dict, expected_ci=None) -> dict:
+    """A poll finishing after a watch was removed must not restore it."""
     MARKS.parent.mkdir(parents=True, exist_ok=True)
     with MARKS.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         every = json.loads(MARKS.read_text()) if MARKS.exists() else {}  # a broken file is not written over
         one = every.pop(chat_id, {})
-        for key, value in changes.items():
-            one[key] = " ".join(value.split())[:120] if key == "title" else value == "on"
+        if expected_ci is not None and one.get("ci") != expected_ci:
+            return one
+        one.update(changes)
         if one := {k: v for k, v in one.items() if v}:
             every[chat_id] = one
         new = MARKS.with_suffix(".new")

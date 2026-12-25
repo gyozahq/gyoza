@@ -224,6 +224,11 @@ fn fix_path() {
 
 fn main() {
     fix_path();
+    // Keep thread watches independent of the slower daytime job and long agent turns.
+    thread::spawn(|| loop {
+        let _ = run(&["ci".into(), "poll".into()], None);
+        thread::sleep(Duration::from_secs(120));
+    });
     // one loop: due agents get their turn each minute, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
