@@ -23,10 +23,11 @@ type State = {
   folder: string
   session: string // the agent's own id for the thread
   chat: string // the saved chat's id
+  lastSent: string // the last message sent from this box, for Up in an empty box
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
-const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "" }
+const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
 function entry(key: string) {
@@ -106,6 +107,12 @@ export async function drain(key: string) {
     set(e, { queue })
     if (await turn(e, next)) return
   }
+}
+
+/** Stops this thread's run, or any run if this one is idle. */
+export function stopAny(prefer?: string) {
+  if (prefer && entry(prefer).state.run) return stop(prefer)
+  for (const [key, e] of entries) if (e.state.run) return stop(key)
 }
 
 export function stop(key: string) {

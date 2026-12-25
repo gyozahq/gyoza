@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, BrainIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { useState } from "react"
 import { useLocation } from "react-router"
 
 import { Attachments, useAttach } from "@/app/attachments"
 import { useLimits, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
+import { binding, matches, useShortcut } from "@/app/shortcuts"
 import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,6 +48,10 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
   const ticket = useQuery({ queryKey: ["tickets", "in", folder], queryFn: async () => (await ticketIn(folder)) ?? null, enabled: isCopy(folder) }).data
   const attach = useAttach((paths) => addFiles(key, paths))
+  const [modelOpen, setModelOpen] = useState(false)
+  const [accessOpen, setAccessOpen] = useState(false)
+  useShortcut("modelMenu", () => setModelOpen(true))
+  useShortcut("accessMenu", () => setAccessOpen(true))
 
   const offered = plans.data?.filter((p) => p.signed_in && (!started || p.tool === started)) ?? []
   const last = kept("pick:last") as Tool | undefined
@@ -79,7 +85,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   const send = () => {
     if (!ready) return
     const files = state.files
-    update(key, { draft: "", files: [] })
+    update(key, { draft: "", files: [], lastSent: state.draft.trim() })
     onSend({ text: state.draft.trim(), files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
   }
 
@@ -114,7 +120,13 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           onChange={(e) => update(key, { draft: e.target.value })}
           onPaste={attach.paste}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
+            if (e.nativeEvent.isComposing) return
+            if (matches(e.nativeEvent, binding("recall")) && !state.draft && (state.lastSent || state.turns.at(-1)?.request)) {
+              e.preventDefault()
+              update(key, { draft: state.lastSent || state.turns.at(-1)!.request })
+              return
+            }
+            if (e.key !== "Enter" || e.shiftKey) return
             e.preventDefault()
             send()
           }}
@@ -125,7 +137,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           <InputGroupButton size="icon-sm" variant="ghost" onClick={attach.pick} aria-label="Attach files" title="Attach files, or drop or paste them">
             <PaperclipIcon />
           </InputGroupButton>
-          <DropdownMenu>
+          <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
               <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
@@ -160,7 +172,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <DropdownMenu>
+          <DropdownMenu open={accessOpen} onOpenChange={setAccessOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
               <AccessIcon /> {accessName}
             </DropdownMenuTrigger>

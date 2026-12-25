@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react"
 
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
+import { ShortcutsSettings } from "@/app/settings/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -54,6 +55,7 @@ export function General() {
           <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={setTheme} /></Row>
         </Rows>
       </Section>
+      <ShortcutsSettings />
       <Section title="Git">
         <Rows>
           <Row title="Credit Gyoza on commits" about="Adds Gyoza as co-author on commits it makes. You stay the author.">

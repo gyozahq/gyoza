@@ -10,6 +10,7 @@ import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from 
 import { PageHeader } from "@/app/page-header"
 import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
+import { useShortcut } from "@/app/shortcuts"
 import { Work } from "@/app/work"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -111,6 +112,7 @@ function ThreadView({ id }: { id: string }) {
   const limits = useLimits()
   const began = useRef(false)
   const [panel, setPanel] = useState(panelWasOpen)
+  const [panelTab, setPanelTab] = useState<"changes" | "run">("changes")
 
   const chat = recent(projects.data).find((c) => c.id === saved)
   const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || ""
@@ -152,6 +154,13 @@ function ThreadView({ id }: { id: string }) {
   }
 
   const toggle = () => setPanel((panelWasOpen = !panel))
+  const showPanel = (tab: "changes" | "run") => {
+    setPanelTab(tab)
+    setPanel((panelWasOpen = true))
+    if (tab === "run") requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-run-command]")?.focus())
+  }
+  useShortcut("changes", () => { setPanelTab("changes"); toggle() })
+  useShortcut("run", () => showPanel("run"))
   // What the panel sends is an ordinary reply, allowed to edit because it asks for a change.
   const ask = (text: string) => submit({
     text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
@@ -203,7 +212,7 @@ function ThreadView({ id }: { id: string }) {
         <>
           <ResizableHandle />
           <ResizablePanel id="changes" defaultSize="42%" minSize={320}>
-            <ThreadPanel folder={folder} busy={busy} onAsk={ask} />
+            <ThreadPanel folder={folder} busy={busy} onAsk={ask} tab={panelTab} onTab={setPanelTab} />
           </ResizablePanel>
         </>
       )}
