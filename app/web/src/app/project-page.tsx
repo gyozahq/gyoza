@@ -4,19 +4,16 @@ import { useNavigate, useParams } from "react-router"
 import { Composer } from "@/app/composer"
 import { agentState, useAgents, useProjects, useTickets } from "@/app/data"
 import { AgentMark } from "@/app/marks"
+import { Rows, Section } from "@/app/page"
 import { PageHeader } from "@/app/page-header"
 import { ThreadList } from "@/app/thread-list"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import type { Ticket } from "@/lib/gyoza"
 
 const STATUS = {
   review: ["In review", CircleDotIcon, "text-wait"], doing: ["Working", CircleDashedIcon, "text-foreground"],
   todo: ["To do", CircleIcon, "text-muted-foreground"], done: ["Done", CircleCheckIcon, "text-good"],
 } as const
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section className="flex flex-col gap-2.5"><h2 className="text-sm font-medium text-muted-foreground">{title}</h2>{children}</section>
-}
 
 function TicketRow({ ticket }: { ticket: Ticket }) {
   const [label, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
@@ -55,7 +52,7 @@ export function ProjectPage() {
           )}
           {tickets.length > 0 && (
             <Section title="Tickets">
-              <ItemGroup className="gap-0 divide-y overflow-hidden rounded-xl border bg-card">{tickets.filter((t) => t.status !== "done").map((t) => <TicketRow key={t.id} ticket={t} />)}</ItemGroup>
+              <Rows>{tickets.filter((t) => t.status !== "done").map((t) => <TicketRow key={t.id} ticket={t} />)}</Rows>
             </Section>
           )}
           {!!project?.chats.length && <Section title="Threads"><ThreadList chats={project.chats.slice(0, 20)} /></Section>}

@@ -1,4 +1,4 @@
-import { FolderIcon, HouseIcon, MoonIcon, PlusIcon, SunIcon } from "lucide-react"
+import { BookOpenIcon, BotIcon, FolderIcon, HouseIcon, MessagesSquareIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
@@ -11,6 +11,8 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { ago, isLive } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
+
+const PAGES = [["/", "Home", HouseIcon], ["/threads", "Threads", MessagesSquareIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/agents", "Agents", BotIcon]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -38,11 +40,13 @@ export function AppSidebar() {
       <SidebarContent className="scrollbar-thin">
         <SidebarGroup className="pb-0">
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={at === "/"} render={<Link to="/" />}>
-                <HouseIcon /> Home
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            {PAGES.map(([to, name, Icon]) => (
+              <SidebarMenuItem key={to}>
+                <SidebarMenuButton isActive={at === to} render={<Link to={to} />}>
+                  <Icon /> {name}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
           </SidebarMenu>
         </SidebarGroup>
 
@@ -55,7 +59,7 @@ export function AppSidebar() {
                 const state = agentState(a)
                 return (
                   <SidebarMenuItem key={a.name}>
-                    <SidebarMenuButton className="h-auto gap-2.5 py-1.5" title={a.error || state.text}>
+                    <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} className="h-auto gap-2.5 py-1.5" title={a.error || state.text}>
                       <AgentMark className="w-6! h-auto!" name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
                       <span className="flex min-w-0 flex-col leading-tight">
                         <span className="truncate font-medium">{a.name}</span>
@@ -73,7 +77,7 @@ export function AppSidebar() {
           <SidebarGroupLabel>Recent threads</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {recent(projects.data).slice(0, 8).map((c) => (
+              {recent(projects.data).slice(0, 6).map((c) => (
                 <SidebarMenuItem key={c.id}>
                   <SidebarMenuButton isActive={at === `/thread/${c.id}`} className="pr-10" render={<Link to={threadPath(c)} />}>
                     {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
@@ -103,7 +107,10 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter>
+      <SidebarFooter className="flex-row justify-between">
+        <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={() => navigate("/settings")}>
+          <SettingsIcon /> Settings
+        </Button>
         <Button variant="ghost" size="icon-sm" onClick={toggleTheme} aria-label="Switch between light and dark">
           <SunIcon className="hidden dark:block" />
           <MoonIcon className="dark:hidden" />
