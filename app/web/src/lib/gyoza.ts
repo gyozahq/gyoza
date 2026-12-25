@@ -17,9 +17,31 @@ export type Agent = {
 }
 export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[] }
 export type Ticket = { id: string; title: string; status: "todo" | "doing" | "review" | "done"; agent?: string }
+export type KnowledgeFile = { path: string; status: "production" | "untested"; content: string }
+export type Level = {
+  scope: string; label: string; files: KnowledgeFile[]
+  memory: {
+    profile: { preferences?: string[] }
+    facts: { content: string }[]
+    episodes: { situation: string; tried: string; outcome: string }[]
+    notes: { text: string; evidence?: string[] }[]
+  }
+}
+export type Change = {
+  at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
+}
+export type Learning = {
+  changes: Change[]
+  noticed: { chat: string; at: number; count: number; first: string }[]
+  runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
+}
+export type Waiting = {
+  scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
+}
 type Event = Step | { t: "done"; ok: boolean; chat?: string } | { t: "error"; text: string }
 
-const run = async <T>(...args: string[]) => JSON.parse(String(await bridge().invoke("gyoza", { args }))) as T
+const say = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
+const run = async <T>(...args: string[]) => JSON.parse(await say(...args)) as T
 
 export const gyoza = {
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
@@ -28,6 +50,15 @@ export const gyoza = {
   agents: () => run<Agent[]>("view", "agents"),
   plans: () => run<Plan[]>("view", "models"),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
+  levels: () => run<Level[]>("view", "knowledge"),
+  learning: () => run<Learning>("view", "curator"),
+  waiting: () => run<Waiting[]>("view", "waiting"),
+  approve: (w: Waiting) => say("approve", w.kind === "test" ? "test" : "live", w.scope),
+  drop: (scope: string, path: string) => say("drop", "--scope", scope, "--path", path),
+  remember: (text: string) => run<{ text: string }>("teach", "remember", text),
+  wrong: (text: string, where: string) => run<{ text: string }>("teach", "wrong", text, where),
+  exportKnowledge: () => run<{ path: string }>("export"),
+  reveal: (path: string) => say("export", "--reveal", path),
   stop: (id: string) => bridge().invoke("stop", { id }),
   send(o: { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }, on: (e: Event) => void) {
     const channel = new (bridge().Channel)()
