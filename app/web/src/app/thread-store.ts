@@ -42,6 +42,8 @@ function set(e: Entry, patch: Partial<State>) {
   e.listeners.forEach((l) => l())
 }
 
+export const draftOf = (key: string) => entry(key).state.draft
+
 export const update = (key: string, patch: Partial<State>) => set(entry(key), patch)
 
 /** Adds to what is attached now, which may have changed since the caller last drew. */

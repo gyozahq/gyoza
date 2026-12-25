@@ -49,7 +49,11 @@
       "icons/icon.png",
       "icons/icon.icns"
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
+    }
   },
   "plugins": {
     "updater": {

@@ -6,6 +6,7 @@ rust-version = "1.89"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }

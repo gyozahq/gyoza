@@ -6,7 +6,7 @@ export type Chord = { code: string; key: string; meta: boolean; shift: boolean; 
 export type ActionId =
   | "paneCutRight" | "paneCutDown" |"paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
-  | "modelMenu" | "accessMenu" | "newThread" | "search" | "settings" | "sidebar"
+  | "modelMenu" | "accessMenu" | "voice" | "newThread" | "search" | "settings" | "sidebar"
   | `screen${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
   | "recall" |"ask" | "back" | "forward" | "send" | "newline"
 
@@ -35,6 +35,7 @@ export const ACTIONS: Action[] = [
   { id: "run", title: "Run", chord: chord("KeyJ", "j", { meta: true }) },
   { id: "modelMenu", title: "Model menu", chord: chord("KeyM", "m", { meta: true, shift: true }) },
   { id: "accessMenu", title: "Access menu", chord: chord("KeyA", "a", { meta: true, shift: true }) },
+  { id: "voice", title: "Voice input", about: "Press to talk, press again to stop.", chord: chord("KeyS", "s", { meta: true, shift: true }) },
   { id: "newThread", title: "New thread", chord: chord("KeyN", "n", { meta: true }) },
   { id: "ask", title: "Ask Gyoza", about: "On any page. Selected text comes along.", chord: chord("KeyI", "i", { meta: true }) },
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },

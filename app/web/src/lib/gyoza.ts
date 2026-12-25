@@ -107,6 +107,7 @@ export type Event =
   | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
   | { t: "done"; ok: boolean; chat?: string; limit?: string }
+export type Heard = { t: "words" | "problem"; text: string } | { t: "end" }
 export type FileChange = { path: string; status: string; committed: boolean; from?: string }
 export type Commit = { id: string; title: string; author: string; time: number }
 export type Changes = {
@@ -219,6 +220,13 @@ export const gyoza = {
   /** Runs a tool's own installer or sign-in, which opens the browser. */
   connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
   stop: (id: string) => bridge().invoke("stop", { id }),
+  /** Speech to text on this Mac. `words` are names to expect. */
+  listen(words: string[], on: (e: Heard) => void) {
+    const channel = new (bridge().Channel)()
+    channel.onmessage = (line) => on(JSON.parse(line) as Heard)
+    return bridge().invoke("voice_start", { words, onEvent: channel })
+  },
+  stopListening: () => bridge().invoke("voice_stop"),
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
   commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
