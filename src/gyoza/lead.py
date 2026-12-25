@@ -121,10 +121,10 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     if result["conflicts"]:
         notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve and commit."
         return "sent back", notes, notes
-    tickets.merged(copy)
+    unmarked = tickets.merged(copy)
     if push:
         git._git(result["repo"], "push")
-    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}", ""
+    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}" + (f"\n\n{unmarked}" if unmarked else ""), ""
 
 
 def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:

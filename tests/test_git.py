@@ -95,6 +95,8 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()
+    (tmp_path / "tickets.json").write_text("not json")  # the merge still reports, and says the ticket was left
+    assert "not marked done" in cli._merged(dict(merged=True), str(w))["note"]
 
     # Runs started at the same moment all keep their ticket, and the file stays valid.
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(Path(tickets.__file__).parents[1])}

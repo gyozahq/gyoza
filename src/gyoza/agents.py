@@ -159,7 +159,10 @@ def _settle(name: str, rows: list[dict]) -> list[dict]:
         return rows
     from . import lead, tickets
 
-    by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
+    try:
+        by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
+    except SystemExit:
+        return rows  # a damaged tickets file leaves the lines as they are
     changed = False
     for r in rows:
         if r.get("kind") != "worker" or r.get("status") != "running":
