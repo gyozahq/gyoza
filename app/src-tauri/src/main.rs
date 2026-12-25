@@ -1,6 +1,7 @@
 // The Gyoza window: plain web pages in ../ui. Tickets and chats are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
+mod engine;
 mod images;
 mod term;
 mod threads;
@@ -25,18 +26,9 @@ static RUNNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 static AWAKE: Mutex<Option<Child>> = Mutex::new(None);
 use std::{thread, time::Duration};
 
-/// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
-fn bin() -> PathBuf {
-    if let Ok(p) = std::env::var("GYOZA_BIN") {
-        return PathBuf::from(p);
-    }
-    let link = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".gyoza/gyoza");
-    if link.exists() { link } else { PathBuf::from("gyoza") }
-}
-
 /// Runs one command. `input` goes to its stdin, for data too big to be an argument.
 fn run(args: &[String], input: Option<String>) -> Result<String, String> {
-    let mut child = Command::new(bin())
+    let mut child = Command::new(engine::bin()?)
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -59,6 +51,21 @@ async fn gyoza(args: Vec<String>, input: Option<String>) -> Result<String, Strin
     tauri::async_runtime::spawn_blocking(move || run(&args, input))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Gets the engine ready, which on first open unpacks the one the app carries, reporting percent done.
+#[tauri::command]
+async fn engine_open(on_event: Channel<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ready = thread::spawn(engine::bin);
+        while !ready.is_finished() {
+            let _ = on_event.send(engine::PERCENT.load(std::sync::atomic::Ordering::Relaxed));
+            thread::sleep(Duration::from_millis(100));
+        }
+        ready.join().map_err(|_| "could not set up the engine".to_string())?.map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command(async)]
@@ -126,7 +133,7 @@ async fn connect(args: Vec<String>, id: String, on_event: Channel<String>) -> Re
 
 async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut child = Command::new(bin())
+        let mut child = Command::new(engine::bin()?)
             .arg(sub)
             .args(&args)
             .stdout(Stdio::piped())
@@ -250,7 +257,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
+        .invoke_handler(tauri::generate_handler![engine_open, gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
         .setup(|app| {
             let handle = app.handle().clone();
             // A click on a thread notification brings the window forward and opens that thread.

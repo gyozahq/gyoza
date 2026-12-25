@@ -11,6 +11,8 @@ Gyoza is a Mac app and a `gyoza` command on top of Claude Code and Codex, on you
 
 ## Set up
 
+For the Mac app, [open it](/app) and connect a plan. The rest of this section sets up the command line and learning.
+
 Paste into Claude Code or Codex:
 
 ```text
@@ -25,7 +27,7 @@ You give an email and a LangSmith API key. Setup:
 
 Codex: type `/hooks` once and trust the LangSmith hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).
 
-The Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build`.
+Build the Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build` (needs uv; it packs the engine with `app/engine.sh`).
 
 ## Where your data is
 

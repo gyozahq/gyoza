@@ -118,6 +118,16 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 
 `gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. Token and cost numbers, run panel, file picker, drop, keeping the Mac awake, and app update need the Mac app. Browser notices work when the browser allows them.
 
+## Install and first open
+
+The Mac app carries its engine. The first open after an install or an update unpacks it into `~/.gyoza/engine` and shows progress. If you already have a `gyoza` command (`~/.gyoza/gyoza`, or on your PATH), the app uses yours. No terminal, email or key is needed: connect a plan, add a folder, send a message.
+
+The app is not notarized by Apple yet, so macOS blocks the first open of a downloaded copy. Open **System Settings › Privacy & Security** and choose **Open Anyway**.
+
+## Learning
+
+Chats, tickets and agents work without it. **Settings › General › Learning** turns it on with your email and a free LangSmith API key; it does what `gyoza setup --nightly` does.
+
 ## Connect a plan
 
 With no plan connected, Home shows Claude Code, Codex and Grok Build. **Install** runs that company's own installer, after showing you the command. **Sign in** starts the tool's own sign-in and opens its page in your browser. Gyoza never sees or keeps the login. The same buttons are in **Settings, Plans and connections**. Claude can also use API billing.
