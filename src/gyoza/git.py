@@ -18,7 +18,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "worktrees"
-REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "target", ".DS_Store"}  # tools make these again
+REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "target", "dist", ".DS_Store"}  # tools make these again
 COAUTHOR = "Co-authored-by: Gyoza <373429774+gyoza-cook[bot]@users.noreply.github.com>"
 
 
@@ -116,7 +116,9 @@ def _loss(copy: Path, repo: Path, branch: str):
     for entry in filter(None, entries):
         if "R" in entry[:2] or "C" in entry[:2]:
             next(entries, None)  # the name it had before
-        if not (entry.startswith("!! ") and _rebuilt(Path(entry[3:]))):
+        ignored = copy / entry[3:] if entry.startswith("!! ") else None
+        empty = ignored and ignored.is_dir() and not any(p.is_file() or p.is_symlink() for p in ignored.rglob("*"))
+        if not (ignored and (empty or _rebuilt(Path(entry[3:])))):
             files.append(entry)
     base = _git(copy, "config", f"branch.{branch}.gyoza-base", check=False) if branch else ""
     base_id = _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False) if base else ""
