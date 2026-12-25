@@ -16,7 +16,7 @@ The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts
 - `lead.py`: a project lead's turn.
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
-- `knowledge.py`: levels, approvals, export, weekly numbers.
+- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
 - `run.py`: project commands.
 - `web.py`: the app in a browser; allows only listed commands.
 - `__init__.py`: empty package file.
@@ -40,6 +40,10 @@ Change twins together.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
 - `app_update`: check for or install a new app.
+
+## `app/web/`
+
+The newer screens. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 ## `app/ui/app.js`
 

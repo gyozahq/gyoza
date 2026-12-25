@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
-import { entries, fileTitle, needsYes, useLevels, useWaiting, waitingId, whereName, why, type Entry, type NotNow } from "@/app/knowledge/data"
+import { needsYes, useLevels, useWaiting, waitingId, whereName, why, type NotNow } from "@/app/knowledge/data"
+import { Lines } from "@/app/knowledge/diff"
 import { Loaded, Nothing } from "@/app/knowledge/parts"
-import { Reader } from "@/app/knowledge/reader"
 import { Rows } from "@/app/page"
 import { Button } from "@/components/ui/button"
 import { Item, ItemContent, ItemDescription, ItemFooter, ItemTitle } from "@/components/ui/item"
@@ -18,8 +18,9 @@ function ask(w: Waiting) {
   return `${n} passed the check and can be shared.${w.unjudged ? ` The check could not judge: ${w.unjudged}` : ""}`
 }
 
-function Card({ w, open, onLater, onDone }: { w: Waiting; open: (path: string) => void; onLater: () => void; onDone: (text: string) => void }) {
+function Card({ w, onLater, onDone }: { w: Waiting; onLater: () => void; onDone: (text: string) => void }) {
   const queries = useQueryClient()
+  const levels = useLevels()
   const approve = useMutation({
     mutationFn: () => gyoza.approve(w),
     onSuccess: async (reply) => {
@@ -28,14 +29,23 @@ function Card({ w, open, onLater, onDone }: { w: Waiting; open: (path: string) =
       await queries.invalidateQueries({ queryKey: ["knowledge"] })
     },
   })
+  const level = levels.data?.find((l) => l.scope === w.scope)
+  const changes = w.changes?.length ? w.changes : w.files.map((path) => ({
+    path, before: "", after: level?.files.find((f) => f.path === path)?.content ?? "",
+  }))
   return (
     <Item size="sm" className="rounded-none">
-      <ItemContent className="min-w-0">
+      <ItemContent className="min-w-0 gap-3">
         <ItemTitle>{whereName(w.scope)}</ItemTitle>
         <ItemDescription className="line-clamp-none">{ask(w)}</ItemDescription>
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {w.files.map((f) => <Button key={f} variant="outline" size="xs" onClick={() => open(f)}>{fileTitle(f)}</Button>)}
-        </div>
+        {changes.map((c) => (
+          <div key={c.path} className="flex flex-col gap-1.5">
+            <p className="font-mono text-xs">{c.path}</p>
+            {c.before || c.after
+              ? <Lines before={c.before} after={c.after} />
+              : <p className="text-xs text-muted-foreground">This file is gone.</p>}
+          </div>
+        ))}
       </ItemContent>
       {needsYes(w) && (
         <ItemFooter className="justify-end">
@@ -50,27 +60,19 @@ function Card({ w, open, onLater, onDone }: { w: Waiting; open: (path: string) =
 
 export function WaitingList({ notNow }: { notNow: NotNow }) {
   const waiting = useWaiting()
-  const levels = useLevels()
-  const [open, setOpen] = useState<Entry>()
   const [done, setDone] = useState("")
   const shown = (waiting.data ?? []).filter((w) => !notNow.isLater(w))
   const put = (waiting.data?.length ?? 0) - shown.length
-  const read = (scope: string, path: string) => {
-    const level = levels.data?.find((l) => l.scope === scope)
-    setOpen((level && entries(level).find((e) => e.path === path))
-      || { key: path, scope, kind: "Change", title: fileTitle(path), about: "", text: level?.files.find((f) => f.path === path)?.content ?? "" })
-  }
 
   return (
     <Loaded view={waiting} what="what is waiting">
       {done && <p className="text-sm text-good" role="status">{done}</p>}
       {shown.length ? (
         <Rows>
-          {shown.map((w) => <Card key={waitingId(w)} w={w} open={(f) => read(w.scope, f)} onLater={() => notNow.putOff(w)} onDone={setDone} />)}
+          {shown.map((w) => <Card key={waitingId(w)} w={w} onLater={() => notNow.putOff(w)} onDone={setDone} />)}
         </Rows>
       ) : <Nothing title="Nothing needs your yes" about="Before Gyoza shares something it learned, it asks you here." />}
       {put > 0 && <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={notNow.bringBack}>Show {put} you put off</Button>}
-      <Reader entry={open} onClose={() => setOpen(undefined)} />
     </Loaded>
   )
 }

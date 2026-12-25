@@ -31,26 +31,35 @@ export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
 }
-export type KnowledgeFile = { path: string; status: "production" | "untested"; content: string }
+export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
+export type KnowledgeFile = {
+  path: string; status: "production" | "untested"; content: string; about?: string
+  lines?: number; loads?: Loads
+}
+export type MemoryFile = { path: string; lines: number; content: string; loads: Loads }
 export type Level = {
   scope: string; label: string; files: KnowledgeFile[]
   memory: {
-    profile: { preferences?: string[] }
-    facts: { content: string }[]
-    episodes: { situation: string; tried: string; outcome: string }[]
-    notes: { text: string; evidence?: string[] }[]
+    profile: { preferences?: string[]; context?: string[] }
+    facts: { id?: string; content: string; evidence?: string[] }[]
+    episodes: { id?: string; situation: string; tried: string; outcome: string; evidence?: string[] }[]
+    notes: { id?: string; text: string; by?: string; at?: string; evidence?: string[] }[]
   }
+  memory_file?: MemoryFile
 }
 export type Change = {
   at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
+  before?: string | null; after?: string | null; kept?: string[]
 }
 export type Learning = {
   changes: Change[]
   noticed: { chat: string; at: number; count: number; first: string }[]
   runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
 }
+export type FileChange = { path: string; before: string; after: string }
 export type Waiting = {
   scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
+  changes?: FileChange[]
 }
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
