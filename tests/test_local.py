@@ -5,6 +5,7 @@ import io
 import json
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 
 from knowledge_factory import importer
 
@@ -121,6 +122,19 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)
     assert local.chat(first["id"], seen)["turns"]
+    # Unchanged chat files are listed from the mtime/size cache; a write or a new file is read again.
+    listed = local.projects()
+    local._heads = None
+    assert local.projects() == listed
+    local._heads = {}
+    assert local.projects() == listed
+    edited_path = Path(next(c["id"] for c in site["chats"] if c["tool"] == "claude").split(":", 1)[1])
+    edited_path.write_text(json.dumps({"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "fix the footer"}}) + "\n")
+    edited = next(c for p in local.projects() for c in p["chats"] if c["id"] == f"claude:{edited_path}")
+    assert edited["title"] == "fix the footer"
+    (claude / "-site/new.jsonl").write_text(json.dumps(
+        {"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "add a search box"}}) + "\n")
+    assert "add a search box" in {c["title"] for p in local.projects() for c in p["chats"]}
 
     # A thread of each tool can be renamed, pinned and archived, and its own file stays as it was.
     monkeypatch.setattr(local, "MARKS", tmp_path / ".gyoza" / "threads.json")

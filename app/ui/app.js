@@ -2502,7 +2502,7 @@ const fs = () => document.body.classList.toggle("fs", innerHeight >= screen.heig
 addEventListener("resize", fs); fs();
 window.addEventListener("hashchange", route);
 loadSide().then(route);
-setInterval(loadSide, 5 * 60000);
+setInterval(() => { if (!document.hidden) loadSide(); }, 5 * 60000);
 setInterval(markLive, 10000);
 setInterval(loadAgents, 60000);
 checkApp();

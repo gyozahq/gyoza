@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -396,8 +396,30 @@ fn main_repo(folder: &Path) -> Option<PathBuf> {
     Some(fs::canonicalize(common).ok()?.parent()?.into())
 }
 
+/// cwd, title and how the latest turn ended, kept while the file's mtime and size stay the same.
+struct Head {
+    mtime: f64,
+    size: u64,
+    cwd: String,
+    title: String,
+    ended: &'static str,
+    closed: bool,
+}
+
+static HEADS: LazyLock<Mutex<HashMap<PathBuf, Head>>> = LazyLock::new(Mutex::default);
+
 /// Folder and first request of a session, from the first lines of its file.
 fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
+    let meta = fs::metadata(path).ok()?;
+    let size = meta.len();
+    if let Some(hit) = HEADS.lock().unwrap().get(path) {
+        if hit.mtime == time && hit.size == size {
+            return Some(Thread {
+                id: format!("{tool}:{}", path.display()), tool, title: hit.title.clone(), cwd: hit.cwd.clone(),
+                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None,
+            });
+        }
+    }
     let (mut cwd, mut title) = (String::new(), String::new());
     for line in BufReader::new(File::open(path).ok()?).split(b'\n').take(401) {
         if !cwd.is_empty() && !title.is_empty() {
@@ -426,17 +448,28 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
     if cwd.is_empty() {
         return None;
     }
-    let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false, watching: None })
+    let title = if title.is_empty() { "(no message)".into() } else { cut(split_lines(&title).next().unwrap_or_default(), 120).to_string() };
+    let records = tail(path);
+    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+    HEADS.lock().unwrap().insert(path.into(), Head { mtime: time, size, cwd: cwd.clone(), title: title.clone(), ended, closed });
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None })
 }
 
 /// The last records of a chat file, enough to see how the latest turn ended.
 fn tail(path: &Path) -> Vec<Value> {
-    let Ok(data) = fs::read(path) else { return vec![] };
-    let chunk = if data.len() > 65536 { &data[data.len() - 65536..] } else { &data };
-    let text = String::from_utf8_lossy(chunk);
+    let Ok(mut file) = File::open(path) else { return vec![] };
+    let Ok(size) = file.metadata().map(|m| m.len()) else { return vec![] };
+    let start = size.saturating_sub(65536);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return vec![];
+    }
+    let mut data = Vec::new();
+    if file.read_to_end(&mut data).is_err() {
+        return vec![];
+    }
+    let text = String::from_utf8_lossy(&data);
     let mut lines: Vec<&str> = text.split('\n').collect();
-    if data.len() > 65536 && !lines.is_empty() {
+    if start > 0 && !lines.is_empty() {
         lines.remove(0);
     }
     lines.into_iter().rev().take(120).collect::<Vec<_>>().into_iter().rev().filter_map(record).collect()
@@ -562,9 +595,7 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
 }
 
 /// Whether a thread is running, finished, failed, or waiting for an answer.
-fn state(path: &Path, tool: &str, at: f64) -> &'static str {
-    let records = tail(path);
-    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+fn state_of(ended: &'static str, closed: bool, at: f64) -> &'static str {
     if ended == "waiting" || closed {
         return ended;
     }
@@ -579,7 +610,7 @@ fn state(path: &Path, tool: &str, at: f64) -> &'static str {
 
 /// A chat's first request, for lists.
 pub(crate) fn title(path: &Path, tool: &'static str) -> String {
-    head(path, tool, 0.0).map_or_else(|| "(no message)".into(), |t| t.title)
+    head(path, tool, modified(path).unwrap_or(0.0)).map_or_else(|| "(no message)".into(), |t| t.title)
 }
 
 /// One line of a chat file. Half of a surrogate pair, left where a tool cut an emoji, becomes "\ufffd".
