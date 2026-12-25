@@ -463,13 +463,14 @@ def main(argv: list[str] | None = None) -> int:
         do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
+              "credit": lambda: {"on": git.credit(argv[2], argv[3] if len(argv) > 3 else "")},
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
               "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
               "update": lambda: git.update(argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
