@@ -191,6 +191,9 @@ def _ready(t: dict) -> tuple[str, tuple[str, str, str] | None]:
             pass
     except SystemExit:
         return "", ("waiting", "Not reviewed yet: a command or chat is still running in the copy.", "")
+    if why := git.stops_merge(copy):  # no review is paid for while the copy can't merge
+        tickets.update(t["id"], note=(HELD + why)[:600])
+        return "", ("waiting", why, "")
     if _dirty(copy):
         git.commit(copy, f"{t['title']} ({t['id']})")
     head = _head(copy)

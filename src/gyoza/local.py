@@ -8,17 +8,21 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 
 from knowledge_factory import importer
-from knowledge_factory.sync import START
 
 from . import grok, images, tickets
 
+START = "<!-- knowledge-factory:start -->"  # the same marker knowledge_factory.sync writes
+
 ADDED = Path.home() / ".gyoza" / "projects.jsonl"
 MARKS = Path.home() / ".gyoza" / "threads.json"  # names, pins and archiving, by thread id
+HEADS = Path.home() / ".gyoza" / "heads.json"  # cwd, title and how each chat ended, keyed by mtime and size
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
 OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
@@ -80,37 +84,87 @@ def _synced(folder: Path) -> bool:
     return any((folder / f).is_file() and START in (folder / f).read_text(errors="replace") for f in FILES)
 
 
+_heads: dict | None = None
+_heads_dirty = False
+_chats: dict[tuple, dict] = {}  # parsed chat bodies, by path, mtime and size
+
+
+def _load_heads() -> dict:
+    global _heads
+    if _heads is None:
+        try:
+            _heads = json.loads(HEADS.read_text())
+        except (FileNotFoundError, ValueError):
+            _heads = {}
+    return _heads
+
+
+def _save_heads() -> None:
+    """Writes the head cache after a listing, so the next process can skip unchanged files."""
+    global _heads_dirty
+    if not _heads_dirty or _heads is None:
+        return
+    try:
+        HEADS.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=HEADS.parent, prefix="heads-", suffix=".tmp", delete=False) as tmp:
+            tmp.write(json.dumps(_heads))
+        os.replace(tmp.name, HEADS)
+    except OSError:
+        return  # only a cache: listing works without it
+    _heads_dirty = False
+
+
+def _ending(path: Path, tool: str) -> tuple[str, bool]:
+    """How the latest turn ended, and whether the file holds that end."""
+    return _codex_end(_tail(path)) if tool == "codex" else _claude_end(_tail(path))
+
+
 def _head(path: Path, tool: str) -> dict | None:
     """Folder and first request of a session, from the first lines of its file."""
-    cwd, title = "", ""
-    with path.open(errors="replace") as f:
-        for i, line in enumerate(f):
-            if i > 400 or (cwd and title):
-                break
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if tool == "codex":
-                p = d.get("payload") or {}
-                if d.get("type") == "session_meta":
-                    cwd = p.get("cwd", "")
-                elif p.get("type") == "message" and p.get("role") == "user":
-                    text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
-                    if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
-                        title = text
-            elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
-                cwd = cwd or d.get("cwd", "")
-                raw = importer.clean(importer._text((d.get("message") or {}).get("content")))
-                text = person_said(raw)
-                # A bare command such as /clear says nothing about the thread, so it is not its title.
-                if text and (" " in text or not raw.startswith("<command-")):
-                    title = text
-    if not cwd:
+    global _heads_dirty
+    try:
+        st = path.stat()
+    except OSError:
         return None
-    at = path.stat().st_mtime
-    return {"id": f"{tool}:{path}", "tool": tool, "cwd": cwd, "title": title.splitlines()[0][:120] if title else "(no message)",
-            "time": at, "state": state(path, tool, at)}
+    key, cache = str(path), _load_heads()
+    hit = cache.get(key)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        cwd, title, ended, closed = hit[2], hit[3], hit[4], hit[5]
+    else:
+        cwd, title = "", ""
+        history = _codex_history(path) if tool == "codex" else []
+        with path.open(errors="replace") as f:
+            for i, line in enumerate(chain([f.readline()], history, f)):
+                if i > 400 or (cwd and title):
+                    break
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if tool == "codex":
+                    p = d.get("payload") or {}
+                    if d.get("type") == "session_meta":
+                        cwd = cwd or p.get("cwd", "")  # the file's own comes before its history's
+                    elif p.get("type") == "message" and p.get("role") == "user":
+                        text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
+                        if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                            title = text
+                elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+                    cwd = cwd or d.get("cwd", "")
+                    raw = importer.clean(importer._text((d.get("message") or {}).get("content")))
+                    text = person_said(raw)
+                    # A bare command such as /clear says nothing about the thread, so it is not its title.
+                    if text and (" " in text or not raw.startswith("<command-")):
+                        title = text
+        if not cwd:
+            return None
+        title = title.splitlines()[0][:120] if title else "(no message)"
+        ended, closed = _ending(path, tool)
+        cache[key] = [st.st_mtime, st.st_size, cwd, title, ended, closed]
+        _heads_dirty = True
+    at = st.st_mtime
+    return {"id": f"{tool}:{path}", "tool": tool, "cwd": cwd, "title": title,
+            "time": at, "state": _state(ended, closed, at)}
 
 
 def marks(*, internal=False) -> dict:
@@ -171,6 +225,7 @@ def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     cutoff = time.time() - days * 86400 if days is not None else 0
     found.extend((p, "grok") for p in grok.ROOT.glob("*.jsonl") if p.stat().st_mtime >= cutoff)
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
+    _save_heads()
     marked = marks()
     return sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
 
@@ -320,9 +375,8 @@ def _codex_end(records: list[dict]) -> tuple[str, bool]:
     return ("failed" if last_user else "done"), False
 
 
-def state(path: Path, tool: str, at: float) -> str:
+def _state(ended: str, closed: bool, at: float) -> str:
     """Whether a thread is running, finished, failed, or waiting for an answer."""
-    ended, closed = _codex_end(_tail(path)) if tool == "codex" else _claude_end(_tail(path))
     if ended == "waiting" or closed:
         return ended
     if ended == "running":
@@ -330,6 +384,11 @@ def state(path: Path, tool: str, at: float) -> str:
     if time.time() - at < LIVE:
         return "live"
     return ended
+
+
+def state(path: Path, tool: str, at: float) -> str:
+    """Whether a thread is running, finished, failed, or waiting for an answer."""
+    return _state(*_ending(path, tool), at)
 
 
 def projects(days: int | None = 60) -> list[dict]:
@@ -343,6 +402,7 @@ def projects(days: int | None = 60) -> list[dict]:
                 if (h := _head(p, chat_id.partition(":")[0])) and _project(h["cwd"]):
                     found.append({**h, **m})
         found.sort(key=lambda c: -c["time"])
+        _save_heads()
     for c in found:
         by.setdefault(_home_of(c["cwd"]), []).append(c)
     try:
@@ -363,13 +423,18 @@ def chat(chat_id: str, since: float = 0) -> dict:
     tool = chat_id.partition(":")[0]
     if not (p := _file(chat_id)):
         return {"id": chat_id, "turns": []}
-    changed = p.stat().st_mtime  # taken before reading, so a write during the read is seen next time
+    st = p.stat()
+    changed = st.st_mtime  # taken before reading, so a write during the read is seen next time
     if changed <= since:
         return {"id": chat_id, "time": changed, "same": True}
-    turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
-    (_attach_codex_helpers if tool == "codex" else _attach_claude_helpers)(p, turns)
-    return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem),
-            **marks().get(chat_id, {})}
+    key = (str(p), changed, st.st_size)
+    if key not in _chats:
+        turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
+        (_attach_codex_helpers if tool == "codex" else _attach_claude_helpers)(p, turns)
+        _chats[key] = {"turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+        if len(_chats) > 32:
+            _chats.pop(next(iter(_chats)))
+    return {"id": chat_id, "tool": tool, "time": changed, **_chats[key], **marks().get(chat_id, {})}
 
 
 def _plain(v) -> str:
@@ -578,9 +643,10 @@ def _codex_turns(path: Path) -> list[dict]:
     calls: dict[str, list] = {}
     shown: set = set()
     cwd = ""
-    items = '"item_completed"' in path.read_text(errors="replace")
+    lines = _codex_history(path) + path.read_text(errors="replace").split("\n")
+    items = any('"item_completed"' in line for line in lines)
     last = None
-    for line in path.open(errors="replace"):
+    for line in lines:
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
@@ -734,6 +800,25 @@ def _codex_file(thread: str) -> Path | None:
     """The rollout whose name ends with this thread id."""
     hits = list(importer.CODEX_ROOT.glob(f"*/*/*/*{thread}.jsonl"))
     return hits[0] if hits else None
+
+
+def _codex_history(path: Path, seen: set | None = None) -> list[str]:
+    """The lines a forked Codex thread took from its parent. Its own file starts after them
+    and only says how far into the parent they reach."""
+    seen = set() if seen is None else seen
+    try:
+        with path.open(errors="replace") as f:
+            base = json.loads(f.readline())["payload"]["history_base"]
+        thread, end = str(base["thread_id"]), int(base["end_byte_offset"])
+        parent = _codex_file(thread) if thread else None
+        if not parent or parent in seen:
+            return []
+        seen.add(parent)
+        with parent.open("rb") as f:
+            data = f.read(end)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return _codex_history(parent, seen) + data.decode(errors="replace").split("\n")
 
 
 def _attach_codex_helpers(path: Path, turns: list[dict], seen: set | None = None) -> None:

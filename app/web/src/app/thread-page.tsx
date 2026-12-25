@@ -1,16 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { BellIcon, RotateCcwIcon } from "lucide-react"
+import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
-import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from "@/app/data"
+import { recent, threadPath, useForkThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { usePaneFocus } from "@/app/pane-focus"
 import { usePointedAt } from "@/app/pointed-at"
 import { ThreadFind } from "@/app/thread-find"
-import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { markFor, merge, send, sessionOf, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
 import { ChangesButton } from "@/app/thread-panel"
@@ -26,7 +26,7 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { Skeleton } from "@/components/ui/skeleton"
-import { chatTitle, gyoza, isLive, type Tool } from "@/lib/gyoza"
+import { chatTitle, gyoza, isCopy, isLive, type Chat, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 /** What a turn was started by: a person's words, or the harness itself. */
@@ -131,7 +131,7 @@ function TurnView({ turn, first, title, newest, running, rewind, folder, tool, o
   )
 }
 
-export type Start = Sent & { folder: string }
+export type Start = (Sent & { folder: string }) | { folder: string; forkFrom: string; tool?: Tool }
 
 export function ThreadView({ id, start, top, openPath, panel, review, savedAs, fallback }: {
   id: string
@@ -147,7 +147,8 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const saved = id.startsWith("new:") ? "" : id
   const key = threadKey(id)
   const state = useThreadState(key)
-  const thread = useThread(saved)
+  const source = saved || state.forkFrom || (start && "forkFrom" in start ? start.forkFrom : "")
+  const thread = useThread(source)
   const projects = useProjects()
   const queries = useQueryClient()
   const navigate = useNavigate()
@@ -167,6 +168,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
 
   const submit = (m: Sent) => {
     if (saved && !state.session) update(key, { session: key }) // a saved thread is resumed, not started again
+    if (!saved && state.forkFrom && !state.session) update(key, { session: sessionOf(state.forkFrom) })
     void send(key, m, folder, queries)
   }
 
@@ -174,6 +176,10 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     if (!start || saved || began.current || state.turns.length) return
     began.current = true
     history.replaceState({ ...history.state, usr: null }, "") // a reload must not send it twice
+    if ("forkFrom" in start) {
+      update(key, { forkFrom: start.forkFrom, folder: start.folder, tool: start.tool, session: sessionOf(start.forkFrom) })
+      return
+    }
     const { folder: where, ...message } = start
     update(key, { settings: message })
     void send(key, message, where, queries)
@@ -185,7 +191,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   }, [saved, state.chat, state.run, savedAs])
 
   const running = !!state.run
-  const busy = running || (!state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  const busy = running || (!!saved && !state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
   useEffect(() => {
     if (active && saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
   }, [active, saved, thread.data?.time, chat?.time])
@@ -255,7 +261,8 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   }
 
   const toggle = () => review(true)
-  const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread")
+  const started = start && "text" in start ? start.text : ""
+  const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
   const composer = (
     <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
@@ -268,6 +275,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         {top}
         {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
+        {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
         {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
       </div>
       {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
@@ -276,7 +284,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
           <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
             <div ref={board}>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
-              {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
+              {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
               {turns.map((t, n) => (
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
                   <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
@@ -305,5 +313,35 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         {composer}
       </div>
     </div>
+  )
+}
+
+/** Starts a copy of this thread in the same folder, or in a new worktree. */
+function ForkButtons({ chat, folder }: { chat: Chat; folder: string }) {
+  const fork = useForkThread()
+  const [note, setNote] = useState("")
+  const go = async (own: boolean) => {
+    setNote("")
+    let where = folder || chat.cwd
+    if (own) {
+      try {
+        where = (await gyoza.copy(where, "fork")).path
+      } catch (x) {
+        setNote(String(x).replace(/^Error: /, "") || "Could not make a copy")
+        return
+      }
+    }
+    fork(chat, where)
+  }
+  return (
+    <>
+      <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void go(false)}>
+        <GitForkIcon /> Fork
+      </Button>
+      {!isCopy(folder || chat.cwd) && (
+        <Button variant="ghost" size="sm" className="@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>
+      )}
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </>
   )
 }
