@@ -17,7 +17,7 @@ export type Step =
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[] }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
-export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
+export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
   | { kind: "lead"; status: "ok" | "failed"; note: string }
@@ -29,6 +29,7 @@ export type Agent = {
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
 export type PlanModel = { id: string; name: string; efforts?: string[] }
+export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
@@ -152,7 +153,7 @@ export const gyoza = {
   addProject: (where: string) => run<{ path: string }>("project", "add", where),
   canPickFolder: () => "__TAURI_INTERNALS__" in window, // the folder picker is only in the desktop app
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
-  thread: (id: string) => bridge().invoke("threads_read", { id, since: 0 }) as Promise<Thread>,
+  thread: (id: string, since = 0) => bridge().invoke("threads_read", { id, since }) as Promise<Thread>,
   markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
   markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
@@ -163,7 +164,10 @@ export const gyoza = {
     return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
       Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
   },
-  copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
+  copy: (folder: string, name: string, start = "") =>
+    run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
+  branches: (folder: string) => run<{ branches: string[]; current: string }>("git", "branches", folder),
+  setup: (folder: string, command?: string) => run<{ setup: string }>("git", "setup", folder, ...(command === undefined ? [] : [command])),
   copies: () => run<Copy[]>("git", "copies"),
   /** `seen` is the code from the warning about unsaved work; without it, only a clean copy goes. */
   removeCopy: (folder: string, seen?: string) => run<{ warning?: string }>("git", "remove", folder, ...(seen ? ["--confirm", seen] : [])),
@@ -189,6 +193,10 @@ export const gyoza = {
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
+  providers: () => run<Provider[]>("view", "providers"),
+  addProvider: (name: string, baseUrl: string, envKey: string, model: string) =>
+    run<Provider>("provider", "add", name, baseUrl, envKey, model),
+  removeProvider: (id: string) => run<Provider[]>("provider", "remove", id),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
@@ -284,13 +292,13 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]
+    without: string[]; browser: boolean; files: string[]; fork?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
-      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...flag("--model", o.model),
-      ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), ...(o.browser ? ["--browser"] : []),
-      ...o.files.flatMap((f) => ["--attach", f]),
+      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...(o.fork ? ["--fork"] : []),
+      ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")),
+      ...(o.browser ? ["--browser"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
     return stream("chat", o.run, args, on)
   },

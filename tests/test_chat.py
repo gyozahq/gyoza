@@ -185,3 +185,41 @@ def test_the_box_on_every_page_has_only_the_apps_own_tools(tmp_path, monkeypatch
     say = lambda name, **kw: str(asyncio.run(ask.server().call_tool(name, kw)))  # noqa: E731
     assert "APP-1" in say("find_tickets", words="login")
     assert "No ticket" in say("run_ticket", id="APP-2")
+
+
+def test_fork_builds_the_claude_and_codex_commands():
+    claude = chat.command("claude", "/app", "try the other way", resume="orig", fork=True)
+    assert claude[claude.index("--resume") + 1] == "orig" and "--fork-session" in claude
+    assert "--fork-session" not in chat.command("claude", "/app", "keep going", resume="orig")
+    codex = chat.command("codex", "/app", "try the other way", resume="orig", fork=True)
+    assert codex[codex.index("fork") + 1] == "orig" and "resume" not in codex
+    assert chat.command("codex", "/app", "keep going", resume="orig")[-3:-1] == ["resume", "orig"]
+
+
+def test_fork_leaves_the_original_thread_untouched(tmp_path, monkeypatch):
+    from knowledge_factory import importer
+
+    folder, bins, root = tmp_path / "app", tmp_path / "bin", tmp_path / "claude"
+    folder.mkdir()
+    bins.mkdir()
+    original = root / "-app" / "orig.jsonl"
+    original.parent.mkdir(parents=True)
+    original.write_text(json.dumps({"type": "user", "cwd": str(folder), "message": {"content": "first try"}}) + "\n")
+    before = original.read_text()
+    (bins / "claude").write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n"
+        f"mkdir -p '{root}/-app'\n"
+        f"printf '%s\\n' '{{\"type\":\"user\",\"cwd\":\"{folder}\",\"message\":{{\"content\":\"first try\"}}}}' "
+        f"'{{\"type\":\"user\",\"cwd\":\"{folder}\",\"message\":{{\"content\":\"try the other way\"}}}}' > '{root}/-app/forked.jsonl'\n"
+        "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"forked\"}'\n"
+        "echo '{\"type\":\"result\",\"subtype\":\"success\",\"duration_ms\":1,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}'\n")
+    (bins / "claude").chmod(0o755)
+    monkeypatch.setattr(importer, "ROOT", root)
+    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+    out = io.StringIO()
+    assert chat.send("claude", str(folder), "try the other way", "orig", out=out, ticket=False, fork=True) == 0
+    args = (bins / "claude.args").read_text().splitlines()
+    assert "--resume" in args and args[args.index("--resume") + 1] == "orig" and "--fork-session" in args
+    assert original.read_text() == before
+    done = json.loads(out.getvalue().splitlines()[-1])
+    assert done["chat"].endswith("forked.jsonl") and Path(done["chat"].partition(":")[2]).is_file()

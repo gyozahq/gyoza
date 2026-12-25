@@ -145,6 +145,11 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     review = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
     assert review["status"] == "failed" and "no verdict" in review["result"]
     assert not (repo / "done.txt").exists()
+    run("commit", "--amend", "-qm", "rewritten", "--allow-empty")  # a copy that can't merge is held before a review is paid for
+    lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]))
+    assert not asked and tickets.all_tickets()[0]["note"].startswith("Your check: This copy")
+    run("reset", "-q", "--hard", "HEAD@{1}")
+    tickets.update("APP-1", note="")
     for _ in range(2):
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
     held = tickets.all_tickets()[0]
