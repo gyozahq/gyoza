@@ -12,8 +12,9 @@ export type Tool = "claude" | "codex"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
-  | { t: "text" | "think"; text: string }
-  | { t: "tool"; name: string; input: Record<string, unknown> }
+  | { t: "text" | "think"; text: string; parent_tool_use_id?: string }
+  | { t: "tool"; name: string; input: Record<string, unknown>; id?: string; parent_tool_use_id?: string
+      out?: string; error?: boolean; steps?: Step[] }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
 export type AgentEntry = { at: number } & (
@@ -83,7 +84,8 @@ export type Week = { week: string; conversations: number; with_signals: number; 
 export type Event =
   | Step
   | { t: "session"; id: string }
-  | { t: "knowledge" | "setup" | "output" | "error"; text: string }
+  | { t: "knowledge" | "setup" | "error"; text: string }
+  | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
   | { t: "done"; ok: boolean; chat?: string; limit?: string }
 export type Changes = {

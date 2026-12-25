@@ -183,6 +183,7 @@ def chat(chat_id: str, since: float = 0) -> dict:
     if changed <= since:
         return {"id": chat_id, "time": changed, "same": True}
     turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
+    (_attach_codex_helpers if tool == "codex" else _attach_claude_helpers)(p, turns)
     return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem),
             **marks().get(chat_id, {})}
 
@@ -260,9 +261,9 @@ def split_setup(text: str, hooked: set[str]) -> tuple[str, str]:
     return ("\n".join(copied), "\n".join(lines[end:]).strip()) if copied else ("", text)
 
 
-def _claude_turns(path: Path) -> list[dict]:
+def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
     """Each person message with what the agent did after it, in order: its text, thinking and tool calls
-    (input, output, and for edits the changed lines)."""
+    (input, output, and for edits the changed lines). A helper's own file is all sidechain records."""
     out: list[dict] = []
     calls: dict[str, dict] = {}
     hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
@@ -277,7 +278,7 @@ def _claude_turns(path: Path) -> list[dict]:
         if a.get("hookEvent") == "SessionStart":
             c = a.get("content") or ""
             hooked |= hook_lines("\n".join(map(str, c)) if isinstance(c, list) else c)
-        if d.get("isSidechain") or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
+        if (d.get("isSidechain") and not sidechain) or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
             continue
         msg, stamp = d.get("message") or {}, d.get("timestamp")
         content = msg.get("content")
@@ -300,6 +301,8 @@ def _claude_turns(path: Path) -> list[dict]:
                 r = d.get("toolUseResult")
                 if isinstance(r, dict) and r.get("structuredPatch"):
                     k["patch"] = trim([ln for h in r["structuredPatch"] for ln in [f"@@ {h.get('oldStart', '')}"] + h.get("lines", [])][:400], 400)
+                if isinstance(r, dict) and r.get("agentId"):
+                    k["agent"] = r["agentId"]
         elif out:
             t = out[-1]
             t["end"] = stamp or t["end"]
@@ -317,6 +320,8 @@ def _claude_turns(path: Path) -> list[dict]:
                     t["steps"].append({"t": "think", "text": x})
                 elif b.get("type") == "tool_use":
                     k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
+                    if b.get("id"):
+                        k["id"] = b["id"]
                     calls[b.get("id")] = k
                     t["steps"].append(k)
             if u := msg.get("usage"):
@@ -397,6 +402,15 @@ def _codex_turns(path: Path) -> list[dict]:
                               "error": it.get("status") == "failed"})
             elif k == "ImageView":
                 steps.append({"t": "tool", "name": "view image", "input": {"path": str(it.get("path", "")).removeprefix("file://")}})
+            elif k == "CollabAgentToolCall" and it.get("tool") == "spawn_agent":
+                prompt = it.get("prompt") or ""
+                kids = it.get("receiver_thread_ids") or []
+                spawn = {"t": "tool", "name": "spawn_agent", "input": trim({"description": prompt, "prompt": prompt} if prompt else {})}
+                if kids:
+                    spawn["child"] = kids[0]
+                steps.append(spawn)
+            if len(steps) > had and it.get("id"):
+                steps[-1]["id"] = it["id"]
             if len(steps) > had:
                 _add_images(steps[-1], t, it.get("result"), stamp, shown)
             if k == "ImageView":  # shown even if the file is older than this turn
@@ -423,6 +437,9 @@ def _codex_turns(path: Path) -> list[dict]:
                     args["command"] = args["command"][-1]
                 if p.get("name") not in ("wait",):
                     found = [{"t": "tool", "name": p.get("name", "?"), "input": trim(args if isinstance(args, dict) else {"input": raw})}]
+            if p.get("call_id"):
+                for one in found:
+                    one["id"] = p["call_id"]
             steps += found
             calls[p.get("call_id")] = found
         elif not items and d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
@@ -431,7 +448,80 @@ def _codex_turns(path: Path) -> list[dict]:
             if found := calls.get(p.get("call_id")):
                 found[-1]["out"] = trim(text)
                 _add_images(found[-1], t, o, stamp, shown)
+                if found[-1].get("name") == "spawn_agent":
+                    try:
+                        got = json.loads(text) if isinstance(text, str) else o
+                    except json.JSONDecodeError:
+                        got = {}
+                    if isinstance(got, dict) and (got.get("agent_id") or got.get("thread_id")):
+                        found[-1]["child"] = got.get("agent_id") or got.get("thread_id")
     return _finish(out)
+
+
+def _tools(steps: list) -> list[dict]:
+    """Every tool step, including those nested under a helper."""
+    out = []
+    for s in steps:
+        if s.get("t") == "tool":
+            out.append(s)
+            out += _tools(s.get("steps") or [])
+    return out
+
+
+def _attach_claude_helpers(path: Path, turns: list[dict]) -> None:
+    """Puts each helper's own trace under the Agent call that started it."""
+    folder = path.with_suffix("") / "subagents"
+    if not folder.is_dir():
+        return
+    traces: dict[str, list] = {}
+    by_call: dict[str, list] = {}
+    for trace in sorted(folder.glob("agent-*.jsonl")):
+        agent = trace.stem.removeprefix("agent-")
+        steps = [s for t in _claude_turns(trace, sidechain=True) for s in t["steps"]]
+        traces[agent] = steps
+        meta = {}
+        side = trace.with_name(trace.stem + ".meta.json")
+        if side.is_file():
+            try:
+                meta = json.loads(side.read_text())
+            except (OSError, ValueError):
+                meta = {}
+        if call := meta.get("toolUseId"):
+            by_call[call] = steps
+    known = {id(s): s for t in turns for s in _tools(t["steps"])}
+    for steps in traces.values():
+        known.update({id(s): s for s in _tools(steps)})
+    for s in known.values():
+        kids = by_call.get(s.get("id")) or traces.get(s.get("agent") or "")
+        if kids is not None:
+            s["steps"] = kids
+        s.pop("agent", None)
+
+
+def _codex_file(thread: str) -> Path | None:
+    """The rollout whose name ends with this thread id."""
+    hits = list(importer.CODEX_ROOT.glob(f"*/*/*/*{thread}.jsonl"))
+    return hits[0] if hits else None
+
+
+def _attach_codex_helpers(path: Path, turns: list[dict], seen: set | None = None) -> None:
+    """Puts each spawned Codex thread's steps under the spawn_agent call."""
+    seen = seen if seen is not None else {path}
+    for s in [x for t in turns for x in _tools(t["steps"])]:
+        child = s.pop("child", None)
+        if s.get("name") != "spawn_agent" or not child:
+            continue
+        other = _codex_file(str(child))
+        if not other or other in seen:
+            continue
+        seen.add(other)
+        nested = _codex_turns(other)
+        _attach_codex_helpers(other, nested, seen)
+        s["steps"] = [step for t in nested for step in t["steps"]]
+        if not s.get("out"):
+            last = next((x.get("text") for t in reversed(nested) for x in reversed(t["steps"]) if x.get("t") == "text"), "")
+            if last:
+                s["out"] = last
 
 
 def noticed(session: str) -> dict:

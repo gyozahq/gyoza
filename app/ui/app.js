@@ -1116,7 +1116,7 @@ function act(s, cwd) {
   if (["grep", "glob", "search", "find"].includes(n)) return { verb: "Searched", target: `${a.pattern ?? a.query ?? ""}${a.path ? `  in ${rel(a.path, cwd)}` : ""}` };
   if (["websearch", "web_search", "web__run"].includes(n)) return { verb: "Searched the web", target: a.query ?? shortArgs(a) };
   if (["webfetch", "fetch", "navigate"].includes(n)) return { verb: n === "navigate" ? "Opened" : "Fetched", target: a.url ?? shortArgs(a) };
-  if (["task", "agent"].includes(n)) return { verb: "Asked an agent", target: a.description ?? shortArgs(a) };
+  if (["task", "agent", "spawn_agent"].includes(n)) return { verb: "Asked an agent", target: a.description ?? a.prompt ?? shortArgs(a) };
   if (["todowrite", "update_plan"].includes(n)) {
     const items = a.todos || a.plan || [];
     return { verb: "Updated the plan", target: plural(items.length, "step"), code: items.map((t) => `${/complete/.test(t.status) ? "✓" : "·"} ${t.content ?? t.step ?? ""}`).join("\n") };
@@ -1160,10 +1160,27 @@ const capped = (text, cls = "", html = esc(text)) => {
 const diffHtml = (lines) => capped(lines.join("\n"), "dl",
   lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
 
+const helper = (s) => s.t === "tool" && ["task", "agent", "spawn_agent"].includes(String(s.name || "").split("__").pop().toLowerCase());
+const findCall = (steps, id) => {
+  if (!id) return null;
+  for (const s of steps) {
+    if (s.t === "tool" && s.id === id) return s;
+    const nested = s.steps && findCall(s.steps, id);
+    if (nested) return nested;
+  }
+  return null;
+};
+
 function row(s, cwd) {
   // Lines a hook in the person's own setup asked the agent to print.
   if (s.t === "setup") return `<details class="tool think"><summary><span class="v">Setup</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
+  if (helper(s)) {
+    const a = act(s, cwd), live = s.out == null;
+    const last = [...(s.steps || [])].reverse().find((x) => x.t === "text");
+    const body = (s.steps?.length ? stepsHtml(s.steps, cwd) : "") + (s.out && s.out !== last?.text ? capped(s.out, "o") : "");
+    return `<details class="task"${live ? " open" : ""}><summary>${CHEV}<span>${esc(a.target || a.verb)}</span><span class="st">${live ? "running" : s.error ? "failed" : "done"}</span></summary><div class="body">${body}</div></details>` + thumbs(s.images);
+  }
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
@@ -1176,13 +1193,15 @@ function stepsHtml(steps, cwd) {
   let html = "", run = "";
   for (const s of steps) {
     if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text, cwd)}</div>`; }
+    else if (helper(s)) { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += row(s, cwd); }
     else run += row(s, cwd);
   }
   return html + (run ? `<div class="tools">${run}</div>` : "");
 }
 
+const toolCount = (steps) => steps.reduce((n, s) => n + (s.t === "tool" ? 1 + toolCount(s.steps || []) : 0), 0);
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  const n = toolCount(steps), shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
   return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
@@ -1564,10 +1583,13 @@ function stream(tool, folder, text, resume, box, f) {
   const follow = () => { if (box.isConnected && main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
   const steps = [], t0 = Date.now();
   let said = "";
-  // Tool calls join the current list; a text followed by more work moves into the fold.
-  const list = () => (calls.lastElementChild?.classList.contains("tools") ? calls.lastElementChild
-    : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
+  // A text followed by more work moves into the fold.
   const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
+  const draw = () => { calls.innerHTML = stepsHtml(steps, folder); wl.textContent = workLabel(steps, 0, true); };
+  const into = (e, step) => {
+    const parent = e.parent_tool_use_id && findCall(steps, e.parent_tool_use_id);
+    (parent ? (parent.steps ||= []) : steps).push(step);
+  };
   follow();
   return (async () => {
     let result;
@@ -1591,26 +1613,27 @@ function stream(tool, folder, text, resume, box, f) {
         }
       } else if (e.t === "setup") {
         const step = { t: "setup", text: e.text };
-        steps.push(step);
-        list().insertAdjacentHTML("beforeend", row(step, folder));
+        into(e, step);
+        draw();
       } else if (e.t === "tool") {
-        park();
-        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
-        steps.push(step);
-        list().insertAdjacentHTML("beforeend", row(step, folder));
-        wl.textContent = workLabel(steps, 0, true);
+        if (!e.parent_tool_use_id) park();
+        into(e, { t: "tool", id: e.id, name: e.name, input: e.input, images: e.images, steps: [] });
+        draw();
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
-        if (step && el) {
+        const step = findCall(steps, e.id) || [...steps].reverse().find((s) => s.t === "tool");
+        if (step) {
           Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
-          el.nextElementSibling?.remove(); // its images, drawn again with the row
-          el.outerHTML = row(step, folder);
-          wl.textContent = workLabel(steps, 0, true);
+          draw();
         }
       } else if (e.t === "text") {
-        park();
-        said = e.text;
-        out.innerHTML = md(said, folder) + thumbs(e.images);
+        if (e.parent_tool_use_id) {
+          into(e, { t: "text", text: e.text, images: e.images });
+          draw();
+        } else {
+          park();
+          said = e.text;
+          out.innerHTML = md(said, folder) + thumbs(e.images);
+        }
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
