@@ -1,3 +1,4 @@
+import { usePaneFocus } from "@/app/pane-focus"
 import { useEffect, useRef } from "react"
 
 import { useEscape } from "@/app/shortcuts"
@@ -18,7 +19,7 @@ type Props = {
 export function ThreadFind({ query, hits, at, onQuery, onStep, onClose }: Props) {
   const box = useRef<HTMLInputElement>(null)
   useEffect(() => { box.current?.focus() }, [])
-  useEscape(true, onClose)
+  useEscape(usePaneFocus(), onClose)
   const label = !query.trim() ? "" : hits.length ? `${at + 1} of ${hits.length}` : "No matches"
   return (
     <div className="flex items-center gap-1">

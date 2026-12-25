@@ -1,3 +1,4 @@
+import { usePaneFocus } from "@/app/pane-focus"
 import { useQuery } from "@tanstack/react-query"
 import { FileIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -67,11 +68,13 @@ export function useAttach(add: (paths: string[]) => void) {
     setSaving((n) => n - 1)
   }
 
+  const active = usePaneFocus()
   const latest = useRef({ add, save })
   useEffect(() => {
     latest.current = { add, save }
   })
   useEffect(() => {
+    if (!active) return
     const off = gyoza.onDrop((paths) => latest.current.add(paths))
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes("Files")) e.preventDefault()
@@ -88,7 +91,7 @@ export function useAttach(add: (paths: string[]) => void) {
       window.removeEventListener("dragover", over)
       window.removeEventListener("drop", drop)
     }
-  }, [])
+  }, [active])
 
   return {
     saving: saving > 0,

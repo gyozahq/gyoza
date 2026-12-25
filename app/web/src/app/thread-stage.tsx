@@ -1,3 +1,4 @@
+import { usePaneFocus } from "@/app/pane-focus"
 import { ArrowLeftIcon, PauseIcon, PlayIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Streamdown } from "streamdown"
@@ -90,7 +91,7 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
   const [at, setAt] = useState(() => Math.max(0, all.findIndex((s) => s.n >= start)))
   const [play, setPlay] = useState(false)
   const count = useRef(all.length)
-  useEscape(true, onClose)
+  useEscape(usePaneFocus(), onClose)
 
   // Watching the newest step of a running turn follows the work as it happens.
   useEffect(() => {

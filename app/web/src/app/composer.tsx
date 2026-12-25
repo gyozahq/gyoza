@@ -1,3 +1,4 @@
+import { usePaneFocus } from "@/app/pane-focus"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -47,6 +48,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   plain?: boolean // only the words: no files, model or access to pick
   children?: React.ReactNode
 }) {
+  const active = usePaneFocus()
   const address = useLocation().pathname
   const key = thread ?? address
   const state = useThreadState(key)
@@ -59,8 +61,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const attach = useAttach((paths) => addFiles(key, paths))
   const [modelOpen, setModelOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
-  useShortcut("modelMenu", () => setModelOpen(true))
-  useShortcut("accessMenu", () => setAccessOpen(true))
+  useShortcut("modelMenu", () => active && setModelOpen(true))
+  useShortcut("accessMenu", () => active && setAccessOpen(true))
   const box = useRef<HTMLTextAreaElement>(null)
   const wrap = useRef<HTMLDivElement>(null)
   const [caret, setCaret] = useState(0)
@@ -151,8 +153,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   }
 
   const slash = useSlash(folder, tool, state.draft)
-  useEscape(open, () => setDismissed(true))
-  useEscape(slash.open, slash.close)
+  useEscape(active && open, () => setDismissed(true))
+  useEscape(active && slash.open, slash.close)
   const [note, setNote] = useState("")
   const fail = (text: string) => { slash.setError(""); setNote(text) }
 
@@ -256,7 +258,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         )}
         <InputGroupTextarea
           ref={box}
-          autoFocus
+          autoFocus={active}
           className="max-h-56 min-h-12 px-4 pt-3.5 text-[15px]"
           placeholder={placeholder}
           value={state.draft}
