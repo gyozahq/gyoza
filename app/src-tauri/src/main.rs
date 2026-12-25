@@ -2,6 +2,7 @@
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
 mod images;
+mod term;
 mod threads;
 mod tickets;
 mod usage;
@@ -238,7 +239,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, keep_awake, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
         .setup(|app| {
             let handle = app.handle().clone();
             // A click on a thread notification brings the window forward and opens that thread.
