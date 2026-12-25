@@ -576,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
+        c.add_argument("--fork", action="store_true", help="start a new thread from the resumed session")
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
@@ -586,6 +587,8 @@ def main(argv: list[str] | None = None) -> int:
         a = c.parse_args(argv[1:])
         if a.ask and a.tool == "grok":
             c.error("--ask requires Claude Code or Codex")
+        if a.fork and not a.resume:
+            c.error("--fork needs --resume")
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
@@ -598,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
                 except Exception as e:  # noqa: BLE001
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

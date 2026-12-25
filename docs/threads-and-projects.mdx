@@ -23,6 +23,12 @@ Use **⋯** on a thread's row or in its header.
 - From a terminal: `gyoza thread <id> title="New name" pinned=on archived=on`. An empty value undoes one.
 - **Save** in the thread header writes the thread as Markdown: each request, the tools that ran, and the reply. From a terminal: `gyoza view markdown <id>`.
 
+## Fork
+
+**Fork** on an open thread, or in its **⋯** menu, starts a new thread that carries the conversation so far. The original thread stays as it is. **Fork in a new copy** (or **New copy**) puts the fork in its own worktree of the repo. The next message you send is what creates the new thread.
+
+From a terminal: `gyoza chat claude|codex|grok FOLDER TEXT --resume ID --fork`.
+
 ## Watch CI in a thread
 
 In a project with a GitHub `origin`, sign in with `gh auth login` using an account that can read Actions runs and logs. Open the thread, press `⌘I` and ask Gyoza to tell the thread when CI fails, in your own words. It watches the default branch and confirms with its name. Ask it to stop the same way.

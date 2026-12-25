@@ -28,8 +28,9 @@ def path(session: str) -> Path | None:
     return ROOT / f"{session}.jsonl" if isinstance(session, str) and re.fullmatch(r"[\w-]{1,128}", session) else None
 
 
-def records(lines, folder, prompt, access, model):
-    """Combine text chunks between tools. Only the end event carries the session and aggregate usage."""
+def records(lines, folder, prompt, access, model, source=""):
+    """Combine text chunks between tools. Only the end event carries the session and aggregate usage.
+    `source` is the session a fork copies, so the new file starts with that conversation."""
     rows = []
     chunks = []
     error = ""
@@ -66,6 +67,9 @@ def records(lines, folder, prompt, access, model):
             target = path(session)
             if not target:
                 error = error or "Grok Build returned no valid session id"
+            if source and session == source:
+                error = error or "Grok Build did not start a new session"
+                target = None
             reason = d.get("stopReason")
             if reason != "end_turn":
                 error = error or f"Grok Build stopped ({reason})"
@@ -77,6 +81,17 @@ def records(lines, folder, prompt, access, model):
             if target:
                 rows[0]["sessionId"] = session
                 ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+                origin = path(source) if source and source != session else None
+                if origin and origin.is_file() and not target.exists():
+                    with target.open("w") as f:
+                        for line in origin.read_text().splitlines():
+                            try:
+                                row = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(row, dict) and row.get("sessionId"):
+                                row["sessionId"] = session
+                            print(json.dumps(row, separators=(",", ":")), file=f)
                 with target.open("a") as f:
                     for row in [*rows, result]:
                         print(json.dumps(row, separators=(",", ":")), file=f)

@@ -178,11 +178,11 @@ def loads() -> dict:
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-            browser: bool = False, asked: bool = False, report: bool = False) -> list[str]:
+            browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
-    to the app itself, which gets only the app's own tools."""
+    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
@@ -193,10 +193,12 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         profile = {"plan": "read-only", "edit": "workspace", "full": "off"}[access]
         return ["grok", "-p", text, "--output-format", "streaming-json", "--cwd", folder, "--sandbox", profile,
                 *(["--always-approve"] if access == "full" else []), *(["--resume", resume] if resume else []),
+                *(["--fork-session"] if resume and fork else []),
                 *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     if asked and tool == "claude":
         return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--no-chrome", *ask.flags(tool),
-                *(["--resume", resume] if resume else []), "--model", model or "sonnet"]
+                *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
+                "--model", model or "sonnet"]
     if tool == "codex":
         codex_box = "read-only" if asked else codex_box
         head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool) if asked else []), "-s", codex_box, "-C", folder]
@@ -204,6 +206,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
+        if resume and fork:
+            return head + ["fork", resume, text]
         return head + (["resume", resume, text] if resume else [text])
     settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
     if browser and claude_mode != "plan":
@@ -223,7 +227,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         if Path(a).parent.parent == PASTED:
             head += ["--add-dir", str(Path(a).parent)]
     return head + (
-        ["--resume", resume] if resume else []) + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+        ["--resume", resume] if resume else []) + (["--fork-session"] if resume and fork else []) + (
+        ["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
 
 def models() -> list[dict]:
@@ -539,8 +544,10 @@ def _records(lines):
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False) -> int:
-    """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
+         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
+         fork: bool = False) -> int:
+    """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
+    `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
 
     folder = str(Path(folder).expanduser())
@@ -549,7 +556,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     if report:
         access, ticket, browser = "plan", False, False
-    start, session, done = time.time(), resume, None
+    start, session, done = time.time(), ("" if fork else resume), None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
     without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
@@ -561,7 +568,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     reply = ""
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -578,7 +585,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     shown = images.known(attach or [])
     records = _records(p.stdout)
     if tool == "grok":
-        records = grok.records(records, folder, cmd[2], access, model)
+        records = grok.records(records, folder, cmd[2], access, model, resume if fork else "")
     for d in records:
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
@@ -640,7 +647,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
     if ticket:
-        _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
+        _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume) and not fork, "ms": done["ms"],
                                       "failed": not done["ok"], "limit": bool(limit),
                                       **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)

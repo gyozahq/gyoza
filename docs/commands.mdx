@@ -7,8 +7,9 @@ title: Commands
 ## Chats and projects
 
 ```bash
-gyoza chat claude|codex FOLDER TEXT   # --resume ID --model M --effort E --access plan|edit|full
+gyoza chat claude|codex FOLDER TEXT   # --resume ID --fork --model M --effort E --access plan|edit|full
                                       # --attach FILE (repeat) --without rules,connectors --browser (Claude)
+                                      # --fork with --resume starts a new thread from that session
 gyoza project add FOLDER|GIT_URL
 gyoza search TEXT                     # inside chats, 60 days
 gyoza view markdown ID                # one thread as Markdown

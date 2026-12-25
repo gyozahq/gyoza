@@ -7,7 +7,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Python, `src/gyoza/`
 
 - `cli.py`: routes commands, background job, update.
-- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens.
+- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens. `--fork` starts a new session from a resumed one.
 - `ci.py`: thread watches, GitHub Actions polling and read-only failure reports.
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
 - `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments.

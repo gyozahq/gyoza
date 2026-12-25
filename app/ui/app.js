@@ -200,6 +200,7 @@ function currentProject() {
   const h = location.hash;
   if (h.startsWith("#/projects/")) return +h.slice(11);
   if (h.startsWith("#/chat/")) { const id = decodeURIComponent(h.slice(7)); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
+  if (h.startsWith("#/fork/")) { const id = decodeURIComponent(h.slice(7).replace(/\/copy$/, "")); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
   return -1;
 }
 
@@ -208,14 +209,14 @@ const threadList = (projects = data.projects || []) => projects.flatMap((p, i) =
 // A list as it is shown: archived threads left out, pinned ones first, then the newest.
 const inOrder = (cs) => cs.filter((c) => !c.archived).sort((x, y) => !!y.pinned - !!x.pinned || y.time - x.time);
 // Opens the menu to rename, pin or archive a thread.
-const moreBtn = (c) => `<button type="button" class="copybtn sm ghost tmore" data-more="${esc(c.id)}" data-title="${esc(chatTitle(c.title))}" data-pinned="${c.pinned ? 1 : ""}" data-archived="${c.archived ? 1 : ""}" title="Rename, pin or archive" aria-label="Rename, pin or archive">⋯</button>`;
+const moreBtn = (c) => `<button type="button" class="copybtn sm ghost tmore" data-more="${esc(c.id)}" data-title="${esc(chatTitle(c.title))}" data-pinned="${c.pinned ? 1 : ""}" data-archived="${c.archived ? 1 : ""}" data-cwd="${esc(c.cwd || "")}" title="Rename, pin, archive or fork" aria-label="Rename, pin, archive or fork">⋯</button>`;
 let listChanged = () => {}; // redraws the threads the page on screen shows
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
 // The nav picks a place; the lower sidebar shows what is inside it.
 const HKEY = () => (location.hash || "#/new").split("/")[1] || "new";
-const PLACE = () => ({ levels: "knowledge", you: "knowledge", shared: "threads", chat: "threads", projects: "new", folder: "new", tickets: "new", team: "agents" }[HKEY()] || HKEY());
+const PLACE = () => ({ levels: "knowledge", you: "knowledge", shared: "threads", chat: "threads", fork: "threads", projects: "new", folder: "new", tickets: "new", team: "agents" }[HKEY()] || HKEY());
 const SECTION = () => ({ curator: "knowledge", threads: "new" }[PLACE()] || PLACE());
 const GAV = ["#D9FF3D", "#F4F4F0", "#FFB36B", "#9FD8FF", "#FF8FB0", "#B9A6FF"];
 const GPATH = "M49.61 28.78C49.22 28.78 49.39 28.71 49.09 28.91C48.78 29.10 48.44 29.06 47.79 29.95C47.14 30.84 45.81 33.42 45.18 34.24C44.55 35.07 44.38 34.83 44.01 34.90C43.64 34.96 43.27 34.81 42.97 34.64C42.66 34.46 42.43 34.20 42.19 33.85C41.95 33.51 41.86 33.03 41.54 32.55C41.21 32.07 40.60 31.32 40.23 30.99C39.87 30.66 39.63 30.66 39.32 30.60C39.02 30.53 38.74 30.51 38.41 30.60C38.09 30.69 37.70 30.90 37.37 31.12C37.04 31.34 36.68 31.64 36.46 31.90C36.24 32.16 36.33 31.66 36.07 32.68C35.81 33.70 35.24 36.96 34.90 38.02C34.55 39.08 34.33 38.89 33.98 39.06C33.64 39.24 33.09 39.11 32.81 39.06C32.53 39.02 32.88 39.24 32.29 38.80C31.71 38.37 30.12 36.85 29.30 36.46C28.47 36.07 27.76 36.39 27.34 36.46C26.93 36.52 27.08 36.50 26.82 36.85C26.56 37.20 25.93 37.63 25.78 38.54C25.63 39.45 25.85 41.54 25.91 42.32C25.98 43.10 26.13 42.77 26.17 43.23C26.22 43.68 26.22 44.66 26.17 45.05C26.13 45.44 26.13 45.40 25.91 45.57C25.69 45.75 25.80 45.99 24.87 46.09C23.94 46.20 21.31 46.12 20.31 46.22C19.31 46.33 19.21 46.59 18.88 46.74C18.55 46.90 18.53 46.90 18.36 47.14C18.19 47.37 17.95 47.70 17.84 48.18C17.73 48.65 17.62 49.48 17.71 50.00C17.80 50.52 17.69 50.39 18.36 51.30C19.03 52.21 20.81 54.10 21.74 55.47C22.68 56.84 23.52 58.64 23.96 59.51C24.39 60.37 24.20 60.42 24.35 60.68C24.50 60.94 24.61 60.72 24.87 61.07C25.13 61.41 25.33 62.09 25.91 62.76C26.50 63.43 27.71 64.54 28.39 65.10C29.06 65.67 29.30 65.76 29.95 66.15C30.60 66.54 31.08 66.99 32.29 67.45C33.51 67.90 35.31 68.53 37.24 68.88C39.17 69.23 41.73 69.38 43.88 69.53C46.03 69.68 47.53 69.84 50.13 69.79C52.73 69.75 57.31 69.44 59.51 69.27C61.70 69.10 61.94 69.05 63.28 68.75C64.63 68.45 66.34 67.95 67.58 67.45C68.82 66.95 69.66 66.49 70.70 65.76C71.74 65.02 73.03 63.85 73.83 63.02C74.63 62.20 74.98 61.74 75.52 60.81C76.06 59.87 76.58 58.38 77.08 57.42C77.58 56.47 77.71 56.14 78.52 55.08C79.32 54.01 81.27 51.89 81.90 51.04C82.53 50.20 82.23 50.39 82.29 50.00C82.36 49.61 82.40 49.15 82.29 48.70C82.18 48.24 81.88 47.61 81.64 47.27C81.40 46.92 81.38 46.90 80.86 46.61C80.34 46.33 79.45 45.90 78.52 45.57C77.58 45.25 76.02 44.97 75.26 44.66C74.50 44.36 74.20 44.21 73.96 43.75C73.72 43.29 73.74 42.71 73.83 41.93C73.91 41.15 74.46 39.78 74.48 39.06C74.50 38.35 74.18 38.00 73.96 37.63C73.74 37.26 73.50 37.04 73.18 36.85C72.85 36.65 72.48 36.52 72.01 36.46C71.53 36.39 71.29 36.31 70.31 36.46C69.34 36.61 67.06 37.26 66.15 37.37C65.23 37.48 65.17 37.33 64.84 37.11C64.52 36.89 64.32 36.89 64.19 36.07C64.06 35.24 64.21 32.96 64.06 32.16C63.91 31.36 63.61 31.49 63.28 31.25C62.96 31.01 62.59 30.79 62.11 30.73C61.63 30.66 61.05 30.64 60.42 30.86C59.79 31.08 59.14 31.49 58.33 32.03C57.53 32.57 56.25 33.75 55.60 34.11C54.95 34.48 54.71 34.27 54.43 34.24C54.14 34.22 54.08 34.16 53.91 33.98C53.73 33.81 53.62 33.90 53.39 33.20C53.15 32.51 52.80 30.53 52.47 29.82C52.15 29.10 51.91 29.08 51.43 28.91C50.95 28.73 50.00 28.78 49.61 28.78ZM49.22 37.63C49.89 37.63 50.74 37.67 51.04 37.76C51.35 37.85 52.63 37.65 51.04 38.15C49.46 38.65 43.42 40.15 41.54 40.76C39.65 41.36 40.45 41.17 39.71 41.80C38.98 42.43 37.59 44.08 37.11 44.53C36.63 44.99 36.85 44.70 36.85 44.53C36.85 44.36 36.85 43.97 37.11 43.49C37.37 43.01 37.72 42.34 38.41 41.67C39.11 40.99 40.26 40.04 41.28 39.45C42.30 38.87 43.58 38.43 44.53 38.15C45.49 37.87 46.22 37.85 47.01 37.76C47.79 37.67 48.55 37.63 49.22 37.63ZM58.72 39.19C59.42 39.11 60.48 39.15 61.07 39.19C61.65 39.24 61.50 39.17 62.24 39.45C62.98 39.74 64.78 40.52 65.49 40.89C66.21 41.25 66.41 41.51 66.54 41.67C66.67 41.82 66.62 41.93 66.28 41.80C65.93 41.67 65.28 41.17 64.45 40.89C63.63 40.60 62.22 40.26 61.33 40.10C60.44 39.95 60.03 39.89 59.11 39.97C58.20 40.06 56.23 40.67 55.86 40.63C55.49 40.58 56.42 39.95 56.90 39.71C57.38 39.47 58.03 39.28 58.72 39.19ZM33.72 42.71C34.18 42.40 34.07 42.62 34.11 42.71C34.16 42.80 34.35 42.71 33.98 43.23C33.62 43.75 32.64 44.62 31.90 45.83C31.16 47.05 30.21 48.81 29.56 50.52C28.91 52.24 28.32 55.19 27.99 56.12C27.67 57.05 27.73 56.38 27.60 56.12C27.47 55.86 27.26 55.36 27.21 54.56C27.17 53.75 27.13 52.34 27.34 51.30C27.56 50.26 28.06 49.20 28.52 48.31C28.97 47.42 29.60 46.55 30.08 45.96C30.56 45.38 31.16 45.03 31.38 44.79C31.60 44.55 30.99 44.88 31.38 44.53C31.77 44.18 33.27 43.01 33.72 42.71Z";
@@ -1057,8 +1058,8 @@ async function ticketPage(id) {
 }
 
 // Sends one message. In a ticket's copy the ticket follows the run: doing, then how the run ended.
-async function runTurn(tool, folder, text, resume, box, f) {
-  const turn = stream(tool, folder, text, resume, box, f);
+async function runTurn(tool, folder, text, resume, box, f, fork) {
+  const turn = stream(tool, folder, text, resume, box, f, fork);
   if (!isCopy(folder)) return turn;
   const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
   liveCopies.add(folder);
@@ -1342,6 +1343,19 @@ async function chat(id) {
   };
   header();
   $("acts").insertAdjacentHTML("afterbegin", `<button type="button" class="copybtn sm ghost" id="save-thread">Save</button><span class="tmsg" id="save-note" hidden></span>`);
+  $("acts").insertAdjacentHTML("afterbegin", `<button type="button" class="copybtn sm ghost" id="fork-thread">Fork</button>${folder && !isCopy(folder) ? `<button type="button" class="copybtn sm ghost" id="fork-copy">New copy</button>` : ""}<span class="tmsg" id="fork-note" hidden></span>`);
+  const startFork = async (own) => {
+    const note = $("fork-note");
+    note.hidden = true;
+    try {
+      if (own) {
+        const copy = await json(["git", "copy", folder, "fork"]);
+        location.hash = `#/fork/${encodeURIComponent(id)}/copy/${encodeURIComponent(copy.path)}`;
+      } else location.hash = `#/fork/${encodeURIComponent(id)}`;
+    } catch (e) { note.hidden = false; note.textContent = String(e).replace(/^Error: /, "") || "Could not fork"; }
+  };
+  $("fork-thread").onclick = () => startFork(false);
+  $("fork-copy") && ($("fork-copy").onclick = () => startFork(true));
   $("save-thread").onclick = async () => {
     const b = $("save-thread"), note = $("save-note");
     note.hidden = true;
@@ -1501,6 +1515,42 @@ async function chat(id) {
     c = await th("read", { id, since: 0 }).catch(() => c);
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
+  }, folder);
+}
+
+// A fork shows the original conversation; the next message starts a new session and leaves the original alone.
+async function forkChat(id, copy) {
+  const pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
+  const p = data.projects?.[pi], meta = p?.chats.find((c) => c.id === id);
+  crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", "Fork");
+  let folder = copy || meta?.cwd || p?.path;
+  folder ? acts(folder) : noActs();
+  page(BUN);
+  let c;
+  try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
+  if (!location.hash.startsWith(`#/fork/${encodeURIComponent(id)}`)) return;
+  if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
+  const tool = c.tool || "claude";
+  if (!folder) folder = c.turns[0].cwd;
+  if (folder) acts(folder);
+  page(`<p class="sub">This fork keeps the conversation so far. The original thread stays as it is.</p>
+    <div id="turns">${c.turns.map((t) => `<section><div class="msg"><div>${esc(t.request)}</div></div>
+      <div class="reply">${(t.steps || []).filter((s) => s.t === "text").map((s) => md(s.text, t.cwd || folder)).join("")}</div></section>`).join("")}</div>
+    ${folder ? composer(false, tool) : ""}`);
+  if (copy) $("turns").insertAdjacentHTML("afterbegin", `<div class="sysnote">${BRANCH} Working in its own copy</div>`);
+  let forked = "";
+  const box = $("turns");
+  wire(async (text, _, f) => {
+    const resume = forked || sessionOf(id);
+    const e = await runTurn(tool, folder, text, resume, box, f, !forked);
+    if (e?.chat) {
+      forked = sessionOf(e.chat);
+      threadStates.set(forked, f.thread);
+      if (box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
+      loadSide();
+    } else if (!e?.ok) {
+      box.insertAdjacentHTML("beforeend", `<div class="err">${esc(e?.limit || "Could not fork this thread")}</div>`);
+    }
   }, folder);
 }
 
@@ -1673,14 +1723,17 @@ document.addEventListener("click", (e) => document.querySelectorAll(".mpop").for
   x.hidden = true;
 }));
 
-// ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
+// ---------- A thread's name, pin, archive and fork. The chat file is never touched ----------
 function threadMenu(b) {
   $("tmenu")?.remove();
-  const { more: id, title: name, pinned, archived } = b.dataset;
+  const { more: id, title: name, pinned, archived, cwd } = b.dataset;
   const m = document.createElement("div");
   m.id = "tmenu"; m.className = "mpop";
   m.innerHTML = `<button type="button" class="mo" data-do="rename">Rename</button><button type="button" class="mo" data-do="pinned">${pinned ? "Unpin" : "Pin to top"}</button>`
-    + `<button type="button" class="mo" data-do="archived">${archived ? "Bring back" : "Archive"}</button><span class="tmsg"></span>`;
+    + `<button type="button" class="mo" data-do="archived">${archived ? "Bring back" : "Archive"}</button>`
+    + `<button type="button" class="mo" data-do="fork">Fork</button>`
+    + (cwd && !isCopy(cwd) ? `<button type="button" class="mo" data-do="fork-copy">Fork in a new copy</button>` : "")
+    + `<span class="tmsg"></span>`;
   document.body.append(m);
   const r = b.getBoundingClientRect();
   Object.assign(m.style, { position: "fixed", right: "auto", bottom: "auto", width: "240px",
@@ -1697,6 +1750,13 @@ function threadMenu(b) {
     const what = e.target.closest("[data-do]")?.dataset.do;
     if (what === "pinned") save(what, !pinned);
     if (what === "archived") save(what, !archived);
+    if (what === "fork") { m.remove(); location.hash = `#/fork/${encodeURIComponent(id)}`; return; }
+    if (what === "fork-copy") {
+      json(["git", "copy", cwd, "fork"]).then((copy) => {
+        m.remove(); location.hash = `#/fork/${encodeURIComponent(id)}/copy/${encodeURIComponent(copy.path)}`;
+      }).catch((e) => { m.querySelector(".tmsg").textContent = String(e).replace(/^Error: /, "") || "Could not make a copy"; });
+      return;
+    }
     if (what !== "rename") return;
     m.innerHTML = `<form class="tbox"><input autocomplete="off" aria-label="Thread name" placeholder="Empty for the first message"><button class="act">Save</button></form><span class="tmsg"></span>`;
     const f = m.querySelector("form"), input = f.querySelector("input");
@@ -1774,7 +1834,7 @@ async function doneNotice(title, body) {
   } catch {}
 }
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
-function stream(tool, folder, text, resume, box, f) {
+function stream(tool, folder, text, resume, box, f, fork) {
   const { thread } = f, { run, pick } = thread;
   run.box = box;
   const who = tool === "grok" ? "Grok Build" : tool === "codex" ? "Codex" : "Claude", planned = pick.access === "plan";
@@ -1807,7 +1867,7 @@ function stream(tool, folder, text, resume, box, f) {
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
       } else if (e.t === "session") {
-        if (e.id && !resume) {
+        if (e.id && (!resume || fork)) {
           threadStates.set(e.id, thread);
           setBrowser(f, f.elements.browser.value, e.id);
           th("projects").then((projects) => {
@@ -1875,7 +1935,7 @@ function stream(tool, folder, text, resume, box, f) {
 
     try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
     } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
     if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
     return result;
@@ -2378,7 +2438,7 @@ function route() {
   threadFind = null;
   $("tmenu")?.remove();
   main.parentElement.classList.remove("home");
-  if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) noActs();
+  if (!/^#\/(projects\/\d|chat|folder|fork)/.test(location.hash)) noActs();
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
   drawSide();
   main.scrollTop = 0;
@@ -2394,6 +2454,10 @@ function route() {
   if (kind === "projects") return arg === "" ? (crumb("Projects"), empty("Pick a project", "Each folder you work in with Claude Code or Codex shows up on the left, with its chats.")) : project(+arg);
   if (kind === "tickets") return ticketPage(decodeURIComponent(arg));
   if (kind === "chat") return chat(decodeURIComponent(arg));
+  if (kind === "fork") {
+    const cut = arg.indexOf("/copy/");
+    return forkChat(decodeURIComponent(cut < 0 ? arg : arg.slice(0, cut)), cut < 0 ? "" : decodeURIComponent(arg.slice(cut + 6)));
+  }
   if (kind === "activity" || kind === "data") return (location.hash = "#/settings/usage");
   if (kind === "levels" || kind === "knowledge" || kind === "you") return levels(kind === "you" ? "" : arg);
   if (kind === "curator") return curatorPage();
