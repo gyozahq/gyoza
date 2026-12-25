@@ -6,17 +6,15 @@ import { Link } from "react-router"
 import { AddProject } from "@/app/add-project"
 import { needClass, needWords, useNeeds } from "@/app/attention"
 import { Composer } from "@/app/composer"
-import { agentState, projectPath, recent, useAgents, useProjects, useNewThread } from "@/app/data"
+import { agentState, projectPath, recent, threadPath, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
-import { inOrder, ThreadList } from "@/app/thread-list"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
-import { chatTitle, gyoza, isLive, type Agent, type Ticket } from "@/lib/gyoza"
+import { chatTitle, gyoza, type Agent, type Ticket } from "@/lib/gyoza"
 
 function TicketLine({ ticket }: { ticket: Ticket }) {
   const [label, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
@@ -66,24 +64,33 @@ export function HomePage() {
 
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
-  const review = (tickets.data ?? []).filter((t) => t.status === "review").sort((a, b) => b.updated - a.updated)
+  // A project's lead reviews its tickets, so only what it leaves to a person is shown here.
+  const led = new Set((agents.data ?? []).filter((a) => a.project && !a.paused && !a.closed).map((a) => a.project))
+  const review = (tickets.data ?? []).filter((t) => t.status === "review" && (!led.has(t.project) || t.note?.startsWith("Your check:"))).sort((a, b) => b.updated - a.updated)
   const stopped = (agents.data ?? []).filter((a) => !a.doing && (a.error || a.limit * 1000 > Date.now()))
-  const working = (agents.data ?? []).filter((a) => a.doing)
-  const doing = (tickets.data ?? []).filter((t) => t.status === "doing")
-  const chats = inOrder(recent(projects.data))
-  const ticketCopies = new Set(doing.map((t) => t.copy)) // a running ticket is listed once, as the ticket
-  const live = chats.filter((c) => isLive(c) && !ticketCopies.has(c.cwd))
-  const latest = chats.filter((c) => !isLive(c)).slice(0, 5)
-  const names = new Map((projects.data ?? []).flatMap((p) => p.chats.map((c) => [c.id, p.name] as const)))
   const needs = useNeeds()
-  const marked = chats.filter((c) => needs[c.id])
+  const asking = recent(projects.data).filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed")
+  const lines = [
+    ...asking.map((c) => (
+      <Item key={c.id} size="sm" className="flex-nowrap rounded-none" render={<Link to={threadPath(c)} />}>
+        <ItemMedia variant="icon"><span className={`size-2 rounded-full ${needs[c.id] === "failed" ? "bg-destructive" : "bg-wait"}`} /></ItemMedia>
+        <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(c.title)}</ItemTitle></ItemContent>
+        <ItemActions className={`shrink-0 text-xs ${needClass(needs[c.id])}`}>{needWords(needs[c.id])}</ItemActions>
+      </Item>
+    )),
+    ...approvals.map((w, n) => <Waiting key={`yes${n}`} to="/learning" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />),
+    ...(unread > 0 ? [<Waiting key="unread" to="/agents" text={`${unread} unread from your agents`} />] : []),
+    ...review.map((t) => <TicketLine key={t.id} ticket={t} />),
+    ...(stopped.length === 1 ? [<AgentLine key="stopped" agent={stopped[0]} />] : []),
+    ...(stopped.length > 1 ? [<Waiting key="stopped" to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />] : []),
+  ]
 
   return (
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
-      <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
+      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
-          <h1 className="text-center text-3xl font-semibold tracking-tight">What should we work on?</h1>
+          <h1 className="text-center text-4xl font-semibold tracking-tight">What should we work on?</h1>
           <Composer placeholder="Ask, or describe what you want done" folder={project?.path ?? ""} onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
@@ -103,40 +110,11 @@ export function HomePage() {
           <AddProject open={adding} onOpenChange={setAdding} onAdded={pick} />
         </div>
 
-        {(review.length > 0 || stopped.length > 0 || approvals.length > 0 || unread > 0 || marked.length > 0) && (
-          <Section title="Needs you" action={review.length > 3 && (
-            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${review.length - 3} more to review`}</Button>
+        {lines.length > 0 && (
+          <Section title="Needs you" action={lines.length > 3 && (
+            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${lines.length - 3} more`}</Button>
           )}>
-            <Rows>
-              {unread > 0 && <Waiting to="/agents" text={`${unread} unread from your agents`} />}
-              {approvals.map((w, n) => <Waiting key={n} to="/learning" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />)}
-              {marked.map((c) => (
-                <Item key={c.id} size="sm" className="flex-nowrap rounded-none" render={<Link to={`/thread/${encodeURIComponent(c.id)}`} />}>
-                  <ItemMedia variant="icon"><span className={`size-2 rounded-full ${needs[c.id] === "failed" ? "bg-destructive" : needs[c.id] === "waiting" ? "bg-wait" : "bg-good"}`} /></ItemMedia>
-                  <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(c.title)}</ItemTitle></ItemContent>
-                  <ItemActions className={`shrink-0 text-xs ${needClass(needs[c.id])}`}>{needWords(needs[c.id])}</ItemActions>
-                </Item>
-              ))}
-              {(all ? review : review.slice(0, 3)).map((t) => <TicketLine key={t.id} ticket={t} />)}
-              {stopped.length === 1 && <AgentLine agent={stopped[0]} />}
-              {stopped.length > 1 && <Waiting to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />}
-            </Rows>
-          </Section>
-        )}
-        {(working.length > 0 || doing.length > 0 || live.length > 0) && (
-          <Section title="Running">
-            {(working.length > 0 || doing.length > 0) && (
-              <Rows>
-                {doing.map((t) => <TicketLine key={t.id} ticket={t} />)}
-                {working.map((a) => <AgentLine key={a.name} agent={a} />)}
-              </Rows>
-            )}
-            {live.length > 0 && <ThreadList chats={live} projects={names} />}
-          </Section>
-        )}
-        {projects.isPending ? <Skeleton className="h-40" /> : latest.length > 0 && (
-          <Section title="Recent threads" action={<Link to="/threads" className="text-xs text-muted-foreground hover:text-foreground">All threads</Link>}>
-            <ThreadList chats={latest} projects={names} />
+            <Rows>{all ? lines : lines.slice(0, 3)}</Rows>
           </Section>
         )}
       </div>

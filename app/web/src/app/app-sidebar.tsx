@@ -87,11 +87,11 @@ export function AppSidebar() {
   useShortcut("search", () => setSearching(true))
   const waiting = countWaiting(useWaiting().data, useNotNow())
 
-  // Every pinned thread, then the newest few.
+  // Threads that ask for something and pinned ones always show, then the newest up to eight.
   const chats = inOrder(recent(projects.data))
   const needs = useNeeds()
-  const marked = chats.filter((c) => needs[c.id])
-  const listed = [...marked, ...chats.filter((c) => c.pinned && !needs[c.id]), ...chats.filter((c) => !c.pinned && !needs[c.id]).slice(0, 6)]
+  const first = chats.filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed" || c.pinned)
+  const listed = [...first, ...chats.filter((c) => !first.includes(c)).slice(0, Math.max(3, 8 - first.length))]
 
   return (
     <Sidebar>
