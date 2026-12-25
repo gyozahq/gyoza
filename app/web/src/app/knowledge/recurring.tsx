@@ -15,9 +15,8 @@ import { ago, gyoza, type Recurring } from "@/lib/gyoza"
 const useRecurring = () => useQuery({ queryKey: ["recurring"], queryFn: gyoza.recurring })
 
 /** Opens the thread at the quoted message. */
-function proofPath({ chat, turn, step, quote }: Recurring["rows"][number]["examples"][number]) {
-  if (turn === null) return threadPath({ id: chat })
-  return `${threadPath({ id: chat })}?${new URLSearchParams({ turn: String(turn), step: String(step), quote })}`
+function proofPath({ chat, turn, step }: Recurring["rows"][number]["examples"][number]) {
+  return turn === null ? threadPath({ id: chat }) : `${threadPath({ id: chat })}?turn=${turn}&step=${step}`
 }
 
 function Problem({ row }: { row: Recurring["rows"][number] }) {

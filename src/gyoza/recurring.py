@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from knowledge_factory.importer import clean
+from knowledge_factory import importer
 
 from . import local, tickets
 
@@ -93,9 +93,21 @@ def after(chat_id: str) -> None:
         print(f"The run was not reviewed: {e}", file=sys.stderr)
 
 
+@contextmanager
+def _uncut():
+    """The chat readers keep only the start of long text. This lifts that, so the end of a reply or an error is read."""
+    before = importer.MAX_TEXT, local.OUT
+    importer.MAX_TEXT = local.OUT = 10**7
+    try:
+        yield
+    finally:
+        importer.MAX_TEXT, local.OUT = before
+
+
 def _short(text: str, n: int) -> str:
     """Secrets removed, then the middle cut from long text, so both a command and its error stay."""
-    text = clean(text)
+    with _uncut():
+        text = importer.clean(text)
     return text if len(text) <= n else f"{text[:n // 2]} [...] {text[-n // 2:]}"
 
 
@@ -155,14 +167,15 @@ def read(chat_id: str, client=None) -> bool:
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key or not on():
         return False
-    turns = local.chat(chat_id).get("turns") or []
+    with _uncut():
+        turns = local.chat(chat_id).get("turns") or []
     rows = messages(turns)
     if not any(m["role"] == "assistant" for m, _, _ in rows):
         return False
     state = [m for m, _, _ in rows]
-    # The first request and reply name the run, so an imported copy of the chat is the same one.
-    first = [next((m["content"] for m in state if m["role"] == role and not m["content"].startswith("(called)")), "")
-             for role in ("user", "assistant")]
+    # The first request, reply and tool call with its result name the run, so an imported copy of the chat is the same one.
+    first = [next((m["content"] for m in state if m["role"] == role and m["content"].startswith("(called)") == called), "")
+             for role, called in (("user", False), ("assistant", False), ("assistant", True))]
     run = hashlib.sha256(json.dumps(first).encode()).hexdigest()[:20]
     seen = hashlib.sha256(json.dumps(state).encode()).hexdigest()[:20]
     if _load()["runs"].get(run, {}).get("seen") == seen:
@@ -182,6 +195,8 @@ def read(chat_id: str, client=None) -> bool:
                        for m, n, step in proof[:3]]
     project, ticket = _where(turns)
     with _change() as d:
+        # A thread that gained its first reply or tool call since it was last read has a new name.
+        d["runs"] = {k: v for k, v in d["runs"].items() if v["chat"] != chat_id}
         d["runs"][run] = {"chat": chat_id, "seen": seen, "project": project, "ticket": ticket, "at": time.time(),
                           "title": " ".join(first[0].split())[:100], "found": found}
     return True

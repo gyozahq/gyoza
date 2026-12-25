@@ -26,13 +26,16 @@ def test_a_finished_run_is_read_counted_once_and_filed(tmp_path, monkeypatch):
     monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
     monkeypatch.setattr(recurring, "FILE", tmp_path / "recurring.json")
 
-    def saved(session):
+    long = "x " * 5000  # longer than the chat view keeps
+
+    def saved(session, error=f"No module named pytest {long}END-OF-ERROR", reply=f"{long}Done."):
         rows = [{"type": "user", "cwd": str(repo), "message": {"content": "run the tests"}},
                 {"type": "assistant", "message": {"content": [
                     {"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": f"API_KEY={KEY} pytest"}}]}},
                 {"type": "user", "cwd": str(repo), "message": {"content": [
-                    {"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": "No module named pytest"}]}},
-                {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}]
+                    {"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": error}]}}]
+        if reply:
+            rows.append({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})
         path = importer.ROOT / "app" / f"{session}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(json.dumps(r) for r in rows))
@@ -52,3 +55,9 @@ def test_a_finished_run_is_read_counted_once_and_filed(tmp_path, monkeypatch):
     filed = recurring.file("missing", str(repo))
     assert recurring.file("missing", str(repo))["id"] == filed["id"] and len(tickets.all_tickets()) == 1
     assert "No module named pytest" in filed["body"] and recurring.view()["rows"][0]["filed"] == filed["id"]
+    sent = [m["content"] for m in raven.sent[0]["state"]]
+    assert sent[-2].endswith("END-OF-ERROR") and sent[-1].endswith("Done.")
+
+    # Two runs that start the same way and only called tools are two runs.
+    assert all(recurring.read(saved(s, error=f"failed {s}", reply=""), raven) for s in ("stopped-a", "stopped-b"))
+    assert recurring.view()["rows"][0]["runs"] == 3

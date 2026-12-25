@@ -231,7 +231,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
       setTimeout(() => setSaveNote(""), 1200)
     } catch { setSaveNote("Could not save") }
   }
-  const pointed = usePointedAt(saved ? threadPath({ id: saved }) : "", useLocation(), board, turns.length)
+  const pointed = usePointedAt(saved ? threadPath({ id: saved }) : "", useLocation(), board, turns)
   // A saved thread opens at the top of its newest answer.
   const placed = useRef(false)
   useEffect(() => {
