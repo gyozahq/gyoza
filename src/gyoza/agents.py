@@ -9,27 +9,50 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import subscription
 
-from .chat import limit_event, without_own_env
+from .chat import _own, limit_event
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
 WORKERS = 3
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
-WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
+WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch,Bash"
+# Destructive or escaping commands a worker cannot run, even inside the sandbox.
+WORKER_DENY = (
+    "Bash(sudo *),Bash(su *),Bash(doas *),Bash(ssh *),Bash(scp *),Bash(sftp *),"
+    "Bash(git push *),Bash(shutdown *),Bash(reboot *),Bash(halt *),"
+    "Bash(mkfs *),Bash(dd *),Bash(kill *),Bash(killall *),Bash(pkill *),"
+    "Bash(launchctl *),Bash(crontab *),Bash(rm -rf *),Bash(rm -fr *)"
+)
+# Commands write only inside the workspace and never fall back to running outside the sandbox.
+WORKER_SETTINGS = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
+                               "allowUnsandboxedCommands": False, "failIfUnavailable": True}}
+TALK = """Your conversation with the person is given on every turn. A rule, order or plan they gave or agreed to
+holds until a later message of theirs changes it. Answer and act on the messages marked new, and do not repeat
+a one-off request you already handled."""
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
-agent that can read and write files in the workspace and search the web, and sees only your
-prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
+agent that can read and write files in the workspace, run sandboxed commands there and search the
+web, and sees only your prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
 To ask one of the other agents listed below for something instead, add a task with "agent": its name
 and the message as "prompt"; it reads the message on its next turn and you see its answer in its notes.
+A task marked failed or blocked did not get done: read why, and do not treat it as finished.
 Reply with JSON only: {{"note": "one line on where things stand", "tasks": [{{"title": "...", "prompt": "...", "agent": ""}}]}}"""
+# The worker says itself how it went; nothing here guesses from its words.
+WORKER_END = """
+
+Commands run in a sandbox: they cannot write outside this folder, and destructive ones are refused.
+When you finish, end with JSON only:
+{"ok": true or false, "blocked": true or false, "result": "what you did, or why you could not"}
+Set ok to false if you could not do the task. Set blocked to true if something stopped you, such as a refused command."""
 
 
 def root() -> Path:
@@ -109,15 +132,115 @@ def _why(e: Exception) -> str:
     return "took too long and was stopped" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:300]
 
 
-def log(name: str, limit: int | None = None) -> list[dict]:
+@contextmanager
+def _log_lock(name: str):
+    """One writer at a time for this agent's log, so a settle and an append do not clash."""
+    path = root() / name / "log.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _rows(name: str) -> list[dict]:
     p = root() / name / "log.jsonl"
-    rows = [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+    return [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+
+
+def _rewrite(name: str, rows: list[dict]) -> None:
+    path = root() / name / "log.jsonl"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp.replace(path)
+
+
+def _settle(name: str, rows: list[dict]) -> list[dict]:
+    """A lead's Started line stays running until that ticket's run ends, then takes the real outcome."""
+    try:
+        cfg = load(name)
+    except (OSError, ValueError):
+        return rows
+    if not cfg.get("project") or not any(r.get("status") == "running" for r in rows):
+        return rows
+    from . import lead, tickets
+
+    try:
+        by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
+    except SystemExit:
+        return rows  # a damaged tickets file leaves the lines as they are
+    changed = False
+    for r in rows:
+        if r.get("kind") != "worker" or r.get("status") != "running":
+            continue
+        t = by_id.get(r.get("ticket", ""))
+        if not t or (t["status"] == "doing" and lead.alive(t)):
+            continue
+        if t["status"] in ("review", "done"):
+            r["status"] = "done"
+            if not (r.get("result") or "").strip():
+                r["result"] = "The run finished."
+        else:
+            r["status"] = "failed"
+            r["result"] = t.get("note") or r.get("result") or "The run did not finish."
+        changed = True
+    if changed:
+        _rewrite(name, rows)
+    return rows
+
+
+def log(name: str, limit: int | None = None) -> list[dict]:
+    with _log_lock(name):
+        rows = _settle(name, _rows(name))
     return rows[-limit:] if limit else rows
 
 
 def _write(name: str, row: dict) -> None:
-    with (root() / name / "log.jsonl").open("a") as f:
-        f.write(json.dumps({"at": time.time(), **row}) + "\n")
+    with _log_lock(name):
+        with (root() / name / "log.jsonl").open("a") as f:
+            f.write(json.dumps({"at": time.time(), **row}) + "\n")
+
+
+def seen(row: dict) -> str:
+    """One log line for the next lead turn: kind, title, status, and a worker's result."""
+    title = row.get("title") or row.get("note", "")
+    line = f"- {row['kind']}: {title} [{row.get('status', '')}]"
+    if row["kind"] == "worker" and (result := (row.get("result") or "").strip()):
+        line += f" {result[:240]}"
+    return line
+
+
+def outcome(text: str) -> tuple[str, str]:
+    """How a worker says it went (done, failed or blocked) and the text to keep.
+    A reply without that verdict counts as done; the lead reads the reply on its next turn."""
+    raw = (text or "").strip()
+    if not raw:
+        return "failed", "The worker said nothing."
+    for m in reversed(list(re.finditer(r"\{", raw))):
+        try:
+            got = json.JSONDecoder().raw_decode(raw[m.start():])[0]
+        except ValueError:
+            continue
+        if "ok" in got:
+            status = "blocked" if got.get("blocked") is True else "done" if got["ok"] is True else "failed"
+            return status, str(got.get("result") or raw)
+    return "done", raw
+
+
+def conversation(rows: list[dict]) -> str:
+    """Every message from the person, with your note before and after each, so that what was agreed
+    is not lost. Another agent's message is shown only until a turn has read it."""
+    noted = [i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"]
+    seen = max((rows[i].get("read", rows[i]["at"]) for i in noted), default=0)
+    keep = set()
+    for i, r in enumerate(rows):
+        if r["kind"] == "person" and (not r.get("from") or r["at"] > seen):
+            keep.update([i, *[j for j in noted if j < i][-1:], *[j for j in noted if j > i][:1]])
+    lines = []
+    for r in (rows[i] for i in sorted(keep)):
+        who = "you" if r["kind"] == "lead" else f"{r['from']} (agent)" if r.get("from") else "person"
+        new = " (new)" if r["kind"] == "person" and r["at"] > seen else ""
+        lines.append(f"- {who}{new}: {r.get('text') or r.get('note', '')}")
+    return "Conversation, oldest first:\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
 def _instructions(cfg: dict) -> str:
@@ -129,19 +252,87 @@ def _instructions(cfg: dict) -> str:
     return "\n\n".join(parts)
 
 
-@without_own_env()
+# The calls are made here, not through the factory's helpers, which do not hand back what a call used.
+# Each call has its own environment and output, so runs can overlap. None keeps a chat file.
+
+
+def _record(cwd: Path, step: str, tool: str, model: str, usage: dict) -> None:
+    """Saves one call's tokens next to the agent whose workspace is `cwd`, for the Usage page."""
+    with (cwd.parent / "usage.jsonl").open("a") as f:
+        f.write(json.dumps({"at": time.time(), "step": step, "tool": tool, "model": model, "usage": usage}) + "\n")
+
+
+def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subprocess.CompletedProcess:
+    """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`."""
+    env = {**{k: v for k, v in os.environ.items() if not _own(k) and k != drop}, **env}
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout,
+                          stdin=subprocess.DEVNULL, check=False)
+
+
+def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
+    cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
+           "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
+    done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false")
+    try:
+        out = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        out = {"is_error": True, "result": (done.stdout + done.stderr)[-2000:]}
+    if usage := out.get("usage"):
+        models = out.get("modelUsage") or {}  # side calls are listed too; the one that wrote most did the work
+        used = max(models, key=lambda m: models[m].get("outputTokens", 0), default=model)
+        _record(cwd, step, "claude", used, usage)
+    if out.get("is_error"):  # a usage limit or login problem, never an answer
+        raise subscription.SubscriptionError(str(out.get("result", "")).strip() or "claude -p failed")
+    return str(out.get("result", ""))
+
+
+def _codex_model() -> str:
+    """The person's configured model, since Codex does not print the one it used."""
+    config = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+    return (tomllib.loads(config.read_text()).get("model", "") if config.exists() else "") or "Codex default model"
+
+
+def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "") -> str:
+    with tempfile.TemporaryDirectory(prefix="gyoza-codex-") as work:
+        cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", sandbox, "-C", str(cwd)]
+        cmd += ["-c", f"developer_instructions={json.dumps(system)}"] if system else []
+        cmd += ["-m", model] if model else []
+        done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY",
+                    CODEX_HOME=str(subscription._codex_home(Path(work), model, None)))
+    text, error = "", ""
+    for line in (done.stdout + ("\n" + done.stderr if done.returncode else "")).splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+            text = item.get("text", "")
+        elif event.get("type") == "turn.completed":
+            _record(cwd, step, "codex", model or _codex_model(), event.get("usage") or {})
+        elif event.get("type") in ("turn.failed", "error"):
+            error = json.dumps(event.get("error") or event.get("message") or event)[:2000]
+    if error or not text:
+        raise subscription.SubscriptionError(error or "codex exec gave no answer")
+    return text
+
+
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> str:
-    return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
-
-
-@without_own_env()
-def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
-    """One worker on the person's plan, able to change files only inside the workspace."""
+    """A lead's thinking: it can read the workspace and change nothing."""
     if plan == "codex":
-        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
-    out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
-                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--permission-mode", "acceptEdits"])
-    return str(out.get("result", ""))[-4000:]
+        return _codex(prompt, cwd, model, "lead", 1800, "read-only", system)
+    read = "Read,Grep,Glob"
+    return _claude(prompt, cwd, model, "lead", 1800, ["--tools", read, "--allowedTools", read,
+                                                      "--permission-mode", "dontAsk", "--system-prompt", system])
+
+
+def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
+    """One worker on the person's plan, able to change files and run commands only inside the workspace."""
+    if plan == "codex":
+        return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")[-4000:]
+    return _claude(prompt, cwd, model, "worker", 1200,
+                   ["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--disallowedTools", WORKER_DENY,
+                    "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])[-4000:]
 
 
 def _plan_json(text: str) -> dict:
@@ -185,20 +376,15 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             refresh(ws, cfg["plan"])
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
-    rows = log(name, 30)
-    past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
-                     for r in rows if r["kind"] != "person") or "(nothing yet)"
-    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"), default=-1)
-    said = [(f"{r['from']} (agent): " if r.get("from") else "") + r["text"]
-            for r in rows[last_lead + 1:] if r["kind"] == "person"]
+    history, read = log(name), time.time()
+    past = "\n".join(seen(r) for r in history[-30:] if r["kind"] != "person") or "(nothing yet)"
     others = "\n".join(f"- {c['name']}: {c['goal'][:160]} | last note: {next((r.get('note', '') for r in reversed(log(c['name'], 10)) if r['kind'] == 'lead'), '')[:200]}"
                        for c in _all() if c["name"] != name) or "(none)"
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
                       and not p.name.startswith("."))[:3000] or "(empty)"
-    system = LEAD.format(n=WORKERS) + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
-    prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}"
-    if said:  # the person's messages come first; answer them in the note and act on them in the tasks
-        prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
+    system = LEAD.format(n=WORKERS) + "\n" + TALK + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
+    prompt = (conversation(history)
+              + f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}")
     update(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
@@ -207,7 +393,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
         _finish(name, _why(e))
         return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
-    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks)})
+    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
     limited = ""
     for t in tasks:
         if t.get("agent"):  # a message to another agent, read on its next turn
@@ -219,7 +405,8 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             continue
         start = time.time()
         try:
-            out, status = worker(cfg["plan"], t["prompt"], ws, model(cfg)), "done"
+            out = worker(cfg["plan"], t["prompt"] + WORKER_END, ws, model(cfg))
+            status, out = outcome(out)
         except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""

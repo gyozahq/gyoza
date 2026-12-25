@@ -305,6 +305,10 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .mpop .ef { padding: 4px 9px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .mpop .ef:hover { color: var(--text); }
 .mpop .ef.on { background: var(--yuzu); color: #0a0a0a; box-shadow: none; }
+.mpop.pick { left: 10px; right: 10px; width: auto; max-height: 240px; }
+.mpop.pick.below { bottom: auto; top: calc(100% + 8px); }
+.mpop.pick .mo { padding-left: 10px; font: 12px var(--mono); }
+.mpop.pick .mg { text-transform: none; letter-spacing: 0; font: 12px var(--font); }
 
 /* ---------- Reading a chat ---------- */
 #turns { padding-top: 26px; }
@@ -321,6 +325,14 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .reply { margin: 0 0 6px; }
 .reply > .md, .out .md { color: var(--text); }
 .reply .foot, .foot { margin-top: 12px; color: var(--dim); }
+.reply-act { margin-top: 8px; }
+.reply-act .copy { font: 11px var(--mono); color: var(--dim); }
+.reply-act .copy:hover { color: var(--text); }
+.findbar { display: inline-flex; align-items: center; gap: 4px; }
+.findbar input { width: 160px; height: 26px; padding: 0 8px; background: none; border: 1px solid var(--line-2); color: var(--text); font: 12.5px var(--font); outline: 0; }
+.find-n { font: 11px var(--mono); color: var(--dim); min-width: 4.5em; }
+mark.hit { background: rgba(255,255,255,.16); color: inherit; }
+mark.hit.on { background: rgba(255,255,255,.28); }
 .note-r { color: var(--text-2); font-size: 13.5px; margin: 10px 0; }
 .worked { margin: 0 0 14px; font-size: 13px; }
 .worked > summary, .task > summary { display: flex; align-items: center; gap: 8px; color: var(--dim-text); }
@@ -329,6 +341,7 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .worked.live .wl::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; background: var(--yuzu); animation: blink 1s steps(2) infinite; }
 .task { margin-top: 8px; }
 .task .st { color: var(--dim); font: 10px var(--mono); }
+.task .st.bad { color: var(--red); }
 .task .body { margin: 10px 0 6px 18px; padding: 14px 16px; border: 1px solid var(--line); }
 .smsg .note { font-size: 14px; }
 .smsg .note.failed { color: var(--dim-text); }

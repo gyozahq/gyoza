@@ -238,8 +238,8 @@ def transfer(argv: list[str]) -> int:
 def _merged(result: dict, copy: str) -> dict:
     from . import tickets
 
-    if result["merged"]:
-        tickets.merged(str(Path(copy).expanduser()))
+    if result["merged"] and (note := tickets.merged(str(Path(copy).expanduser()))):
+        result["note"] = note
     return result
 
 
@@ -267,10 +267,20 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
         return 0
-    if argv[:2] == ["view", "changes"] and len(argv) == 3:
+    if argv[:2] == ["view", "changes"] and len(argv) in (3, 4):
         from . import chat
 
-        print(json.dumps(chat.changes(argv[2])))
+        print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
+        return 0
+    if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
+        from . import git
+
+        print(json.dumps(git.file_text(argv[2], argv[3], argv[4] if len(argv) == 5 else "")))
+        return 0
+    if argv[:2] == ["view", "files"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.listed(argv[2])))
         return 0
     if argv[:2] == ["view", "image"] and len(argv) == 3:
         from . import images
@@ -343,6 +353,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.loads()))
         return 0
+    if argv[:2] == ["view", "commands"] and len(argv) in (3, 4):
+        from . import commands
+
+        print(json.dumps(commands.listed(argv[2], argv[3] if len(argv) > 3 else "claude")))
+        return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
 
@@ -398,6 +413,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import local
 
         print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
+        return 0
+    if argv[:2] == ["view", "markdown"] and len(argv) == 3:
+        from . import local
+
+        print(json.dumps(local.markdown(argv[2]), default=str))
         return 0
     if argv[:1] == ["thread"]:
         from . import local

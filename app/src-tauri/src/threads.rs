@@ -17,6 +17,10 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const DAYS: f64 = 60.0; // how far back the thread list goes
 const LIVE: f64 = 30.0; // seconds after its last write that a chat still counts as running
+const STUCK: f64 = 3600.0; // the same, while a tool call has no result yet; after this it counts as stopped
+// user records nothing replies to: an interrupt, and what a local command printed
+const QUIET: [&str; 4] = ["[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>"];
+const ASKS: [&str; 3] = ["AskUserQuestion", "ask_user_question", "ExitPlanMode"]; // tools that wait for the person
 const MESSAGE: usize = 4000; // characters kept of one message
 const OUT: usize = 4000; // characters kept of one tool's input text or output
 const TEMP: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/var/folders"];
@@ -37,6 +41,10 @@ static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
 });
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+").unwrap());
 static IMAGE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^</?image(?: name=\[[^>]*)?>$\n?").unwrap());
+/// A slash command as Claude stores it: the name, then optional arguments.
+static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<command-name>\s*(/?[^<]*?)\s*</command-name>(?:\s*<command-message>.*?</command-message>)?(?:\s*<command-args>(.*?)</command-args>)?").unwrap()
+});
 /// A command inside a script that an older Codex ran.
 static CMD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"tools\.(exec_command|apply_patch|view_image)\(\{?\s*(?:cmd|input|path)?\s*:?\s*("(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap()
@@ -53,6 +61,7 @@ pub struct Thread {
     cwd: String,
     title: String,
     time: f64,
+    state: &'static str,
     #[serde(skip_serializing_if = "is_false")]
     pinned: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -137,7 +146,7 @@ fn is_zero(n: &f64) -> bool {
     *n == 0.0
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Step {
     Text {
@@ -150,10 +159,12 @@ enum Step {
     Tool(Tool),
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct Tool {
     name: String,
     input: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     out: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +173,12 @@ struct Tool {
     patch: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     images: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<Step>,
+    #[serde(skip)]
+    agent: Option<String>,
+    #[serde(skip)]
+    child: Option<String>,
 }
 
 pub struct Threads {
@@ -236,7 +253,7 @@ impl Threads {
 
     /// The chats being written right now, whoever started them.
     pub fn live(&self) -> Vec<Thread> {
-        self.chats(now() - LIVE)
+        self.chats(now() - STUCK).into_iter().filter(|c| c.state == "live").collect()
     }
 
     /// One chat in full. A file that has not changed after `since` is not read again.
@@ -254,9 +271,9 @@ impl Threads {
         let text = String::from_utf8_lossy(&text);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let (turns, session) = if tool == "codex" {
-            (codex_turns(&text, &self.home), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
+            (codex_turns(path, &text, &self.home, &self.codex), stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem)) // the file name ends with the session id
         } else {
-            (claude_turns(&text, &self.home), &*stem)
+            (claude_turns(path, &text, &self.home), &*stem)
         };
         let (moments, taught) = self.noticed(session);
         let mark = self.marks().remove(&id).unwrap_or_default();
@@ -391,7 +408,9 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
             if cwd.is_empty() {
                 cwd = text(&d["cwd"]);
             }
-            claude_request(&d["message"]["content"])
+            // A bare command such as /clear says nothing about the thread, so it is not its title.
+            let command = clean(&claude_text(&d["message"]["content"])).starts_with("<command-");
+            claude_request(&d["message"]["content"]).filter(|said| !command || said.contains(' '))
         } else {
             None
         };
@@ -401,7 +420,154 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         return None;
     }
     let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, pinned: false, archived: false })
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false })
+}
+
+/// The last records of a chat file, enough to see how the latest turn ended.
+fn tail(path: &Path) -> Vec<Value> {
+    let Ok(data) = fs::read(path) else { return vec![] };
+    let chunk = if data.len() > 65536 { &data[data.len() - 65536..] } else { &data };
+    let text = String::from_utf8_lossy(chunk);
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if data.len() > 65536 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines.into_iter().rev().take(120).collect::<Vec<_>>().into_iter().rev().filter_map(record).collect()
+}
+
+fn asked(text: &str) -> bool {
+    text.trim().ends_with('?')
+}
+
+fn claude_said(d: &Value) -> String {
+    let content = &d["message"]["content"];
+    if let Some(s) = content.as_str() {
+        return s.into();
+    }
+    list(content).iter().filter(|b| b["type"] == "text").map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n")
+}
+
+/// How a Claude chat's latest turn ended, and whether the file holds that end.
+fn claude_end(records: &[Value]) -> (&'static str, bool) {
+    let mut pending: HashMap<String, bool> = HashMap::new();
+    let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
+    let mut unread = false; // a message or tool result the agent has not replied to yet
+    for d in records {
+        let kind = d["type"].as_str().unwrap_or("");
+        if kind == "assistant" && !yes(&d["isSidechain"]) {
+            for b in list(&d["message"]["content"]) {
+                if b["type"] == "tool_use" {
+                    pending.insert(text(&b["id"]), b["name"].as_str().is_some_and(|n| ASKS.contains(&n)));
+                    unread = false;
+                } else if b["type"] == "text" {
+                    let x = text(&b["text"]);
+                    if !x.trim().is_empty() {
+                        (last_text, ended, closed, unread) = (x.trim().into(), "", false, false);
+                    }
+                }
+            }
+            if !d["error"].is_null() {
+                (ended, closed) = ("failed", true); // after the text, which is the error message itself
+            }
+        } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
+            let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
+            if !results.is_empty() {
+                unread = true;
+                for b in results {
+                    pending.remove(&text(&b["tool_use_id"]));
+                }
+            } else {
+                last_user = claude_said(d);
+                plan = d["permissionMode"] == "plan";
+                (last_text, ended, closed) = (String::new(), "", false);
+                unread = !QUIET.iter().any(|q| last_user.starts_with(q));
+                pending.clear();
+            }
+        } else if kind == "result" {
+            let failed = yes(&d["is_error"]) || !matches!(d["subtype"].as_str(), None | Some("success"));
+            (ended, closed) = (if failed { "failed" } else { "done" }, true);
+        }
+    }
+    if pending.values().any(|asks| *asks) {
+        return ("waiting", true);
+    }
+    if (!pending.is_empty() || unread) && !closed {
+        return ("running", false);
+    }
+    if ended != "failed" && (asked(&last_text) || (plan && ended == "done")) {
+        return ("waiting", true);
+    }
+    if !ended.is_empty() {
+        return (ended, closed);
+    }
+    if !last_text.is_empty() {
+        return ("done", false);
+    }
+    (if last_user.is_empty() { "done" } else { "failed" }, false)
+}
+
+/// How a Codex chat's latest turn ended, and whether the file holds that end.
+fn codex_end(records: &[Value]) -> (&'static str, bool) {
+    let (mut last_text, mut last_user, mut ended, mut closed) = (String::new(), String::new(), "", false);
+    let mut pending: HashSet<String> = HashSet::new();
+    let mut unread = false;
+    for d in records {
+        let p = &d["payload"];
+        let kind = p["type"].as_str().unwrap_or("");
+        if d["type"] == "response_item" && kind == "message" && matches!(p["role"].as_str(), Some("user" | "assistant")) {
+            let said = list(&p["content"]).iter().map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n");
+            let said = said.trim();
+            if p["role"] == "user" && !said.is_empty() && !said.starts_with("<environment_context>") && !said.starts_with("<user_instructions>") && !said.starts_with("# AGENTS.md") {
+                (last_user, last_text, ended, closed) = (said.into(), String::new(), "", false);
+                unread = !QUIET.iter().any(|q| said.starts_with(q));
+                pending.clear();
+            } else if p["role"] == "assistant" && !said.is_empty() {
+                (last_text, ended, closed, unread) = (said.into(), "", false, false);
+            }
+        } else if d["type"] == "response_item" && matches!(kind, "function_call" | "custom_tool_call") {
+            pending.insert(text(&p["call_id"]));
+            unread = false;
+        } else if d["type"] == "response_item" && matches!(kind, "function_call_output" | "custom_tool_call_output") {
+            pending.remove(&text(&p["call_id"]));
+            unread = true;
+        } else if d["type"] == "event_msg" && kind == "turn_aborted" {
+            pending.clear();
+            unread = false;
+        } else if d["type"] == "event_msg" && kind == "task_complete" {
+            (ended, closed) = (if p["error"].is_object() || p["error"].is_string() { "failed" } else { "done" }, true);
+        } else if matches!(d["type"].as_str(), Some("turn.failed" | "error")) || matches!(kind, "turn.failed" | "error") {
+            (ended, closed) = ("failed", true);
+        }
+    }
+    if (!pending.is_empty() || unread) && !closed {
+        return ("running", false);
+    }
+    if ended != "failed" && asked(&last_text) {
+        return ("waiting", true);
+    }
+    if !ended.is_empty() {
+        return (ended, closed);
+    }
+    if !last_text.is_empty() {
+        return ("done", false);
+    }
+    (if last_user.is_empty() { "done" } else { "failed" }, false)
+}
+
+/// Whether a thread is running, finished, failed, or waiting for an answer.
+fn state(path: &Path, tool: &str, at: f64) -> &'static str {
+    let records = tail(path);
+    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+    if ended == "waiting" || closed {
+        return ended;
+    }
+    if ended == "running" {
+        return if now() - at < STUCK { "live" } else { "failed" };
+    }
+    if now() - at < LIVE {
+        return "live";
+    }
+    ended
 }
 
 /// A chat's first request, for lists.
@@ -494,10 +660,30 @@ fn codex_text(content: &Value) -> String {
     list(content).iter().filter(|b| b.is_object()).map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n")
 }
 
+/// A slash-command envelope as `/name` plus arguments, or None if the text is not one.
+fn command_said(said: &str) -> Option<String> {
+    if !said.starts_with("<command-") {
+        return None;
+    }
+    let c = COMMAND.captures(said)?;
+    let mut name = c.get(1).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+    if name.is_empty() {
+        return Some(String::new());
+    }
+    if !name.starts_with('/') {
+        name.insert(0, '/');
+    }
+    let args = c.get(2).map(|m| m.as_str().trim()).unwrap_or("");
+    Some(if args.is_empty() { name } else { format!("{name} {args}") })
+}
+
 /// What the person asked, or None for text the tool put there itself.
 pub(crate) fn claude_request(content: &Value) -> Option<String> {
     let said = clean(&claude_text(content));
-    let own = ["<command-", "<local-command", "Caveat:"].iter().any(|s| said.starts_with(s));
+    if let Some(cmd) = command_said(&said) {
+        return (!cmd.is_empty()).then_some(cmd);
+    }
+    let own = ["<local-command", "Caveat:"].iter().any(|s| said.starts_with(s));
     (!said.is_empty() && !own).then_some(said)
 }
 
@@ -631,8 +817,12 @@ fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
 }
 
 /// Each person message with what the agent did after it, in order: its text, thinking and tool calls
-/// (input, output, and for edits the changed lines).
-fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
+/// (input, output, and for edits the changed lines). A helper's own file is all sidechain records.
+fn claude_turns(path: &Path, file: &str, home: &Path) -> Vec<Turn> {
+    claude_turns_from(path, file, home, false)
+}
+
+fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> Vec<Turn> {
     let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
@@ -642,7 +832,7 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
         if d["attachment"]["hookEvent"] == "SessionStart" {
             hooked.extend(hook_lines(&d["attachment"]["content"]));
         }
-        if yes(&d["isSidechain"]) || yes(&d["isMeta"]) {
+        if (yes(&d["isSidechain"]) && !sidechain) || yes(&d["isMeta"]) {
             continue;
         }
         let (msg, stamp) = (&d["message"], d["timestamp"].as_str().map(String::from));
@@ -671,6 +861,9 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                         [format!("@@ {start}")].into_iter().chain(list(&h["lines"]).iter().map(text))
                     }));
                 }
+                if let Some(agent) = d["toolUseResult"]["agentId"].as_str() {
+                    call.agent = Some(agent.into());
+                }
             }
         } else if d["type"] == "assistant" {
             let turn = out.len().wrapping_sub(1);
@@ -695,7 +888,12 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
                     }
                 } else if b["type"] == "tool_use" {
                     calls.insert(text(&b["id"]), (turn, t.steps.len()));
-                    t.tool(Tool { name: b["name"].as_str().unwrap_or("?").into(), input: input(&b["input"]), ..Tool::default() });
+                    t.tool(Tool {
+                        id: b["id"].as_str().map(String::from),
+                        name: b["name"].as_str().unwrap_or("?").into(),
+                        input: input(&b["input"]),
+                        ..Tool::default()
+                    });
                 }
             }
             if !msg["usage"].is_null() {
@@ -705,12 +903,15 @@ fn claude_turns(file: &str, home: &Path) -> Vec<Turn> {
             }
         }
     }
+    if !sidechain {
+        attach_claude_helpers(path, &mut out, home);
+    }
     finish(out, home)
 }
 
 /// claude_turns() for a Codex session file. Newer files record each finished step on its own;
 /// older ones only hold the scripts the agent ran, so commands are read out of those.
-fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
+fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
     let mut shown = Shown::new();
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
@@ -752,6 +953,7 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
             }
             ("event_msg", "item_completed") => {
                 let Some(mut tool) = codex_item(&p["item"]) else { continue };
+                tool.id = p["item"]["id"].as_str().map(String::from);
                 add_images(&mut tool, span, &t.cwd, &p["item"]["result"], &mut shown, home);
                 if p["item"]["type"] == "ImageView" {
                     // shown even if the file is older than this turn
@@ -765,7 +967,8 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
                 t.tool(tool);
             }
             ("response_item", "function_call" | "custom_tool_call") if !items => {
-                for tool in codex_script(p) {
+                for mut tool in codex_script(p) {
+                    tool.id = p["call_id"].as_str().map(String::from);
                     calls.insert(text(&p["call_id"]), (turn, t.steps.len()));
                     t.tool(tool);
                 }
@@ -776,11 +979,18 @@ fn codex_turns(file: &str, home: &Path) -> Vec<Turn> {
                 if let Some(call) = calls.get(&text(&p["call_id"])).and_then(|at| call_at(&mut out, *at)) {
                     call.out = Some(trim_text(&said, OUT));
                     add_images(call, span, &cwd, &p["output"], &mut shown, home);
+                    if call.name == "spawn_agent" {
+                        if let Some(got) = record(&said) {
+                            call.child = got["agent_id"].as_str().or(got["thread_id"].as_str()).map(String::from);
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
+    let mut seen = HashSet::from([path.to_path_buf()]);
+    attach_codex_helpers(&mut out, home, root, &mut seen);
     finish(out, home)
 }
 
@@ -813,8 +1023,102 @@ fn codex_item(it: &Value) -> Option<Tool> {
             ..tool(it["tool"].as_str().unwrap_or("?"), input(&it["arguments"]))
         },
         "ImageView" => tool("view image", json!({ "path": text(&it["path"]).trim_start_matches("file://") })),
+        "CollabAgentToolCall" if it["tool"] == "spawn_agent" => {
+            let prompt = text(&it["prompt"]);
+            let mut spawn = tool("spawn_agent", if prompt.is_empty() { json!({}) } else { json!({ "description": prompt, "prompt": prompt }) });
+            spawn.child = list(&it["receiver_thread_ids"]).first().map(text);
+            spawn
+        }
         _ => return None,
     })
+}
+
+/// Every helper trace under this Claude session, nested under the Agent call that started it.
+fn attach_claude_helpers(path: &Path, turns: &mut [Turn], home: &Path) {
+    let folder = path.with_extension("").join("subagents");
+    let Ok(entries) = fs::read_dir(&folder) else { return };
+    let mut traces: HashMap<String, Vec<Step>> = HashMap::new();
+    let mut by_call: HashMap<String, String> = HashMap::new();
+    for entry in entries.flatten() {
+        let trace = entry.path();
+        let name = trace.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !name.starts_with("agent-") || !name.ends_with(".jsonl") {
+            continue;
+        }
+        let agent = name.trim_start_matches("agent-").trim_end_matches(".jsonl").to_string();
+        let Ok(text) = fs::read_to_string(&trace) else { continue };
+        let steps = claude_turns_from(&trace, &text, home, true).into_iter().flat_map(|t| t.steps).collect();
+        traces.insert(agent.clone(), steps);
+        let meta = fs::read_to_string(folder.join(format!("agent-{agent}.meta.json"))).ok().and_then(|s| record(&s));
+        if let Some(call) = meta.as_ref().and_then(|m| m["toolUseId"].as_str()) {
+            by_call.insert(call.into(), agent);
+        }
+    }
+    for t in turns {
+        fill_claude(&mut t.steps, &traces, &by_call);
+    }
+}
+
+fn fill_claude(steps: &mut [Step], traces: &HashMap<String, Vec<Step>>, by_call: &HashMap<String, String>) {
+    for step in steps {
+        let Step::Tool(tool) = step else { continue };
+        let agent = tool.id.as_ref().and_then(|id| by_call.get(id)).cloned().or_else(|| tool.agent.clone());
+        if let Some(kids) = agent.as_ref().and_then(|a| traces.get(a)) {
+            let mut nested = kids.clone();
+            fill_claude(&mut nested, traces, by_call);
+            tool.steps = nested;
+        } else {
+            fill_claude(&mut tool.steps, traces, by_call);
+        }
+        tool.agent = None;
+    }
+}
+
+fn codex_file(root: &Path, thread: &str) -> Option<PathBuf> {
+    let mut found = None;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "jsonl") && p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(thread)) {
+                found = Some(p);
+            }
+        }
+    }
+    found
+}
+
+fn attach_codex_helpers(turns: &mut [Turn], home: &Path, root: &Path, seen: &mut HashSet<PathBuf>) {
+    for t in turns.iter_mut() {
+        attach_codex_steps(&mut t.steps, home, root, seen);
+    }
+}
+
+fn attach_codex_steps(steps: &mut [Step], home: &Path, root: &Path, seen: &mut HashSet<PathBuf>) {
+    for step in steps {
+        let Step::Tool(tool) = step else { continue };
+        attach_codex_steps(&mut tool.steps, home, root, seen);
+        if tool.name != "spawn_agent" {
+            continue;
+        }
+        let Some(child) = tool.child.take() else { continue };
+        let Some(other) = codex_file(root, &child) else { continue };
+        if !seen.insert(other.clone()) {
+            continue;
+        }
+        let Ok(file) = fs::read_to_string(&other) else { continue };
+        let mut nested = codex_turns(&other, &file, home, root);
+        attach_codex_helpers(&mut nested, home, root, seen);
+        if tool.out.is_none() {
+            tool.out = nested.iter().rev().flat_map(|t| t.steps.iter().rev()).find_map(|s| match s {
+                Step::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+        }
+        tool.steps = nested.into_iter().flat_map(|t| t.steps).collect();
+    }
 }
 
 /// The commands in a tool call of an older Codex file, or the call itself when it holds none.
@@ -879,7 +1183,6 @@ mod tests {
             json!({"type": "attachment", "attachment": {"type": "hook_success", "hookEvent": "SessionStart",
                 "content": format!("Print this first:\n```\n{banner}\n```")}}),
             json!({"type": "user", "isMeta": true, "cwd": "/x", "message": {"content": "not this"}}),
-            json!({"type": "user", "cwd": copy, "message": {"content": "<command-name>/clear</command-name>"}}),
             json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:05.678Z", "message": {"content": [
                 {"type": "text", "text": "<system-reminder>\nhidden</system-reminder> fix the header 🥟\nmail me@site.com, token: abc"}]}}),
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "message": {"usage": {"input_tokens": 5, "output_tokens": 7}, "content": [
@@ -890,6 +1193,8 @@ mod tests {
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}}),
             json!({"type": "user", "timestamp": "2026-01-02T03:04:08Z", "toolUseResult": {"structuredPatch": [{"oldStart": 3, "lines": ["-a", "+b", "   c"]}]},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": true, "content": [{"type": "text", "text": "no"}]}]}}),
+            json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:09Z", "message": {"content": "<command-name>/code-review</command-name>\n<command-message>code-review</command-message>\n<command-args>the header</command-args>"}}),
+            json!({"type": "assistant", "timestamp": "2026-01-02T03:04:10Z", "message": {"content": [{"type": "text", "text": "Looks fine."}]}}),
         ]) + "half a li");
 
         let said = |role: &str, text: &str| json!({"type": "response_item", "timestamp": "2026-01-02T03:04:05Z", "payload": {"type": "message", "role": role, "content": [{"text": text}]}});
@@ -947,10 +1252,21 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+        let reviewed = read(&format!("claude:{}", claude.display()), 0.0);
+        assert_eq!(reviewed["turns"][1]["request"], "/code-review the header");
 
         let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));
         assert!((used["all"]["cost"].as_f64().unwrap() - 0.00305).abs() < 1e-9);
+
+        // A persistent agent's turns count too, under its name and its project, and are not threads.
+        write(home.join(".gyoza/agents/scout/agent.json"), json!({"project": site}).to_string());
+        write(home.join(".gyoza/agents/scout/usage.jsonl"), lines(&[json!({"at": 5.0, "tool": "claude", "model": "claude-sonnet-5-6",
+            "usage": {"input_tokens": 200_000, "output_tokens": 1000}})]));
+        let with = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
+        assert_eq!((&with["all"]["total"], &with["sessions"]), (&json!(202_612), &used["sessions"]));
+        let one = crate::usage::report(&threads, 0.0, f64::MAX, site.to_str().unwrap(), "").unwrap();
+        assert_eq!(one["byAgent"]["scout"]["total"], 201_000);
 
         // Images: attached, inside the chat file, written by a command and named in the closing text.
         let at = |s: u64| UNIX_EPOCH + std::time::Duration::from_secs(1_767_323_045 + s); // 2026-01-02T03:04:05Z

@@ -23,10 +23,13 @@ SMALL = 80_000  # tokens: a colder session up to this size reloads for about wha
 
 
 def _load() -> dict:
+    """No file means no tickets. A file that can't be read is an error, so it is never saved over."""
     try:
         return json.loads(FILE.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {"counts": {}, "items": []}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Could not read the tickets file: {e}")
 
 
 @contextmanager
@@ -76,12 +79,16 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review")}, updated=time.time())
     return t
 
 
+def _review(t: dict) -> str:
+    return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
+
+
 def prompt(t: dict) -> str:
-    return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+    return "\n\n".join(x for x in (f"{t['id']}: {t['title']}\n\n{t['body']}".strip(), _review(t)) if x)
 
 
 def model_for(t: dict, tool: str) -> str:
@@ -105,12 +112,70 @@ def begin(tid: str) -> dict:
     return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
 
 
+def history(t: dict) -> list[dict]:
+    """Every thread this ticket has had, oldest first: [{"agent", "session", "chat"}]."""
+    out, seen = [], set()
+
+    def add(agent: str, session: str = "", chat: str = "") -> None:
+        agent, session, chat = agent or "", session or "", chat or ""
+        key = chat or (f"{agent}:{session}" if session else "")
+        if not key:
+            return
+        if key in seen or (session and f"{agent}:{session}" in seen):
+            for item in out:
+                if item["agent"] == agent and ((session and item["session"] == session) or (chat and item["chat"] == chat)):
+                    item["session"], item["chat"] = session or item["session"], chat or item["chat"]
+                    if item["chat"]:
+                        seen.add(item["chat"])
+                    if item["session"]:
+                        seen.add(f"{agent}:{item['session']}")
+                    return
+            return
+        seen.add(key)
+        if session:
+            seen.add(f"{agent}:{session}")
+        out.append({"agent": agent, "session": session, "chat": chat})
+
+    for item in t.get("history") or []:
+        if isinstance(item, dict):
+            add(item.get("agent", ""), item.get("session", ""), item.get("chat", ""))
+    raw = t.get("threads") or {}
+    if isinstance(raw, dict):
+        for agent, entry in raw.items():
+            for x in entry if isinstance(entry, list) else [entry]:
+                if isinstance(x, dict):
+                    add(agent, x.get("session", ""), x.get("chat", ""))
+    chat_id, agent = t.get("chat") or "", (t.get("chat") or "").partition(":")[0] or t.get("agent", "")
+    if (chat_id or t.get("session")) and not any(x["agent"] == agent for x in out):
+        add(agent, t.get("session", ""), chat_id)
+    return out
+
+
 def _threads(t: dict) -> dict:
-    """The ticket's thread with each agent that worked on it: {agent: {"session", "chat"}}."""
-    threads = dict(t.get("threads") or {})
-    if t["chat"] or t.get("session"):
-        threads.setdefault(t["chat"].partition(":")[0] or t["agent"], {"session": t.get("session", ""), "chat": t["chat"]})
+    """The newest thread with each agent that worked on it: {agent: {"session", "chat"}}."""
+    threads = {}
+    for item in history(t):
+        if item["agent"]:
+            threads[item["agent"]] = {"session": item["session"], "chat": item["chat"]}
     return threads
+
+
+def _remember(t: dict, agent: str, session: str = "", chat: str = "") -> dict:
+    """Adds this thread, or fills in the newest one with the same agent when it is the same session or chat."""
+    items = history(t)
+    last = next((x for x in reversed(items) if x["agent"] == agent), None)
+    same = bool(last) and (
+        (session and session == last["session"]) or (chat and chat == last["chat"])
+        or (session and not last["session"] and (not last["chat"] or not chat or chat == last["chat"]))
+        or (chat and not last["chat"] and (not last["session"] or not session or session == last["session"]))
+    )
+    if same:
+        last["session"], last["chat"] = session or last["session"], chat or last["chat"]
+    elif session or chat:
+        items.append({"agent": agent, "session": session or "", "chat": chat or ""})
+    t["history"] = items
+    t["threads"] = _threads({"history": items})
+    return t["threads"]
 
 
 def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
@@ -123,10 +188,13 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
         if chat or session:
             old = threads.get(agent, {"session": "", "chat": ""})
             kept = old["session"] if chat in ("", old["chat"]) else ""
-            threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
+            threads = _remember(t, agent, session or kept, chat or old["chat"])
+        else:
+            t["history"], t["threads"] = history(t), threads
         worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
-        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(), pid=0,
-                 status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
+                 updated=time.time(), pid=0, status="review" if worked else "todo",
+                 note="" if ok else limit or f"{agent.title()}: did not finish")
     return t
 
 
@@ -140,10 +208,9 @@ def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
         return
     with _change() as d:
         if t := mine(d):
-            threads = _threads(t)
-            threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
+            threads = _remember(t, tool, session, chat.saved(tool, session))
             # pid is this run's process while it goes, so a long run is not taken for a stopped one.
-            t.update(threads[tool], agent=tool, threads=threads, pid=0 if run else os.getpid(), updated=time.time())
+            t.update(threads[tool], agent=tool, threads=threads, history=t["history"], pid=0 if run else os.getpid(), updated=time.time())
             if run:
                 t.setdefault("runs", []).append(run)
 
@@ -188,12 +255,17 @@ def _cheap_to_resume(tool: str, session: str) -> bool:
     return time.time() - at < WARM or size <= SMALL
 
 
-def merged(copy: str) -> None:
-    """Called after a copy is merged back: its tickets are done."""
-    with _change() as d:
-        for t in d["items"]:
-            if t["copy"] == copy:
-                t.update(status="done", updated=time.time())
+def merged(copy: str) -> str:
+    """Called after a copy is merged back: its tickets are done. The merge has already happened, so a
+    failure here is returned as a note, not raised."""
+    try:
+        with _change() as d:
+            for t in d["items"]:
+                if t["copy"] == copy:
+                    t.update(status="done", updated=time.time())
+    except (OSError, SystemExit) as e:
+        return f"The ticket was not marked done. {e}"
+    return ""
 
 
 def _old_session(chat_id: str) -> str:
@@ -232,9 +304,10 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         resume = ""
     t = begin(tid)
     worked = bool(threads)
-    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
+    first = _handover(t, tool) if takes_over or (worked and not resume) else _review(t) if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads, pid=os.getpid(), **({"model": model} if model else {}))
+        found = _find(d, tid)
+        found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(), **({"model": model} if model else {}))
 
     class Tee(io.TextIOBase):
         last: dict = {}

@@ -1,42 +1,287 @@
 // The one place the screens talk to the engine: the desktop app and `gyoza web` both provide this bridge.
 type Channel = { onmessage: (line: string) => void }
-type Bridge = { core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel } }
+type Bridge = {
+  core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel }
+  event?: { listen: (name: string, on: (e: { payload?: unknown }) => void) => Promise<() => void> } // desktop only
+}
 
-const bridge = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__.core
+const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
+const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number }
-export type Project = { path: string; name: string; time: number; chats: Chat[] }
+export type ChatState = "live" | "done" | "failed" | "waiting"
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
+export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
-  | { t: "text" | "think"; text: string }
-  | { t: "tool"; name: string; input: Record<string, unknown> }
+  | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
+  | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
+      out?: string; error?: boolean; steps?: Step[] }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
+export type AgentEntry = { at: number } & (
+  | { kind: "person"; text: string; from?: string }
+  | { kind: "lead"; status: "ok" | "failed"; note: string }
+  | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
+)
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
+  goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
+  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
-export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[] }
-export type Ticket = { id: string; title: string; status: "todo" | "doing" | "review" | "done"; agent?: string }
-type Event = Step | { t: "done"; ok: boolean; chat?: string } | { t: "error"; text: string }
+export type PlanModel = { id: string; name: string; efforts?: string[] }
+export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
+export type TicketThread = { agent: string; session?: string; chat: string }
+export type Ticket = {
+  id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
+  agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
+  threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
+  history?: TicketThread[]
+}
+export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
+export type KnowledgeFile = {
+  path: string; status: "production" | "untested"; content: string; about?: string
+  lines?: number; loads?: Loads
+}
+export type MemoryFile = { path: string; lines: number; content: string; loads: Loads }
+export type Level = {
+  scope: string; label: string; files: KnowledgeFile[]
+  memory: {
+    profile: { preferences?: string[]; context?: string[] }
+    facts: { id?: string; content: string; evidence?: string[] }[]
+    episodes: { id?: string; situation: string; tried: string; outcome: string; evidence?: string[] }[]
+    notes: { id?: string; text: string; by?: string; at?: string; evidence?: string[] }[]
+  }
+  memory_file?: MemoryFile
+}
+export type Change = {
+  at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
+  before?: string | null; after?: string | null; kept?: string[]
+}
+export type Learning = {
+  changes: Change[]
+  noticed: { chat: string; at: number; count: number; first: string }[]
+  runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
+}
+export type TextChange = { path: string; before: string; after: string }
+export type Waiting = {
+  scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
+  changes?: TextChange[]
+}
+export type Used = { total: number; cost: number }
+export type Found = Chat & { snippet: string }
+export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
+export type Member = { name: string; where: string; seen?: number; unread?: number }
+export type ConnectorState = "on" | "sign-in" | "off"
+export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState }
+export type Workspace = {
+  name: string; local_only: boolean; me: { name: string }
+  members: { name: string; role: string; joined: number; you: boolean }[]
+  invites: { code: string; created: number }[]
+  sharing: Record<"chats" | "skills" | "knowledge", string>
+}
+export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
+export type Usage = {
+  all: Sum
+  sessions: number
+  agents: { tool: Tool; sessions: number; sum: Sum }[]
+  hours: [time: number, tool: Tool, tokens: number, cost: number][]
+  projects: string[]
+  byAgent: Record<string, Sum>
+  tickets: Record<string, Sum>
+  top: { id: string; title: string; sum: Sum }[]
+  runs: Partial<Record<"new" | "resumed" | "limit" | "failed", [runs: number, tokens: number]>>
+  waste: { limit: Sum; clash: Sum }
+  starts: { tool: Tool; sessions: number; tokens: number; parts: [name: string, tokens: number][] }[]
+  limits: { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }[]
+  unpriced: string[]
+}
+export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
+export type Event =
+  | Step
+  | { t: "session"; id: string }
+  | { t: "knowledge" | "setup" | "error"; text: string }
+  | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
+  | { t: "limit"; tool: Tool; text: string }
+  | { t: "done"; ok: boolean; chat?: string; limit?: string }
+export type FileChange = { path: string; status: string; committed: boolean; from?: string }
+export type Commit = { id: string; title: string; author: string; time: number }
+export type Changes = {
+  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean
+  diff: string; pending: string
+  files: FileChange[]
+  commits: Commit[]
+  history?: Commit[]
+  ahead: number; behind: number
+  conflicts: string[]
+}
+export type Script = { name: string; cmd: string }
+type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 
-const run = async <T>(...args: string[]) => JSON.parse(String(await bridge().invoke("gyoza", { args }))) as T
+const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
+const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+
+/** Whether a thread works in this folder as its own copy of a repo. */
+export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
+
+const tickets = (folder: string) => bridge().invoke("tickets_list", { folder }) as Promise<Ticket[]>
+const setTicket = (id: string, fields: Partial<Ticket>) => bridge().invoke("tickets_set", { id, fields }) as Promise<Ticket>
+
+/** A command that prints one event per line while it runs. */
+function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e: E) => void) {
+  const channel = new (bridge().Channel)()
+  channel.onmessage = (line) => {
+    try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
+  }
+  return bridge().invoke(command, { args, id, onEvent: channel })
+}
 
 export const gyoza = {
+  /** Tints the Mac window's glass; null follows the system. */
+  windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
+  allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
+  addProject: (where: string) => run<{ path: string }>("project", "add", where),
+  canPickFolder: () => "__TAURI_INTERNALS__" in window, // the folder picker is only in the desktop app
+  pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string) => bridge().invoke("threads_read", { id, since: 0 }) as Promise<Thread>,
-  tickets: (folder: string) => bridge().invoke("tickets_list", { folder }) as Promise<Ticket[]>,
+  markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
+  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
+  search: (query: string) => run<Found[]>("search", query),
+  shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
+  used: () => {
+    const until = Date.now() / 1000
+    return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
+      Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
+  },
+  copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
+  tickets,
+  setTicket,
+  addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
+  beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
+  addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
+  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string }) =>
+    text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`),
+  agentTurn: (name: string) => text("agent", "turn", name),
+  // "--" keeps a message that starts with a dash from being read as an option.
+  agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
+  agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
+  agentModel: (name: string, model: string) => text("agent", "model", name, model),
+  agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
+  agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
+  openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
+  levels: () => run<Level[]>("view", "knowledge"),
+  learning: () => run<Learning>("view", "curator"),
+  waiting: () => run<Waiting[]>("view", "waiting"),
+  approve: (w: Waiting) => text("approve", w.kind === "test" ? "test" : "live", w.scope),
+  drop: (scope: string, path: string) => text("drop", "--scope", scope, "--path", path),
+  remember: (text: string) => run<{ text: string }>("teach", "remember", text),
+  wrong: (text: string, where: string) => run<{ text: string }>("teach", "wrong", text, where),
+  exportKnowledge: () => run<{ path: string }>("export"),
+  reveal: (path: string) => text("export", "--reveal", path),
+  team: () => run<Member[]>("team"),
+  /** The address a cloud agent connects to. It holds that agent's key. */
+  teamLink: (name: string) => text("team", "link", name),
+  connectors: () => run<Connector[]>("view", "connectors"),
+  workspace: () => run<Workspace>("view", "workspace"),
+  changeWorkspace: (...args: string[]) => run<unknown>("workspace", ...args),
+  credit: (to?: "on" | "off") => run<{ on: boolean }>("git", "credit", ".", ...(to ? [to] : [])),
+  updateEngine: () => text("update"),
+  /** The version of a newer app, if there is one. With `install`, the app replaces itself and restarts. */
+  appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
+  usage: (days: number, project: string, tool: string) =>
+    bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
+  activity: () => run<{ weeks: Week[] }>("view", "activity"),
   stop: (id: string) => bridge().invoke("stop", { id }),
-  send(o: { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }, on: (e: Event) => void) {
-    const channel = new (bridge().Channel)()
-    channel.onmessage = (line) => {
-      try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
-    }
-    const args = [o.tool, o.folder, o.text, "--access", o.access, ...(o.resume ? ["--resume", o.resume] : []), ...(o.model ? ["--model", o.model] : [])]
-    return bridge().invoke("chat", { args, id: o.run, onEvent: channel })
+  /** What a new Claude thread loads that it can start without. */
+  loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
+  commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
+  /** A snapshot of the folder's files; the id is empty outside a repo. */
+  checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
+  rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),
+  endTicket: (id: string, o: { ok: boolean; tool: Tool; chat: string; limit: string }) =>
+    run("tickets", "end", id, `ok=${o.ok ? 1 : ""}`, `agent=${o.tool}`, `chat=${o.chat}`, `limit=${o.limit}`),
+  image: (path: string) => run<{ src: string }>("view", "image", path),
+  /** Saves a PNG given as base64 and returns where it is. */
+  saveImage: async (data: string) =>
+    (JSON.parse(String(await bridge().invoke("gyoza", { args: ["attach-image"], input: data }))) as { path: string }).path,
+  /** The system's file picker, or null in a browser, which cannot name files on the Mac. */
+  pickFiles: () =>
+    tauri().event
+      ? (bridge().invoke("plugin:dialog|open", { options: { multiple: true } }) as Promise<string[] | string | null>).then((f) => [f ?? []].flat())
+      : null,
+  /** Files dropped on the desktop window. Returns how to stop listening. */
+  onDrop(on: (paths: string[]) => void) {
+    const listening = tauri().event?.listen("tauri://drag-drop", (e) => {
+      const paths = e.payload && typeof e.payload === "object" && "paths" in e.payload ? (e.payload as { paths?: string[] }).paths : []
+      on(paths ?? [])
+    })
+    return () => void listening?.then((off) => off())
   },
+  /** Desktop or browser notice. `thread` is opened when the notice is clicked. */
+  async notify(title: string, body: string, thread?: string) {
+    try {
+      if ("__TAURI_INTERNALS__" in window) {
+        const allowed =
+          (await bridge().invoke("plugin:notification|is_permission_granted")) ||
+          (await bridge().invoke("plugin:notification|request_permission")) === "granted"
+        if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body, extra: thread ? { thread } : {} } })
+        return
+      }
+      if (!("Notification" in window)) return
+      const allowed = Notification.permission === "granted" || (await Notification.requestPermission()) === "granted"
+      if (!allowed) return
+      const notice = new Notification(title, { body })
+      notice.onclick = () => {
+        window.focus()
+        if (thread) dispatchEvent(new CustomEvent("open-thread", { detail: thread }))
+      }
+    } catch { /* notifications are off, or this window cannot show them */ }
+  },
+  /** Opens a thread when a desktop notification for it is clicked. */
+  onOpenThread(on: (id: string) => void) {
+    const listening = tauri().event?.listen("open-thread", (e) => {
+      if (typeof e.payload === "string" && e.payload) on(e.payload)
+    })
+    const fromBrowser = (e: globalThis.Event) => {
+      const id = (e as CustomEvent<string>).detail
+      if (id) on(id)
+    }
+    addEventListener("open-thread", fromBrowser)
+    return () => {
+      void listening?.then((off) => off())
+      removeEventListener("open-thread", fromBrowser)
+    }
+  },
+  /** Keeps the Mac awake while agents work. False when this window cannot do that. */
+  keepAwake: (on: boolean) =>
+    "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
+  send(o: {
+    run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
+    without: string[]; browser: boolean; files: string[]
+  }, on: (e: Event) => void) {
+    const flag = (name: string, value: string) => (value ? [name, value] : [])
+    const args = [
+      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...flag("--model", o.model),
+      ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), ...(o.browser ? ["--browser"] : []),
+      ...o.files.flatMap((f) => ["--attach", f]),
+    ]
+    return stream("chat", o.run, args, on)
+  },
+  files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
+  changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
+  file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
+  undo: (folder: string, path: string) => run("git", "undo", folder, path),
+  commit: (folder: string, message: string) => run("git", "commit", folder, message),
+  pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
+  merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
+  update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
+  scripts: (folder: string) => run<Script[]>("scripts", folder),
+  exec: (id: string, folder: string, cmd: string, on: (e: Output) => void) => stream("exec", id, [folder, cmd], on),
 }
 
 export function ago(seconds: number) {
@@ -44,5 +289,10 @@ export function ago(seconds: number) {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
 }
 
-export const isLive = (chat: { time: number }) => Date.now() / 1000 - chat.time < 30
+export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+/** A thread's first message as a name, without the tags tools add to it. */
+export const chatTitle = (title?: string) =>
+  (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
+export const usedText = (u: Used) =>
+  `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`

@@ -2,21 +2,22 @@
 title: Code map
 ---
 
-The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
 
 ## Python, `src/gyoza/`
 
 - `cli.py`: routes commands, background job, update.
-- `chat.py`: runs Claude Code and Codex, models, limits, changes, connectors.
-- `local.py`: finds and reads chats, search.
+- `chat.py`: runs Claude Code and Codex, models, limits, changes (including one commit), connectors. `reply_cost` prices one reply from its tokens.
+- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments.
+- `commands.py`: the `/` list for one agent in one folder.
 - `images.py`: images in chats.
-- `git.py`: copies, rewind, merge, pull request.
+- `git.py`: copies, rewind, merge, pull request, commit history, one file's text, and the file list for `@`.
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents.
 - `lead.py`: a project lead's turn.
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
-- `knowledge.py`: levels, approvals, export, weekly numbers.
+- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
 - `run.py`: project commands.
 - `web.py`: the app in a browser; allows only listed commands.
 - `__init__.py`: empty package file.
@@ -27,7 +28,7 @@ The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts
 - `threads.rs`: projects and chats. Twin of `local.py`.
 - `images.rs`: twin of `images.py`.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
-- `usage.rs`: tokens and cost from chat files and ticket runs. List prices are at the top. No Python twin.
+- `usage.rs`: tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top. No Python twin.
 
 Change twins together.
 
@@ -40,6 +41,11 @@ Change twins together.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
 - `app_update`: check for or install a new app.
+- `keep_awake`: keep the Mac awake while agents work, or let it sleep.
+
+## `app/web/`
+
+The newer screens. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 ## `app/ui/app.js`
 
@@ -59,9 +65,9 @@ One file, split by `// ----------` comments. Search for a function name.
 | Agents | `agent`, `newAgent` |
 | Projects and chats | `project`, `lead` |
 | Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
-| Reading a chat | `act`, `row`, `stepsHtml`, `chat` |
+| Reading a chat | `act`, `row`, `stepsHtml`, `chat`, `threadMatches`, `copyReply` |
 | Home | `home` |
-| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `composer`, `stream`, `wire`, `startChat`, `newProject` |
+| Talking to Claude Code or Codex | `fillModels` (model menu, access, Thread loads), `triggerAt`, `matchPath`, `rankItems`, `drawAutocomplete`, `composer`, `stream`, `wire`, `startChat`, `newProject` |
 | Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
 | Run | `showRun` |
 | Empty state | `empty` |

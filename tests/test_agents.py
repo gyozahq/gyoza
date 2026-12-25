@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -47,6 +48,10 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert state["good"] and "5-hour limit" in state["error"]
     assert agents.due(reset.timestamp()) == [] and agents.due(reset.timestamp() + 70) == ["scout"]
     assert cli.main(["agent", "model", "scout", "opus"]) == 0 and agents.overview()[0]["model"] == "opus"
+    later = []
+    for _ in range(2):
+        agents.turn("scout", lambda *a: later.append(a[2]) or '{"note": "kept", "tasks": []}', worker)
+    assert "person: Add the tax year too." in later[-1]  # still there after it was answered
     ran = []
     monkeypatch.setattr(agents, "turn", lambda name, **kw: ran.append(name) or {"note": "", "tasks": []})
     assert cli.main(["agent", "turn", "scout"]) == 0 and ran == ["scout"]  # runs by name, due or not
@@ -62,13 +67,53 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
         assert agents.overview()[0]["next"] == pytest.approx(time.time() + wait, abs=5)
 
     # Threads and workers start without the variables of Gyoza's own process, which keeps them itself.
+    # Each turn and worker records its tokens, also one the plan's limit stopped.
     monkeypatch.setenv("PYTHONPATH", "/gyoza/src")
     monkeypatch.setenv("GYOZA_BIN", "/gyoza/bin")
-    printed = ["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"']
-    monkeypatch.setattr(agents.subscription, "claude", lambda *a, **kw: {"result": subprocess.check_output(printed, text=True)})
-    assert subprocess.check_output(printed, text=True, env=chat._env()) == "[]\n"
-    assert agents._worker("claude-code", "print them", tmp_path) == "[]\n"
-    assert os.environ["PYTHONPATH"] == "/gyoza/src"
+    assert subprocess.check_output(["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"'], text=True, env=chat._env()) == "[]\n"
+    # A stand-in Claude Code. The prompts "first" and "second" wait so that their runs overlap.
+    claude = r"""#!/bin/sh
+wait_for() { for i in $(seq 200); do [ -e "$1" ] && return; sleep 0.05; done; }
+error=false; out=4
+case "$2" in
+  first) wait_for "HERE/second" ;;
+  second) out=5; touch "HERE/second"; wait_for "HERE/finish" ;;
+  limit) error=true ;;
+esac
+echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": $out}, \"modelUsage\": {\"claude-sonnet-5-6\": {\"outputTokens\": $out}}}"
+"""
+    events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
+              {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
+    (tmp_path / "bin").mkdir()
+    for name, script in (("claude", claude.replace("HERE", str(tmp_path))),
+                         ("codex", "#!/bin/sh\n" + "".join(f"echo '{json.dumps(e)}'\n" for e in events))):
+        (tmp_path / "bin" / name).write_text(script)
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    ws = agents.root() / "scout" / "workspace"
+    other = agents.new("other", "Watch.") / "workspace"
+    used = lambda w: [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"])  # noqa: E731
+                      for u in map(json.loads, (w.parent / "usage.jsonl").read_text().splitlines())]
+    agents._lead("claude-code", "system", "plan", ws)
+    agents._worker("codex", "work", ws, "gpt-6.1-sol")
+    with pytest.raises(agents.subscription.SubscriptionError):
+        agents._worker("claude-code", "limit", ws)
+    assert used(ws) == [("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2),
+                        ("worker", "claude", "claude-sonnet-5-6", 4)]
+
+    # Two runs overlap and the one started first ends first: one line each, and nothing left changed.
+    said = []
+    first = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "first", ws)))
+    second = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "second", other)))
+    first.start()
+    second.start()
+    first.join()
+    (tmp_path / "finish").touch()
+    second.join()
+    assert said == ["[]", "[]"]
+    assert used(ws)[3:] == [("worker", "claude", "claude-sonnet-5-6", 4)]
+    assert used(other) == [("worker", "claude", "claude-sonnet-5-6", 5)]
+    assert agents.subscription.subprocess is subprocess and os.environ["PYTHONPATH"] == "/gyoza/src"
 
 
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):
@@ -89,6 +134,17 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     tickets.update("APP-1", status="review", agent="claude")
     assert cli.main(["agent", "new", "app-lead", "--project", str(repo), "--runs", "1"]) == 0
 
+    # A check the reviewer could not run waits for the person: no merge, no new run, no second review.
+    asked = []
+    unrun = '{"ok": false, "ran": "pytest: 1 passed", "notes": "", "person": ["Open Settings"]}'
+    again = '{"note": "go", "actions": [{"do": "review", "ticket": "APP-1"}]}'
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
+    held = tickets.all_tickets()[0]
+    assert len(asked) == 1 and "No file changed" not in asked[0]
+    assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and not (repo / "done.txt").exists()
+    agents._write("app-lead", {"kind": "person", "text": "Settings works. Review APP-1 again."})
+
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
@@ -104,7 +160,74 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     # A run started from the app is known to be alive however long it takes.
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
     assert lead.alive({**tickets.all_tickets()[1], "updated": 0})
+    # A rule the person gave stays with the lead, and a review that finds no free slot is kept whole.
+    agents._write("app-lead", {"kind": "person", "text": "Always do APP-3 before APP-4."})
+    (Path(tickets.begin("APP-3")["copy"]) / "footer.txt").write_text("half a footer\n")
+    tickets.update("APP-3", status="review", agent="claude", session="s3")
+    notes = "The footer is half done. " * 40 + "To finish it, add the year."
+    lead.turn("app-lead", lead=lambda *a: '{"note": "ok, APP-3 first", "actions": [{"do": "review", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a), reviewer=lambda *a: json.dumps({"ok": False, "ran": "pytest", "notes": notes}))
+    assert len(started) == 1  # no free slot
+    for _ in range(45):
+        agents._write("app-lead", {"kind": "worker", "title": "later work", "status": "done"})
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or '{"note": "waiting", "actions": []}')
+    assert "person: Always do APP-3 before APP-4." in shown[-1] and "you: ok, APP-3 first" in shown[-1]
+    # The run that starts later, continuing its thread, is given all of the review.
+    tickets.update("APP-2", status="done")
+    lead.turn("app-lead", lead=lambda *a: '{"note": "go", "actions": [{"do": "run", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a))
+    sent = []
+    monkeypatch.setattr(tickets, "_cheap_to_resume", lambda *a: True)
+    monkeypatch.setattr(chat, "send", lambda tool, folder, text, *a, **kw: sent.append(text) or 0)
+    tid, tool, say = started[-1]
+    tickets.run(tid, tool, say=say)
+    assert tid == "APP-3" and notes in sent[0]
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
+
+
+def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    agents.new("scout", "Watch the repo.")
+    seen = []
+
+    def lead(plan, system, prompt, cwd, model):
+        seen.append(prompt)
+        return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}'
+
+    agents.turn("scout", lead, lambda *a: 'I tried.\n{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
+    agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
+    assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
+    assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
+
+
+def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "One")
+    tickets.add(str(repo), "Two")
+    agents.new("app-lead", agents.LEAD_GOAL, project=str(repo))
+    start = lambda tid: '{"note": "go", "actions": [{"do": "run", "ticket": "%s"}]}' % tid  # noqa: E731
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-1"), spawn=lambda *a: None)
+    started = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
+    assert started["status"] == "running" and started["ticket"] == "APP-1"
+    tickets.end("APP-1", ok=True, agent="claude")
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-1")["status"] == "done"
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-2"), spawn=lambda *a: None)
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")["status"] == "running"
+    tickets.end("APP-2", ok=False, agent="claude")
+    ended = next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")
+    assert ended["status"] == "failed" and "did not finish" in ended["result"]
 
 
 # Stands in for both claude and codex: notes how it was run, sends a message of its own, then answers.

@@ -1,5 +1,5 @@
-// Tokens and cost, read from the chat files Claude Code and Codex keep on this machine and from the
-// runs recorded on tickets. A file is parsed once and again only after it changes.
+// Tokens and cost, read from the chat files Claude Code and Codex keep on this machine, from what
+// persistent agents record about their turns, and from the runs recorded on tickets. A file is parsed once and again only after it changes.
 
 use crate::threads::{self, Threads};
 use crate::tickets::{Ticket, Tickets};
@@ -93,6 +93,11 @@ impl Tokens {
 
 /// What one model call costs at list price, and what its cache reads saved. None for a model without a price.
 pub fn price(model: &str, t: &Tokens) -> Option<(f64, f64)> {
+    rated(model, t, t.prompt())
+}
+
+/// As `price`, with the length of the longest single prompt given apart from the counts.
+fn rated(model: &str, t: &Tokens, prompt: i64) -> Option<(f64, f64)> {
     let name = model.split('[').next().unwrap_or(model);
     let name = match name.rsplit_once('-') {
         Some((base, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => base,
@@ -100,9 +105,9 @@ pub fn price(model: &str, t: &Tokens) -> Option<(f64, f64)> {
     };
     let mut p = PRICES.iter().find(|(m, _)| *m == name)?.1;
     // Long prompts cost more for these: every rate for Haiku, input and output separately for OpenAI.
-    if name == "claude-haiku-5-5" && t.prompt() > 100_000 {
+    if name == "claude-haiku-5-5" && prompt > 100_000 {
         p = p.map(|x| x * 5.0);
-    } else if name.starts_with("gpt-") && name != "gpt-5.3-codex" && t.prompt() > 272_000 {
+    } else if name.starts_with("gpt-") && name != "gpt-5.3-codex" && prompt > 272_000 {
         p = [p[0] * 2.0, p[1] * 2.0, p[2] * 2.0, p[3] * 2.0, p[4] * 1.5];
     }
     let m = |tokens: i64, rate: f64| tokens as f64 * rate / 1e6;
@@ -119,6 +124,14 @@ struct Call {
     t: Tokens,
     limit: bool,
     clash: bool,
+    /// The counts add up several model calls, so their sum says nothing about any one prompt's length.
+    summed: bool,
+}
+
+impl Call {
+    fn price(&self) -> Option<(f64, f64)> {
+        rated(&self.model, &self.t, if self.summed { 0 } else { self.t.prompt() })
+    }
 }
 
 /// What a new Claude session had loaded before its first reply. Sizes are characters.
@@ -220,7 +233,7 @@ fn claude_file(text: &str, sub: bool) -> FileUse {
                     out.start = Some(Start { at: at(&d), tokens: t.prompt(), parts: std::mem::take(&mut parts) });
                 }
                 seen.insert(key, out.calls.len());
-                out.calls.push(Call { key, at: at(&d), model: threads::text(&msg["model"]), t, limit: false, clash });
+                out.calls.push(Call { key, at: at(&d), model: threads::text(&msg["model"]), t, limit: false, clash, summed: false });
             }
             _ => {}
         }
@@ -262,7 +275,7 @@ fn codex_file(text: &str, session: &str) -> FileUse {
                 let key = hashed((session, line));
                 let t = Tokens::codex(usage);
                 out.start.get_or_insert_with(|| Start { at: at(&d), tokens: t.prompt(), parts: BTreeMap::new() });
-                out.calls.push(Call { key, at: at(&d), model: model.clone(), t, limit: false, clash });
+                out.calls.push(Call { key, at: at(&d), model: model.clone(), t, limit: false, clash, summed: false });
             }
             _ => {}
         }
@@ -308,6 +321,25 @@ fn parsed(path: &Path, tool: &str) -> Option<Arc<FileUse>> {
     Some(found)
 }
 
+/// What persistent agents recorded: each one's name, its project or workspace, and its turns by tool.
+fn agent_calls(home: &Path) -> Vec<(String, String, &'static str, Call)> {
+    let mut out = Vec::new();
+    for dir in fs::read_dir(home.join(".gyoza/agents")).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Ok(text) = fs::read_to_string(dir.join("usage.jsonl")) else { continue };
+        let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let cfg = fs::read_to_string(dir.join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        let folder = cfg.map(|c| threads::text(&c["project"])).filter(|p| !p.is_empty())
+            .unwrap_or_else(|| dir.join("workspace").to_string_lossy().into_owned());
+        for d in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            let (kind, t) = if d["tool"] == "codex" { ("codex", Tokens::codex(&d["usage"])) } else { ("claude", Tokens::claude(&d["usage"])) };
+            let at = d["at"].as_f64().unwrap_or(0.0);
+            let call = Call { key: 0, at, model: threads::text(&d["model"]), t, limit: false, clash: false, summed: true };
+            out.push((name.clone(), folder.clone(), kind, call));
+        }
+    }
+    out
+}
+
 /// Totals over some model calls.
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct Sum {
@@ -324,7 +356,7 @@ pub struct Sum {
 
 impl Sum {
     fn add(&mut self, c: &Call) {
-        let (t, (cost, saved)) = (&c.t, price(&c.model, &c.t).unwrap_or_default());
+        let (t, (cost, saved)) = (&c.t, c.price().unwrap_or_default());
         self.total += t.prompt() + t.output;
         self.input += t.input;
         self.read += t.read;
@@ -400,6 +432,7 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
     let mut homes: HashMap<String, String> = HashMap::new();
     let mut projects: BTreeSet<String> = BTreeSet::new();
     let mut seen: HashMap<u64, usize> = HashMap::new();
+    let recorded = agent_calls(threads.home());
     let mut calls: Vec<(&str, String, &str, Call)> = Vec::new(); // agent, chat, folder, call
     let (mut codex_plan, mut claude_plan) = (None::<(f64, Value)>, None::<(f64, Value)>);
     let mut starts: BTreeMap<&str, (i64, i64, BTreeMap<&'static str, usize>)> = BTreeMap::new();
@@ -436,7 +469,18 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
         }
     }
 
+    // Agent turns belong to no chat: they are listed with an empty chat id and the agent's name as folder.
+    for (name, home, kind, c) in &recorded {
+        if threads.is_project(Path::new(home)) {
+            projects.insert(home.clone());
+        }
+        if (project.is_empty() || home == project) && (tool.is_empty() || *kind == tool) && c.at >= since && c.at < until {
+            calls.push((*kind, String::new(), name.as_str(), c.clone()));
+        }
+    }
+
     let (mut all, mut limit, mut clash) = (Sum::default(), Sum::default(), Sum::default());
+    let mut by_agent: BTreeMap<&str, Sum> = BTreeMap::new();
     let mut agents: BTreeMap<&str, Sum> = BTreeMap::new();
     let mut hours: BTreeMap<(i64, &str), (i64, f64)> = BTreeMap::new();
     let mut chats: HashMap<String, (&str, Sum)> = HashMap::new();
@@ -446,16 +490,20 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
         all.add(c);
         agents.entry(kind).or_default().add(c);
         let hour = hours.entry(((c.at / 3600.0) as i64 * 3600, kind)).or_default();
-        (hour.0, hour.1) = (hour.0 + c.t.prompt() + c.t.output, hour.1 + price(&c.model, &c.t).map_or(0.0, |p| p.0));
-        chats.entry(chat.clone()).or_insert((kind, Sum::default())).1.add(c);
-        folders.entry(cwd).or_default().add(c);
+        (hour.0, hour.1) = (hour.0 + c.t.prompt() + c.t.output, hour.1 + c.price().map_or(0.0, |p| p.0));
+        if chat.is_empty() {
+            by_agent.entry(cwd).or_default().add(c);
+        } else {
+            chats.entry(chat.clone()).or_insert((kind, Sum::default())).1.add(c);
+            folders.entry(cwd).or_default().add(c);
+        }
         if c.limit {
             limit.add(c);
         }
         if c.clash {
             clash.add(c);
         }
-        if price(&c.model, &c.t).is_none() {
+        if c.price().is_none() {
             unpriced.insert(c.model.clone());
         }
     }
@@ -487,6 +535,7 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
         "agents": agents,
         "hours": hours.into_iter().map(|((t, tool), (n, cost))| json!([t, tool, n, cost])).collect::<Vec<_>>(),
         "projects": projects,
+        "byAgent": by_agent,
         "tickets": by_ticket,
         "chats": chat_sums,
         "top": top,

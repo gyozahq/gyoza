@@ -1,4 +1,568 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, FileDiffIcon, Maximize2Icon, Minimize2Icon,
+  SquareArrowOutUpRightIcon, SquareIcon, Undo2Icon,
+} from "lucide-react"
+import { useEffect, useState, useSyncExternalStore } from "react"
+
+import { Diff, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
+import { cn } from "@/lib/utils"
+
+const useChanges = (folder: string, busy: boolean) =>
+  useQuery({ queryKey: ["changes", folder], queryFn: () => gyoza.changes(folder), refetchInterval: busy ? 2_500 : 15_000 })
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
+const sentence = (problem: unknown) => String(problem).replace(/^Error: /, "")
+const TREE = 8
+
+/** Opens and closes the panel, and says how many files changed. */
+export function ChangesButton({ folder, busy, open, onClick }: { folder: string; busy: boolean; open: boolean; onClick: () => void }) {
+  const { data, refetch } = useChanges(folder, busy)
+  useEffect(() => {
+    if (!busy) void refetch() // one last look when the agent stops
+  }, [busy, refetch])
+  const pending = data?.files.filter((f) => !f.committed).length ?? 0
+  return (
+    <Button variant={open ? "secondary" : "ghost"} size="sm" aria-pressed={open} onClick={onClick}>
+      <FileDiffIcon /> Changes
+      {pending > 0 && <span className="text-muted-foreground tabular-nums">{pending}</span>}
+    </Button>
+  )
+}
+
+type Props = {
+  folder: string
+  busy: boolean
+  onAsk: (text: string) => void
+  wide?: boolean
+  onWide?: (wide: boolean) => void
+  focus?: string
+  tab?: "changes" | "run"
+  onTab?: (tab: "changes" | "run") => void
+}
+
 /** The panel beside a thread: what changed in its folder, and running the project. */
-export function ThreadPanel({ folder }: { folder: string }) {
-  return <div data-folder={folder} />
+export function ThreadPanel(props: Props) {
+  const running = useRun(props.folder)?.code === null
+  return (
+    <Tabs value={props.tab ?? "changes"} onValueChange={(tab) => { if (tab === "changes" || tab === "run") props.onTab?.(tab) }} className="h-full min-h-0 gap-0">
+      <div className="flex h-12 shrink-0 items-center px-3" data-tauri-drag-region>
+        <TabsList>
+          <TabsTrigger value="changes">Changes</TabsTrigger>
+          <TabsTrigger value="run">Run{running && <span className="size-1.5 rounded-full bg-live" />}</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="changes" className="min-h-0 overflow-y-auto px-3 pb-6 scrollbar-thin">
+        <ChangesTab key={props.folder} {...props} />
+      </TabsContent>
+      <TabsContent value="run" className="flex min-h-0 flex-col gap-3 px-3 pb-3">
+        <RunTab key={props.folder} {...props} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+// ---------- Changes ----------
+
+const written = new Map<string, Note[]>() // notes not yet sent, kept while the panel is closed
+const merged = new Map<string, string>() // copies that were merged away, and into what
+
+function Nothing({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Empty className="flex-none py-10">
+      <EmptyHeader>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{children}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  )
+}
+
+/** A button that asks before it goes ahead. */
+function Confirm({ title, about, yes, onYes, children }: { title: string; about: string; yes: string; onYes: () => void; children: React.ReactElement }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger render={children} />
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{about}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => { setOpen(false); onYes() }}>{yes}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+/** Files a merge stopped on, with the next step. */
+function Conflicts({ text, files, children }: { text: string; files: string[]; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-xl border border-wait/50 p-3">
+      <p>{text}</p>
+      <ul className="font-mono text-xs break-all text-wait">{files.map((f) => <li key={f}>{f}</li>)}</ul>
+      {children}
+    </div>
+  )
+}
+
+function bar(data: Changes) {
+  const bits = [data.branch || "no branch"]
+  if (data.base) bits.push(`from ${data.base}`)
+  if (data.ahead) bits.push(`${data.ahead} ahead`)
+  if (data.behind) bits.push(`${data.behind} behind`)
+  return bits.join(" · ")
+}
+
+function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
+  const { data, error, isPending } = useChanges(folder, busy)
+  const [notes, setNotes] = useState(() => written.get(folder) ?? [])
+  const [view, setView] = useState<View>(readView)
+  const [commit, setCommit] = useState("")
+  const [picked, setPicked] = useState(focus ?? "")
+  const keep = (next: Note[]) => { written.set(folder, next); setNotes(next) }
+  const shown = useQuery({
+    queryKey: ["changes", folder, commit],
+    queryFn: () => gyoza.changes(folder, commit),
+    enabled: !!commit,
+  })
+
+  const local = (path: string) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path)
+  useEffect(() => { if (focus) { setPicked(local(focus)); setCommit("") } }, [focus, folder])
+
+  if (isPending) return <div className="flex flex-col gap-2"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-9" /></div>
+  if (!data) return <p className="text-destructive">Could not read the changes. {sentence(error)}</p>
+  if (!data.git) {
+    return merged.has(folder)
+      ? <Nothing title="Merged">The work is now in {merged.get(folder)}, and this thread's copy is removed.</Nothing>
+      : <Nothing title="Nothing to compare">This folder is not a git repo.</Nothing>
+  }
+
+  const pending = data.files.filter((f) => !f.committed)
+  const diffs = parseDiff(commit ? (shown.data?.pending || shown.data?.diff || "") : (data.pending || data.diff))
+  const files = commit ? (shown.data?.files ?? []) : pending
+  const names = files.map((f) => f.path)
+  const current = names.includes(picked) ? picked : names[0] ?? ""
+  const at = Math.max(0, names.indexOf(current))
+  const send = () => {
+    onAsk("Please address these notes on your changes:\n" + notes.map((n) => `- ${n.file}:${n.line} (\`${n.code.slice(0, 80)}\`): ${n.text}`).join("\n"))
+    keep([])
+  }
+  const pickView = (next: View) => { saveView(next); setView(next) }
+  const step = (d: number) => { if (names.length) setPicked(names[(at + d + names.length) % names.length]) }
+
+  return (
+    <div className={cn("flex flex-col gap-3", wide && "h-full min-h-0")}>
+      <div className="flex flex-col gap-2">
+        <p className="text-xs text-muted-foreground">{bar(data)}</p>
+        <div className="flex flex-wrap items-center gap-2">
+        <Tabs value={view} onValueChange={(v) => pickView(v === "split" ? "split" : "unified")}>
+          <TabsList>
+            <TabsTrigger value="unified">Unified</TabsTrigger>
+            <TabsTrigger value="split">Side by side</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {wide && names.length > 1 && (
+          <>
+            <Button size="icon-xs" variant="ghost" aria-label="Previous file" onClick={() => step(-1)}><ChevronLeftIcon /></Button>
+            <Button size="icon-xs" variant="ghost" aria-label="Next file" onClick={() => step(1)}><ChevronRightIcon /></Button>
+          </>
+        )}
+        {onWide && (
+          <Button size="icon-xs" variant="ghost" aria-label={wide ? "Close full width" : "Open full width"} onClick={() => onWide(!wide)}>
+            {wide ? <Minimize2Icon /> : <Maximize2Icon />}
+          </Button>
+        )}
+        </div>
+      </div>
+      {notes.length > 0 && (
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={send}>Send {plural(notes.length, "note")} to the agent</Button>
+          <Button size="sm" variant="ghost" onClick={() => keep([])}>Discard</Button>
+        </div>
+      )}
+      {!commit && <Actions folder={folder} data={data} busy={busy} onAsk={onAsk} />}
+      {!pending.length && !data.commits.length && (
+        <Nothing title="No changes">{data.base ? `Nothing is different from ${data.base}.` : "Nothing is different from the last commit."} What the agent changes shows here.</Nothing>
+      )}
+      {wide ? (
+        <div className="grid min-h-0 flex-1 grid-cols-[16rem_1fr] gap-3">
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto scrollbar-thin">
+            <FileList folder={folder} files={files} diffs={diffs} busy={busy} notes={notes} onNote={(n) => keep([...notes, n])}
+              view={view} picked={current} onPick={setPicked} wide rev={commit || undefined} />
+            <History data={data} commit={commit} onCommit={setCommit} wide />
+          </div>
+          <Picked folder={folder} file={files.find((f) => f.path === current)} diffs={diffs} notes={notes}
+            onNote={(n) => keep([...notes, n])} view={view} rev={commit || (files.find((f) => f.path === current)?.status === "D" ? "HEAD" : undefined)} />
+        </div>
+      ) : (
+        <>
+          {!commit && pending.length > 0 && (
+            <section className="flex flex-col gap-1.5">
+              <h2 className="text-xs font-medium text-muted-foreground">Uncommitted</h2>
+              <FileList folder={folder} files={pending} diffs={parseDiff(data.pending || data.diff)} busy={busy} notes={notes}
+                onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev={undefined} />
+            </section>
+          )}
+          {!commit && focus && !pending.some((f) => f.path === local(focus)) && data.files.some((f) => f.path === local(focus)) && (
+            <FileList folder={folder} files={data.files.filter((f) => f.path === local(focus))} diffs={parseDiff(data.diff)} busy={busy} notes={notes}
+              onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev="HEAD" />
+          )}
+          <History data={data} commit={commit} onCommit={setCommit} />
+          {commit && shown.isPending && <Skeleton className="h-9" />}
+          {commit && shown.error && <p className="text-destructive">Could not read that commit. {sentence(shown.error)}</p>}
+          {commit && shown.data && (
+            <FileList folder={folder} files={shown.data.files} diffs={parseDiff(shown.data.diff)} busy={busy} notes={notes}
+              onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev={commit} />
+          )}
+        </>
+      )}
+      {data.cut && <p className="text-xs text-muted-foreground">The changes are too long to show in full. Open a file to see the rest.</p>}
+    </div>
+  )
+}
+
+function History({ data, commit, onCommit, wide }: {
+  data: Changes; commit: string; onCommit: (id: string) => void; wide?: boolean
+}) {
+  const own = data.commits.length > 0  // otherwise the folder's earlier commits
+  const shown = own ? data.commits : data.history ?? []
+  if (!shown.length) return null
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h2 className="text-xs font-medium text-muted-foreground">History{own && data.base ? ` since ${data.base}` : ""}</h2>
+      <div className="divide-y overflow-hidden rounded-xl border bg-card">
+        {shown.map((c) => (
+          <button key={c.id} type="button" onClick={() => onCommit(commit === c.id ? "" : c.id)}
+            className={cn("flex w-full items-baseline gap-2 px-2 py-1.5 text-left hover:bg-muted", commit === c.id && "bg-muted")}>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.id}</span>
+            <span className="min-w-0 flex-1 truncate">{c.title}</span>
+            {!wide && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{c.author}</span>}
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.time ? ago(c.time) : ""}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function FileList({ folder, files, diffs, busy, notes, onNote, view, picked, onPick, wide, rev }: {
+  folder: string; files: FileChange[]; diffs: Map<string, FileDiff>; busy: boolean; notes: Note[]
+  onNote: (n: Note) => void; view: View; picked: string; onPick: (path: string) => void; wide?: boolean; rev?: string
+}) {
+  if (!files.length) return <p className="px-1 text-xs text-muted-foreground">No files in this change.</p>
+  const rows = files.length >= TREE ? tree(files) : files.map((file) => ({ file, depth: 0, dir: "" }))
+  return (
+    <div className="divide-y overflow-hidden rounded-xl border bg-card">
+      {rows.map((row) => row.dir
+        ? <p key={row.dir} className="truncate px-2 py-1 font-mono text-xs text-muted-foreground" style={{ paddingLeft: 8 + row.depth * 12 }}>{row.dir.split("/").filter(Boolean).pop()}/</p>
+        : (
+          <FileRow key={row.file!.path} folder={folder} file={row.file!} diff={diffs.get(row.file!.path)} busy={busy} notes={notes}
+            onNote={onNote} view={view} open={wide ? false : picked === row.file!.path} picked={picked === row.file!.path}
+            onPick={() => onPick(row.file!.path)} wide={wide} rev={rev ?? (row.file!.status === "D" ? "HEAD" : undefined)} depth={row.depth} />
+        ))}
+    </div>
+  )
+}
+
+function tree(files: FileChange[]) {
+  const rows: { file?: FileChange; depth: number; dir: string }[] = []
+  const seen = new Set<string>()
+  for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+    const parts = file.path.split("/")
+    for (let n = 0; n < parts.length - 1; n++) {
+      const dir = parts.slice(0, n + 1).join("/")
+      if (!seen.has(dir)) { seen.add(dir); rows.push({ depth: n, dir }) }
+    }
+    rows.push({ file, depth: parts.length - 1, dir: "" })
+  }
+  return rows
+}
+
+function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, onPick, wide, rev, depth }: {
+  folder: string
+  file: FileChange
+  diff?: FileDiff
+  busy: boolean
+  notes: Note[]
+  onNote: (n: Note) => void
+  view: View
+  open: boolean
+  picked: boolean
+  onPick: () => void
+  wide?: boolean
+  rev?: string
+  depth: number
+}) {
+  const queries = useQueryClient()
+  const [error, setError] = useState("")
+  const [shown, setShown] = useState(open)
+  const source = useQuery({
+    queryKey: ["file", folder, file.path, rev ?? ""],
+    queryFn: () => gyoza.file(folder, file.path, rev),
+    enabled: shown || !!wide,
+  })
+  useEffect(() => { if (open) setShown(true) }, [open])
+  const name = file.path.slice(file.path.lastIndexOf("/") + 1)
+  const isNew = file.status === "A"
+  const act = async (work: () => Promise<unknown>) => {
+    setError("")
+    try { await work() } catch (problem) { setError(sentence(problem)) }
+    await queries.invalidateQueries({ queryKey: ["changes", folder] })
+  }
+  const label = (
+    <>
+      <span className="w-4 shrink-0 text-center font-mono text-xs text-muted-foreground">{file.status}</span>
+      <span className="min-w-0 flex-1 truncate" title={file.from ? `${file.from} → ${file.path}` : file.path}>
+        {file.from ? <><span className="text-muted-foreground">{file.from.split("/").pop()}</span> → {name}</> : name}
+      </span>
+      {diff && <span className="shrink-0 text-xs tabular-nums"><span className="text-good">+{diff.added}</span> <span className="text-destructive">−{diff.removed}</span></span>}
+    </>
+  )
+  if (wide) {
+    return (
+      <button type="button" onClick={onPick} className={cn("flex w-full items-center gap-1.5 py-1.5 pr-2 text-left", picked && "bg-muted")}
+        style={{ paddingLeft: 8 + depth * 12 }}>{label}</button>
+    )
+  }
+  return (
+    <Collapsible open={shown} onOpenChange={setShown}>
+      <div className="flex items-center gap-1 pr-1.5" style={{ paddingLeft: depth * 12 }}>
+        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 py-2 pl-2 text-left" title={file.path} onClick={onPick}>
+          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90" />
+          {label}
+        </CollapsibleTrigger>
+        {file.status !== "D" && (
+          <Button size="icon-xs" variant="ghost" aria-label="Open in your editor" title="Open in your editor" onClick={() => act(() => gyoza.openFile(folder, file.path))}>
+            <SquareArrowOutUpRightIcon />
+          </Button>
+        )}
+        {!file.committed && (
+          <Confirm
+            title={`Undo ${name}?`}
+            about={isNew ? "This file is new, so it will be deleted." : "It goes back to how it was in the last commit. What changed since is lost."}
+            yes="Undo"
+            onYes={() => act(() => gyoza.undo(folder, file.path))}
+          >
+            <Button size="icon-xs" variant="ghost" disabled={busy} aria-label="Undo this file" title="Undo this file"><Undo2Icon /></Button>
+          </Confirm>
+        )}
+      </div>
+      {error && <p className="px-3 pb-2 text-destructive">{error}</p>}
+      <CollapsibleContent className="border-t">
+        {diff
+          ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
+          : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function Picked({ folder, file, diffs, notes, onNote, view, rev }: {
+  folder: string; file?: FileChange; diffs: Map<string, FileDiff>; notes: Note[]; onNote: (n: Note) => void; view: View; rev?: string
+}) {
+  const source = useQuery({
+    queryKey: ["file", folder, file?.path, rev ?? ""],
+    queryFn: () => gyoza.file(folder, file!.path, rev),
+    enabled: !!file,
+  })
+  if (!file) return <Nothing title="Pick a file">Choose a file on the left to read its diff.</Nothing>
+  const diff = diffs.get(file.path)
+  return (
+    <div className="min-h-0 overflow-hidden rounded-xl border bg-card">
+      <p className="truncate border-b px-3 py-2 font-mono text-xs">{file.from ? `${file.from} → ${file.path}` : file.path}</p>
+      {diff
+        ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
+        : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
+    </div>
+  )
+}
+
+/** The next step for this folder: commit what is pending, then a pull request or merging the copy back. */
+function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
+  const queries = useQueryClient()
+  const [message, setMessage] = useState("")
+  const [doing, setDoing] = useState("")
+  const [error, setError] = useState("")
+  const [note, setNote] = useState("")
+  const [url, setUrl] = useState("")
+  const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
+  const pending = data.files.some((f) => !f.committed)
+  const off = busy || !!doing
+
+  const act = async (name: string, work: () => Promise<void>) => {
+    setDoing(name)
+    setError("")
+    setNote("")
+    try { await work() } catch (problem) { setError(sentence(problem)) }
+    await queries.invalidateQueries({ queryKey: ["changes", folder] })
+    setDoing("")
+  }
+  const commit = () => act("commit", async () => {
+    await gyoza.commit(folder, message.trim())
+    setMessage("")
+  })
+  const latest = () => act("update", async () => {
+    const r = await gyoza.update(folder)
+    setBlocked(undefined)
+    if (!r.conflicts.length) setNote(`Brought in the latest from ${r.from}.`)
+  })
+  const merge = () => act("merge", async () => {
+    const r = await gyoza.merge(folder)
+    if (r.conflicts.length) return setBlocked({ into: r.into, files: r.conflicts })
+    merged.set(folder, r.into)
+    void queries.invalidateQueries({ queryKey: ["projects"] })
+  })
+  const openPullRequest = () => act("pr", async () => setUrl((await gyoza.pullRequest(folder)).url))
+  const resolve = () => onAsk(
+    `Bringing ${data.into || "the other branch"} into this branch left conflicts. Please resolve them, keeping what both sides meant, and leave no conflict markers:\n` +
+    data.conflicts.map((f) => `- ${f}`).join("\n"),
+  )
+
+  return (
+    <div className="flex flex-col gap-2">
+      {data.conflicts.length > 0 ? (
+        <Conflicts text={`Conflicts with ${data.into || "the other branch"}. Resolve them, then commit.`} files={data.conflicts}>
+          <Button size="sm" variant="outline" disabled={off} onClick={resolve}>Ask the agent to resolve</Button>
+        </Conflicts>
+      ) : blocked && (
+        <Conflicts text={`Not merged: these files also changed in ${blocked.into}. The project is untouched.`} files={blocked.files}>
+          <Button size="sm" variant="outline" disabled={off} onClick={latest}>Bring in the latest from {blocked.into}</Button>
+        </Conflicts>
+      )}
+      {pending || data.conflicts.length > 0 ? (
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!off) void commit() }}>
+          <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" autoComplete="off" />
+          <Button type="submit" disabled={off}>{doing === "commit" && <Spinner />} Commit</Button>
+        </form>
+      ) : (data.remote || data.copy) && (
+        <div className="flex flex-wrap gap-2">
+          {data.copy && (
+            <Confirm title={`Merge into ${data.into}?`} about="The work goes into the project and this thread's copy is removed." yes="Merge" onYes={merge}>
+              <Button size="sm" disabled={off}>{doing === "merge" && <Spinner />} Merge into the project</Button>
+            </Confirm>
+          )}
+          {data.remote && (
+            <Button size="sm" variant="outline" disabled={off} onClick={openPullRequest}>
+              {doing === "pr" && <Spinner />} Open pull request
+            </Button>
+          )}
+          {data.copy && !blocked && (
+            <Button size="sm" variant="ghost" disabled={off} onClick={latest}>{doing === "update" && <Spinner />} Bring in the latest</Button>
+          )}
+        </div>
+      )}
+      {url && (
+        <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 underline underline-offset-4">
+          {url.replace(/^https:\/\/github.com\//, "")} <ExternalLinkIcon className="size-3.5" />
+        </a>
+      )}
+      {note && <p className="text-muted-foreground">{note}</p>}
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  )
+}
+
+// ---------- Run ----------
+
+type Run = { id: string; cmd: string; output: string[]; code: number | null; ms: number; problem?: string }
+
+// One command per folder. It lives outside the page, so it keeps running while a person looks elsewhere.
+const runs = new Map<string, Run>()
+const watchers = new Set<() => void>()
+const watch = (f: () => void) => { watchers.add(f); return () => void watchers.delete(f) }
+const useRun = (folder: string) => useSyncExternalStore(watch, () => runs.get(folder))
+
+const recentRuns = (folder: string): string[] => JSON.parse(localStorage.getItem(`runs:${folder}`) || "[]")
+
+function start(folder: string, cmd: string) {
+  localStorage.setItem(`runs:${folder}`, JSON.stringify([cmd, ...recentRuns(folder).filter((x) => x !== cmd)].slice(0, 6)))
+  const id = crypto.randomUUID()
+  const change = (next: (r: Run) => Partial<Run>) => {
+    const now = runs.get(folder)
+    if (now?.id !== id) return
+    runs.set(folder, { ...now, ...next(now) })
+    watchers.forEach((f) => f())
+  }
+  runs.set(folder, { id, cmd, output: [], code: null, ms: 0 })
+  watchers.forEach((f) => f())
+  gyoza.exec(id, folder, cmd, (e) => {
+    if (e.t === "out") change((r) => ({ output: [...r.output.slice(-799), e.text] }))
+    else change(() => ({ code: e.code, ms: e.ms }))
+  }).catch((problem) => change(() => ({ code: -1, problem: sentence(problem) })))
+}
+
+const took = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.floor((ms % 60_000) / 1000)}s`)
+
+function state(run: Run) {
+  if (run.code === null) return "running"
+  if (run.problem) return "did not run"
+  if (run.code === 0) return `done in ${took(run.ms)}`
+  return `${run.code < 0 ? "stopped" : "failed"} after ${took(run.ms)}`
+}
+
+function RunTab({ folder, busy, onAsk }: Props) {
+  const scripts = useQuery({ queryKey: ["scripts", folder], queryFn: () => gyoza.scripts(folder) })
+  const run = useRun(folder)
+  const running = run?.code === null
+  const [cmd, setCmd] = useState("")
+  const recent = recentRuns(folder)
+  const offered = [...recent.map((x) => ({ name: x, cmd: x })), ...(scripts.data ?? []).filter((x) => !recent.includes(x.cmd))].slice(0, 14)
+  const go = (next: string) => { if (next.trim() && !running) start(folder, next.trim()) }
+  const report = (r: Run) => {
+    const tail = r.output.slice(-120).join("\n").slice(-12_000)
+    onAsk(`I ran \`${r.cmd}\` and it ${r.code === 0 ? "finished" : `exited with code ${r.code}`}. Output (last lines):\n\`\`\`\n${tail}\n\`\`\`\n${r.code === 0 ? "" : "Please fix it."}`)
+  }
+  return (
+    <>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); go(cmd) }}>
+        <Input data-run-command="" value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Any command, e.g. npm test" autoComplete="off" />
+        <Button type="submit" disabled={running || !cmd.trim()}>Run</Button>
+      </form>
+      {scripts.isPending && <Skeleton className="h-7 w-2/3 shrink-0" />}
+      {scripts.error && <p className="text-destructive">Could not list the project's scripts. {sentence(scripts.error)}</p>}
+      {offered.length > 0 && (
+        <div className="flex max-h-28 shrink-0 flex-wrap gap-1.5 overflow-y-auto">
+          {offered.map((s) => (
+            <Button key={s.cmd} size="xs" variant="outline" title={s.cmd} disabled={running} onClick={() => go(s.cmd)}>
+              <span className="max-w-48 truncate">{s.name}</span>
+            </Button>
+          ))}
+        </div>
+      )}
+      {!run ? (
+        scripts.isSuccess && <Nothing title="Nothing running">{offered.length ? "Pick a script or type a command." : "Type a command."} Its output shows here.</Nothing>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            {running && <span className="size-1.5 shrink-0 rounded-full bg-live" />}
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{run.cmd} · {state(run)}</span>
+            {running
+              ? <Button size="xs" variant="outline" onClick={() => gyoza.stop(run.id)}><SquareIcon className="fill-current" /> Stop</Button>
+              : run.output.length > 0 && <Button size="xs" variant="outline" disabled={busy} onClick={() => report(run)}>Send output to the agent</Button>}
+          </div>
+          {run.problem && <p className="text-destructive">{run.problem}</p>}
+          {/* Reversed, so the newest line stays in view unless the person scrolls up. */}
+          <div className="flex min-h-0 flex-1 flex-col-reverse overflow-auto rounded-xl border bg-card p-3 scrollbar-thin">
+            <pre className="mb-auto font-mono text-xs leading-5">{run.output.join("\n")}</pre>
+          </div>
+        </>
+      )}
+    </>
+  )
 }
