@@ -67,7 +67,7 @@ const clock = (t) => {
 // An agent's state in plain words: why its last turn failed, its last good turn, and its next one.
 const failure = (a) => (a.error && !running.has(a.name) ? `failed: ${a.limit ? `limit until ${clock(a.limit)}` : a.error.split("\n")[0]}` : "");
 const goodText = (a) => (a.good ? `last good ${clock(a.good)}` : "no good turn yet");
-const nextText = (a) => (running.has(a.name) ? "working now" : !a.next ? "not started" : a.next <= Date.now() / 1000 ? "next turn due now" : `next turn ${clock(a.next)}`);
+const nextText = (a) => (running.has(a.name) ? "working now" : a.paused ? "paused" : !a.next ? "not started" : a.next <= Date.now() / 1000 ? "next turn due now" : `next turn ${clock(a.next)}`);
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
@@ -834,13 +834,53 @@ function project(i) {
     <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
     ${composer(true)}</div>
+    <div id="lead"></div>
     <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
   showUsed();
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text, "", [], $("composer").elements.browser.value));
+  wire((text) => openThread(p.path, p.name, text, "", [], $("composer")));
   tickets(p.path);
+  lead(p);
+}
+
+// The project's lead: its last turn, what it is doing now, and the controls for it.
+async function lead(p) {
+  const box = $("lead");
+  if (!box) return;
+  const a = (data.agents || []).find((x) => x.project === p.path);
+  const redraw = async () => { data.agents = await json(["view", "agents"]); drawSide(); if (box.isConnected) { lead(p); $("tickets")?.redraw?.(); } };
+  const send = async (args) => {
+    if (args[1] === "turn" || args[1] === "say") running.add(a.name);
+    lead(p); drawSide();
+    try { await kf(args); } catch (e) { if (box.isConnected) $("ld-err").textContent = String(e).slice(0, 300); }
+    running.delete(a?.name); await redraw();
+  };
+  const head = (acts) => `<div class="section" style="margin-top:44px"><span class="grow">Lead</span>${acts}</div>`;
+  if (!a) {
+    box.innerHTML = head(`<button type="button" class="act" id="ld-add">Add a lead</button>`)
+      + `<p class="none">An agent that works this project's tickets: starts them, reviews finished ones, merges what passes and files what is broken.</p><div class="err" id="ld-err"></div>`;
+    $("ld-add").onclick = async () => {
+      const name = `${slug(p.name).slice(0, 34).replace(/^-+/, "") || "project"}-lead`;
+      try { await kf(["agent", "new", name, "--project", p.path, "--every", "30"]); await redraw(); }
+      catch (e) { $("ld-err").textContent = String(e).slice(0, 300); }
+    };
+    return;
+  }
+  const busy = running.has(a.name) || a.doing, last = a.log.findLastIndex((r) => r.kind === "lead"), turn = a.log[last], did = last < 0 ? [] : a.log.slice(last + 1).filter((r) => r.kind === "worker");
+  const next = a.paused ? "Paused" : busy ? a.doing || "Working" : turn ? `Last turn ${ago(turn.at)} ago` : "Not started";
+  box.innerHTML = head(`<button type="button" class="act" id="ld-pause">${a.paused ? "Resume" : "Pause"}</button><button type="button" class="act" id="ld-turn" ${busy ? "disabled" : ""}>Run a turn</button>`)
+    + `<div class="quiet-line"><span class="s ${busy ? "ok" : ""}"></span><a href="#/agents/${encodeURIComponent(a.name)}">${esc(a.name)}</a> · ${esc(next)}</div>`
+    + (failure(a) ? `<div class="err">${esc(failure(a))}</div>` : "")
+    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint">${esc(w.title)}${w.status === "done" ? "" : ` · ${esc(w.status)}`}</div>`).join("")}` : "")
+    + `<form class="tbox" id="ld-say"><input placeholder="Say something to the lead" autocomplete="off"><button class="act">Send</button></form>
+      <div class="quiet-line"><button type="button" class="act ${a.push ? "on" : ""}" id="ld-push" aria-pressed="${!!a.push}">Push after merge: ${a.push ? "on" : "off"}</button></div><div class="err" id="ld-err"></div>`;
+  $("ld-pause").onclick = () => send(["agent", a.paused ? "resume" : "pause", a.name]);
+  $("ld-turn").onclick = () => send(["agent", "turn", a.name]);
+  $("ld-push").onclick = () => send(["agent", "set", a.name, "--push", a.push ? "off" : "on"]);
+  $("ld-say").onsubmit = (e) => { e.preventDefault(); const text = e.target.querySelector("input").value.trim(); if (text) send(["agent", "say", a.name, text]); };
+  if (a.doing && !running.has(a.name)) setTimeout(() => box.isConnected && redraw(), 10000);
 }
 
 // ---------- Tickets: a project's work items; starting one opens a thread in its own copy of the repo ----------
@@ -1003,8 +1043,9 @@ async function runTurn(tool, folder, text, resume, box) {
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
 // `without` adds to what the person has chosen to start a new thread without.
-// `browser` is the Browser switch of the box the message came from; it is off unless passed.
-async function openThread(folder, name, text, tool = "", without = [], browser = "") {
+// `from` is the message box the text was sent from: its Browser switch and files go along.
+async function openThread(folder, name, text, tool = "", without = [], from = null) {
+  const browser = from?.elements.browser.value || "", files = from?.sending || [];
   startChat(folder, name);
   const f = $("composer"), say = $("say");
   f.elements.browser.value = browser; // before ready, so the model button is drawn with it
@@ -1012,6 +1053,7 @@ async function openThread(folder, name, text, tool = "", without = [], browser =
   if (tool) f.pickTool(tool);
   f.dataset.without = without.join(",");
   say.value = text;
+  f.addFiles(files);
   f.requestSubmit();
 }
 
@@ -1284,9 +1326,8 @@ function home() {
     const p = ps[+$("proj").value];
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
-    const browser = $("composer").elements.browser.value;
     main.parentElement.classList.remove("home");
-    await openThread(p.path, p.name, text, tool, [], browser);
+    await openThread(p.path, p.name, text, tool, [], $("composer"));
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

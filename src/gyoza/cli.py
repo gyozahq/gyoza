@@ -31,20 +31,35 @@ def _refresh(folder: Path, plan: str) -> str:
 
 def agent(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
-    p.add_argument("action", choices=["new", "turn", "say", "model"])
+    p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("text", nargs="?", default="", help="for say: the message; for model: the model")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
+    p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
+    p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
+    p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
     p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
     a = p.parse_args(argv)
-    if a.action == "new":
-        print(f"made {agents.new(a.name, a.goal, a.every, a.plan, a.template, a.model)}")
+    if a.action in ("pause", "resume"):
+        agents.update(a.name, paused=a.action == "pause")
+        print(f"{a.name}: {a.action}d")
         return 0
     if a.action == "model":
         agents.set_model(a.name, a.text)
+        return 0
+    if a.action in ("new", "set"):
+        if a.action == "new":
+            goal = a.goal or (agents.LEAD_GOAL if a.project else "")
+            try:
+                print(f"made {agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)}")
+            except ValueError as e:
+                raise SystemExit(str(e)) from e
+        settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {})}
+        if settings:
+            agents.update(a.name, **settings)
         return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)

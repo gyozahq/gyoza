@@ -4,10 +4,13 @@ each as a small worker on the person's own plan, inside the agent's workspace.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import subscription
@@ -15,6 +18,7 @@ from knowledge_factory import subscription
 from .chat import limit_event, without_own_env
 from .tickets import model_for
 
+LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
 WORKERS = 3
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
@@ -33,26 +37,44 @@ def root() -> Path:
 
 
 def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "",
-        model: str = "") -> Path:
+        model: str = "", project: str = "") -> Path:
+    """Makes an agent. One with a `project` is that project's lead, and a project has one."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
         raise ValueError("name: lowercase letters, digits and dashes")
+    project = os.path.abspath(Path(project).expanduser()) if project else ""  # as tickets name it
+    if project and (other := next((c["name"] for c in _all() if c.get("project") == project and c["name"] != name), "")):
+        raise ValueError(f"{other} already leads this project")
     d = root() / name
     (d / "workspace").mkdir(parents=True, exist_ok=True)
     (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan, "model": model,
                                               "template": str(Path(template).expanduser()) if template else "",
-                                              "created": time.time()}, indent=2))
+                                              "project": project, "created": time.time()}, indent=2))
     return d
+
+
+@contextmanager
+def _one_turn(name: str):
+    """Holds the agent's turn lock. Gives False when a turn is already running."""
+    with (root() / name / "turn.lock").open("w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 def load(name: str) -> dict:
     return json.loads((root() / name / "agent.json").read_text())
 
 
-def _save(name: str, **fields) -> None:
+def update(name: str, **fields) -> dict:
     """Changes only these fields, so an edit made while a turn runs is kept."""
     path = root() / name / "agent.json"
-    path.with_suffix(".tmp").write_text(json.dumps({**load(name), **fields}, indent=2))
+    cfg = {**load(name), **fields}
+    path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
     path.with_suffix(".tmp").replace(path)
+    return cfg
 
 
 def _tool(cfg: dict) -> str:
@@ -65,7 +87,7 @@ def model(cfg: dict) -> str:
 
 
 def set_model(name: str, value: str) -> None:
-    _save(name, model=value)
+    update(name, model=value)
 
 
 def _finish(name: str, error: str = "") -> None:
@@ -74,12 +96,13 @@ def _finish(name: str, error: str = "") -> None:
     cfg, now = load(name), time.time()
     every = cfg["every"] * 60
     if not error:
-        return _save(name, good=now, next=now + every, error="", limit=0, fails=0)
+        update(name, good=now, next=now + every, error="", limit=0, fails=0)
+        return
     found = limit_event(_tool(cfg), error)
     resets = found["resets"] if found else 0
     fails = 0 if resets else cfg.get("fails", 0) + 1
     wait = max(resets - now, 0) + AFTER_RESET if resets else min(RETRY, every) if fails == 1 else every
-    _save(name, next=now + wait, error=error, limit=resets, fails=fails)
+    update(name, next=now + wait, error=error, limit=resets, fails=fails)
 
 
 def _why(e: Exception) -> str:
@@ -130,7 +153,31 @@ def _plan_json(text: str) -> dict:
 
 
 def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
-    """One turn: refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
+    """One turn, unless one is already running. A project's lead works its tickets."""
+    load(name)
+    with _one_turn(name) as free:
+        if not free:
+            return {"note": "A turn is already running; it reads new messages next time.", "tasks": []}
+        if not load(name).get("project"):
+            return _turn(name, lead, worker, refresh)
+        from . import lead as project_lead
+
+        cfg = load(name)
+        update(name, last=time.time(), next=time.time() + cfg["every"] * 60, doing="Reading the queue")
+        try:
+            out = project_lead.turn(name)
+            _finish(name)
+            return out
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
+            _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
+            _finish(name, _why(e))
+            return {"note": _why(e), "tasks": []}
+        finally:
+            update(name, doing="")
+
+
+def _turn(name: str, lead, worker, refresh) -> dict:
+    """Refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
     cfg, d = load(name), root() / name
     ws = d / "workspace"
     if refresh:
@@ -152,7 +199,7 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
     prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}"
     if said:  # the person's messages come first; answer them in the note and act on them in the tasks
         prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
-    _save(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
+    update(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
     except Exception as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
@@ -196,9 +243,9 @@ def _all() -> list[dict]:
 
 
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due."""
+    """Agents whose next turn is due, leaving out paused ones."""
     now = now or time.time()
-    return [c["name"] for c in _all() if now >= _next(c)]
+    return [c["name"] for c in _all() if not c.get("paused") and now >= _next(c)]
 
 
 def _next(cfg: dict) -> float:
@@ -214,7 +261,9 @@ def overview() -> list[dict]:
         leads = [r for r in rows if r["kind"] == "lead"]
         good = next((r["at"] for r in reversed(leads) if r["status"] == "ok"), 0)
         error = leads[-1]["note"] if leads and leads[-1]["status"] == "failed" else ""
+        with _one_turn(c["name"]) as free:
+            doing = "" if free else c.get("doing") or "Working"
         out.append({"good": good, "error": error, "limit": 0, **c, "next": _next(c) if c.get("last") else 0,
-                    "model": model(c), "closed": closed, "workspace": str(root() / c["name"] / "workspace"),
-                    "log": rows[-40:]})
+                    "model": model(c), "closed": closed, "doing": doing,
+                    "workspace": str(root() / c["name"] / "workspace"), "log": rows[-40:]})
     return out

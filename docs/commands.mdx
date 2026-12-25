@@ -48,6 +48,9 @@ gyoza tickets run ID claude|codex    # --access --model --say --without
 
 ```bash
 gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR
+gyoza agent new NAME --project DIR   # that project's lead: --runs N --push on|off
+gyoza agent set NAME                 # --runs N --push on|off
+gyoza agent pause|resume NAME
 gyoza agent turn [NAME]
 gyoza agent say NAME TEXT
 gyoza agent model NAME MODEL
