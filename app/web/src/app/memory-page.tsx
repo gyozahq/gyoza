@@ -5,6 +5,7 @@ import { has, MEMORIES, memoriesIn, useLevels, whereName, type Memory } from "@/
 import { Chips, Find } from "@/app/knowledge/filter"
 import { levelOf, Levels, type LevelId } from "@/app/knowledge/levels"
 import { From, Loaded, Nothing, Wrong } from "@/app/knowledge/parts"
+import { LearningOff } from "@/app/learning-setup"
 import { Page, Section } from "@/app/page"
 
 /** The words that were searched for, marked in the text. */
@@ -41,6 +42,7 @@ export function MemoryPage() {
 
   return (
     <Page wide title="Memory" about="What your agents remember about you and past work.">
+      <LearningOff />
       <Loaded view={levels} what="your memory">
         <Levels value={where} onChange={setWhere} counts={(id) => all.filter((m) => levelOf(m.scope) === id).length} />
         <div className="flex flex-col gap-3">

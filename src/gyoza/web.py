@@ -58,7 +58,7 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
+    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
