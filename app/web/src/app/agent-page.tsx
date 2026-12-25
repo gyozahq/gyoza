@@ -110,8 +110,9 @@ function View({ agent: a }: { agent: Agent }) {
   )
 }
 
-export function AgentPage() {
-  const name = useParams().name!
+export function AgentPage({ agentName }: { agentName?: string }) {
+  const params = useParams()
+  const name = agentName ?? params.name!
   // Checks more often while the agent is working, so its history fills in.
   const sending = useIsMutating({ mutationKey: ["agent-say", name] }) + useIsMutating({ mutationKey: ["agent-turn", name] })
   const agents = useQuery({

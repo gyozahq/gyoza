@@ -26,6 +26,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Rust, `app/src-tauri/src/`
 
 - `main.rs`: window, commands below, background loop.
+- `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
 - `threads.rs`: projects and chats. Twin of `local.py`.
 - `images.rs`: twin of `images.py`.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
@@ -41,12 +42,15 @@ Change twins together.
 - `usage_report`: tokens and cost between two times, for one project or agent, or all.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
+- `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell.
 - `app_update`: check for or install a new app.
 - `keep_awake`: keep the Mac awake while agents work, or let it sleep.
 
 ## `app/web/`
 
 The newer screens. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+
+`src/app/workspace.tsx` owns the project layout and opens `ThreadView` from `thread-page.tsx` for each chat. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
 
 ## `app/ui/app.js`
 

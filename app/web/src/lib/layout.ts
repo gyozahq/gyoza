@@ -1,7 +1,7 @@
 // How the work area is divided: a tree whose leaves are panes and whose branches sit side by side or stacked.
 
 export type Pane =
-  | { id: string; kind: "page"; path: string }
+  | { id: string; kind: "page"; path: string; folder?: string }
   | { id: string; kind: "terminal"; folder: string }
   | { id: string; kind: "changes" | "run"; folder: string; thread?: string }
   | { id: string; kind: "file"; folder: string; path?: string }
@@ -26,7 +26,7 @@ export function add(tree: Tree, at: string, side: Side, pane: Pane): Tree {
   const dir = along(side)
   if (!isSplit(tree)) {
     if (tree.id !== at) return tree
-    return { id: `split:${pane.id}`, dir, kids: before(side) ? [pane, tree] : [tree, pane], sizes: [50, 50] }
+    return { id: `split:${crypto.randomUUID()}`, dir, kids: before(side) ? [pane, tree] : [tree, pane], sizes: [50, 50] }
   }
   const n = tree.kids.findIndex((k) => k.id === at)
   if (n >= 0 && tree.dir === dir) {
@@ -100,8 +100,27 @@ export function parse(saved: unknown): Tree | undefined {
   if (node.kids) {
     if (!Array.isArray(node.kids) || node.kids.length < 2 || !Array.isArray(node.sizes) || node.sizes.length !== node.kids.length) return undefined
     if (node.dir !== "row" && node.dir !== "column") return undefined
-    return node.kids.every((k) => parse(k)) && node.sizes.every((s) => s > 0) ? (node as Split) : undefined
+    return node.kids.every((k) => parse(k)) && node.sizes.every((s) => Number.isFinite(s) && s > 0) ? (node as Split) : undefined
   }
-  if (node.kind === "page") return typeof node.path === "string" ? (node as Pane) : undefined
+  if (node.kind === "page") return typeof node.path === "string" && (node.folder === undefined || typeof node.folder === "string") ? (node as Pane) : undefined
   return ["terminal", "changes", "run", "file"].includes(node.kind ?? "") && typeof node.folder === "string" ? (node as Pane) : undefined
+}
+
+/** Web layouts omit shells and reclaim their space. */
+export function loadLayout(value: unknown, desktop: boolean) {
+  let tree = parse(value)
+  if (!desktop && tree) {
+    for (const pane of panes(tree)) {
+      if (pane.kind === "terminal" && tree) tree = remove(tree, pane.id)
+    }
+  }
+  return tree
+}
+
+/** Keep Changes and Run pointed at the same chat when its first turn gets a saved id. */
+export function savedChat(tree: Tree, id: string, path: string): Tree {
+  if (isSplit(tree)) return { ...tree, kids: tree.kids.map((k) => savedChat(k, id, path)) }
+  if (tree.kind === "page" && tree.path === "/thread/" + encodeURIComponent(id)) return { ...tree, path }
+  if ("thread" in tree && tree.thread === id) return { ...tree, thread: decodeURIComponent(path.slice(8)) }
+  return tree
 }

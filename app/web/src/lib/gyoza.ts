@@ -311,3 +311,26 @@ export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
+
+export const desktop = "__TAURI_INTERNALS__" in window
+
+export function openShell(folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void) {
+  const id = crypto.randomUUID()
+  const onData = new (bridge().Channel)()
+  onData.onmessage = receive
+  const ready = bridge().invoke("term_open", { id, folder, cols, rows, onData })
+  void ready.catch(fail)
+  let writes = ready
+  return {
+    write(data: string) {
+      writes = writes.then(() => bridge().invoke("term_write", { id, data })).catch(fail)
+    },
+    resize(cols: number, rows: number) {
+      void ready.then(() => bridge().invoke("term_resize", { id, cols, rows })).catch(fail)
+    },
+    close() {
+      onData.onmessage = () => {}
+      void ready.then(() => bridge().invoke("term_close", { id })).catch(fail)
+    },
+  }
+}

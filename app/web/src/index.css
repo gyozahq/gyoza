@@ -224,7 +224,11 @@ html.mac [data-slot="sidebar-wrapper"][data-scene] { background: var(--sheet); }
   backdrop-filter: blur(18px) saturate(1.5);
 }
 
+/* The outer resizable panel reserves the space for the fixed sidebar. */
+[data-slot="sidebar-gap"] { display: none; }
+[data-slot="sidebar-container"] { transition-property: left, right; }
+
 /* With the sidebar hidden, the top of a page makes room for the window controls and the button that brings it back. */
-[data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] header { padding-left: 3.25rem; }
-html.mac [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] { margin-left: 8px; }
-html.mac [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] header { padding-left: 7rem; }
+[data-slot="sidebar"][data-state="collapsed"] ~ * [data-slot="sidebar-inset"] header { padding-left: 3.25rem; }
+html.mac [data-slot="sidebar"][data-state="collapsed"] ~ * [data-slot="sidebar-inset"] { margin-left: 8px; }
+html.mac [data-slot="sidebar"][data-state="collapsed"] ~ * [data-slot="sidebar-inset"] header { padding-left: 7rem; }

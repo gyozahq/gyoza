@@ -22,6 +22,9 @@ const key = (init: Partial<KeyboardEvent> & { code: string; key: string }) =>
 
 test("the list, handler and settings share one default table", () => {
   assert.equal(binding("search").code, "KeyK")
+  for (const [id, shortcut] of Object.entries(bindings())) {
+    if (id.startsWith("pane")) assert.equal(problem(id as keyof ReturnType<typeof bindings>, shortcut), "")
+  }
   assert.equal(format(binding("shortcuts")), format(bindings().shortcuts))
   assert.equal(matches(key({ code: "Slash", key: "/", metaKey: true }), binding("shortcuts")), true)
 })
