@@ -2,7 +2,7 @@ import { ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { findFile, useLearning, useLevels, whereName } from "@/app/knowledge/data"
+import { findFile, nameOf, useLearning, useLevels, whereName } from "@/app/knowledge/data"
 import { Lines } from "@/app/knowledge/diff"
 import { From, Loaded, Nothing, Remove, Wrong } from "@/app/knowledge/parts"
 import { Rows, Section } from "@/app/page"
@@ -15,7 +15,18 @@ import { ago, type Change, type Learning, type Level } from "@/lib/gyoza"
 const VERB = { saved: "Updated", proposed: "Suggested a change to", deleted: "Removed", remembered: "Remembered" } as const
 
 function fileHref(scope: string, path: string) {
-  return `/knowledge?tab=everything&scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`
+  return `/knowledge?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`
+}
+
+/** What changed in the file, folded until asked for. */
+function Seen({ before, after }: { before: string; after: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button variant="ghost" size="xs" aria-expanded={open} className="-ml-2 text-muted-foreground" onClick={() => setOpen(!open)}>{open ? "Hide the change" : "See the change"}</Button>
+      {open && <div className="w-full"><Lines before={before} after={after} /></div>}
+    </div>
+  )
 }
 
 function Entry({ change, levels }: { change: Change; levels: Level[] }) {
@@ -28,15 +39,13 @@ function Entry({ change, levels }: { change: Change; levels: Level[] }) {
         <ItemTitle className="line-clamp-none w-full font-normal break-words">
           {VERB[change.kind]}{" "}
           {change.kind === "remembered" ? `“${change.item}”` : file
-            ? <Link to={fileHref(change.scope, change.item)} className="font-mono text-xs underline underline-offset-4">{change.item}</Link>
-            : <span className="font-mono text-xs">{change.item}</span>}
+            ? <Link to={fileHref(change.scope, change.item)} className="font-medium underline-offset-4 hover:underline">{file.name}</Link>
+            : <span className="font-medium">{nameOf(change.item)}</span>}
         </ItemTitle>
         {change.reason && <p className="text-sm text-muted-foreground">{change.reason}</p>}
         {change.before != null && change.after != null
-          ? <Lines before={change.before} after={change.after} />
-          : change.kind !== "remembered" && (
-            <p className="text-xs text-muted-foreground">The earlier text of this change is not kept. The log keeps the file, the reason, and the chats it came from.</p>
-          )}
+          ? <Seen before={change.before} after={change.after} />
+          : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {state && <Badge variant="outline" className={state === "In use" ? "text-good" : "text-muted-foreground"}>{state}</Badge>}
           <span>{ago(change.at)} · {whereName(change.scope)}</span>

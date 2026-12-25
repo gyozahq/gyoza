@@ -238,8 +238,8 @@ def transfer(argv: list[str]) -> int:
 def _merged(result: dict, copy: str) -> dict:
     from . import tickets
 
-    if result["merged"]:
-        tickets.merged(str(Path(copy).expanduser()))
+    if result["merged"] and (note := tickets.merged(str(Path(copy).expanduser()))):
+        result["note"] = note
     return result
 
 

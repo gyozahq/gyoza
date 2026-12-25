@@ -1,4 +1,5 @@
 import type { Step, Turn } from "@/lib/gyoza"
+import { describe } from "./steps.ts"
 
 export type Hit = { turn: number; where: "request" | "reply" | "work" | "tool"; step: number; at: number }
 
@@ -16,7 +17,7 @@ const plain = (v: unknown): string => {
 
 /** All the text of a tool call, with a helper's own steps. */
 const toolText = (s: Step): string => s.t !== "tool" ? s.text
-  : [s.name, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
+  : [s.name, describe(s).title, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
 
 /** Searchable bits of one turn: the request, the reply, and each tool call or work note. */
 export function pieces(turn: Turn) {

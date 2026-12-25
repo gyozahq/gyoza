@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, BotIcon, FolderIcon, HouseIcon, MessagesSquareIcon, SettingsIcon } from "lucide-react"
+import { BrainIcon, SproutIcon, BookOpenIcon, BotIcon, FolderIcon, HouseIcon, MessagesSquareIcon, SettingsIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
 
@@ -10,7 +10,7 @@ import { format, useBindings } from "@/app/shortcuts"
 import { ago, chatTitle, gyoza, type Chat } from "@/lib/gyoza"
 
 const PAGES = [
-  ["/", "Home", HouseIcon, "newThread"], ["/threads", "Threads", MessagesSquareIcon, ""], ["/knowledge", "Knowledge", BookOpenIcon, ""],
+  ["/", "Home", HouseIcon, "newThread"], ["/threads", "Threads", MessagesSquareIcon, ""], ["/knowledge", "Knowledge", BookOpenIcon, ""], ["/memory", "Memory", BrainIcon, ""], ["/learning", "Learning", SproutIcon, ""],
   ["/agents", "Agents", BotIcon, ""], ["/settings", "Settings", SettingsIcon, "settings"],
 ] as const
 

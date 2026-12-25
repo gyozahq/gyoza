@@ -16,7 +16,7 @@ export function Add() {
   })
   return (
     <form className="flex w-full max-w-md flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !add.isPending) add.mutate(text.trim()) }}>
-      <InputGroup className="h-9 rounded-xl">
+      <InputGroup className="h-10 rounded-xl">
         <InputGroupInput aria-label="Something to remember" placeholder="Something to remember"
           value={text} onChange={(e) => { setText(e.target.value); add.reset() }} />
         <InputGroupAddon align="inline-end">

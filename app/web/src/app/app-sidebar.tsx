@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from "lucide-react"
+import { BookOpenIcon, BrainIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SproutIcon, SquarePenIcon, SunIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
+import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { Search } from "@/app/search"
 import { format, useChord, useShortcut } from "@/app/shortcuts"
@@ -21,7 +22,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ago, chatTitle, gyoza, isLive } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New thread", SquarePenIcon], ["/knowledge", "Knowledge", BookOpenIcon]] as const
+const PAGES = [["/", "New thread", SquarePenIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/memory", "Memory", BrainIcon], ["/learning", "Learning", SproutIcon]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -84,12 +85,13 @@ export function AppSidebar() {
   const [adding, setAdding] = useState(false)
   const searchKeys = useChord("search")
   useShortcut("search", () => setSearching(true))
+  const waiting = countWaiting(useWaiting().data, useNotNow())
 
-  // Every pinned thread, then the newest few.
+  // Threads that ask for something and pinned ones always show, then the newest up to eight.
   const chats = inOrder(recent(projects.data))
   const needs = useNeeds()
-  const marked = chats.filter((c) => needs[c.id])
-  const listed = [...marked, ...chats.filter((c) => c.pinned && !needs[c.id]), ...chats.filter((c) => !c.pinned && !needs[c.id]).slice(0, 6)]
+  const first = chats.filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed" || c.pinned)
+  const listed = [...first, ...chats.filter((c) => !first.includes(c)).slice(0, Math.max(3, 8 - first.length))]
 
   return (
     <Sidebar>
@@ -107,6 +109,7 @@ export function AppSidebar() {
                 <SidebarMenuButton isActive={at === to} render={<Link to={to} />}>
                   <Icon /> {name}
                 </SidebarMenuButton>
+                {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
             <SidebarMenuItem>

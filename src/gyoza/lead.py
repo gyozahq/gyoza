@@ -32,15 +32,23 @@ and the files its copy has changed, judge what it will touch. Do not start a tic
 files as one that is running, stopped with work, waiting for review, or one you are starting this turn. Merge
 finished work before starting work that overlaps it. Before you file, check the open tickets: if one covers the
 same problem or the same code, extend it instead.
-Finish work before starting more. Answer the person's messages in the note and act on them.
+A ticket whose note starts "Your check:" waits for the person. Do not review or run it unless they ask.
+Finish work before starting more. Answer the person's new messages in the note and act on them.
+A ticket's review notes reach its next run on their own, so do not copy them into "say".
 Reply with JSON only: {"note": "one line on where things stand", "actions": [...]}"""
 REVIEW = """Review ticket {id} in this folder before it is merged. Do not change or commit any file.
 Read the diff against {base} (git diff {base}...HEAD). Run the project's tests, and run the real flow the
-ticket describes. Fail it for a bug, a missing part of the ticket, a failing test or a flow you could not run.
+ticket describes. Fail it for a bug, a missing part of the ticket or a failing test: things its agent can fix.
+A check you cannot run here (no network, no browser, a file you may not read) is not a reason to fail it.
+Run everything else, and list that check under "person" with the steps to do it.
 
 {ticket}
 
-End with JSON only: {{"ok": true or false, "ran": "each command you ran and what it showed", "notes": "what to fix"}}"""
+{made}
+
+End with JSON only: {{"ok": true or false, "ran": "each command you ran and what it showed", "notes": "what to fix",
+"person": ["each check the person must do; empty if you ran everything"]}}"""
+HELD = "Your check: "  # starts the note of a ticket that waits for the person
 
 
 def alive(t: dict) -> bool:
@@ -91,11 +99,24 @@ def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
 
 
 def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
-    return agents._lead(plan, LEAD, prompt, cwd, model)
+    return agents._lead(plan, f"{LEAD}\n{agents.TALK}", prompt, cwd, model)
 
 
 def _dirty(copy: str) -> bool:
     return bool(git._git(copy, "status", "--porcelain")) or git._merging(copy)
+
+
+def _made(t: dict) -> str:
+    """What the ticket produced that a reviewer can't read from its copy: its agent's last reply and,
+    when no file changed, the project's tickets."""
+    said = tickets._last_reply(t) if t["chat"] else ""
+    text = f"What its agent said last:\n{said}" if said else ""
+    if _files(t):
+        return text
+    rows = [f"{x['id']} [{x['status']}] {x['title']}"
+            + (f"\n{x['body'][:600]}" if x["status"] != "done" or x["created"] >= t["created"] else "")
+            for x in tickets.all_tickets(t["project"]) if x["id"] != t["id"]]
+    return f"{text}\n\nNo file changed. The project's other tickets:\n" + "\n".join(rows)
 
 
 def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, str, str]:
@@ -107,32 +128,40 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     if files := git.update(copy)["conflicts"]:
         notes = f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts, run the tests and commit."
         return "sent back", notes, notes
-    said = reviewer(tool, copy, REVIEW.format(id=t["id"], base=git.base(copy), ticket=tickets.prompt(t)), model)
+    git.prepare(copy)  # the base branch may have brought new packages
+    prompt = REVIEW.format(id=t["id"], base=git.base(copy), ticket=tickets.prompt(t), made=_made(t))
+    said = reviewer(tool, copy, prompt, model)
     got = agents._plan_json(said[said.rfind('{"ok"'):] if '{"ok"' in said else said)
     if "ok" not in got:
         return "failed", f"The reviewer gave no verdict.\n\n{said[-1500:]}", ""
     ran, notes = str(got.get("ran", "")).strip(), str(got.get("notes", "")).strip()
-    if got["ok"] is not True:
-        return "sent back", f"{notes}\n\nRan: {ran}", notes
+    person = got.get("person") or []
+    person = [str(x).strip() for x in (person if isinstance(person, list) else [person]) if str(x).strip()]
+    checks = "Not merged. Check these yourself, then merge:\n" + "\n".join(f"- {x}" for x in person) if person else ""
+    if got["ok"] is not True and (notes or not person):
+        return "sent back", f"{notes}\n\n{checks}\n\nRan: {ran}", notes
+    if person:
+        tickets.update(t["id"], note=(HELD + "; ".join(person))[:600])
+        return "waiting", f"{checks}\n\nRan: {ran}", ""
     if not ran or _dirty(copy):  # no proof, or the files are not the ones that were reviewed
         return "failed", "Not merged: the review ran nothing, or left changes in the copy.", ""
     result = git.merge_back(copy)
     if result["conflicts"]:
         notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve and commit."
         return "sent back", notes, notes
-    tickets.merged(copy)
+    unmarked = tickets.merged(copy)
     if push:
         git._git(result["repo"], "push")
-    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}", ""
+    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}" + (f"\n\n{unmarked}" if unmarked else ""), ""
 
 
 def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     """One turn: read the queue, let the lead choose, then review, start runs and file tickets."""
     cfg = agents.load(name)
     project, runs = cfg["project"], cfg.get("runs", RUNS)
-    rows, read = agents.log(name, 40), time.time()
-    seen = max((r.get("read", r["at"]) for r in rows if r["kind"] == "lead"), default=0)
-    said = [r["text"] for r in rows if r["kind"] == "person" and r["at"] > seen]
+    history, read = agents.log(name), time.time()
+    seen = max((r.get("read", r["at"]) for r in history if r["kind"] == "lead" and r.get("status") == "ok"), default=0)
+    said = any(r["kind"] == "person" and r["at"] > seen for r in history)
     queue = tickets.all_tickets(project)
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
     lines = []
@@ -141,10 +170,11 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
             continue
         state = "running" if alive(t) else "stopped" if t["status"] == "doing" else t["status"]
         lines.append(f"{t['id']} [{state}] {t['title']}" + (f" | {t['note']}" if t.get("note") else "")
-                     + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else ""))
+                     + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else "")
+                     + (f"\n    last review: {t['review'][:600]}" if t.get("review") else ""))
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
-    past = "\n".join(agents.seen(r) for r in rows[-15:] if r["kind"] != "person")
-    prompt = (("Messages from the person:\n" + "\n".join(f"- {x}" for x in said) + "\n\n" if said else "")
+    past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] != "person")
+    prompt = (agents.conversation(history)
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}")
     plan = agents._plan_json(lead(cfg["plan"], prompt, agents.root() / name / "workspace", agents.model(cfg)))
@@ -168,6 +198,8 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     while todo:
         a, start = todo.pop(0), time.time()
         do, t = a.get("do"), mine.get(a.get("ticket", ""))
+        if t and do in ("review", "run") and t.get("note", "").startswith(HELD) and not said:
+            continue  # waits for the person
         try:
             if do == "file" and a.get("title"):
                 new = tickets.add(project, a["title"], a.get("body", ""))
@@ -184,8 +216,10 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
                 agents.update(name, doing=f"Reviewing {t['id']}")
                 status, text, notes = _review(t, tool, tickets.model_for(cfg, tool), cfg.get("push", False), reviewer)
                 log(f"Review {t['id']}: {t['title']}", status, text, start)
+                if status != "failed":  # the whole notes stay on the ticket, for whenever its next run is
+                    tickets.update(t["id"], review=notes)
                 if notes:  # goes back first, ahead of starting anything new
-                    todo.insert(0, {"do": "run", "ticket": t["id"], "tool": t["agent"], "say": notes})
+                    todo.insert(0, {"do": "run", "ticket": t["id"], "tool": t["agent"]})
             elif do == "run" and t and t["id"] not in started:
                 now = next(x for x in tickets.all_tickets(project) if x["id"] == t["id"])
                 tool = _tool(a.get("tool") or now["agent"] or "claude")

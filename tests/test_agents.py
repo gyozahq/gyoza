@@ -48,6 +48,10 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert state["good"] and "5-hour limit" in state["error"]
     assert agents.due(reset.timestamp()) == [] and agents.due(reset.timestamp() + 70) == ["scout"]
     assert cli.main(["agent", "model", "scout", "opus"]) == 0 and agents.overview()[0]["model"] == "opus"
+    later = []
+    for _ in range(2):
+        agents.turn("scout", lambda *a: later.append(a[2]) or '{"note": "kept", "tasks": []}', worker)
+    assert "person: Add the tax year too." in later[-1]  # still there after it was answered
     ran = []
     monkeypatch.setattr(agents, "turn", lambda name, **kw: ran.append(name) or {"note": "", "tasks": []})
     assert cli.main(["agent", "turn", "scout"]) == 0 and ran == ["scout"]  # runs by name, due or not
@@ -130,6 +134,17 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     tickets.update("APP-1", status="review", agent="claude")
     assert cli.main(["agent", "new", "app-lead", "--project", str(repo), "--runs", "1"]) == 0
 
+    # A check the reviewer could not run waits for the person: no merge, no new run, no second review.
+    asked = []
+    unrun = '{"ok": false, "ran": "pytest: 1 passed", "notes": "", "person": ["Open Settings"]}'
+    again = '{"note": "go", "actions": [{"do": "review", "ticket": "APP-1"}]}'
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
+    held = tickets.all_tickets()[0]
+    assert len(asked) == 1 and "No file changed" not in asked[0]
+    assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and not (repo / "done.txt").exists()
+    agents._write("app-lead", {"kind": "person", "text": "Settings works. Review APP-1 again."})
+
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
@@ -145,6 +160,29 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     # A run started from the app is known to be alive however long it takes.
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
     assert lead.alive({**tickets.all_tickets()[1], "updated": 0})
+    # A rule the person gave stays with the lead, and a review that finds no free slot is kept whole.
+    agents._write("app-lead", {"kind": "person", "text": "Always do APP-3 before APP-4."})
+    (Path(tickets.begin("APP-3")["copy"]) / "footer.txt").write_text("half a footer\n")
+    tickets.update("APP-3", status="review", agent="claude", session="s3")
+    notes = "The footer is half done. " * 40 + "To finish it, add the year."
+    lead.turn("app-lead", lead=lambda *a: '{"note": "ok, APP-3 first", "actions": [{"do": "review", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a), reviewer=lambda *a: json.dumps({"ok": False, "ran": "pytest", "notes": notes}))
+    assert len(started) == 1  # no free slot
+    for _ in range(45):
+        agents._write("app-lead", {"kind": "worker", "title": "later work", "status": "done"})
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or '{"note": "waiting", "actions": []}')
+    assert "person: Always do APP-3 before APP-4." in shown[-1] and "you: ok, APP-3 first" in shown[-1]
+    # The run that starts later, continuing its thread, is given all of the review.
+    tickets.update("APP-2", status="done")
+    lead.turn("app-lead", lead=lambda *a: '{"note": "go", "actions": [{"do": "run", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a))
+    sent = []
+    monkeypatch.setattr(tickets, "_cheap_to_resume", lambda *a: True)
+    monkeypatch.setattr(chat, "send", lambda tool, folder, text, *a, **kw: sent.append(text) or 0)
+    tid, tool, say = started[-1]
+    tickets.run(tid, tool, say=say)
+    assert tid == "APP-3" and notes in sent[0]
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 
