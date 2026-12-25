@@ -51,6 +51,31 @@ export type Waiting = {
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
+export type Member = { name: string; where: string; seen?: number; unread?: number }
+export type ConnectorState = "on" | "sign-in" | "off"
+export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState }
+export type Workspace = {
+  name: string; local_only: boolean; me: { name: string }
+  members: { name: string; role: string; joined: number; you: boolean }[]
+  invites: { code: string; created: number }[]
+  sharing: Record<"chats" | "skills" | "knowledge", string>
+}
+export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
+export type Usage = {
+  all: Sum
+  sessions: number
+  agents: { tool: Tool; sessions: number; sum: Sum }[]
+  hours: [time: number, tool: Tool, tokens: number, cost: number][]
+  projects: string[]
+  tickets: Record<string, Sum>
+  top: { id: string; title: string; sum: Sum }[]
+  runs: Partial<Record<"new" | "resumed" | "limit" | "failed", [runs: number, tokens: number]>>
+  waste: { limit: Sum; clash: Sum }
+  starts: { tool: Tool; sessions: number; tokens: number; parts: [name: string, tokens: number][] }[]
+  limits: { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }[]
+  unpriced: string[]
+}
+export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
 type Event = Step | { t: "done"; ok: boolean; chat?: string; limit?: string } | { t: "error"; text: string }
 type Send = { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }
 export type Changes = {
@@ -137,9 +162,6 @@ export const gyoza = {
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
-  team: () => run<{ name: string; unread?: number }[]>("team"),
-  appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
-  updateEngine: () => text("update"),
   plans: () => run<Plan[]>("view", "models"),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
@@ -151,6 +173,19 @@ export const gyoza = {
   wrong: (text: string, where: string) => run<{ text: string }>("teach", "wrong", text, where),
   exportKnowledge: () => run<{ path: string }>("export"),
   reveal: (path: string) => text("export", "--reveal", path),
+  team: () => run<Member[]>("team"),
+  /** The address a cloud agent connects to. It holds that agent's key. */
+  teamLink: (name: string) => text("team", "link", name),
+  connectors: () => run<Connector[]>("view", "connectors"),
+  workspace: () => run<Workspace>("view", "workspace"),
+  changeWorkspace: (...args: string[]) => run<unknown>("workspace", ...args),
+  credit: (to?: "on" | "off") => run<{ on: boolean }>("git", "credit", ".", ...(to ? [to] : [])),
+  updateEngine: () => text("update"),
+  /** The version of a newer app, if there is one. With `install`, the app replaces itself and restarts. */
+  appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
+  usage: (days: number, project: string, tool: string) =>
+    bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
+  activity: () => run<{ weeks: Week[] }>("view", "activity"),
   stop: (id: string) => bridge().invoke("stop", { id }),
   send,
   changes: (folder: string) => run<Changes>("view", "changes", folder),
