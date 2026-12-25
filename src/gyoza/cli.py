@@ -10,10 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-from knowledge_factory import cli as kf
-
-from . import agents
-
 
 def _refresh(folder: Path, plan: str) -> str:
     """Give an agent's workspace the person's latest knowledge before it works."""
@@ -30,6 +26,8 @@ def _refresh(folder: Path, plan: str) -> str:
 
 
 def agent(argv: list[str]) -> int:
+    from . import agents
+
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
     p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
@@ -243,11 +241,21 @@ def _merged(result: dict, copy: str) -> dict:
     return result
 
 
-def main(argv: list[str] | None = None) -> int:
-    from knowledge_factory.config import apply_env
+def _apply_env() -> None:
+    """Settings from kf.toml's [env] table, unless already set. Same as the factory, without importing it."""
+    import tomllib
 
+    home = Path.home() / ".knowledge-factory"
+    path = Path(os.environ.get("KF_CONFIG") or next(
+        (p for p in (Path("kf.toml"), home / "kf.toml") if p.exists()), "kf.toml")).expanduser()
+    if path.exists():
+        for k, v in tomllib.loads(path.read_text()).get("env", {}).items():
+            os.environ.setdefault(k, str(v))
+
+
+def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    apply_env()  # the person's settings from kf.toml, as for every kf command
+    _apply_env()  # the person's settings from kf.toml, as for every kf command
     if argv[:1] == ["open-url"] and len(argv) == 2:
         import webbrowser
         from urllib.parse import urlsplit
@@ -276,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
+        from . import agents
+
         print(json.dumps(agents.overview(), default=str))
         return 0
     if argv[:2] == ["view", "review"] and len(argv) == 5:
@@ -620,10 +630,14 @@ def main(argv: list[str] | None = None) -> int:
         dry = "--dry-run" in argv
         if not dry:
             setup_link()
+        from knowledge_factory import cli as kf
+
         code = kf.main(argv)
         if code == 0:
             print(daytime(dry))
         return code
+    from knowledge_factory import cli as kf
+
     return kf.main(argv)
 
 

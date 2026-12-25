@@ -1,15 +1,33 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 
 import type { Message } from "@/app/thread-store"
-import { gyoza, type Agent, type Chat, type Project } from "@/lib/gyoza"
+import { gyoza, type Agent, type Chat, type Project, type Thread } from "@/lib/gyoza"
 
-export const useProjects = () => useQuery({ queryKey: ["projects"], queryFn: gyoza.projects, refetchInterval: 4_000 })
+const liveChat = (projects: Project[] = []) => projects.some((p) => p.chats.some((c) => c.state === "live" || Date.now() / 1000 - c.time < 30))
+
+export const useProjects = () => useQuery({
+  queryKey: ["projects"],
+  queryFn: gyoza.projects,
+  refetchInterval: (q) => (liveChat(q.state.data) ? 4_000 : 15_000),
+})
 export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: gyoza.agents, refetchInterval: 15_000 })
 export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000 })
 export const useLimits = () => useQuery({ queryKey: ["limits"], queryFn: gyoza.limits, refetchInterval: 60_000 })
 export const useTickets = (folder: string) => useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder) })
-export const useThread = (id: string) => useQuery({ queryKey: ["thread", id], queryFn: () => gyoza.thread(id), enabled: !!id, refetchInterval: (q) => (Date.now() / 1000 - (q.state.data?.time ?? 0) < 60 ? 3_000 : 20_000) })
+export const useThread = (id: string) => {
+  const queries = useQueryClient()
+  return useQuery({
+    queryKey: ["thread", id],
+    queryFn: async () => {
+      const prev = queries.getQueryData<Thread>(["thread", id])
+      const next = await gyoza.thread(id, prev?.time ?? 0)
+      return next.same && prev ? prev : next
+    },
+    enabled: !!id,
+    refetchInterval: (q) => (Date.now() / 1000 - (q.state.data?.time ?? 0) < 60 ? 3_000 : 20_000),
+  })
+}
 
 export const recent = (projects: Project[] = []): Chat[] => projects.flatMap((p) => p.chats).sort((a, b) => b.time - a.time)
 export const threadPath = (chat: { id: string }) => `/thread/${encodeURIComponent(chat.id)}`
