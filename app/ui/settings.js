@@ -38,11 +38,14 @@
   const k = (x) => `<kbd>${x}</kbd>`;
   const S = {
     async general() {
+      const credit = await json(["git", "credit", "."]).catch(() => null);
       return head("General") + group("Appearance", [
         row("Theme", "Gyoza is dark only for now.", select("theme", "dark", [["dark", "Dark"], ["light", "Light"]], false)),
         row("Text size", "Size of chat text.", soon()),
       ]) + group("Shortcuts", [
         row("Send", "", k("Enter")), row("New line", "", k("⇧") + k("Enter")), row("Your own shortcuts", "Set your own keys.", soon()),
+      ]) + group("Git", [
+        row("Credit Gyoza on commits", "Adds Gyoza as co-author on commits it makes. You stay the author.", toggle(credit?.on, credit ? 'id="s-credit"' : "disabled")),
       ]) + group("Updates", [
         row("Gyoza updates", "The engine and the app update together.", btn("Check for updates", 'id="s-upd"')),
       ]);
@@ -189,6 +192,7 @@
       const url = String(await kf(["team", "link", b.dataset.link])).trim();
       await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
     }));
+    if ($("s-credit")) $("s-credit").onchange = (e) => set(["git", "credit", ".", e.target.checked ? "on" : "off"]);
     if ($("s-upd")) $("s-upd").onclick = () => runUpdate();
     if ($("s-recheck")) $("s-recheck").onclick = () => render("you", true);
     if ($("usage-box")) activity($("usage-box"));
