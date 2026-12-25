@@ -14,7 +14,7 @@ stateDiagram-v2
 ```
 
 - Ids come from the folder name, like `APP-3`. You can set any state by hand.
-- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock.
+- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock. If the file can't be read, you get an error and it is left as it is. A merge still goes through, and says the ticket was not marked done.
 - A failed run leaves a note, such as a plan limit.
 - The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.

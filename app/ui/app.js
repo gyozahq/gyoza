@@ -2269,7 +2269,7 @@ function wireFinish(folder, d) {
       const r = await json(["git", "merge", folder]);
       if (r.conflicts.length) return showConflicts(folder, r);
       $("ch-conf")?.remove();
-      $("ch-merge").outerHTML = `<span class="none">Merged into ${esc(r.into)}. The copy is removed.</span>`;
+      $("ch-merge").outerHTML = `<span class="none">Merged into ${esc(r.into)}. The copy is removed.${r.note ? ` ${esc(r.note)}` : ""}</span>`;
       loadSide();
     } catch (x) { err(x); $("ch-merge").disabled = false; }
   };

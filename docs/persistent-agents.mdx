@@ -5,10 +5,14 @@ title: Persistent agents
 ## A turn
 
 1. Your knowledge is written into the workspace.
-2. A **lead** reads the goal, last 30 log entries, file list, other agents and new messages.
+2. A **lead** reads the goal, last 30 log entries, file list, other agents and your [conversation](#messages).
 3. It writes a note and at most 3 tasks.
 4. A fresh **worker** does each, in order. A task can instead message another agent.
 5. All of it is logged. A worker ends by saying whether it did the task, failed or was blocked. The next turn sees that and its result.
+
+## Messages
+
+Every message you send stays in the lead's prompt, with the lead's note before and after it. A rule or order holds until a later message changes it. A message from another agent is shown until a turn has read it.
 
 ## State
 
@@ -38,9 +42,9 @@ Default every 60 minutes. After a failure: retry in 5 minutes once, then the usu
 
 An agent with a project works that project's [tickets](/tickets). Make one with `gyoza agent new NAME --project FOLDER` or **Add a lead** on the project page. A project has one lead. There is no workspace lead.
 
-A turn reads the queue and your messages. The model then picks:
+A turn reads the queue and your [conversation](#messages). The model then picks:
 
-1. **Review** one finished ticket. The lead commits it and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. A check the reviewer can't run in its sandbox, such as opening a page, is not a fail: the ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
+1. **Review** one finished ticket. The lead commits it and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. The whole notes stay on the ticket until the next review, so a run that starts later gets them, from the lead or from **Start**. A check the reviewer can't run in its sandbox, such as opening a page, is not a fail: the ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
 3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
 
