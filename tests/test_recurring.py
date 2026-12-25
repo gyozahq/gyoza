@@ -45,6 +45,8 @@ def test_a_finished_run_is_read_counted_once_and_filed(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     assert not recurring.read(first, raven) and not raven.sent  # no key: nothing leaves
     monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    assert not recurring.read(first, raven) and not raven.sent  # a key alone sends nothing
+    recurring.switch(True)
     assert recurring.read(first, raven)
     assert not recurring.read(copy, raven)  # the same run, saved twice by an import
     assert len(raven.sent) == 1 and KEY not in json.dumps(raven.sent)

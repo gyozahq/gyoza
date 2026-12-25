@@ -2,7 +2,7 @@
 set questions about it, pointing at the messages that prove each answer.
 
 The thread is sent to OpenRouter's Decisions API with recognised secrets removed. Nothing is sent without
-OPENROUTER_API_KEY or with the switch off. A thread is one run here: a later reading replaces the earlier
+OPENROUTER_API_KEY, or until the person turns the switch on. A thread is one run here: a later reading replaces the earlier
 one, and a copy of the chat made by another tool is the same run.
 """
 
@@ -71,7 +71,7 @@ def _change():
 
 
 def on() -> bool:
-    return _load().get("on", True)
+    return _load().get("on", False)  # a key may be there for other models, so the person turns this on
 
 
 def switch(to: bool) -> None:
