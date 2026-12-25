@@ -1,0 +1,24 @@
+import { useQuery } from "@tanstack/react-query"
+
+import { gyoza, type Agent, type Chat, type Project } from "@/lib/gyoza"
+
+export const useProjects = () => useQuery({ queryKey: ["projects"], queryFn: gyoza.projects, refetchInterval: 15_000 })
+export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: gyoza.agents, refetchInterval: 15_000 })
+export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000 })
+export const useLimits = () => useQuery({ queryKey: ["limits"], queryFn: gyoza.limits, refetchInterval: 60_000 })
+export const useTickets = (folder: string) => useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder) })
+export const useThread = (id: string) => useQuery({ queryKey: ["thread", id], queryFn: () => gyoza.thread(id), enabled: !!id, refetchInterval: (q) => (Date.now() / 1000 - (q.state.data?.time ?? 0) < 60 ? 3_000 : 20_000) })
+
+export const recent = (projects: Project[] = []): Chat[] => projects.flatMap((p) => p.chats).sort((a, b) => b.time - a.time)
+export const threadPath = (chat: { id: string }) => `/thread/${encodeURIComponent(chat.id)}`
+export const projectPath = (path: string) => `/project/${encodeURIComponent(path)}`
+
+/** What an agent is up to, in one line. */
+export function agentState(a: Agent): { text: string; tone: "busy" | "wait" | "quiet" } {
+  const at = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  if (a.doing) return { text: a.doing, tone: "busy" }
+  if (a.limit * 1000 > Date.now()) return { text: `At its limit until ${at(a.limit)}`, tone: "wait" }
+  if (a.paused) return { text: "Paused", tone: "quiet" }
+  if (a.error) return { text: "Last turn failed", tone: "wait" }
+  return { text: a.next * 1000 > Date.now() ? `Next turn at ${at(a.next)}` : "Turn is due", tone: "quiet" }
+}
