@@ -23,10 +23,13 @@ SMALL = 80_000  # tokens: a colder session up to this size reloads for about wha
 
 
 def _load() -> dict:
+    """No file means no tickets. A file that can't be read is an error, so it is never saved over."""
     try:
         return json.loads(FILE.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {"counts": {}, "items": []}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Could not read the tickets file: {e}")
 
 
 @contextmanager

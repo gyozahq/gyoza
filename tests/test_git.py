@@ -28,6 +28,11 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     run("commit", "-qm", "Earlier work", "--allow-empty")
 
     monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    (tmp_path / "tickets.json").write_text("{broken")
+    with pytest.raises(SystemExit, match="Could not read the tickets file"):
+        tickets.add(str(repo), "Fix the title")
+    assert (tmp_path / "tickets.json").read_text() == "{broken"
+    (tmp_path / "tickets.json").unlink()
     t = tickets.add(str(repo), "Fix the title")
     copy = tickets.begin(t["id"])
     w = tmp_path / "copies" / "app" / "app-1-fix-the-title"

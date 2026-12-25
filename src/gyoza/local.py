@@ -165,7 +165,11 @@ def projects(days: int | None = 60) -> list[dict]:
         found.sort(key=lambda c: -c["time"])
     for c in found:
         by.setdefault(_home_of(c["cwd"]), []).append(c)
-    folders = _added() | {t["project"] for t in tickets.all_tickets()}
+    try:
+        ticketed = {t["project"] for t in tickets.all_tickets()}
+    except SystemExit:
+        ticketed = set()  # a damaged tickets file still lists the other projects
+    folders = _added() | ticketed
     for folder in sorted(folders - by.keys()):
         if Path(folder).is_dir():
             by[folder] = []
