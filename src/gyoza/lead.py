@@ -164,7 +164,7 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     if _dirty(copy):
         git.commit(copy, f"{t['title']} ({t['id']})")
     if files := git.update(copy)["conflicts"]:
-        notes = f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts, run the tests and commit."
+        notes = f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts and run the tests."
         return "sent back", notes, notes
     git.prepare(copy)  # the base branch may have brought new packages
     prompt = REVIEW.format(flow="", id=t["id"], base=git.base(copy), ticket=tickets.prompt(t), made=_made(t))
@@ -174,7 +174,7 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
         return status, ran, notes
     result = git.merge_back(copy)
     if result["conflicts"]:
-        notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve and commit."
+        notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve the conflicts and run the tests."
         return "sent back", notes, notes
     unmarked = tickets.merged(copy)
     if push:

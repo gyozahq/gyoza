@@ -291,7 +291,33 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert chat.limits()["codex"]["text"] == t["note"]
 
     agent("codex", *stopped, code=1, work="echo x > title.txt")
-    assert run("codex")[1]["status"] == "review"
+    assert run("codex")[1]["status"] == "todo"
+
+    # A successful CLI exit can still leave the ticket waiting for the person.
+    def message(text):
+        return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+
+    need = "Not done: no panes are usable yet.\nPlease provide a sample file."
+    agent("codex", stopped[0], message(need), {"type": "turn.completed"}, work="echo partial > title.txt")
+    events, t, asked = run("codex")
+    assert "Do not commit" in asked and "Gyoza commits" in asked and "another copy" in asked
+    assert not events[-1]["ok"] and t["runs"][-1]["failed"] and not t["runs"][-1]["limit"]
+    assert t["status"] == "todo" and t["note"] == "Your check: " + need
+    copy = Path(t["copy"])
+    assert git._git(copy, "status", "--porcelain") == "?? title.txt"
+    assert git._git(copy, "rev-parse", "HEAD") == git._git(repo, "rev-parse", "HEAD")
+
+    git._git(repo, "config", "user.name", "t")
+    git._git(repo, "config", "user.email", "t@t")
+    agent("codex", stopped[0], message(need), message("Finished."), {"type": "turn.completed"},
+          work="echo finished > title.txt")
+    _, t, asked = run("codex", "Sample provided")
+    assert "resume\ncx\n" in asked and "Do not commit" in asked
+    assert t["status"] == "review" and not t["note"] and t["copy"] == str(copy)
+    assert not git._git(copy, "status", "--porcelain")
+    assert git._git(copy, "show", "HEAD:title.txt") == "finished"
+    assert git._git(copy, "log", "-1", "--format=%s") == "Fix the title (APP-1)"
+    assert git._git(repo, "log", "-1", "--format=%s") == "init"
 
     agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
     _, t, asked = run("claude", "Use blue")
@@ -314,7 +340,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     events, t, asked = run("claude")
     assert [e["t"] for e in events] == ["limit", "done"] and events[0]["resets"] == soon
     assert "--model\nopus\n" in asked
-    assert "--resume\ncl\n" in asked and t["status"] == "review" and t["note"] == chat.limits()["claude"]["text"]
+    assert "--resume\ncl\n" in asked and t["status"] == "todo" and t["note"] == chat.limits()["claude"]["text"]
     assert t["runs"][-1]["limit"] and t["runs"][-1]["failed"]  # the usage page counts these
 
     # An expired session that has grown large costs more to resume than a new thread with a summary.

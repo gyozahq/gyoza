@@ -8,6 +8,8 @@ import fcntl
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -182,10 +184,39 @@ def _remember(t: dict, agent: str, session: str = "", chat: str = "") -> dict:
     return t["threads"]
 
 
-def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
-    """Records how a run ended. A failed run leaves a note, and only a ticket without any work goes back to todo."""
+RUN_RULES = """Work in this ticket's copy. Do not commit, ask for permission to commit, or make another copy.
+Gyoza commits your changes here when you finish successfully.
+If you cannot finish, start your final reply with "Not done:" and say what you need from the person."""
+
+
+def active(copy: str) -> dict | None:
+    """The open ticket that owns this folder, if any."""
+    return next((t for t in all_tickets() if t["copy"] == copy and t["status"] != "done"), None)
+
+
+def finish(t: dict, reply: str, access: str) -> str:
+    """Check the agent's final reply and save successful edits before review."""
     from . import git
 
+    if re.search(r"(?im)^[ \t*#_-]*(?:not done|blocked)[*_ ]*(?:[:.!—-]|$)", reply):
+        return "Your check: " + reply.strip()
+    if access == "plan":
+        return ""
+    copy = t["copy"]
+    try:
+        with git.copy_lock(copy):
+            git._copy_repo(Path(copy).resolve())
+            if git._git(copy, "branch", "--show-current") != t["branch"]:
+                return "Your check: The copy is no longer on the ticket branch."
+            if git._git(copy, "status", "--porcelain") or git._merging(copy):
+                git.commit(copy, f"{t['title']} ({t['id']})")
+    except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
+        return f"Your check: Could not commit the ticket copy. {e}"
+    return ""
+
+
+def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
+    """A stopped run keeps its copy and a note for the person."""
     with _change() as d:
         t = _find(d, tid)
         agent, threads = agent or t["agent"], _threads(t)
@@ -195,10 +226,9 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             threads = _remember(t, agent, session or kept, chat or old["chat"])
         else:
             t["history"], t["threads"] = history(t), threads
-        worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
         t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
-                 updated=time.time(), pid=0, status="review" if worked else "todo",
-                 note="" if ok else limit or f"{agent.title()}: did not finish")
+                 updated=time.time(), pid=0, status="review" if ok else "todo",
+                 note="" if ok else limit or t.get("note") or f"{agent.title()}: did not finish")
     return t
 
 
@@ -338,5 +368,6 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
                      without=without)
     last = stream.last
-    end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
-    return code
+    ok = not code and last.get("ok", False)
+    end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""))
+    return 0 if ok else 1
