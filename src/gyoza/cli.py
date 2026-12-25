@@ -493,6 +493,10 @@ def main(argv: list[str] | None = None) -> int:
         msg = knowledge.remember(argv[2]) if argv[1] == "remember" else knowledge.wrong(argv[2], argv[3] if len(argv) > 3 else "")
         print(json.dumps({"text": msg}))
         return 0
+    if argv[:1] == ["prs"]:
+        from . import pulls
+
+        return pulls.command(argv[1:])
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 

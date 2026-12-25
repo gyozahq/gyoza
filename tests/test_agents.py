@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from gyoza import agents, chat, cli, git, lead, team, tickets
+from gyoza import agents, chat, cli, git, lead, pulls, team, tickets
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -187,6 +187,94 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     tid, tool, say = started[-1]
     tickets.run(tid, tool, say=say)
     assert tid == "APP-3" and notes in sent[0]
+    # GitHub's pull refs live in a bare remote. Derive merged status from its actual main history.
+    hub = tmp_path / "origin.git"
+    run("init", "--bare", "-b", "main", str(hub))
+    run("remote", "add", "origin", str(hub))
+    (repo / "hello.py").write_text('print("Hello")\n')
+    (repo / "check.py").write_text('from pathlib import Path\nassert "Hello" in Path("hello.py").read_text()\n')
+    run("add", ".")
+    run("commit", "-qm", "hello")
+    run("push", "origin", "main")
+    base = run("rev-parse", "HEAD").strip()
+    rows = []
+    for n, title in enumerate(("Greet Alice", "Greet Bob", "Write instructions"), 1):
+        tid = tickets.add(str(repo), title)["id"]
+        branch = "outside/" + (tid.lower() if n == 1 else str(n))
+        run("switch", "-c", branch, "main")
+        if n == 3:
+            (repo / "README").write_text("python3 hello.py\n")
+        else:
+            (repo / "hello.py").write_text(f'print("Hello {title.split()[-1]}")\n')
+        run("add", ".")
+        run("commit", "-qm", title)
+        run("push", "origin", f"HEAD:refs/pull/{n}/head")
+        rows.append(dict(number=n, title=title if n == 3 else f"Change {n}", body=tid if n == 2 else "",
+                         draft=False, base=dict(ref="main", repo=dict(id=1)),
+                         head=dict(ref=branch, sha=run("rev-parse", "HEAD").strip(), repo=dict(id=1))))
+    run("switch", "main")
+
+    def merged(row):
+        return row["head"]["sha"] in git._git(hub, "rev-list", "main").splitlines()
+
+    def github(folder, endpoint, pages=False):
+        if pages:
+            return [[row for row in rows if not merged(row)]]
+        row = rows[int(endpoint[1:]) - 1]
+        return dict(row, merged=merged(row))
+
+    monkeypatch.setattr(pulls, "_repo", lambda folder, **kw: "test/app")
+    monkeypatch.setattr(pulls, "_api", github)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert cli.main(["prs", "take", str(repo)]) == 0
+    prs = pulls.list_open(str(repo))
+    assert [p["ticket"] for p in prs] == ["APP-5", "APP-6", "APP-7"]
+    assert prs[0]["clashes"] == [{"number": 2, "files": ["hello.py"]}] and not prs[2]["clashes"]
+    with pytest.raises(SystemExit, match="covered"):
+        tickets.begin("app-5")
+    plan = '{"actions":[{"do":"run","ticket":"APP-5"},{"do":"take","prs":[1,2,3]}]}'
+    lead.turn("app-lead", lead=lambda *a: plan, spawn=lambda *a: pytest.fail("covered"))
+    assert git._git(hub, "rev-parse", "main") == base
+    assert all(t["status"] == "todo" and not t["copy"] for t in tickets.all_tickets()[-3:])
+
+    resolved = []
+
+    def resolve(tool, copy, prompt, model):
+        assert git.conflicts(copy) == ["hello.py"] and (Path(copy) / "README").exists()
+        (Path(copy) / "hello.py").write_text('print("Hello Alice and Bob")\n')
+        resolved.append(copy)
+
+    def review(tool, copy, prompt, model):
+        assert resolved[-1] == copy and "real flow" in prompt and "APP-7" in prompt
+        subprocess.run(["python3", "check.py"], cwd=copy, check=True)
+        output = subprocess.check_output(["python3", "hello.py"], cwd=copy, text=True)
+        assert output == "Hello Alice and Bob\n"
+        return json.dumps(dict(ok=True, ran="python3 check.py passed", flow="python3 hello.py: " + output))
+
+    monkeypatch.setattr(lead, "_reviewer", resolve)
+    agents.update("app-lead", push=True)
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=lambda *a: '{"ok":true,"ran":"checks passed"}')
+    assert git._git(hub, "rev-parse", "main") == base and not Path(resolved[-1]).exists()
+    assert all(t["status"] == "todo" for t in tickets.all_tickets()[-3:])
+    # A contributor updates the head during review. The old verdict cannot authorize that push.
+    def moved(*args):
+        verdict = review(*args)
+        rows[0]["head"]["sha"] = base
+        return verdict
+
+    original = rows[0]["head"]["sha"]
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=moved)
+    assert "changed" in agents.log("app-lead")[-1]["result"]
+    assert git._git(hub, "rev-parse", "main") == base
+    rows[0]["head"]["sha"] = original
+    result = lead.turn("app-lead", lead=lambda *a: plan, reviewer=review)
+    assert result["tasks"] == ["Merged pull requests [3, 1, 2]"], agents.log("app-lead")[-1]
+    assert all(merged(row) for row in rows) and not pulls.list_open(str(repo))
+    assert all(t["status"] == "done" for t in tickets.all_tickets()[-3:])
+    assert run("rev-parse", "HEAD").strip() == git._git(hub, "rev-parse", "main")
+    assert git._git(hub, "show", "main:hello.py") == 'print("Hello Alice and Bob")'
+    assert len(resolved) == 3 and all(not Path(path).exists() for path in resolved)
+
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 
