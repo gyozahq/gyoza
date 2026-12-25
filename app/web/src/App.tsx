@@ -3,6 +3,7 @@ import { Route, Routes, useLocation } from "react-router"
 
 import { AgentPage } from "@/app/agent-page"
 import { AgentsPage } from "@/app/agents-page"
+import { Ask } from "@/app/ask"
 import { AppSidebar } from "@/app/app-sidebar"
 import { Attention } from "@/app/attention"
 import { Backdrop, useTint } from "@/app/backdrop"
@@ -31,7 +32,7 @@ export default function App() {
       <ShortcutsHost>
         <Attention />
         <AppSidebar />
-        <SidebarInset className="min-w-0 overflow-hidden">
+        <SidebarInset className="relative min-w-0 overflow-hidden">
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/project/:path" element={<ProjectPage />} />
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="/settings/:section?" element={<SettingsPage />} />
             <Route path="*" element={<HomePage />} />
           </Routes>
+          <Ask />
         </SidebarInset>
       </ShortcutsHost>
     </SidebarProvider>

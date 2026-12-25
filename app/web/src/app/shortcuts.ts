@@ -6,7 +6,7 @@ export type Chord = { code: string; key: string; meta: boolean; shift: boolean; 
 export type ActionId =
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
   | "modelMenu" | "accessMenu" | "newThread" | "search" | "settings" | "sidebar"
-  | "recall" | "back" | "forward" | "send" | "newline"
+  | "recall" | "ask" | "back" | "forward" | "send" | "newline"
 
 export type Action = {
   id: ActionId
@@ -34,6 +34,7 @@ export const ACTIONS: Action[] = [
   { id: "modelMenu", title: "Model menu", chord: chord("KeyM", "m", { meta: true, shift: true }) },
   { id: "accessMenu", title: "Access menu", chord: chord("KeyA", "a", { meta: true, shift: true }) },
   { id: "newThread", title: "New thread", chord: chord("KeyN", "n", { meta: true }) },
+  { id: "ask", title: "Ask Gyoza", about: "On any page. Selected text comes along.", chord: chord("KeyI", "i", { meta: true }) },
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },

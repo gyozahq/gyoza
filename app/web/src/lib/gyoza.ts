@@ -36,7 +36,10 @@ export type Ticket = {
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
   history?: TicketThread[]
+  who?: string // the person it is given to
+  from?: string // the teammate it came from, if it was not added on this Mac
 }
+export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
 export type KnowledgeFile = {
   path: string; status: "production" | "untested"; content: string; about?: string
@@ -53,6 +56,7 @@ export type Level = {
   }
   memory_file?: MemoryFile
 }
+export type Places = { person: string; teams: string[]; places: { scope: string; yes: boolean; nobody: boolean; people: number }[] }
 export type Change = {
   at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
   before?: string | null; after?: string | null; kept?: string[]
@@ -166,6 +170,10 @@ export const gyoza = {
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
+  /** Who a project's tickets can go to, and whether they are shared through its repo. */
+  people: (folder: string) => run<People>("tickets", "people", folder),
+  shareTickets: (folder: string, on: boolean) => run<People>("tickets", "share", folder, ...(on ? [] : ["off"])),
+  syncTickets: (folder: string) => run<{ on: boolean }>("tickets", "sync", folder),
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
@@ -184,6 +192,10 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
+  /** The wider levels knowledge can be shared into. */
+  places: () => run<Places>("view", "places"),
+  shareKnowledge: (path: string, to: string) => run<{ text: string }>("teach", "share", path, to),
+  setTeams: (person: string, teams: string[]) => text("teams", person, ...teams),
   waiting: () => run<Waiting[]>("view", "waiting"),
   approve: (w: Waiting) => text("approve", w.kind === "test" ? "test" : "live", w.scope),
   drop: (scope: string, path: string) => text("drop", "--scope", scope, "--path", path),
@@ -280,6 +292,9 @@ export const gyoza = {
     ]
     return stream("chat", o.run, args, on)
   },
+  /** One message to Gyoza itself, which can look things up in the app and act on them. */
+  ask: (o: { run: string; tool: Tool; text: string; resume: string }, on: (e: Event) => void) =>
+    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : [])], on),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),

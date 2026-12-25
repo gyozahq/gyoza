@@ -85,6 +85,7 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
         prevThread: () => step(-1),
         newThread: () => navigate("/"),
         search: () => fire("search"),
+        ask: () => fire("ask"),
         settings: () => navigate("/settings"),
         sidebar: () => toggleSidebar(),
         back: () => navigate(-1),

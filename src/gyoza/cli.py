@@ -378,6 +378,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
         return 0
+    if argv[:2] == ["view", "places"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.places()))
+        return 0
+    if argv[:2] == ["teach", "share"] and len(argv) == 4:
+        from . import knowledge
+
+        print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
 
@@ -447,13 +457,19 @@ def main(argv: list[str] | None = None) -> int:
                 if t["status"] != "done":
                     print(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |"))
             return 0
+        if sub in ("share", "sync", "people") and rest:
+            from . import shared
+
+            print(json.dumps(shared.share(rest[0], rest[1:] != ["off"]) if sub == "share"
+                             else shared.sync(rest[0]) if sub == "sync" else shared.view(rest[0])))
+            return 0
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -491,6 +507,10 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("usage: gyoza git remove FOLDER [--confirm CODE]")
         print(json.dumps(git.remove(argv[2], seen=argv[4] if len(argv) == 5 else "")))
         return 0
+    if argv[:1] == ["prs"]:
+        from . import pulls
+
+        return pulls.command(argv[1:])
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
@@ -520,8 +540,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Could not save the image: {e}", file=sys.stderr)
             return 1
         return 0
+    if argv == ["ask-tools"]:
+        from . import ask
+
+        ask.server().run()
+        return 0
     if argv[:1] == ["chat"]:
-        from . import chat
+        from . import ask, chat
         from .git import copy_lock
 
         c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
@@ -535,7 +560,11 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
+        c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         a = c.parse_args(argv[1:])
+        if a.ask:
+            ask.FOLDER.mkdir(parents=True, exist_ok=True)
+            return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
         with copy_lock(folder):
             if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again

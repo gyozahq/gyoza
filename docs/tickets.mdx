@@ -20,6 +20,15 @@ stateDiagram-v2
 - Rows show total tokens, cost at list price and run time.
 - A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run.
 
+## Give and share
+
+- **Given to** names the person who has a ticket: anyone who has committed to the project or is already on a ticket. It is separate from the agent that runs it.
+- **Only you / Shared**, beside the Tickets title, shares the list with everyone who can open the repo. Nothing else to install or sign in to. Off until you turn it on, per project.
+- Shared: title, details, status, who has it, who wrote it. Kept on your Mac: threads, notes, folders, agents.
+- Changes go both ways every 30 seconds while the project is open, or with `gyoza tickets sync <folder>`. Two people can change one ticket at once: each field is merged, and if both rewrote the details, both texts are kept.
+- A project's lead never starts a ticket a teammate wrote. You read it and press Start.
+- It lives on the remote as `refs/gyoza/tickets`, outside your branches. On a public repo anyone can read it. To delete it: `git push origin :refs/gyoza/tickets`.
+
 ## Copy
 
 **Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
@@ -31,6 +40,23 @@ stateDiagram-v2
 3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
 
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
+
+## Take in pull requests
+
+For a GitHub.com `origin`, sign in with `gh`. Use Git with `merge-tree --write-tree` support.
+
+```bash
+gyoza prs list .
+gyoza prs take . 12 14 17
+```
+
+The list shows each open pull request, its ticket and the files Git predicts will conflict with another pull request to the same branch. Gyoza looks for a unique open ticket ID in the branch or title, then the description, then an exact branch or title match. The CLI and lead skip covered tickets even if you leave the pull request open. If GitHub can't be checked, ticket starts wait.
+
+Choose numbers with the same base, or omit them for all open pull requests. Check the list before confirming, especially for forks, as the reviewer runs project code. Use `--yes` to skip the question and `--tool claude` to switch from Codex.
+
+Gyoza starts one temporary copy at the remote base. At each step it picks the head with the fewest conflicting files against the joined result, breaking ties by remaining clashes and then number. An agent resolves conflicts. A fresh reviewer must report passing project checks and the real flow on the final commit. A failed or incomplete review stops the push and the temporary copy is removed.
+
+The push keeps each head in the branch history and requires direct push access. Gyoza waits for GitHub to confirm each merge before marking tickets done. A clean checkout still at the original base fast-forwards. Other checkouts stay as they were.
 
 ## Co-author
 
@@ -55,7 +81,7 @@ A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonn
 
 ## Code
 
-`src/gyoza/tickets.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
+`src/gyoza/tickets.py`, `shared.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
 
 ## Check it
 

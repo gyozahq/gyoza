@@ -419,13 +419,14 @@ def _merging(folder: str | Path) -> bool:
     return bool(_git(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False))
 
 
-def _merge(folder: Path, ref: str, keep: bool = False) -> list[str]:
+def _merge(folder: Path, ref: str, keep: bool = False, *, no_ff: bool = False) -> list[str]:
     """Merge `ref` into the folder's branch and return the files in conflict. A merge that stops is
     undone, unless `keep` leaves its conflicts in place to be resolved."""
     if _merging(folder):
         raise SystemExit(f"{folder.name} has an unfinished merge; finish it first.")
     before = _git(folder, "rev-parse", "HEAD")
-    p = subprocess.run(["git", "-C", str(folder), "merge", "--no-edit", ref], capture_output=True, text=True, timeout=120)
+    cmd = ["git", "-C", str(folder), "merge", "--no-edit", *(["--no-ff"] if no_ff else []), ref]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if not p.returncode:
         # Only a merge commit made just now is Gyoza's own; a fast-forward brings in other people's.
         if _git(folder, "rev-parse", "--verify", "-q", "HEAD^2", check=False) and _git(folder, "rev-parse", "HEAD^1") == before:
