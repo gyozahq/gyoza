@@ -75,6 +75,8 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["provider", "remove"] and len(args) == 3)
             or args == ["git", "copies"]
             or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
+            or (args[:2] == ["git", "branches"] and len(args) == 3)
+            or (args[:2] == ["git", "setup"] and len(args) >= 3)
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind")))
 
 

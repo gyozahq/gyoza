@@ -558,11 +558,33 @@ def main(argv: list[str] | None = None) -> int:
         from . import pulls
 
         return pulls.command(argv[1:])
+    if argv[:2] == ["git", "copy"] and len(argv) >= 3:
+        from . import git
+
+        rest, start = argv[2:], ""
+        if "--from" in rest:
+            i = rest.index("--from")
+            if i + 1 >= len(rest):
+                raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+            start, rest = rest[i + 1], rest[:i] + rest[i + 2:]
+        if not rest or len(rest) > 2:
+            raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+        print(json.dumps(git.isolate(rest[0], rest[1] if len(rest) > 1 else "", start)))
+        return 0
+    if argv[:2] == ["git", "setup"] and len(argv) >= 3:
+        from . import git
+
+        print(json.dumps(git.setup_command(argv[2], " ".join(argv[3:]) if len(argv) > 3 else None)))
+        return 0
+    if argv[:2] == ["git", "branches"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.branches(argv[2])))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
-        do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
-              "selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
+        do = {"selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
               "pr-status": lambda: git.pull_status(argv[2]),
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
@@ -573,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|setup|branches|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

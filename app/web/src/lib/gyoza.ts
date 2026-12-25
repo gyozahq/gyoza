@@ -164,7 +164,10 @@ export const gyoza = {
     return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
       Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
   },
-  copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
+  copy: (folder: string, name: string, start = "") =>
+    run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
+  branches: (folder: string) => run<{ branches: string[]; current: string }>("git", "branches", folder),
+  setup: (folder: string, command?: string) => run<{ setup: string }>("git", "setup", folder, ...(command === undefined ? [] : [command])),
   copies: () => run<Copy[]>("git", "copies"),
   /** `seen` is the code from the warning about unsaved work; without it, only a clean copy goes. */
   removeCopy: (folder: string, seen?: string) => run<{ warning?: string }>("git", "remove", folder, ...(seen ? ["--confirm", seen] : [])),

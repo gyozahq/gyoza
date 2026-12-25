@@ -24,7 +24,9 @@ gyoza web                             # --port N --no-open
 ## Git
 
 ```bash
-gyoza git copy FOLDER [NAME]     # own worktree
+gyoza git copy FOLDER [NAME] [--from BRANCH]  # own worktree
+gyoza git branches FOLDER            # local branches
+gyoza git setup FOLDER [COMMAND]     # command run in each new copy; empty clears
 gyoza git copies                     # list copies across projects
 gyoza git remove FOLDER [--confirm CODE]  # CODE ends the warning the first try printed
 gyoza git checkpoint FOLDER
