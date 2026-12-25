@@ -1,25 +1,33 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { BellIcon } from "lucide-react"
+import { BellIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useLocation, useParams } from "react-router"
+import { useLocation, useNavigate, useParams } from "react-router"
 import { Streamdown } from "streamdown"
 
+import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
-import { recent, useProjects, useThread } from "@/app/data"
+import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { PageHeader } from "@/app/page-header"
+import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
 import { Work } from "@/app/work"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
+import { Button } from "@/components/ui/button"
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
 import { Message, MessageContent } from "@/components/ui/message"
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { gyoza, isLive, type Step, type Tool, type Turn } from "@/lib/gyoza"
+import { gyoza, isLive, type Tool } from "@/lib/gyoza"
 import { split } from "@/lib/steps"
 
 /** What a turn was started by: a person's words, or the harness itself. */
-function Request({ text }: { text: string }) {
+function Request({ text, files = [] }: { text: string; files?: string[] }) {
   if (/^<(task-notification|system-reminder|command-)/.test(text.trim())) {
     return (
       <Marker>
@@ -31,6 +39,7 @@ function Request({ text }: { text: string }) {
   return (
     <Message align="end">
       <MessageContent>
+        <Attachments files={files} className="justify-end" />
         <Bubble variant="secondary" align="end">
           <BubbleContent className="whitespace-pre-wrap">{text}</BubbleContent>
         </Bubble>
@@ -39,11 +48,41 @@ function Request({ text }: { text: string }) {
   )
 }
 
-function TurnView({ turn, running }: { turn: Turn; running?: boolean }) {
+/** Puts the folder's files back to how they were before a message was sent. */
+function Rewind({ folder, id }: { folder: string; id: string }) {
+  const [result, setResult] = useState("")
+  if (result) return <p className="self-end text-xs text-muted-foreground">{result}</p>
+  const rewind = () =>
+    gyoza.rewind(folder, id).then(
+      (r) => setResult(`Rewound: ${r.restored} ${r.restored === 1 ? "file" : "files"} restored, ${r.removed} removed`),
+      (x) => setResult(String(x).replace(/^Error: /, "")),
+    )
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={<Button variant="ghost" size="xs" className="-mt-2 self-end text-muted-foreground" />}>
+        <RotateCcwIcon /> Rewind to here
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Undo every file change since this message?</AlertDialogTitle>
+          <AlertDialogDescription>Changed files are put back and files made since are removed. The conversation stays.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={rewind}>Rewind</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function TurnView({ turn, running, rewind }: { turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string } }) {
   const { work, reply } = split(turn.steps)
   return (
     <div className="flex flex-col gap-4">
-      {turn.request && <Request text={turn.request} />}
+      {turn.request && <Request text={turn.request} files={turn.files} />}
+      {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
+      {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
       <Work steps={work} running={running} ms={turn.ms} />
       {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
     </div>
@@ -57,74 +96,117 @@ export function ThreadPage() {
 
 type Start = Sent & { folder: string }
 
+let panelWasOpen = false // stays as the person left it from thread to thread
+
 function ThreadView({ id }: { id: string }) {
   const [start] = useState(useLocation().state as Start | null)
   const saved = id.startsWith("new:") ? "" : id
+  const key = threadKey(id)
+  const state = useThreadState(key)
   const thread = useThread(saved)
   const projects = useProjects()
   const queries = useQueryClient()
-  const [live, setLive] = useState<Turn[]>([])
-  const [error, setError] = useState("")
-  const [run, setRun] = useState("")
-  const session = useRef(saved)
+  const navigate = useNavigate()
+  const plans = usePlans()
+  const limits = useLimits()
   const began = useRef(false)
+  const [panel, setPanel] = useState(panelWasOpen)
 
   const chat = recent(projects.data).find((c) => c.id === saved)
-  const folder = start?.folder ?? chat?.cwd ?? thread.data?.turns[0]?.cwd ?? ""
-  const tool: Tool | undefined = start?.tool ?? thread.data?.tool ?? chat?.tool
+  const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || ""
+  const tool: Tool | undefined = state.tool ?? start?.tool ?? thread.data?.tool ?? chat?.tool
 
-  const send = async (m: Sent) => {
-    const key = crypto.randomUUID()
-    const from = Date.now()
-    const update = (change: (t: Turn) => Turn) => setLive((all) => [...all.slice(0, -1), change(all[all.length - 1])])
-    setRun(key)
-    setError("")
-    setLive((all) => [...all, { time: new Date().toISOString(), request: m.text, cwd: folder, steps: [] }])
-    try {
-      await gyoza.send({ run: key, tool: m.tool, folder, text: m.text, resume: session.current || undefined, model: m.model, access: m.access }, (e) => {
-        if (e.t === "text" || e.t === "think" || e.t === "tool") update((t) => ({ ...t, steps: [...t.steps, e as Step] }))
-        else if (e.t === "error" || (e as { t: string }).t === "limit") setError((e as { text: string }).text)
-        else if (e.t === "done" && e.chat) session.current = e.chat
-      })
-    } catch (problem) {
-      setError(String(problem))
-    }
-    update((t) => ({ ...t, ms: Date.now() - from }))
-    setRun("")
-    queries.invalidateQueries({ queryKey: ["projects"] })
+  const submit = (m: Sent) => {
+    if (saved && !state.session) update(key, { session: key }) // a saved thread is resumed, not started again
+    void send(key, m, folder, queries)
   }
 
   useEffect(() => {
     if (!start || began.current) return
     began.current = true
     history.replaceState({ ...history.state, usr: null }, "") // a reload must not send it twice
-    void send(start)
+    const { folder: where, ...message } = start
+    update(key, { settings: message })
+    void send(key, message, where, queries)
   })
 
-  const busy = !!run || (!live.length && !!thread.data && isLive(thread.data)) // running here, or in another window
-  const turns = [...(thread.data?.turns ?? []), ...live]
+  // Once a new thread is saved, its address becomes the saved chat's.
+  useEffect(() => {
+    if (!saved && state.chat && !state.run) navigate(threadPath({ id: state.chat }), { replace: true })
+  }, [saved, state.chat, state.run, navigate])
+
+  const running = !!state.run
+  const busy = running || (!state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  const turns = merge(thread.data?.turns ?? [], state)
+  const { limit, plan } = state
+  const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])
+
+  // A thread cannot change its agent, so the message and anything queued start a new one.
+  const moveTo = (to: Tool) => {
+    const next = `new:${crypto.randomUUID()}`
+    const moved = [limit!.message, ...state.queue].map((m) => ({ ...m, tool: to, model: "", effort: "", own: false }))
+    update(key, { queue: [], limit: undefined })
+    update(next, { settings: { tool: to, access: moved[0].access } })
+    moved.forEach((m) => void send(next, m, folder, queries))
+    navigate(threadPath({ id: next }))
+  }
+
+  const toggle = () => setPanel((panelWasOpen = !panel))
+  // What the panel sends is an ordinary reply, allowed to edit because it asks for a change.
+  const ask = (text: string) => submit({
+    text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
+  })
   return (
-    <>
-      <PageHeader folder={folder} title={chat?.title || start?.text || thread.data?.turns[0]?.request || "Thread"} />
-      <MessageScrollerProvider defaultScrollPosition="end" autoScroll>
-        <MessageScroller className="flex-1">
-          <MessageScrollerViewport className="px-6">
-            <MessageScrollerContent className="mx-auto w-full max-w-2xl gap-8 pt-4 pb-10">
-              {saved && thread.isPending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
-              {turns.map((t, n) => (
-                <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`}>
-                  <TurnView turn={t} running={busy && n === turns.length - 1} />
-                </MessageScrollerItem>
-              ))}
-              {(error || thread.error) && <Marker className="text-destructive"><MarkerContent>{error || String(thread.error)}</MarkerContent></Marker>}
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <MessageScrollerButton />
-        </MessageScroller>
-      </MessageScrollerProvider>
-      <div className="mx-auto w-full max-w-2xl px-6 pb-5 sm:px-0">
-        <Composer placeholder="Reply" tool={tool} initial={start ?? undefined} running={!!run} onSend={send} onStop={() => gyoza.stop(run)} />
-      </div>
-    </>
+    <ResizablePanelGroup className="min-h-0">
+      <ResizablePanel id="thread" minSize={360}>
+        <div className="flex h-full flex-col">
+          <div className="flex items-center pr-3">
+            <div className="min-w-0 flex-1">
+              <PageHeader folder={folder} title={chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread"} />
+            </div>
+            {folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
+          </div>
+          <MessageScrollerProvider defaultScrollPosition="end" autoScroll>
+            <MessageScroller className="flex-1">
+              <MessageScrollerViewport className="px-6">
+                <MessageScrollerContent className="mx-auto w-full max-w-2xl gap-8 pt-4 pb-10">
+                  {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
+                  {turns.map((t, n) => (
+                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`}>
+                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} />
+                    </MessageScrollerItem>
+                  ))}
+                  {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
+                  {limit && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
+                      <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
+                      {other && <Button size="sm" onClick={() => moveTo(other.tool)}>Try with {other.name} in a new thread</Button>}
+                    </div>
+                  )}
+                  {plan && !running && (
+                    <Button size="sm" className="self-start" onClick={() => {
+                      update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })
+                      submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
+                    }}>Run this plan</Button>
+                  )}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <MessageScrollerButton />
+            </MessageScroller>
+          </MessageScrollerProvider>
+          <div className="mx-auto w-full max-w-[45rem] px-6 pb-5">
+            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} onSend={submit} />
+          </div>
+        </div>
+      </ResizablePanel>
+      {panel && folder && (
+        <>
+          <ResizableHandle />
+          <ResizablePanel id="changes" defaultSize="42%" minSize={320}>
+            <ThreadPanel folder={folder} busy={busy} onAsk={ask} />
+          </ResizablePanel>
+        </>
+      )}
+    </ResizablePanelGroup>
   )
 }
