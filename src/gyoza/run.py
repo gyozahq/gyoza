@@ -36,7 +36,7 @@ def scripts(folder: str) -> list[dict]:
     return found
 
 
-def run(folder: str, cmd: str, out=sys.stdout) -> int:
+def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None) -> int:
     """Runs one shell command in the folder, printing each output line as an event, then how it ended.
     Stopping this process stops the command and anything it started."""
     t0 = time.time()
@@ -47,7 +47,7 @@ def run(folder: str, cmd: str, out=sys.stdout) -> int:
         return 0
     p = subprocess.Popen([os.environ.get("SHELL", "/bin/zsh"), "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
-                         env={**os.environ, "FORCE_COLOR": "0", "NO_COLOR": "1"})
+                         env={**(env or os.environ), "FORCE_COLOR": "0", "NO_COLOR": "1"})
     stop = lambda *_: os.killpg(p.pid, signal.SIGTERM)  # noqa: E731
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)

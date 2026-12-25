@@ -9,6 +9,7 @@ import nodedotjs from "@/app/settings/logos/nodedotjs.svg"
 import notion from "@/app/settings/logos/notion.svg"
 import slack from "@/app/settings/logos/slack.svg"
 import vercel from "@/app/settings/logos/vercel.svg"
+import { PlanRow, TOOLS } from "@/app/settings/plan-row"
 import { Command, Failed, Loading, past, Row } from "@/app/settings/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,10 +17,9 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { clock, gyoza, type Connector, type ConnectorState, type Plan, type Tool } from "@/lib/gyoza"
+import { gyoza, type Connector, type ConnectorState, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
-const TOOLS: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
 const LOGOS: Record<string, string> = { notion, slack, vercel, "google-drive": googledrive, node_repl: nodedotjs }
 
 function Logo({ name }: { name: string }) {
@@ -31,22 +31,6 @@ function Logo({ name }: { name: string }) {
     return <span aria-hidden className="size-4 shrink-0 bg-current" style={{ mask, WebkitMask: mask }} />
   }
   return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[10px] font-medium uppercase">{name[0]}</span>
-}
-
-function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
-  return (
-    <Row
-      title={<><ToolLogo tool={plan.tool} /> {TOOLS[plan.tool]}</>}
-      about={plan.signed_in ? (
-        <>
-          {[plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1), plan.models.map((m) => m.name).join(", ")].filter(Boolean).join(" · ")}
-          {!!limit && limit * 1000 > Date.now() && <span className="block text-wait">At its limit until {clock(limit)}</span>}
-        </>
-      ) : <>To sign in, run <Command>{plan.tool === "claude" ? "claude" : `${plan.tool} login`}</Command> in a terminal, then check again.</>}
-    >
-      <Badge variant="outline" className={plan.signed_in ? "text-good" : "text-wait"}>{plan.signed_in ? "Signed in" : "Not signed in"}</Badge>
-    </Row>
-  )
 }
 
 /** Grok Bot runs in the cloud and joins through one link that holds its key. */
@@ -135,7 +119,7 @@ export function Connections() {
             <CloudRow />
           </Rows>
         )}
-        <p className="text-sm text-muted-foreground">Gyoza runs each tool on your own login and never sees it.</p>
+        <p className="text-sm text-muted-foreground">You sign in with each company on its own page. Gyoza never sees your login.</p>
       </Section>
       <Section title="Connectors" action={<CheckAgain busy={connectors.isFetching} onClick={() => connectors.refetch()} />}>
         {connectors.isPending && <><p className="text-sm text-muted-foreground">Asking Claude Code and Codex. This can take a minute.</p><Loading rows={4} /></>}
