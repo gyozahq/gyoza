@@ -598,9 +598,10 @@ def changes(folder: str, limit: int = 400_000, commit: str = "") -> dict:
         return {"git": False, "files": [], "diff": ""}
     copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
     branch = repo_git.branch_start(f) if git("rev-parse", "HEAD").returncode == 0 else {}
-    history = branch.get("commits") or (repo_git.log(f) if git("rev-parse", "HEAD").returncode == 0 else [])
+    commits = branch.get("commits") or []  # the branch's own work
+    history = commits or (repo_git.log(f) if git("rev-parse", "HEAD").returncode == 0 else [])
     meta = {"git": True, "branch": git("branch", "--show-current").stdout.strip(),
-            "base": branch.get("base", ""), "commits": history, "ahead": branch.get("ahead", 0),
+            "base": branch.get("base", ""), "commits": commits, "history": history, "ahead": branch.get("ahead", 0),
             "behind": branch.get("behind", 0), "copy": copy, "conflicts": repo_git.conflicts(f),
             "into": repo_git.base(f) if copy else "", "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
             "remote": bool(git("remote").stdout.strip())}

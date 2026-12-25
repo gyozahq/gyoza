@@ -240,12 +240,14 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
 function History({ data, commit, onCommit, wide }: {
   data: Changes; commit: string; onCommit: (id: string) => void; wide?: boolean
 }) {
-  if (!data.commits.length) return null
+  const own = data.commits.length > 0  // otherwise the folder's earlier commits
+  const shown = own ? data.commits : data.history ?? []
+  if (!shown.length) return null
   return (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-xs font-medium text-muted-foreground">History{data.base ? ` since ${data.base}` : ""}</h2>
+      <h2 className="text-xs font-medium text-muted-foreground">History{own && data.base ? ` since ${data.base}` : ""}</h2>
       <div className="divide-y overflow-hidden rounded-xl border bg-card">
-        {data.commits.map((c) => (
+        {shown.map((c) => (
           <button key={c.id} type="button" onClick={() => onCommit(commit === c.id ? "" : c.id)}
             className={cn("flex w-full items-baseline gap-2 px-2 py-1.5 text-left hover:bg-muted", commit === c.id && "bg-muted")}>
             <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.id}</span>
