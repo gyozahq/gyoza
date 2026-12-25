@@ -3,9 +3,13 @@ import {
   ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, FileDiffIcon, Maximize2Icon, Minimize2Icon,
   SquareArrowOutUpRightIcon, SquareIcon, Undo2Icon,
 } from "lucide-react"
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 
-import { Diff, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
+import { useParams } from "react-router"
+
+import { threadKey, useThreadState } from "@/app/thread-store"
+import { WebLink } from "@/app/web-link"
+import { Diff, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -136,10 +140,20 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
   const [commit, setCommit] = useState("")
   const [picked, setPicked] = useState(focus ?? "")
   const keep = (next: Note[]) => { written.set(folder, next); setNotes(next) }
+  const thread = useThreadState(threadKey(decodeURIComponent(useParams().id ?? "")))
+  const last = thread.marks.findLast((m) => m.folder === folder && m.after)
+  const [selection, setSelection] = useState<{ version: string; picks: Picks }>()
+  const [menu, setMenu] = useState(false)
+  const [reviewing, setReviewing] = useState("")
+  const [result, setResult] = useState<{ scope: string; diff: string; items: Finding[]; summary: string }>()
+  const [problem, setProblem] = useState("")
+  const branch = commit === "branch"
+  const turn = commit === "turn"
+  const revision = turn && last ? `turn:${last.id}:${last.after}` : commit
   const shown = useQuery({
-    queryKey: ["changes", folder, commit],
-    queryFn: () => gyoza.changes(folder, commit),
-    enabled: !!commit,
+    queryKey: ["changes", folder, revision],
+    queryFn: () => gyoza.changes(folder, revision),
+    enabled: !!commit && !branch,
   })
 
   const local = (path: string) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path)
@@ -154,8 +168,49 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
   }
 
   const pending = data.files.filter((f) => !f.committed)
-  const diffs = parseDiff(commit ? (shown.data?.pending || shown.data?.diff || "") : (data.pending || data.diff))
-  const files = commit ? (shown.data?.files ?? []) : pending
+  const scope = branch ? "branch" : "pending"
+  const raw = branch ? data.diff : commit ? shown.data?.diff ?? "" : data.pending
+  const diffs = parseDiff(raw)
+  const files = branch ? data.files.filter((f) => diffs.has(f.path)) : commit ? shown.data?.files ?? [] : pending
+  const rev = turn ? last?.after : branch ? undefined : commit || undefined
+  const stale = !!selection?.picks.size && selection.version !== data.version
+  const picks: Picks = selection && !stale ? selection.picks : new Map()
+  const blocks = new Set(pending.filter((f) => !data.cut && f.status === "M").map((f) => f.path))
+  const pick = (file: string, block?: number) => {
+    const next = new Map(picks)
+    const before = picks.get(file)
+    if (block === undefined) {
+      if (before === null) next.delete(file)
+      else next.set(file, null)
+    } else {
+      const all = diffs.get(file)!.lines.filter((l) => l.kind === "hunk").map((_, i) => i)
+      const selected = new Set(before === null ? all : before)
+      if (selected.has(block)) selected.delete(block)
+      else selected.add(block)
+      if (selected.size) next.set(file, [...selected])
+      else next.delete(file)
+    }
+    setSelection({ version: data.version, picks: next })
+  }
+  const review = async (tool: string, target: string) => {
+    setReviewing(tool)
+    setMenu(false)
+    setProblem("")
+    setResult(undefined)
+    try {
+      const r = await gyoza.review(folder, tool, target)
+      setResult({ scope: target, diff: target === "branch" ? data.diff : data.pending, items: r.findings, summary: r.summary })
+      setCommit(target === "branch" ? "branch" : "")
+      setPicked(r.findings[0]?.file ?? "")
+    } catch (e) { setProblem(sentence(e)) }
+    finally { setReviewing("") }
+  }
+  const active = (!commit || branch) && result?.scope === scope && result.diff === raw ? result : undefined
+  const items = active?.items ?? []
+  const remove = (item: Finding, fix: boolean) => {
+    if (fix) onAsk(`Please fix this review finding in ${item.file}:${item.line}: ${item.text}`)
+    if (active) setResult({ ...active, items: items.filter((x) => x !== item) })
+  }
   const names = files.map((f) => f.path)
   const current = names.includes(picked) ? picked : names[0] ?? ""
   const at = Math.max(0, names.indexOf(current))
@@ -166,7 +221,10 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
   const pickView = (next: View) => { saveView(next); setView(next) }
   const step = (d: number) => { if (names.length) setPicked(names[(at + d + names.length) % names.length]) }
 
+  const list = { folder, files, diffs, busy, notes, onNote: (n: Note) => keep([...notes, n]), view, rev }
   return (
+    <Selection.Provider value={commit || busy || reviewing || data.conflicts.length ? null : { picks, pick, blocks }}>
+    <Findings.Provider value={{ items, busy, remove }}>
     <div className={cn("flex flex-col gap-3", wide && "h-full min-h-0")}>
       <div className="flex flex-col gap-2">
         <p className="text-xs text-muted-foreground">{bar(data)}</p>
@@ -190,50 +248,90 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
         )}
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button size="sm" variant={!commit ? "secondary" : "ghost"} onClick={() => setCommit("")}>Uncommitted</Button>
+        {data.base && <Button size="sm" variant={branch ? "secondary" : "ghost"} onClick={() => setCommit("branch")}>Whole branch</Button>}
+        {last && <Button size="sm" variant={turn ? "secondary" : "ghost"} onClick={() => setCommit("turn")}>Last turn</Button>}
+        <Button size="sm" variant="outline" disabled={busy || !!reviewing} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          {reviewing ? <><Spinner /> Reviewing with {reviewing}</> : "Review"}
+        </Button>
+      </div>
+      {menu && ["pending", "branch"].map((target) => (
+        <div key={target} className="flex items-center gap-2 text-xs">
+          {target === "pending" ? "Uncommitted" : "Whole branch"}
+          {["Claude", "Codex"].map((tool) => (
+            <Button key={tool} size="sm" variant="outline" disabled={busy || (target === "pending" ? !data.pending : !data.base || !data.diff)}
+              onClick={() => review(tool.toLowerCase(), target)}>{tool}</Button>
+          ))}
+        </div>
+      ))}
+      {problem && <p className="text-destructive">{problem}</p>}
+      {active?.summary && <p className="whitespace-pre-wrap">{active.summary}</p>}
+      {items.map((item, i) => diffs.get(item.file)?.lines.some((l) => l.kind !== "del" && l.kind !== "hunk" && l.at === item.line)
+        ? <Button key={i} size="sm" variant="ghost" className="justify-start truncate" onClick={() => setPicked(item.file)}>{item.file}:{item.line}</Button>
+        : <div key={i}>{item.file}:{item.line}<FindingRow item={item} /></div>)}
+      {data.remote && <PullStatus folder={folder} branch={data.branch} busy={busy} onAsk={onAsk} />}
       {notes.length > 0 && (
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={send}>Send {plural(notes.length, "note")} to the agent</Button>
           <Button size="sm" variant="ghost" onClick={() => keep([])}>Discard</Button>
         </div>
       )}
-      {!commit && <Actions folder={folder} data={data} busy={busy} onAsk={onAsk} />}
-      {!pending.length && !data.commits.length && (
-        <Nothing title="No changes">{data.base ? `Nothing is different from ${data.base}.` : "Nothing is different from the last commit."} What the agent changes shows here.</Nothing>
+      {!commit && stale && (
+        <p className="text-xs text-wait">Changes moved. Select again or <button className="underline" onClick={() => setSelection(undefined)}>clear selection</button>.</p>
       )}
+      {!commit && !stale && <Actions folder={folder} data={data} busy={busy || !!reviewing} onAsk={onAsk} picks={picks} clear={() => setSelection(undefined)} />}
+      {commit && !branch && shown.isPending ? <Skeleton className="h-9" />
+        : commit && !branch && shown.error ? <p className="text-destructive">{sentence(shown.error)}</p>
+        : !files.length && <Nothing title="No changes">No files changed in this view.</Nothing>}
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[16rem_1fr] gap-3">
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto scrollbar-thin">
-            <FileList folder={folder} files={files} diffs={diffs} busy={busy} notes={notes} onNote={(n) => keep([...notes, n])}
-              view={view} picked={current} onPick={setPicked} wide rev={commit || undefined} />
+            <FileList {...list} picked={current} onPick={setPicked} wide />
             <History data={data} commit={commit} onCommit={setCommit} wide />
           </div>
-          <Picked folder={folder} file={files.find((f) => f.path === current)} diffs={diffs} notes={notes}
-            onNote={(n) => keep([...notes, n])} view={view} rev={commit || (files.find((f) => f.path === current)?.status === "D" ? "HEAD" : undefined)} />
+          <Picked {...list} file={files.find((f) => f.path === current)} />
         </div>
       ) : (
         <>
-          {!commit && pending.length > 0 && (
-            <section className="flex flex-col gap-1.5">
-              <h2 className="text-xs font-medium text-muted-foreground">Uncommitted</h2>
-              <FileList folder={folder} files={pending} diffs={parseDiff(data.pending || data.diff)} busy={busy} notes={notes}
-                onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev={undefined} />
-            </section>
-          )}
+          {!!files.length && <FileList key={commit} {...list} picked={picked} onPick={setPicked} />}
           {!commit && focus && !pending.some((f) => f.path === local(focus)) && data.files.some((f) => f.path === local(focus)) && (
-            <FileList folder={folder} files={data.files.filter((f) => f.path === local(focus))} diffs={parseDiff(data.diff)} busy={busy} notes={notes}
-              onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev="HEAD" />
+            <FileList {...list} files={data.files.filter((f) => f.path === local(focus))} diffs={parseDiff(data.diff)} picked={picked} onPick={setPicked} rev="HEAD" />
           )}
           <History data={data} commit={commit} onCommit={setCommit} />
-          {commit && shown.isPending && <Skeleton className="h-9" />}
-          {commit && shown.error && <p className="text-destructive">Could not read that commit. {sentence(shown.error)}</p>}
-          {commit && shown.data && (
-            <FileList folder={folder} files={shown.data.files} diffs={parseDiff(shown.data.diff)} busy={busy} notes={notes}
-              onNote={(n) => keep([...notes, n])} view={view} picked={picked} onPick={setPicked} rev={commit} />
-          )}
         </>
       )}
-      {data.cut && <p className="text-xs text-muted-foreground">The changes are too long to show in full. Open a file to see the rest.</p>}
+      {(commit && !branch ? shown.data?.cut : data.cut) && <p className="text-xs text-muted-foreground">The changes are too long to show in full.</p>}
     </div>
+    </Findings.Provider>
+    </Selection.Provider>
+  )
+}
+
+function PullStatus({ folder, branch, busy, onAsk }: Props & { branch: string }) {
+  const { data, error } = useQuery({
+    queryKey: ["pull", folder, branch], queryFn: () => gyoza.pullStatus(folder), refetchInterval: 60000, retry: false,
+  })
+  if (error) return <p className="text-xs text-muted-foreground">{sentence(error)}</p>
+  if (!data?.number) return null
+  return (
+    <section className="flex max-h-56 shrink-0 flex-col gap-2 overflow-y-auto rounded-xl border bg-card p-2 text-xs scrollbar-thin">
+      <WebLink href={data.url}>#{data.number} {data.title} · {data.state}</WebLink>
+      {data.checks.map((check, i) => (
+        <div key={i}>
+          <WebLink href={check.url}>{check.name} · {check.state}</WebLink>
+          {["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(check.state) &&
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAsk(`Please fix the failing check ${check.name} (${check.state}) on ${data.url} ${check.url ?? ""}`)}>Fix</Button>}
+        </div>
+      ))}
+      {data.comments.map((comment, i) => (
+        <div key={i} className="wrap-anywhere">
+          <WebLink href={comment.url}>{comment.text}</WebLink>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAsk(`Please address this pull request comment (${comment.url}):
+${comment.text}`)}>Send to agent</Button>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -311,13 +409,20 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
 }) {
   const queries = useQueryClient()
   const [error, setError] = useState("")
+  const selection = useContext(Selection)
+  const review = useContext(Findings)
+  const found = review?.items.some((item) => item.file === file.path)
   const [shown, setShown] = useState(open)
+  const checkbox = selection && !file.committed && (
+    <input type="checkbox" aria-label={`Select ${file.path}`} checked={selection.picks.get(file.path) === null}
+      ref={(el) => { if (el) el.indeterminate = !!selection.picks.get(file.path) }} onChange={() => selection.pick(file.path)} />
+  )
   const source = useQuery({
     queryKey: ["file", folder, file.path, rev ?? ""],
     queryFn: () => gyoza.file(folder, file.path, rev),
     enabled: shown || !!wide,
   })
-  useEffect(() => { if (open) setShown(true) }, [open])
+  useEffect(() => { if (open || found) setShown(true) }, [open, found])
   const name = file.path.slice(file.path.lastIndexOf("/") + 1)
   const isNew = file.status === "A"
   const act = async (work: () => Promise<unknown>) => {
@@ -336,13 +441,15 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
   )
   if (wide) {
     return (
+      <div className="flex items-center gap-1 px-2">{checkbox}
       <button type="button" onClick={onPick} className={cn("flex w-full items-center gap-1.5 py-1.5 pr-2 text-left", picked && "bg-muted")}
-        style={{ paddingLeft: 8 + depth * 12 }}>{label}</button>
+        style={{ paddingLeft: 8 + depth * 12 }}>{label}</button></div>
     )
   }
   return (
     <Collapsible open={shown} onOpenChange={setShown}>
       <div className="flex items-center gap-1 pr-1.5" style={{ paddingLeft: depth * 12 }}>
+        {checkbox}
         <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 py-2 pl-2 text-left" title={file.path} onClick={onPick}>
           <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90" />
           {label}
@@ -352,7 +459,7 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
             <SquareArrowOutUpRightIcon />
           </Button>
         )}
-        {!file.committed && (
+        {selection && !file.committed && (
           <Confirm
             title={`Undo ${name}?`}
             about={isNew ? "This file is new, so it will be deleted." : "It goes back to how it was in the last commit. What changed since is lost."}
@@ -394,7 +501,7 @@ function Picked({ folder, file, diffs, notes, onNote, view, rev }: {
 }
 
 /** The next step for this folder: commit what is pending, then a pull request or merging the copy back. */
-function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
+function Actions({ folder, data, busy, onAsk, picks, clear }: Props & { data: Changes; picks: Picks; clear: () => void }) {
   const queries = useQueryClient()
   const [message, setMessage] = useState("")
   const [doing, setDoing] = useState("")
@@ -414,8 +521,14 @@ function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
     setDoing("")
   }
   const commit = () => act("commit", async () => {
-    await gyoza.commit(folder, message.trim())
+    if (picks.size) await gyoza.selected(folder, "commit", data.version, picks, message.trim())
+    else await gyoza.commit(folder, message.trim())
+    clear()
     setMessage("")
+  })
+  const undo = () => act("undo", async () => {
+    await gyoza.selected(folder, "undo", data.version, picks, "")
+    clear()
   })
   const latest = () => act("update", async () => {
     const r = await gyoza.update(folder)
@@ -428,7 +541,11 @@ function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
     merged.set(folder, r.into)
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
-  const openPullRequest = () => act("pr", async () => setUrl((await gyoza.pullRequest(folder)).url))
+  const openPullRequest = () => act("pr", async () => {
+    setUrl((await gyoza.pullRequest(folder)).url)
+    await queries.invalidateQueries({ queryKey: ["pull", folder] })
+    if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
+  })
   const resolve = () => onAsk(
     `Bringing ${data.into || "the other branch"} into this branch left conflicts. Please resolve them, keeping what both sides meant, and leave no conflict markers:\n` +
     data.conflicts.map((f) => `- ${f}`).join("\n"),
@@ -445,10 +562,19 @@ function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
           <Button size="sm" variant="outline" disabled={off} onClick={latest}>Bring in the latest from {blocked.into}</Button>
         </Conflicts>
       )}
+      {picks.size > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          {plural(picks.size, "file")} selected
+          <Confirm title="Undo selected changes?" about="The selected files and blocks will be restored. New files you selected will be deleted." yes="Undo" onYes={undo}>
+            <Button size="sm" variant="outline" disabled={off}>Undo selected</Button>
+          </Confirm>
+          <Button size="sm" variant="ghost" disabled={off} onClick={clear}>Clear</Button>
+        </div>
+      )}
       {pending || data.conflicts.length > 0 ? (
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!off) void commit() }}>
           <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" autoComplete="off" />
-          <Button type="submit" disabled={off}>{doing === "commit" && <Spinner />} Commit</Button>
+          <Button type="submit" disabled={off}>{doing === "commit" && <Spinner />} {picks.size ? "Commit selected" : "Commit all"}</Button>
         </form>
       ) : (data.remote || data.copy) && (
         <div className="flex flex-wrap gap-2">
@@ -468,9 +594,7 @@ function Actions({ folder, data, busy, onAsk }: Props & { data: Changes }) {
         </div>
       )}
       {url && (
-        <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 underline underline-offset-4">
-          {url.replace(/^https:\/\/github.com\//, "")} <ExternalLinkIcon className="size-3.5" />
-        </a>
+        <WebLink href={url}>{url} <ExternalLinkIcon className="inline size-3.5" /></WebLink>
       )}
       {note && <p className="text-muted-foreground">{note}</p>}
       {error && <p className="text-destructive">{error}</p>}

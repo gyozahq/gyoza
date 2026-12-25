@@ -202,7 +202,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert len(list((tmp_path / "home" / ".gyoza" / "worktrees").glob("*/*/.git"))) == 4
 
 
-def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
+def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypatch):
     repo = tmp_path / "app"
     repo.mkdir()
     run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
@@ -237,6 +237,70 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
     run("checkout", "-q", "main")
     seen = chat.changes(str(repo))
     assert seen["commits"] == [] and [c["title"] for c in seen["history"]] == ["On main", "init"]
+
+    folder = str(repo)
+    run("checkout", "-qb", "review")
+    lines = [f"line {i}\n" for i in range(40)]
+    path = repo / "blocks.txt"
+    path.write_text("".join(lines))
+    run("add", "blocks.txt")
+    run("commit", "-qm", "Blocks")
+    lines[20] = "staged by hand\n"
+    path.write_text("".join(lines))
+    run("add", "blocks.txt")
+    before = git.checkpoint(folder)["id"]
+    lines[1] = "selected\n"
+    lines[38] = "undo this\n"
+    path.write_text("".join(lines))
+    (repo / "math_ops.py").write_text('def add(a, b):\n    """Return the sum."""\n    return a - b\n')
+    after = git.checkpoint(folder)["id"]
+    last = chat.changes(folder, commit=f"turn:{before}:{after}")
+    assert "staged by hand" not in last["diff"] and "+selected" in last["diff"] and "+def add" in last["diff"]
+    version = chat.changes(folder)["version"]
+    git.selected(folder, "commit", version, {"blocks.txt": [0]}, "One block")
+    assert run("show", "HEAD:blocks.txt").stdout.decode().splitlines()[1::19] == ["selected", "line 20", "line 39"]
+    with pytest.raises(SystemExit, match="moved"):
+        git.selected(folder, "undo", version, {"blocks.txt": [1]})
+    git.selected(folder, "undo", chat.changes(folder)["version"], {"blocks.txt": [1]})
+    assert run("status", "--porcelain").stdout == b"M  blocks.txt\n?? math_ops.py\n"
+    assert b"+staged by hand" in run("diff", "--cached").stdout and not run("diff").stdout
+
+    # Exercise both CLI formats, with no network or account required.
+    original = subprocess.run
+    def reviewer(args, **kw):
+        if args[0] == "claude":
+            assert kw["input"].startswith("/code-review") and "+    return a - b" in kw["input"]
+            assert args[args.index("--tools") + 1] == ""
+            return subprocess.CompletedProcess(args, 0, '[{"file":"math_ops.py","line":3,"text":"Subtracts"}]', "")
+        if args[0] == "codex":
+            assert "--base" in args and "read-only" in args
+            return subprocess.CompletedProcess(args, 0, f"- [P1] Subtracts — {repo}/math_ops.py:3-3\n  Should add.", "")
+        if args[:3] == ["gh", "pr", "view"]:
+            pr = dict(number=7, title="Add", state="OPEN", url="https://example.org/7", comments=[], reviews=[],
+                      statusCheckRollup=[dict(name="test", conclusion="FAILURE")])
+            return subprocess.CompletedProcess(args, 0, json.dumps(pr), "")
+        if args[:2] == ["gh", "api"]:
+            comment = dict(path="math_ops.py", line=3, body="Use addition", html_url="https://example.org/7#review")
+            return subprocess.CompletedProcess(args, 0, json.dumps([[comment]]), "")
+        return original(args, **kw)
+
+    run("remote", "add", "origin", "https://github.com/example/project.git")
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", reviewer)
+        m.setattr(git.shutil, "which", lambda name: name)
+        status = run("status", "--porcelain").stdout
+        for tool, scope in [("claude", "pending"), ("codex", "branch")]:
+            finding, = chat.review(folder, tool, scope)["findings"]
+            assert finding["file"] == "math_ops.py" and finding["line"] == 3
+            assert run("status", "--porcelain").stdout == status
+        for _ in range(2):
+            pr = git.pull_status(folder)
+            assert pr["checks"][0]["state"] == "FAILURE" and pr["comments"][0]["text"] == "math_ops.py:3 Use addition"
+        with pytest.raises(SystemExit):
+            cli.main(["open-url", "file:///etc/hosts"])
+
+    git.selected(folder, "commit", chat.changes(folder)["version"], {"math_ops.py": None}, "File")
+    assert run("status", "--porcelain").stdout == b"M  blocks.txt\n"
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):

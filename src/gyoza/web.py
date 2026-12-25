@@ -59,6 +59,7 @@ def allowed(args: list) -> bool:
     if not args or not all(isinstance(a, str) for a in args):
         return False
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
+            or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
@@ -72,7 +73,7 @@ def allowed(args: list) -> bool:
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
             or args == ["git", "copies"]
             or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
-            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind")))
+            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind")))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:
