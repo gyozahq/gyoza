@@ -15,7 +15,7 @@ FILE = Path.home() / ".gyoza" / "providers.json"
 RESERVED = {"openai", "ollama", "lmstudio", "amazon-bedrock", "amazon-bedrock-runtime", "gcp"}
 ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 ENV = re.compile(r"^[A-Z_][A-Z0-9_]*$")
-MODEL = re.compile(r"^[A-Za-z0-9._:-]+$")
+MODEL = re.compile(r"^[A-Za-z0-9._:/-]+$")
 
 
 def _load() -> list[dict]:
@@ -61,8 +61,10 @@ def add(name: str, base_url: str, env_key: str, *models: str) -> dict:
         raise SystemExit("The base URL needs to start with http:// or https://.")
     if not ENV.match(key):
         raise SystemExit("Give the environment variable name that holds the key, such as PARTICLE_API_KEY.")
-    if not ids or any(not MODEL.match(m) for m in ids):
+    if not ids:
         raise SystemExit("Give at least one model id.")
+    if any(not MODEL.match(m) for m in ids):
+        raise SystemExit("A model id can only use letters, numbers and . _ : / -")
     items = _load()
     found = next((p for p in items if p["id"] == pid), None)
     if found:
@@ -85,14 +87,12 @@ def remove(name: str) -> None:
 
 
 def resolve(model: str) -> tuple[dict, str] | None:
-    """The provider and its model id for `provider/model` or `Codex on provider/model`."""
+    """The provider and its model id for `provider/model` or `Codex on provider/model`.
+    A plain model id is left to the agent's own plan."""
     raw = (model or "").strip()
     if raw.lower().startswith("codex on "):
         raw = raw[9:].strip()
-    if "/" not in raw:
-        hits = [(p, raw) for p in _load() if raw in p.get("models", [])]
-        return hits[0] if len(hits) == 1 else None
-    pid, mid = raw.split("/", 1)
+    pid, _, mid = raw.partition("/")
     found = next((p for p in _load() if p["id"] == pid), None)
     if found and mid in found.get("models", []):
         return found, mid

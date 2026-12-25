@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -102,10 +103,13 @@ def _save_heads() -> None:
     global _heads_dirty
     if not _heads_dirty or _heads is None:
         return
-    HEADS.parent.mkdir(parents=True, exist_ok=True)
-    new = HEADS.with_suffix(".new")
-    new.write_text(json.dumps(_heads))
-    os.replace(new, HEADS)
+    try:
+        HEADS.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=HEADS.parent, prefix="heads-", suffix=".tmp", delete=False) as tmp:
+            tmp.write(json.dumps(_heads))
+        os.replace(tmp.name, HEADS)
+    except OSError:
+        return  # only a cache: listing works without it
     _heads_dirty = False
 
 

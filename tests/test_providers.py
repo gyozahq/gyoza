@@ -29,6 +29,10 @@ def test_a_custom_model_builds_the_codex_provider_flags(tmp_path, monkeypatch):
     assert 'model_providers.particle.wire_api="responses"' in cmd
     assert 'model_provider="particle"' in cmd
     assert "secret" not in joined and "PARTICLE_API_KEY=" not in joined
+    # A provider may list the same id as Codex's own model; only provider/model selects it.
+    providers.add("Particle", "https://api.particle.example/v1", "PARTICLE_API_KEY", "gpt-5", "openai/gpt-5")
+    slashed = chat.command("codex", str(tmp_path), "Hi", model="particle/openai/gpt-5")
+    assert slashed[slashed.index("-m") + 1] == "openai/gpt-5" and 'model_provider="particle"' in slashed
     plain = chat.command("codex", str(tmp_path), "Hi", model="gpt-5")
     assert "-m" in plain and plain[plain.index("-m") + 1] == "gpt-5"
     assert not any(x.startswith("model_provider") for x in plain)

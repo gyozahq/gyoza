@@ -128,6 +128,15 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert local.projects() == listed
     local._heads = {}
     assert local.projects() == listed
+    # Another process's temporary file is left alone, and a cache that can't be saved doesn't stop listing.
+    monkeypatch.setattr(local, "HEADS", tmp_path / "cache" / "heads.json")
+    (tmp_path / "cache" / "heads.new").mkdir(parents=True)
+    local._heads = {}
+    assert local.projects() == listed and local.HEADS.is_file()
+    (tmp_path / "file").write_text("")
+    monkeypatch.setattr(local, "HEADS", tmp_path / "file" / "heads.json")
+    local._heads = {}
+    assert local.projects() == listed
     edited_path = Path(next(c["id"] for c in site["chats"] if c["tool"] == "claude").split(":", 1)[1])
     edited_path.write_text(json.dumps({"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "fix the footer"}}) + "\n")
     edited = next(c for p in local.projects() for c in p["chats"] if c["id"] == f"claude:{edited_path}")

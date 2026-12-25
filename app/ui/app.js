@@ -200,7 +200,7 @@ function currentProject() {
   const h = location.hash;
   if (h.startsWith("#/projects/")) return +h.slice(11);
   if (h.startsWith("#/chat/")) { const id = decodeURIComponent(h.slice(7)); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
-  if (h.startsWith("#/fork/")) { const id = decodeURIComponent(h.slice(7).replace(/\/copy$/, "")); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
+  if (h.startsWith("#/fork/")) { const id = decodeURIComponent(h.slice(7).split("/copy/")[0]); return (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id)); }
   return -1;
 }
 
@@ -2134,8 +2134,9 @@ function startChat(folder, name) {
       pick.hidden = !own;
       if (!own || pick.options.length) return;
       const listed = await json(["git", "branches", folder]).catch(() => ({ branches: [], current: "" }));
-      from = listed.current || listed.branches[0] || "";
-      pick.innerHTML = listed.branches.map((b) => `<option value="${esc(b)}"${b === from ? " selected" : ""}>${esc(b)}</option>`).join("");
+      from = listed.current;  // empty with no branch checked out: the copy starts from the current commit
+      pick.innerHTML = (from ? "" : `<option value="">Current commit</option>`)
+        + listed.branches.map((b) => `<option value="${esc(b)}"${b === from ? " selected" : ""}>${esc(b)}</option>`).join("");
     };
     $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); showFrom(); };
     pick.onchange = () => { from = pick.value; };
