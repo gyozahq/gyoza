@@ -142,9 +142,11 @@ def server():
 
     @tool("The person's persistent agents: name, state, project, goal and latest note.")
     def list_agents() -> str:
-        return "\n".join(" | ".join((a["name"], "paused" if a["paused"] else a["doing"] or a["error"] or "resting", a["project"],
-                                     a["goal"][:160], next((x["note"] for x in reversed(a["log"]) if x["kind"] == "lead"), "")[:240]))
-                         for a in agents.overview() if not a["closed"]) or "No agents yet."
+        def line(a: dict) -> str:
+            state = "paused" if a.get("paused") else a.get("doing") or a.get("error") or "resting"
+            note = next((x.get("note", "") for x in reversed(a.get("log", [])) if x["kind"] == "lead"), "")
+            return " | ".join((a["name"], state, a.get("project", ""), a.get("goal", "")[:160], note[:240]))
+        return "\n".join(line(a) for a in agents.overview() if not a.get("closed")) or "No agents yet."
 
     @tool("Sends a persistent agent a message. It acts on it right away and answers on its own page.")
     def message_agent(name: str, text: str) -> str:
