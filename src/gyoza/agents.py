@@ -17,7 +17,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from .chat import _own, limit_event
+from .chat import _keep_limit, _own, limit_event, limits
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
@@ -122,6 +122,8 @@ def _finish(name: str, error: str = "") -> None:
         update(name, good=now, next=now + every, error="", limit=0, fails=0)
         return
     found = limit_event(_tool(cfg), error)
+    if found:  # the other agents and tickets on this plan wait too
+        _keep_limit(_tool(cfg), found)
     resets = found["resets"] if found else 0
     fails = 0 if resets else cfg.get("fails", 0) + 1
     wait = max(resets - now, 0) + AFTER_RESET if resets else min(RETRY, every) if fails == 1 else every
@@ -438,9 +440,19 @@ def _all() -> list[dict]:
 
 
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due, leaving out paused ones."""
+    """Agents whose next turn is due, leaving out paused ones. One waiting for a plan's reset is due
+    as soon as the plan works again, for example after signing in with another account."""
     now = now or time.time()
-    return [c["name"] for c in _all() if not c.get("paused") and now >= _next(c)]
+    every = [c for c in _all() if not c.get("paused")]
+    held = limits() if any(c.get("limit", 0) > now for c in every) else {}
+    return [c["name"] for c in every if now >= _next(c) or (c.get("limit", 0) > now and _tool(c) not in held)]
+
+
+def wake(project: str) -> None:
+    """Makes a project's leads due now, so a finished ticket is reviewed and the next one starts."""
+    for c in _all():
+        if c.get("project") == project:
+            update(c["name"], next=0)
 
 
 def _next(cfg: dict) -> float:

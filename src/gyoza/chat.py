@@ -112,8 +112,16 @@ CLAUDE_EDIT_SETTINGS = {
                 "allowUnsandboxedCommands": False, "failIfUnavailable": True,
                 # uv itself and the Pythons it installs, which a project's .venv points to.
                 "filesystem": {"allowRead": ["~/.local/bin/uv", "~/.local/share/uv/python"]}},
-    "permissions": {"blockReadsOutsideWorkingDirectories": True},
+    # Gyoza's own tools that only read. Sending a message is left to the permission check: it starts another agent.
+    "permissions": {"blockReadsOutsideWorkingDirectories": True,
+                    "allow": ["mcp__gyoza-team__list_team", "mcp__gyoza-team__check_inbox",
+                              "mcp__knowledge-factory__recall", "mcp__knowledge-factory__what_you_know"]},
 }
+# Told to Claude in Edit files mode, where nobody can approve a command.
+EDIT_NOTE = """Shell commands run sandboxed and nobody can approve one, so keep them plain.
+Often refused: $(...), backticks, subshells, loops, VAR=value before a command, cd joined with git.
+There is no network. The project's packages are already installed where that was possible.
+Shell commands can put temporary files in $TMPDIR, not /tmp."""
 
 def _edit_settings(folder: str) -> dict:
     """The Edit files sandbox. In a Rust project it may also read the toolchain and downloaded crates,
@@ -216,6 +224,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
     if settings:
         head += ["--settings", json.dumps(settings)]
+    if claude_mode == "acceptEdits" and not report:
+        head += ["--append-system-prompt", EDIT_NOTE]
     if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.

@@ -148,14 +148,15 @@ def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeyp
 
     # The limit is that account's own: it ends when another one signs in, and holds when it can't be told.
     who = {"orgId": "o", "email": "first"}
-    monkeypatch.setattr(chat, "_saved_limits", lambda: {"claude": {"resets": 0, "text": "", "account": first}})
     _claude(bins, who)
     first = chat._account("claude")
-    assert first and "claude" in chat.limits()
-    _claude(bins, {**who, "email": "second"})
-    assert "claude" not in chat.limits()
-    _claude(bins, {})
-    assert "claude" in chat.limits()
+    with monkeypatch.context() as m:
+        m.setattr(chat, "_saved_limits", lambda: {"claude": {"resets": 0, "text": "", "account": first}})
+        assert first and "claude" in chat.limits()
+        _claude(bins, {**who, "email": "second"})
+        assert "claude" not in chat.limits()
+        _claude(bins, {})
+        assert "claude" in chat.limits()
 
 
     # Example error on the Grok Build stream.

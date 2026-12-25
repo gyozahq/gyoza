@@ -370,4 +370,8 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     last = stream.last
     ok = not code and last.get("ok", False)
     end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""))
+    if ok or last.get("limit"):  # a quick failure waits for the lead's usual turn, so it can't loop
+        from . import agents
+
+        agents.wake(t["project"])
     return 0 if ok else 1

@@ -320,7 +320,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         """A stand-in CLI that keeps the message it was given, does some work and prints these events."""
         lines = "\n".join(json.dumps(e) for e in events)
         first, rest = lines.partition("\n")[::2]  # the session id comes first, then the work
-        (bins / tool).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
+        (bins / tool).write_text(f"#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
         (bins / tool).chmod(0o755)
 
     def run(tool, say=""):
