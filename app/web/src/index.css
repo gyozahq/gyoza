@@ -12,6 +12,7 @@
     --color-live: var(--live);
     --color-wait: var(--wait);
     --color-good: var(--good);
+    --color-yuzu: #d9ff3d;
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
@@ -96,9 +97,9 @@
     --live: oklch(0.93 0.21 118);
     --wait: oklch(0.8 0.13 72);
     --good: oklch(0.76 0.13 155);
-    --background: oklch(0.205 0.003 90);
+    --background: oklch(0.165 0.003 90);
     --foreground: oklch(0.95 0.004 90);
-    --card: oklch(0.235 0.003 90);
+    --card: oklch(0.2 0.003 90);
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.25 0.003 90);
     --popover-foreground: oklch(0.985 0 0);
@@ -155,4 +156,35 @@
   0%, 100% { transform: scale(1); }
   45% { transform: scale(1.08, 0.86); }
   70% { transform: scale(0.96, 1.07); }
+}
+
+/* Glass: the Mac window shows through behind the sidebar, and the work sits on one solid sheet. */
+html.mac, html.mac body, html.mac [data-slot="sidebar-wrapper"], html.mac [data-slot="sidebar-inner"] { background: transparent; }
+html.mac [data-slot="sidebar-container"] { border: 0; }
+html.mac [data-slot="sidebar-inset"] {
+  margin: 8px 8px 8px 0;
+  border-radius: 14px;
+  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--foreground) 16%, transparent), 0 6px 24px rgb(0 0 0 / 0.12);
+}
+html.mac { --sidebar-accent: color-mix(in oklch, var(--foreground) 9%, transparent); }
+
+/* Menus and dialogs float as frosted glass with a lit top edge. */
+[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"] {
+  background: color-mix(in oklch, var(--popover) 72%, transparent);
+  backdrop-filter: blur(28px) saturate(1.7);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 12px 36px rgb(0 0 0 / 0.18);
+}
+.dark :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"]) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 12px 36px rgb(0 0 0 / 0.5);
+}
+
+/* The place you are in carries one yuzu mark. */
+[data-slot="sidebar-menu-button"][data-active] { position: relative; }
+[data-slot="sidebar-menu-button"][data-active]::before {
+  content: "";
+  position: absolute;
+  inset: 25% auto 25% 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-yuzu);
 }

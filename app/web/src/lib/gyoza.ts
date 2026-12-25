@@ -134,6 +134,8 @@ function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e:
 }
 
 export const gyoza = {
+  /** Tints the Mac window's glass; null follows the system. */
+  windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
   allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
   addProject: (where: string) => run<{ path: string }>("project", "add", where),
