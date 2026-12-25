@@ -54,7 +54,8 @@
       "engine/": "engine/"
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
     }
   },
   "plugins": {
