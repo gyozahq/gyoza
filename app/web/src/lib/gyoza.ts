@@ -120,6 +120,11 @@ export type Changes = {
 }
 export type Script = { name: string; cmd: string }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
+/** A thread's own copy of a repo. One that can't be read carries only its path and the error. */
+export type Copy = { path: string } & (
+  | { error: string }
+  | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
+)
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
@@ -159,6 +164,9 @@ export const gyoza = {
       Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
   },
   copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
+  copies: () => run<Copy[]>("git", "copies"),
+  /** `seen` is the code from the warning about unsaved work; without it, only a clean copy goes. */
+  removeCopy: (folder: string, seen?: string) => run<{ warning?: string }>("git", "remove", folder, ...(seen ? ["--confirm", seen] : [])),
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,

@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "react-router"
 
 import { Page } from "@/app/page"
 import { Connections } from "@/app/settings/connections"
+import { Copies } from "@/app/settings/copies"
 import { General } from "@/app/settings/general"
 import { Privacy } from "@/app/settings/privacy"
 import { UsageSection } from "@/app/settings/usage"
@@ -12,6 +13,7 @@ const SECTIONS = [
   ["general", "General", General],
   ["connections", "Plans and connections", Connections],
   ["workspace", "Workspace", WorkspaceSection],
+  ["copies", "Copies", Copies],
   ["usage", "Usage", UsageSection],
   ["privacy", "Privacy", Privacy],
 ] as const
