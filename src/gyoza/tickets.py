@@ -220,7 +220,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
     `gyoza chat`. It resumes the stored session when that is the cheaper way. A new thread on a ticket
     with earlier work, by another agent or the same one, gets the ticket and the work so far.
-    A new Claude thread starts without the person's rule files and outside connectors unless `without` says otherwise."""
+    A new Claude thread loads the person's whole setup unless `without` names something to leave out."""
     from . import chat
 
     t = _find(_load(), tid)
@@ -259,7 +259,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
-                     without=list(chat.SKIPS) if without is None else without)
+                     without=without)
     last = stream.last
     end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code

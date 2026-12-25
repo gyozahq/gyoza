@@ -946,7 +946,7 @@ async function startTicket(id) {
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
-  await openThread(t.copy, t.id, t.prompt, t.agent, ["rules", "connectors"]);
+  await openThread(t.copy, t.id, t.prompt, t.agent);
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
@@ -1042,13 +1042,11 @@ async function runTurn(tool, folder, text, resume, box) {
 }
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
-// `without` adds to what the person has chosen to start a new thread without.
-async function openThread(folder, name, text, tool = "", without = []) {
+async function openThread(folder, name, text, tool = "") {
   startChat(folder, name);
   const f = $("composer"), say = $("say");
   await f.ready;
   if (tool) f.pickTool(tool);
-  f.dataset.without = without.join(",");
   say.value = text;
   f.requestSubmit();
 }
@@ -1544,8 +1542,7 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const without = resume ? "" : [...new Set([...skips(), ...(($("composer")?.dataset.without) || "").split(",").filter(Boolean)])].join(",");
-    if ($("composer")) delete $("composer").dataset.without;
+    const without = resume ? "" : skips().join(",");
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
