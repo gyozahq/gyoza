@@ -50,7 +50,7 @@ function Review({ pane, replace, wide }: { pane: Extract<Pane, { kind: "changes"
   const ask = (text: string) => {
     const message = {
       text, tool: state.tool ?? chat.data?.tool ?? "claude", model: state.settings.model ?? "",
-      effort: state.settings.effort ?? "", access: "edit" as const, browser: false, own: false, without: [], files: [],
+      effort: state.settings.effort ?? "", access: "edit" as const, browser: false, own: false, from: "", without: [], files: [],
     }
     if (!thread) return start(folder, message)
     if (saved && !state.session) update(key, { session: key })

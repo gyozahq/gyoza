@@ -249,11 +249,84 @@ def prepare(copy: str | Path) -> None:
             print(f"Could not install the copy's packages: {problem}", file=sys.stderr)
 
 
-def isolate(folder: str, name: str = "") -> dict:
-    """A new worktree of `folder`'s repo on its own branch, made from the current commit, ready to run."""
+def _ls_files(folder: Path, *args: str) -> set[str]:
+    p = subprocess.run(["git", "-C", str(folder), "-c", "core.quotePath=false", "ls-files", "-z", *args],
+                       capture_output=True, timeout=30)
+    if p.returncode:
+        return set()
+    return {n.decode("utf-8", "surrogateescape") for n in p.stdout.split(b"\0") if n}
+
+
+def _bring_included(repo: Path, dest: Path) -> None:
+    """Copies ignored files listed in `.worktreeinclude` into a new worktree. Skips anything else,
+    existing files, and symlinks whose target is outside the repo."""
+    spec = repo / ".worktreeinclude"
+    if not spec.is_file():
+        return
+    others = _ls_files(repo, "--others")
+    skipped = _ls_files(repo, "--others", f"--exclude-from={spec}")
+    ignored = _ls_files(repo, "--others", "--ignored", "--exclude-standard")
+    root = repo.resolve()
+    for rel in sorted((others - skipped) & ignored):
+        src, target = repo / rel, dest / rel
+        if target.exists() or target.is_symlink() or not (src.exists() or src.is_symlink()):
+            continue
+        try:
+            resolved = src.resolve()
+        except OSError:
+            continue
+        if resolved != root and root not in resolved.parents:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_symlink():
+            target.symlink_to(os.readlink(src))
+        elif src.is_file():
+            shutil.copy2(src, target, follow_symlinks=False)
+
+
+def setup_command(folder: str, command: str | None = None) -> dict:
+    """The project's copy setup command. `command` sets it; an empty string clears it."""
+    repo = main_repo(Path(folder).expanduser())
+    if not repo:
+        raise SystemExit("This folder is not a git repo.")
+    if command is not None:
+        if command.strip():
+            _git(repo, "config", "gyoza.setup", command.strip())
+        else:
+            _git(repo, "config", "--unset", "gyoza.setup", check=False)
+    return {"setup": _git(repo, "config", "gyoza.setup", check=False)}
+
+
+def branches(folder: str) -> dict:
+    """Local branches of the folder's repo, and the one checked out now."""
+    repo = main_repo(Path(folder).expanduser())
+    if not repo:
+        raise SystemExit("This folder is not a git repo.")
+    names = [n for n in _git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines() if n]
+    return {"branches": names, "current": _git(repo, "branch", "--show-current")}
+
+
+def _run_setup(dest: Path, command: str) -> str:
+    """Runs the project's setup command in the new copy and returns its output."""
+    try:
+        p = subprocess.run([os.environ.get("SHELL", "/bin/sh"), "-c", command], cwd=dest,
+                           capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SystemExit(f"The copy's setup command failed: {e}") from e
+    out = ((p.stdout or "") + (p.stderr or "")).strip()
+    if p.returncode:
+        # The app shows only the last line of an error.
+        raise SystemExit(("The copy's setup command failed: " + (out or f"exit {p.returncode}")).replace("\n", " | "))
+    return out
+
+
+def isolate(folder: str, name: str = "", start: str = "") -> dict:
+    """A new worktree of `folder`'s repo on its own branch, made from `start` or the current commit."""
     repo = main_repo(Path(folder).expanduser())
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
+    if start.startswith("-") or (start and not _git(repo, "rev-parse", "--verify", "--quiet", f"{start}^{{commit}}", check=False)):
+        raise SystemExit(f"There is no branch named {start}.")
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or time.strftime("%m%d-%H%M%S")
     ROOT.mkdir(parents=True, exist_ok=True)
     # Copies of one repo are made one at a time: they share its branch names and git config.
@@ -265,12 +338,22 @@ def isolate(folder: str, name: str = "") -> dict:
             branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
             n += 1
         dest.parent.mkdir(parents=True, exist_ok=True)
-        base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
-        _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
+        base = start or _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
+        _git(repo, "worktree", "add", "-b", branch, str(dest), start or "HEAD")
         _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
-    with copy_lock(dest):  # it can't be removed while its packages install
+        _bring_included(repo, dest)
+    setup_out = ""
+    with copy_lock(dest):  # it can't be removed while it is being set up
+        command = _git(repo, "config", "gyoza.setup", check=False)
+        try:
+            if command:
+                setup_out = _run_setup(dest, command)
+        except SystemExit:
+            _git(repo, "worktree", "remove", "--force", str(dest), check=False)
+            _git(repo, "branch", "-D", branch, check=False)
+            raise
         prepare(dest)
-    return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
+    return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo), "setup": setup_out}
 
 
 def branch_start(folder: str | Path) -> dict:

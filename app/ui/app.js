@@ -842,6 +842,7 @@ function project(i) {
     <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
     ${composer(true)}</div>
+    <div id="copysetup"></div>
     <div id="lead"></div>
     <div id="tickets"></div>
     <div id="pthreads"></div>`);
@@ -857,6 +858,25 @@ function project(i) {
   wire((text) => openThread(p.path, p.name, text, "", $("composer")), p.path);
   tickets(p.path);
   lead(p);
+  copySetup(p.path);
+}
+
+// The command that runs in each new copy of this project.
+async function copySetup(folder) {
+  const box = $("copysetup");
+  if (!box) return;
+  const saved = await json(["git", "setup", folder]).catch(() => null);
+  if (!box.isConnected) return;
+  if (!saved) { box.innerHTML = `<div class="err">Could not read the copy setup command.</div>`; return; }
+  box.innerHTML = `<div class="section" style="margin-top:44px">Copy setup</div>
+    <p class="hint">Runs in each new copy of this project. Leave it empty for none.</p>
+    <form class="tbox" id="copysetup-form"><input name="setup" value="${esc(saved.setup)}" placeholder="npm install" autocomplete="off"><button class="act">Save</button></form>
+    <div class="err" id="copysetup-err"></div>`;
+  $("copysetup-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await json(["git", "setup", folder, e.target.setup.value]); $("copysetup-err").textContent = ""; }
+    catch (err) { $("copysetup-err").textContent = String(err).replace(/^Error: /, "").slice(0, 300); }
+  };
 }
 
 // The project's lead: its last turn, what it is doing now, and the controls for it.
@@ -2042,12 +2062,23 @@ function startChat(folder, name) {
   acts(folder);
   page(`<h1>${esc(name)}</h1><div class="path" style="margin-top:6px">${esc(folder.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div id="turns" class="fresh"></div>${composer(true)}`);
-  let tool = "", resume = "", own = !isCopy(folder) && localStorage.getItem("ownCopy") === "1";
+  let tool = "", resume = "", own = !isCopy(folder) && localStorage.getItem("ownCopy") === "1", from = "";
   // A thread can work in its own copy of the repo, so agents in other threads don't clash with it.
   const sw = $("composer").querySelector(".crow > span");
   if (!isCopy(folder)) {
-    sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
-    $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
+    sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`
+      + `<select class="ownfrom" id="ownfrom" hidden aria-label="Start the copy from"></select>`;
+    const pick = $("ownfrom");
+    const showFrom = async () => {
+      pick.hidden = !own;
+      if (!own || pick.options.length) return;
+      const listed = await json(["git", "branches", folder]).catch(() => ({ branches: [], current: "" }));
+      from = listed.current || listed.branches[0] || "";
+      pick.innerHTML = listed.branches.map((b) => `<option value="${esc(b)}"${b === from ? " selected" : ""}>${esc(b)}</option>`).join("");
+    };
+    $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); showFrom(); };
+    pick.onchange = () => { from = pick.value; };
+    showFrom();
   }
   const box = $("turns");
   wire(async (text, picked, f) => {
@@ -2056,12 +2087,18 @@ function startChat(folder, name) {
     resume ||= f.dataset.session;
     if (!resume && own) {
       try {
-        const c = await json(["git", "copy", folder, text.slice(0, 40)]);
+        const c = await json(["git", "copy", folder, text.slice(0, 40), ...(from ? ["--from", from] : [])]);
         folder = c.path; if (box.isConnected) acts(folder);
         box.insertAdjacentHTML("beforeend", `<div class="sysnote">${BRANCH} Working in its own copy on <b>${esc(c.branch)}</b>, from ${esc(c.base)}</div>`);
-      } catch (err) { box.insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
+        if (c.setup) box.insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(c.setup)}</div>`);
+      } catch (err) {
+        box.insertAdjacentHTML("beforeend", `<div class="sysnote err">${esc(String(err).replace(/^Error: /, ""))}</div>`);
+        const say = f.querySelector("textarea");
+        if (say) { say.value = text; say.dispatchEvent(new Event("input")); }
+        return;
+      }
     }
-    if (!resume) { f.lock?.(tool); f.querySelector("textarea").placeholder = "Reply"; f.querySelector(".owncopy")?.setAttribute("disabled", ""); }
+    if (!resume) { f.lock?.(tool); f.querySelector("textarea").placeholder = "Reply"; f.querySelector(".owncopy")?.setAttribute("disabled", ""); f.querySelector(".ownfrom")?.setAttribute("disabled", ""); }
     const e = await runTurn(tool, folder, text, resume, box, f);
     if (e.chat) {
       resume = sessionOf(e.chat);

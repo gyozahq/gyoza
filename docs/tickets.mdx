@@ -32,7 +32,7 @@ stateDiagram-v2
 
 ## Copy
 
-**Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
+**Start** makes a worktree from the current commit, once. Ignored files listed in the repo's `.worktreeinclude` are copied in, and the project's copy setup command runs if one is set. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
 
 ## Merge
 

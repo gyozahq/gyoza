@@ -5,7 +5,7 @@ import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/
 import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; without: string[] }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; without: string[] }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -144,12 +144,16 @@ async function turn(e: Entry, message: Message) {
   try {
     if (!e.state.session && message.own && !isCopy(folder)) {
       try {
-        const copy = await gyoza.copy(folder, text.slice(0, 40))
+        const copy = await gyoza.copy(folder, text.slice(0, 40), message.from)
         folder = copy.path
         set(e, { folder })
         note(`Working in its own copy on ${copy.branch}, from ${copy.base}`)
+        if (copy.setup) note(copy.setup)
       } catch (x) {
-        note(`${String(x).replace(/^Error: /, "")} Working in the folder itself.`)
+        const why = String(x).replace(/^Error: /, "")
+        note(why)
+        set(e, { error: why, run: "", stopping: false })
+        return false
       }
     }
     if (isCopy(folder)) {
