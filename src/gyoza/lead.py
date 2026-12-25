@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import agents, chat, git, shared, tickets
+from . import agents, chat, git, recurring, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 STALE = 2 * 3600  # a run with no known process counts as running this long after its last news
@@ -213,7 +213,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     prompt = (agents.conversation(history)
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + f"Open pull requests (push {'on' if cfg.get('push') else 'off'}): {json.dumps(prs)}\n\n"
-              + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}")
+              + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}" + recurring.for_lead(project))
     plan = agents._plan_json(lead(cfg["plan"], prompt, agents.root() / name / "workspace", agents.model(cfg)))
     if "actions" not in plan:
         raise ValueError("The lead's reply had no actions.")

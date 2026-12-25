@@ -1,5 +1,6 @@
 import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { Learned } from "@/app/knowledge/learned"
+import { RecurringProblems } from "@/app/knowledge/recurring"
 import { WaitingList } from "@/app/knowledge/waiting"
 import { Page, Section } from "@/app/page"
 
@@ -11,6 +12,7 @@ export function LearningPage() {
   return (
     <Page title="Learning" about="What Gyoza picked up from your chats, what it changed, and why.">
       {(!!waiting.data?.length || waiting.isError) && <Section title={count ? `Waiting for you · ${count}` : "Waiting for you"}><WaitingList notNow={notNow} /></Section>}
+      <RecurringProblems />
       <Section title="What changed"><Learned /></Section>
     </Page>
   )

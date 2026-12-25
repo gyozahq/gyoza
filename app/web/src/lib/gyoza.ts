@@ -126,6 +126,12 @@ export type Copy = { path: string } & (
   | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
 )
 
+export type Recurring = {
+  on: boolean; key: boolean; days: number
+  rows: { key: string; label: string; project: string; runs: number; filed: string
+    examples: { chat: string; title: string; ticket: string; at: number; turn: number | null; step: number | null; quote: string }[] }[]
+}
+
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
 
@@ -192,6 +198,9 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
+  recurring: () => run<Recurring>("view", "recurring"),
+  setRecurring: (on: boolean) => run<Recurring>("recurring", on ? "on" : "off"),
+  fileRecurring: (problem: string, project: string) => run<Ticket>("recurring", "file", problem, project),
   /** The wider levels knowledge can be shared into. */
   places: () => run<Places>("view", "places"),
   shareKnowledge: (path: string, to: string) => run<{ text: string }>("teach", "share", path, to),
