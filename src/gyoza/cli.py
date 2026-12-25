@@ -294,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
             team.serve_http(int(argv[2]) if len(argv) > 2 else 8807)
         elif sub == ["mcp"]:
             team.serve_local()
+        elif sub == ["run"] and len(argv) == 3:  # started by a message to a local agent
+            team.work(argv[2])
         elif sub == ["add"] and len(argv) >= 3:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:

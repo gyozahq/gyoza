@@ -492,14 +492,16 @@ async function teamPage() {
     : m.where === "cloud" ? [!!m.seen, m.seen ? `Cloud · last here ${ago(m.seen)}` : `Cloud · not connected yet, <a href="#/settings">paste its link</a>`]
     : [true, "Always-on agent"];
   const to = ms.filter((m) => m.name !== "you");
+  const status = (r) => r.status === "unread" ? `<span class="unread" title="Sent ${esc(new Date(r.at * 1000).toLocaleString())}">unread</span>`
+    : r.status ? `<span class="when ${r.status === "working" ? "y" : ""}">${r.status}</span>` : "";
   page(`<h1>Team</h1>
     <p class="sub">Your agents work as one team and read the same knowledge.</p>
-    <p class="how">Each agent gets two tools from Gyoza: <code>send_message</code> and <code>check_inbox</code>. A message waits in the inbox until that agent next checks. Grok Bot joins once you paste its link in <a href="#/settings">Connections</a>.</p>
+    <p class="how">Each agent gets two tools from Gyoza: <code>send_message</code> and <code>check_inbox</code>. A message to Claude Code or Codex starts a run right away, and its answer comes back as the reply. A cloud agent such as Grok Bot reads it when it next checks. Grok Bot joins once you paste its link in <a href="#/settings">Connections</a>.</p>
     <div class="section">Members</div>
     ${ms.map((m) => { const [ok, line] = state(m); return `<div class="member">${mlogo(m.name)}<div class="grow"><b>${esc(mname(m.name))}</b>
       <div class="about"><span class="s ${ok ? "ok" : ""}"></span>${line}</div></div>${m.unread ? `<span class="unread">${m.unread} unread</span>` : ""}</div>`; }).join("")}
     <div class="section">Messages</div>
-    <div class="thread">${msgs.map((r) => `<div class="tm ${r.from === "you" ? "mine" : ""}"><div class="th">${mlogo(r.from)}<b>${esc(mname(r.from))}</b><span>→ ${esc(mname(r.to))}</span><span class="t">${ago(r.at)}</span></div>
+    <div class="thread">${msgs.map((r) => `<div class="tm ${r.from === "you" ? "mine" : ""}"><div class="th">${mlogo(r.from)}<b>${esc(mname(r.from))}</b><span>→ ${esc(mname(r.to))}</span><span class="t">${ago(r.at)}</span>${status(r)}</div>
       <div class="tx">${esc(r.text)}</div></div>`).join("") || `<p class="none">No messages yet.</p>`}</div>
     <form class="composer" id="tsend"><textarea id="tsay" rows="1" placeholder="Message an agent"></textarea><input type="hidden" name="to" value="${esc(to[0]?.name || "")}">
       <div class="crow"><span></span><button type="button" class="mpick" id="tpick"></button><button class="send" aria-label="Send">${ARROW}</button></div>
