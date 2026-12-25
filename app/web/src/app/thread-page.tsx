@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/message-scroller"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { gyoza, isLive, type Tool } from "@/lib/gyoza"
+import { chatTitle, gyoza, isLive, type Tool } from "@/lib/gyoza"
 import { edited, split } from "@/lib/steps"
 
 /** What a turn was started by: a person's words, or the harness itself. */
@@ -273,7 +273,7 @@ function ThreadView({ id }: { id: string }) {
         <div className="flex h-full flex-col">
           <div className="flex items-center pr-3">
             <div className="min-w-0 flex-1">
-              <PageHeader folder={folder} title={chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread"} />
+              <PageHeader folder={folder} title={chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread")} />
             </div>
             {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
             {saved && <Button variant="ghost" size="sm" onClick={() => void save()}>Save</Button>}
