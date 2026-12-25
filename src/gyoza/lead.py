@@ -128,8 +128,8 @@ def _made(t: dict) -> str:
 
 def verdict(said: str, copy: str, tid: str = "") -> tuple[str, str, str]:
     """A joined review needs separate evidence of the real flow."""
-    got = agents._plan_json(said[said.rfind('{"ok"'):] if '{"ok"' in said else said)
-    if "ok" not in got:
+    got = agents.verdict(said, final=True)
+    if not got:
         return "failed", f"The reviewer gave no verdict.\n\n{said[-1500:]}", ""
     ran, notes = str(got.get("ran") or "").strip(), str(got.get("notes", "")).strip()
     person = got.get("person") or []
@@ -189,7 +189,10 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     # Tickets that teammates wrote, or that are given to one, are left to people.
     mine = shared.me(project) if any(t.get("who") for t in tickets.all_tickets(project)) else ""
     queue = [t for t in tickets.all_tickets(project) if not t.get("from") and t.get("who", "") in ("", mine)]
-    prs = pulls.list_open(project)
+    try:
+        prs = pulls.list_open(project)
+    except SystemExit:  # no gh, or offline: the rest of the queue still moves
+        prs = []
     covered = {p["ticket"] for p in prs}
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
     lines = []

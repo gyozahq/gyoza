@@ -14,7 +14,19 @@ Share a chat: `gyoza share chat ID on`. The app has no button for it.
 
 ## Shared knowledge
 
-Ask your agent to share a workflow or domain note with a person, team or everyone. An approver makes it live, through LangSmith. Teams are in `kf.toml` (`gyoza teams NAME TEAM`).
+Knowledge and memory live at five levels. An agent reads every level that applies to it.
+
+| Level | Who reads it |
+| --- | --- |
+| Everyone | All people and agents in the workspace |
+| Teams | Members of the team, and their agents |
+| Projects | Anyone working in that folder |
+| You | All your agents, in every project |
+| One agent | Only Claude Code, or only Codex |
+
+**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or everyone. It goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
+
+The levels live in LangSmith, so teammates need access to the same LangSmith workspace. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`).
 
 ## Agent messages
 
