@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import agents, chat, git, shared, tickets
+from . import agents, chat, git, recurring, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 REVIEWS = 2  # reviews at once, only for tickets that changed different files
@@ -191,6 +191,9 @@ def _ready(t: dict) -> tuple[str, tuple[str, str, str] | None]:
             pass
     except SystemExit:
         return "", ("waiting", "Not reviewed yet: a command or chat is still running in the copy.", "")
+    if why := git.stops_merge(copy):  # no review is paid for while the copy can't merge
+        tickets.update(t["id"], note=(HELD + why)[:600])
+        return "", ("waiting", why, "")
     if _dirty(copy):
         git.commit(copy, f"{t['title']} ({t['id']})")
     head = _head(copy)
@@ -256,7 +259,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     prompt = (agents.conversation(history)
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + f"Open pull requests (push {'on' if cfg.get('push') else 'off'}): {json.dumps(prs)}\n\n"
-              + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}")
+              + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}" + recurring.for_lead(project))
     plan = agents._plan_json(lead(cfg["plan"], prompt, agents.root() / name / "workspace", agents.model(cfg)))
     if "actions" not in plan:
         raise ValueError("The lead's reply had no actions.")

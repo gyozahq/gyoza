@@ -10,10 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-from knowledge_factory import cli as kf
-
-from . import agents
-
 
 def _refresh(folder: Path, plan: str) -> str:
     """Give an agent's workspace the person's latest knowledge before it works."""
@@ -30,6 +26,8 @@ def _refresh(folder: Path, plan: str) -> str:
 
 
 def agent(argv: list[str]) -> int:
+    from . import agents
+
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
     p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
@@ -179,6 +177,8 @@ def update_steps() -> list[tuple[list[str], str | None]]:
     import subprocess
     from importlib.metadata import distribution
 
+    if (Path(sys.prefix) / "app-engine").exists():
+        return []  # it came inside the app, which updates it
     uv = shutil.which("uv")
     info = json.loads(distribution("gyoza").read_text("direct_url.json") or "{}")
     if info.get("dir_info", {}).get("editable"):
@@ -199,7 +199,11 @@ def update(dry: bool) -> int:
     import subprocess
     from shlex import join
 
-    for cmd, cwd in update_steps():
+    steps = update_steps()
+    if not steps:
+        print("The engine comes with the app. Update the app to update both.")
+        return 0
+    for cmd, cwd in steps:
         print(f"{'would run' if dry else 'running'}: {join(cmd)}" + (f"  (in {cwd})" if cwd else ""), flush=True)
         if not dry and subprocess.run(cmd, cwd=cwd).returncode:
             print(f"failed: {join(cmd)}", file=sys.stderr)
@@ -243,11 +247,21 @@ def _merged(result: dict, copy: str) -> dict:
     return result
 
 
-def main(argv: list[str] | None = None) -> int:
-    from knowledge_factory.config import apply_env
+def _apply_env() -> None:
+    """Settings from kf.toml's [env] table, unless already set. Same as the factory, without importing it."""
+    import tomllib
 
+    home = Path.home() / ".knowledge-factory"
+    path = Path(os.environ.get("KF_CONFIG") or next(
+        (p for p in (Path("kf.toml"), home / "kf.toml") if p.exists()), "kf.toml")).expanduser()
+    if path.exists():
+        for k, v in tomllib.loads(path.read_text()).get("env", {}).items():
+            os.environ.setdefault(k, str(v))
+
+
+def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    apply_env()  # the person's settings from kf.toml, as for every kf command
+    _apply_env()  # the person's settings from kf.toml, as for every kf command
     if argv[:1] == ["open-url"] and len(argv) == 2:
         import webbrowser
         from urllib.parse import urlsplit
@@ -276,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
+        from . import agents
+
         print(json.dumps(agents.overview(), default=str))
         return 0
     if argv[:2] == ["view", "review"] and len(argv) == 5:
@@ -288,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
         return 0
+    if argv[:1] == ["recurring"] or argv[:2] == ["view", "recurring"]:
+        from . import recurring
+
+        return recurring.main(argv)
     if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
         from . import git
 
@@ -379,6 +399,23 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.models()))
         return 0
+    if argv[:2] == ["view", "providers"]:
+        from . import providers
+
+        print(json.dumps(providers.listed()))
+        return 0
+    if argv[:1] == ["provider"]:
+        from . import providers
+
+        if argv[1:2] == ["add"] and len(argv) >= 6:
+            print(json.dumps(providers.add(argv[2], argv[3], argv[4], *argv[5:])))
+            return 0
+        if argv[1:2] == ["remove"] and len(argv) == 3:
+            providers.remove(argv[2])
+            print(json.dumps(providers.listed()))
+            return 0
+        print("usage: gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]; gyoza provider remove NAME", file=sys.stderr)
+        return 2
     if argv[:2] == ["view", "limits"]:
         from . import chat
 
@@ -403,6 +440,14 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        return 0
+    if argv in (["view", "learning"], ["learning", "on"]):
+        from . import knowledge
+
+        if argv[0] == "view":
+            print(json.dumps({"on": bool(os.environ.get("KF_PERSON"))}))
+        else:  # the key comes on stdin, so it is never in a process list
+            print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
@@ -531,11 +576,33 @@ def main(argv: list[str] | None = None) -> int:
         from . import pulls
 
         return pulls.command(argv[1:])
+    if argv[:2] == ["git", "copy"] and len(argv) >= 3:
+        from . import git
+
+        rest, start = argv[2:], ""
+        if "--from" in rest:
+            i = rest.index("--from")
+            if i + 1 >= len(rest):
+                raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+            start, rest = rest[i + 1], rest[:i] + rest[i + 2:]
+        if not rest or len(rest) > 2:
+            raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+        print(json.dumps(git.isolate(rest[0], rest[1] if len(rest) > 1 else "", start)))
+        return 0
+    if argv[:2] == ["git", "setup"] and len(argv) >= 3:
+        from . import git
+
+        print(json.dumps(git.setup_command(argv[2], " ".join(argv[3:]) if len(argv) > 3 else None)))
+        return 0
+    if argv[:2] == ["git", "branches"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.branches(argv[2])))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
-        do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
-              "selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
+        do = {"selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
               "pr-status": lambda: git.pull_status(argv[2]),
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
@@ -546,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|setup|branches|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -576,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
+        c.add_argument("--fork", action="store_true", help="start a new thread from the resumed session")
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
@@ -586,6 +654,8 @@ def main(argv: list[str] | None = None) -> int:
         a = c.parse_args(argv[1:])
         if a.ask and a.tool == "grok":
             c.error("--ask requires Claude Code or Codex")
+        if a.fork and not a.resume:
+            c.error("--fork needs --resume")
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
@@ -598,15 +668,19 @@ def main(argv: list[str] | None = None) -> int:
                 except Exception as e:  # noqa: BLE001
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:
             setup_link()
+        from knowledge_factory import cli as kf
+
         code = kf.main(argv)
         if code == 0:
             print(daytime(dry))
         return code
+    from knowledge_factory import cli as kf
+
     return kf.main(argv)
 
 

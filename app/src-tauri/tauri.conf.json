@@ -6,7 +6,7 @@
   "build": {
     "frontendDist": "../web/dist",
     "beforeBuildCommand": {
-      "script": "npm run build",
+      "script": "npm run build && sh ../engine.sh",
       "cwd": "../web"
     }
   },
@@ -50,6 +50,9 @@
       "icons/icon.icns"
     ],
     "createUpdaterArtifacts": true,
+    "resources": {
+      "engine/": "engine/"
+    },
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist"

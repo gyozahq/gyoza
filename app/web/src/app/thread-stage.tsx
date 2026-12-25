@@ -68,7 +68,7 @@ function Sheet({ rows }: { rows: Row[] }) {
   }, [rows])
   if (!rows.length) return <p className="px-6 text-sm text-muted-foreground">Nothing was printed.</p>
   return (
-    <pre ref={box} className="relative min-h-0 flex-1 overflow-auto pb-6 font-mono text-[13px] leading-[1.75] scrollbar-thin">
+    <pre ref={box} className="relative min-h-0 flex-1 overflow-auto pb-6 font-mono text-[0.8125rem] leading-[1.75] scrollbar-thin">
       {rows.slice(0, SHOWN).map(({ kind, n, text }, i) => (
         <div key={i} data-new={kind === "+" || kind === "-" ? "" : undefined}
           className={cn("flex w-max min-w-full pr-6", kind === "+" ? "bg-good/15" : kind === "-" ? "bg-destructive/12 text-foreground/60" : kind === " " && "text-foreground/60")}>

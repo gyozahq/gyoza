@@ -8,7 +8,7 @@ export type ActionId =
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
   | "modelMenu" | "accessMenu" | "voice" | "newThread" | "search" | "settings" | "sidebar"
   | `screen${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
-  | "recall" |"ask" | "back" | "forward" | "send" | "newline"
+  | "textBigger" | "textSmaller" | "textReset" | "recall" |"ask" | "back" | "forward" | "send" | "newline"
 
 export type Action = {
   id: ActionId
@@ -41,6 +41,9 @@ export const ACTIONS: Action[] = [
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },
+  { id: "textBigger", title: "Larger text", chord: chord("Equal", "=", { meta: true }) },
+  { id: "textSmaller", title: "Smaller text", chord: chord("Minus", "-", { meta: true }) },
+  { id: "textReset", title: "Default text size", chord: chord("Digit0", "0", { meta: true }) },
   { id: "paneCutRight", title: "Cut pane to the right", chord: chord("KeyD", "d", { meta: true }) },
   { id: "paneCutDown", title: "Cut pane down", chord: chord("KeyD", "d", { meta: true, shift: true }) },
   { id: "paneNext", title: "Focus next pane", chord: chord("Period", ".", { meta: true, alt: true }) },
@@ -105,7 +108,7 @@ export function matches(e: KeyboardEvent, want: Chord) {
 
 const NAMES: Record<string, string> = {
   Escape: "Esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
-  Enter: "Enter", " ": "Space", BracketLeft: "[", BracketRight: "]", Slash: "/", Comma: ",",
+  Enter: "Enter", " ": "Space", BracketLeft: "[", BracketRight: "]", Slash: "/", Comma: ",", Equal: "+", Minus: "-",
 }
 
 /** How a binding is shown: ⌘⇧] on a Mac, Ctrl+Shift+] elsewhere. */

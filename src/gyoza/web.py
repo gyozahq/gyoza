@@ -58,7 +58,7 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
+    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
@@ -71,8 +71,13 @@ def allowed(args: list) -> bool:
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"], ["end"], ["share"], ["sync"], ["people"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
+            or args in (["recurring", "on"], ["recurring", "off"]) or (args[:2] == ["recurring", "file"] and len(args) == 4)
+            or (args[:2] == ["provider", "add"] and len(args) >= 6)
+            or (args[:2] == ["provider", "remove"] and len(args) == 3)
             or args == ["git", "copies"]
             or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
+            or (args[:2] == ["git", "branches"] and len(args) == 3)
+            or (args[:2] == ["git", "setup"] and len(args) >= 3)
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind")))
 
 

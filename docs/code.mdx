@@ -6,11 +6,12 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 
 ## Python, `src/gyoza/`
 
-- `cli.py`: routes commands, background job, update.
-- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens.
+- `cli.py`: routes commands, background job, update. Chat listing does not import the knowledge factory CLI or agents.
+- `providers.py`: custom OpenAI-compatible Codex providers. Stores names, base URLs, model ids and the environment variable that holds the key.
+- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens. `--fork` starts a new session from a resumed one.
 - `ci.py`: thread watches, GitHub Actions polling and read-only failure reports.
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
-- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments.
+- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to.
 - `commands.py`: the `/` list for one agent in one folder.
 - `images.py`: images in chats.
 - `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
@@ -18,6 +19,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents.
 - `lead.py`: a project lead's turn.
+- `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
 - `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
@@ -28,8 +30,9 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Rust, `app/src-tauri/src/`
 
 - `main.rs`: window, commands below, background loop.
+- `engine.rs`: uses the person's `gyoza`, else unpacks the engine the app carries (packed by `app/engine.sh`) into `~/.gyoza/engine`.
 - `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
-- `threads.rs`: projects and chats. Twin of `local.py`.
+- `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
 - `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
@@ -39,6 +42,7 @@ Change twins together.
 
 ## App commands (`main.rs`)
 
+- `engine_open`: get the engine ready, with progress.
 - `gyoza`: run any `gyoza` command.
 - `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
 - `threads_projects`, `threads_live`, `threads_read`.
@@ -52,7 +56,7 @@ Change twins together.
 
 ## `app/web/`
 
-The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
 

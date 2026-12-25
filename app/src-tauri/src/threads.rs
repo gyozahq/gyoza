@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -396,10 +396,35 @@ fn main_repo(folder: &Path) -> Option<PathBuf> {
     Some(fs::canonicalize(common).ok()?.parent()?.into())
 }
 
+/// cwd, title and how the latest turn ended, kept while the file's mtime and size stay the same.
+struct Head {
+    mtime: f64,
+    size: u64,
+    cwd: String,
+    title: String,
+    ended: &'static str,
+    closed: bool,
+}
+
+static HEADS: LazyLock<Mutex<HashMap<PathBuf, Head>>> = LazyLock::new(Mutex::default);
+
 /// Folder and first request of a session, from the first lines of its file.
 fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
+    let meta = fs::metadata(path).ok()?;
+    let size = meta.len();
+    if let Some(hit) = HEADS.lock().unwrap().get(path) {
+        if hit.mtime == time && hit.size == size {
+            return Some(Thread {
+                id: format!("{tool}:{}", path.display()), tool, title: hit.title.clone(), cwd: hit.cwd.clone(),
+                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None,
+            });
+        }
+    }
     let (mut cwd, mut title) = (String::new(), String::new());
-    for line in BufReader::new(File::open(path).ok()?).split(b'\n').take(401) {
+    let history = if tool == "codex" { codex_history(path, &mut HashSet::new()) } else { String::new() };
+    let mut own = BufReader::new(File::open(path).ok()?).split(b'\n');
+    let first = own.next();
+    for line in first.into_iter().chain(history.lines().map(|l| Ok(l.as_bytes().to_vec()))).chain(own).take(401) {
         if !cwd.is_empty() && !title.is_empty() {
             break;
         }
@@ -407,7 +432,9 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         let said = if tool == "codex" {
             let p = &d["payload"];
             if d["type"] == "session_meta" {
-                cwd = text(&p["cwd"]);
+                if cwd.is_empty() {
+                    cwd = text(&p["cwd"]); // the file's own comes before its history's
+                }
                 continue;
             }
             if p["type"] == "message" && p["role"] == "user" { codex_request(p) } else { None }
@@ -426,17 +453,28 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
     if cwd.is_empty() {
         return None;
     }
-    let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false, watching: None })
+    let title = if title.is_empty() { "(no message)".into() } else { cut(split_lines(&title).next().unwrap_or_default(), 120).to_string() };
+    let records = tail(path);
+    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+    HEADS.lock().unwrap().insert(path.into(), Head { mtime: time, size, cwd: cwd.clone(), title: title.clone(), ended, closed });
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None })
 }
 
 /// The last records of a chat file, enough to see how the latest turn ended.
 fn tail(path: &Path) -> Vec<Value> {
-    let Ok(data) = fs::read(path) else { return vec![] };
-    let chunk = if data.len() > 65536 { &data[data.len() - 65536..] } else { &data };
-    let text = String::from_utf8_lossy(chunk);
+    let Ok(mut file) = File::open(path) else { return vec![] };
+    let Ok(size) = file.metadata().map(|m| m.len()) else { return vec![] };
+    let start = size.saturating_sub(65536);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return vec![];
+    }
+    let mut data = Vec::new();
+    if file.read_to_end(&mut data).is_err() {
+        return vec![];
+    }
+    let text = String::from_utf8_lossy(&data);
     let mut lines: Vec<&str> = text.split('\n').collect();
-    if data.len() > 65536 && !lines.is_empty() {
+    if start > 0 && !lines.is_empty() {
         lines.remove(0);
     }
     lines.into_iter().rev().take(120).collect::<Vec<_>>().into_iter().rev().filter_map(record).collect()
@@ -562,9 +600,7 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
 }
 
 /// Whether a thread is running, finished, failed, or waiting for an answer.
-fn state(path: &Path, tool: &str, at: f64) -> &'static str {
-    let records = tail(path);
-    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+fn state_of(ended: &'static str, closed: bool, at: f64) -> &'static str {
     if ended == "waiting" || closed {
         return ended;
     }
@@ -579,7 +615,7 @@ fn state(path: &Path, tool: &str, at: f64) -> &'static str {
 
 /// A chat's first request, for lists.
 pub(crate) fn title(path: &Path, tool: &'static str) -> String {
-    head(path, tool, 0.0).map_or_else(|| "(no message)".into(), |t| t.title)
+    head(path, tool, modified(path).unwrap_or(0.0)).map_or_else(|| "(no message)".into(), |t| t.title)
 }
 
 /// One line of a chat file. Half of a surrogate pair, left where a tool cut an emoji, becomes "\ufffd".
@@ -924,6 +960,7 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut cwd = String::new();
     let (mut model, mut last) = (String::new(), Value::Null);
+    let file = &(codex_history(path, &mut HashSet::new()) + file);
     let items = file.contains(r#""item_completed""#);
     for d in file.lines().filter_map(record) {
         let (p, stamp) = (&d["payload"], d["timestamp"].as_str().map(String::from));
@@ -1095,6 +1132,31 @@ fn codex_file(root: &Path, thread: &str) -> Option<PathBuf> {
         }
     }
     found
+}
+
+/// The lines a forked Codex thread took from its parent. Its own file starts after them and only says
+/// how far into the parent they reach.
+fn codex_history(path: &Path, seen: &mut HashSet<PathBuf>) -> String {
+    let Some(root) = path.ancestors().nth(4) else { return String::new() }; // sessions/year/month/day/file
+    let mut first = Vec::new();
+    if File::open(path).and_then(|f| BufReader::new(f).read_until(b'\n', &mut first)).is_err() {
+        return String::new();
+    }
+    let Some(d) = record(&String::from_utf8_lossy(&first)) else { return String::new() };
+    let base = &d["payload"]["history_base"];
+    let thread = base["thread_id"].as_str().filter(|t| !t.is_empty());
+    let (Some(thread), Some(end)) = (thread, base["end_byte_offset"].as_u64()) else { return String::new() };
+    let Some(parent) = codex_file(root, thread).filter(|p| seen.insert(p.clone())) else { return String::new() };
+    let mut data = Vec::new();
+    if File::open(&parent).and_then(|f| f.take(end).read_to_end(&mut data)).is_err() {
+        return String::new();
+    }
+    let mut history = codex_history(&parent, seen);
+    history.push_str(&String::from_utf8_lossy(&data));
+    if !history.ends_with('\n') {
+        history.push('\n');
+    }
+    history
 }
 
 fn attach_codex_helpers(turns: &mut [Turn], home: &Path, root: &Path, seen: &mut HashSet<PathBuf>) {
@@ -1271,6 +1333,22 @@ mod tests {
         assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "grok").unwrap()["all"]["total"], 12);
         let reviewed = read(&format!("claude:{}", claude.display()), 0.0);
         assert_eq!(reviewed["turns"][1]["request"], "/code-review the header");
+
+        // A forked Codex file holds only its new messages and points at how much of its parent came before.
+        let kept = fs::metadata(&new).unwrap().len();
+        let after = format!("{}{}", fs::read_to_string(&new).unwrap(), lines(&[said("user", "after the fork")]));
+        write(new.clone(), after);
+        let fork = codex.join("rollout-fork.jsonl");
+        write(fork.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": copy, "forked_from_id": "new",
+            "history_base": {"thread_id": "new", "end_byte_offset": kept}}}), said("user", "try again")]));
+        let id = format!("codex:{}", fork.display());
+        let forked = read(&id, 0.0);
+        assert_eq!(forked, python(&["chat", &id]));
+        assert_eq!(list(&forked["turns"]).iter().map(|t| text(&t["request"])).collect::<Vec<_>>(), ["add a footer", "try again"]);
+        let listed = serde_json::to_value(threads.projects(false)).unwrap();
+        assert_eq!(listed, python(&["projects"]));
+        let row = list(&listed[0]["chats"]).iter().find(|c| c["id"] == json!(id)).unwrap();
+        assert_eq!((&row["title"], &row["cwd"]), (&json!("add a footer"), &json!(copy)));
 
         let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));
