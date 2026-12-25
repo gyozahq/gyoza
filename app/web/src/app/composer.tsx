@@ -259,7 +259,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         <InputGroupTextarea
           ref={box}
           autoFocus={active}
-          className="max-h-56 min-h-12 px-4 pt-3.5 text-[15px]"
+          className="max-h-56 min-h-12 px-4 pt-3.5 text-[0.9375rem]"
           placeholder={placeholder}
           value={state.draft}
           onChange={(e) => { update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false) }}
