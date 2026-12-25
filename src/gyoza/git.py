@@ -5,6 +5,7 @@ commit, open a pull request, or merge the copy back and remove it.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -239,7 +240,6 @@ def update(folder: str) -> dict:
 def checkpoint(folder: str) -> dict:
     """A snapshot of every file in the folder (new files too) before an agent turn, without touching
     the branch, the commits or what is staged. Returns the snapshot's id."""
-    import os
     import tempfile
 
     f = Path(folder).expanduser()
@@ -265,3 +265,58 @@ def rewind(folder: str, snapshot: str) -> dict:
     if keep:
         _git(f, "restore", f"--source={snapshot}", "--worktree", "--", ".")
     return {"restored": len(keep), "removed": len(now - keep)}
+
+
+def _listed_names(folder: Path) -> list[str]:
+    """Tracked files plus untracked files that gitignore does not hide. Outside git, every file except `.git/`."""
+    p = subprocess.run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                       capture_output=True, timeout=30)
+    if p.returncode == 0:
+        names = [n for n in p.stdout.decode("utf-8", "replace").split("\0") if n]
+    else:
+        names = []
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            rel = Path(dirpath).relative_to(folder)
+            for name in filenames:
+                names.append(name if rel == Path(".") else str(rel / name).replace("\\", "/"))
+    return [n.replace("\\", "/") for n in names if n != ".git" and not n.startswith(".git/")]
+
+
+def match_path(path: str, query: str) -> int | None:
+    """How well `path` matches `query`: lower is better. None means no match.
+    A substring of a nested path counts; so do the query's letters in order."""
+    if not query:
+        return 0
+    p, q = path.lower(), query.lower()
+    base = p.rsplit("/", 1)[-1]
+    if base == q:
+        return 0
+    if base.startswith(q):
+        return 1
+    if q in base:
+        return 2
+    if q in p:
+        return 3
+    i = 0
+    for c in base:
+        if i < len(q) and c == q[i]:
+            i += 1
+    return 4 if i == len(q) else None
+
+
+def listed(folder: str, query: str = "") -> dict:
+    """Files and folders in a project, for the message box `@` picker. Optional `query` filters them."""
+    f = Path(folder).expanduser().resolve()
+    if not f.is_dir():
+        raise SystemExit(f"no such folder: {folder}")
+    files = sorted(set(_listed_names(f)))
+    folders = sorted({"/".join(n.split("/")[:i]) for n in files for i in range(1, n.count("/") + 1)})
+    items = [{"path": p, "dir": True} for p in folders] + [{"path": p, "dir": False} for p in files]
+    if query:
+        ranked = [(s, it) for it in items if (s := match_path(it["path"], query)) is not None]
+        if any(s < 4 for s, _ in ranked):
+            ranked = [(s, it) for s, it in ranked if s < 4]
+        ranked.sort(key=lambda x: (x[0], len(x[1]["path"]), x[1]["path"]))
+        items = [it for _, it in ranked]
+    return {"items": items}

@@ -305,6 +305,10 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .mpop .ef { padding: 4px 9px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .mpop .ef:hover { color: var(--text); }
 .mpop .ef.on { background: var(--yuzu); color: #0a0a0a; box-shadow: none; }
+.mpop.pick { left: 10px; right: 10px; width: auto; max-height: 240px; }
+.mpop.pick.below { bottom: auto; top: calc(100% + 8px); }
+.mpop.pick .mo { padding-left: 10px; font: 12px var(--mono); }
+.mpop.pick .mg { text-transform: none; letter-spacing: 0; font: 12px var(--font); }
 
 /* ---------- Reading a chat ---------- */
 #turns { padding-top: 26px; }

@@ -213,6 +213,7 @@ export const gyoza = {
     ]
     return stream("chat", o.run, args, on)
   },
+  files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
   changes: (folder: string) => run<Changes>("view", "changes", folder),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),

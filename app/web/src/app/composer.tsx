@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, BrainIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 
 import { Attachments, useAttach } from "@/app/attachments"
+import { Autocomplete, rankItems, triggerAt, type PickItem } from "@/app/autocomplete"
 import { useLimits, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
@@ -46,6 +48,54 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
   const ticket = useQuery({ queryKey: ["tickets", "in", folder], queryFn: async () => (await ticketIn(folder)) ?? null, enabled: isCopy(folder) }).data
   const attach = useAttach((paths) => addFiles(key, paths))
+  const box = useRef<HTMLTextAreaElement>(null)
+  const wrap = useRef<HTMLDivElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [index, setIndex] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [above, setAbove] = useState(false)
+  const [room, setRoom] = useState(288)
+  const mention = triggerAt(state.draft, caret, "@")
+  const listing = useQuery({
+    queryKey: ["files", folder],
+    queryFn: () => gyoza.files(folder),
+    enabled: !!folder,
+    staleTime: 5000,
+  })
+  const hits = mention && listing.data ? rankItems(listing.data.items, mention.query) : []
+  const open = !!mention && !dismissed
+  const pickAt = Math.min(index, Math.max(0, hits.length - 1))
+  useEffect(() => {
+    if (!open || !wrap.current) return
+    const fit = () => {
+      const r = wrap.current!.getBoundingClientRect()
+      const up = r.top > 280 && window.innerHeight - r.bottom < 280
+      setAbove(up)
+      setRoom(Math.max(96, Math.min(288, (up ? r.top : window.innerHeight - r.bottom) - 16)))
+    }
+    fit()
+    window.addEventListener("resize", fit)
+    return () => window.removeEventListener("resize", fit)
+  }, [open, state.draft])
+
+  const place = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length)
+  const insert = (item: PickItem) => {
+    if (!mention) return
+    const token = `@${item.path}${item.dir ? "/" : ""}`
+    const next = `${state.draft.slice(0, mention.start)}${token}${item.dir ? "" : " "}${state.draft.slice(caret)}`
+    const at = mention.start + token.length + (item.dir ? 0 : 1)
+    update(key, { draft: next })
+    if (!item.dir) addFiles(key, [`${folder.replace(/\/$/, "")}/${item.path}`])
+    setDismissed(false)
+    setIndex(0)
+    requestAnimationFrame(() => {
+      const el = box.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(at, at)
+      setCaret(at)
+    })
+  }
 
   const offered = plans.data?.filter((p) => p.signed_in && (!started || p.tool === started)) ?? []
   const last = kept("pick:last") as Tool | undefined
@@ -100,6 +150,14 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           ))}
         </Rows>
       )}
+      <div className="relative" ref={wrap}>
+      {open && (
+          <Autocomplete className={above ? "bottom-full mb-1" : "top-full mt-1"} maxHeight={room}
+            items={hits} index={pickAt} empty="No files match."
+            loading={!!folder && listing.isPending}
+            problem={!folder ? "Pick a project to point at a file." : listing.isError ? "Could not list files in this folder." : ""}
+            onIndex={setIndex} onPick={insert} />
+      )}
       <InputGroup className="rounded-2xl bg-card shadow-sm has-[[data-slot=input-group-control]:focus-visible]:border-foreground/25 has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-card">
         {!!state.files.length && (
           <InputGroupAddon align="block-start" className="px-4 pt-3.5">
@@ -107,13 +165,23 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </InputGroupAddon>
         )}
         <InputGroupTextarea
+          ref={box}
           autoFocus
           className="max-h-56 min-h-12 px-4 pt-3.5 text-[15px]"
           placeholder={placeholder}
           value={state.draft}
-          onChange={(e) => update(key, { draft: e.target.value })}
+          onChange={(e) => { update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false) }}
+          onClick={(e) => place(e.currentTarget)}
+          onKeyUp={(e) => place(e.currentTarget)}
           onPaste={attach.paste}
           onKeyDown={(e) => {
+            if (open) {
+              if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return }
+              if (e.key === "ArrowDown") { e.preventDefault(); setIndex((n) => hits.length ? (n + 1) % hits.length : 0); return }
+              if (e.key === "ArrowUp") { e.preventDefault(); setIndex((n) => hits.length ? (n - 1 + hits.length) % hits.length : 0); return }
+              if ((e.key === "Enter" || e.key === "Tab") && hits[pickAt]) { e.preventDefault(); insert(hits[pickAt]); return }
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return }
+            }
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
             e.preventDefault()
             send()
@@ -233,6 +301,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </span>
         </InputGroupAddon>
       </InputGroup>
+      </div>
       {attach.problem && <p className="px-2 text-xs text-destructive">{attach.problem}</p>}
     </div>
   )

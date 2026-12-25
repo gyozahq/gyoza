@@ -272,6 +272,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2])))
         return 0
+    if argv[:2] == ["view", "files"] and len(argv) in (3, 4):
+        from . import git
+
+        print(json.dumps(git.listed(argv[2], argv[3] if len(argv) > 3 else "")))
+        return 0
     if argv[:2] == ["view", "image"] and len(argv) == 3:
         from . import images
 

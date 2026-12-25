@@ -853,7 +853,7 @@ function project(i) {
   threads();
   listChanged = threads;
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text, "", $("composer")));
+  wire((text) => openThread(p.path, p.name, text, "", $("composer")), p.path);
   tickets(p.path);
   lead(p);
 }
@@ -1353,7 +1353,7 @@ function home() {
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
     await openThread(p.path, p.name, text, tool, $("composer"));
-  });
+  }, () => ps[+$("proj").value]?.path || "");
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 // Files dropped anywhere on the window go to the chat box on screen.
@@ -1418,7 +1418,7 @@ const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="
 
 // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
 async function fillModels(f, folder = "") {
-  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
+  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop):not(.pick)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
   const rules = (await loads())?.rules;
@@ -1486,7 +1486,10 @@ async function fillModels(f, folder = "") {
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
   };
 }
-document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+document.addEventListener("click", (e) => document.querySelectorAll(".mpop").forEach((x) => {
+  if (x.classList.contains("pick") && (x.contains(e.target) || e.target.id === "say")) return;
+  x.hidden = true;
+}));
 
 // ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
 function threadMenu(b) {
@@ -1532,12 +1535,50 @@ function setBrowser(f, on, session = f.dataset.session) {
   f.dataset.session = session || "";
   if (session) on ? localStorage.setItem(`browser:${session}`, "1") : localStorage.removeItem(`browser:${session}`);
 }
+// The `@query` or `/query` under the caret, if the trigger starts a word.
+function triggerAt(text, caret, mark, atStart) {
+  const left = text.slice(0, caret);
+  if (atStart) return left.startsWith(mark) && !/\s/.test(left) ? { start: 0, query: left.slice(mark.length) } : null;
+  const m = left.match(new RegExp(`(?:^|[\\s])\\${mark}([^\\s]*)$`));
+  return m ? { start: caret - m[1].length - 1, query: m[1] } : null;
+}
+function matchPath(path, query) {
+  if (!query) return 0;
+  const p = path.toLowerCase(), q = query.toLowerCase(), base = p.slice(p.lastIndexOf("/") + 1);
+  if (base === q) return 0;
+  if (base.startsWith(q)) return 1;
+  if (base.includes(q)) return 2;
+  if (p.includes(q)) return 3;
+  let i = 0;
+  for (const c of base) if (i < q.length && c === q[i]) i++;
+  return i === q.length ? 4 : null;
+}
+function rankItems(items, query, limit = 40) {
+  const ranked = items.map((it) => ({ it, s: matchPath(it.path, query) })).filter((x) => x.s !== null);
+  const close = ranked.some((x) => x.s < 4) ? ranked.filter((x) => x.s < 4) : ranked;
+  return close.sort((a, b) => a.s - b.s || a.it.path.length - b.it.path.length || a.it.path.localeCompare(b.it.path))
+    .slice(0, limit).map((x) => x.it);
+}
+// Draws a filtered popup list. The caller handles keys and picking.
+function drawAutocomplete(pop, items, index, empty, problem) {
+  pop.hidden = false;
+  pop.innerHTML = problem ? `<div class="mg">${esc(problem)}</div>`
+    : !items.length ? `<div class="mg">${esc(empty)}</div>`
+      : items.map((it, n) => `<button type="button" class="mo${n === index ? " on" : ""}" data-i="${n}">${esc(it.path)}${it.dir ? "/" : ""}</button>`).join("");
+  const on = pop.querySelector(".mo.on");
+  if (on) {
+    const br = pop.getBoundingClientRect(), ir = on.getBoundingClientRect();
+    if (ir.top < br.top) pop.scrollTop -= br.top - ir.top;
+    else if (ir.bottom > br.bottom) pop.scrollTop += ir.bottom - br.bottom;
+  }
+}
+
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit"><input type="hidden" name="browser">
     <div class="atts" hidden></div>
     <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
-    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
+    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div><div class="mpop pick" hidden></div></form>`;
 }
 
 // When a thread finishes while the person is in another app or on another page, Gyoza says so.
@@ -1657,10 +1698,54 @@ function wire(go, folder = "") {
   const session = f.dataset.session;
   const thread = f.thread = threadStates.get(session) || { draft: "", queue: [], attached: [], run: null };
   if (session) threadStates.set(session, thread);
-  f.ready = fillModels(f, folder);
+  const here = () => (typeof folder === "function" ? folder() : folder);
+  f.ready = fillModels(f, here());
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.value = thread.draft; grow();
-  t.oninput = () => { thread.draft = t.value; grow(); };
+  // `@` lists files in the project; the same popup can later serve a `/` command menu.
+  const pop = f.querySelector(".mpop.pick");
+  let items = [], hits = [], pick = 0, dismissed = false, listed = "", listing = null;
+  const mention = () => triggerAt(t.value, t.selectionStart ?? t.value.length, "@");
+  const closePick = () => { pop.hidden = true; };
+  const placePick = () => {
+    const r = f.getBoundingClientRect();
+    const below = !(r.top > 280 && innerHeight - r.bottom < 280);
+    pop.classList.toggle("below", below);
+    pop.style.maxHeight = `${Math.max(96, Math.min(240, (below ? innerHeight - r.bottom : r.top) - 16))}px`;
+  };
+  const showPick = async () => {
+    const hit = mention(), path = here();
+    if (!hit || dismissed) return closePick();
+    placePick();
+    if (!path) {
+      if (typeof folder !== "function" && !folder) return closePick();
+      drawAutocomplete(pop, [], 0, "", "Pick a project to point at a file.");
+      return;
+    }
+    if (listed !== path) {
+      listed = path; items = [];
+      listing = json(["view", "files", path]).then((d) => { if (listed === path) items = d.items || []; }).catch(() => { listed = ""; throw 0; });
+    }
+    hits = [];
+    drawAutocomplete(pop, [], 0, "", "Looking through the folder…");
+    try { await listing; } catch { drawAutocomplete(pop, [], 0, "", "Could not list files in this folder."); return; }
+    if (!mention() || dismissed) return closePick();
+    hits = rankItems(items, mention().query); pick = Math.min(pick, Math.max(0, hits.length - 1));
+    drawAutocomplete(pop, hits, pick, "No files match.");
+  };
+  const takePick = (it) => {
+    const hit = mention();
+    if (!hit || !it) return;
+    const token = `@${it.path}${it.dir ? "/" : ""}`, caret = t.selectionStart ?? t.value.length;
+    t.value = `${t.value.slice(0, hit.start)}${token}${it.dir ? "" : " "}${t.value.slice(caret)}`;
+    const at = hit.start + token.length + (it.dir ? 0 : 1);
+    t.setSelectionRange(at, at); thread.draft = t.value; grow();
+    if (!it.dir) f.addFiles?.([`${here().replace(/\/$/, "")}/${it.path}`]);
+    pick = 0; dismissed = false; showPick();
+  };
+  pop.onmousedown = (e) => e.preventDefault();
+  pop.onclick = (e) => { const b = e.target.closest(".mo"); if (b) takePick(hits[+b.dataset.i]); };
+  t.oninput = () => { thread.draft = t.value; grow(); pick = 0; dismissed = false; showPick(); };
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
   const { queue } = thread;
   f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
@@ -1676,10 +1761,19 @@ function wire(go, folder = "") {
   drawQueue();
   qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
   t.onkeydown = (e) => {
+    if (!pop.hidden) {
+      if (e.key === "Escape") { e.preventDefault(); dismissed = true; closePick(); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); pick = hits.length ? (pick + 1) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); pick = hits.length ? (pick - 1 + hits.length) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
+      if ((e.key === "Enter" || e.key === "Tab") && hits[pick]) { e.preventDefault(); takePick(hits[pick]); return; }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return; }
+    }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     send();
   };
+  t.onclick = t.onkeyup = () => showPick();
+  if (here()) { listed = here(); listing = json(["view", "files", listed]).then((d) => { items = d.items || []; }).catch(() => { listed = ""; }); }
   // Files to send with the next message: picked with the clip, dropped on the window, or pasted.
   f.attached = thread.attached;
   const abox = f.querySelector(".atts");
