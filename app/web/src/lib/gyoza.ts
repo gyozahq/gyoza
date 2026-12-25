@@ -12,9 +12,15 @@ export type Step =
   | { t: "tool"; name: string; input: Record<string, unknown> }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
+export type AgentEntry = { at: number } & (
+  | { kind: "person"; text: string; from?: string }
+  | { kind: "lead"; status: "ok" | "failed"; note: string }
+  | { kind: "worker"; title: string; status: "done" | "failed" | "waiting" | "sent back"; result: string; prompt?: string; seconds: number }
+)
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
-  push?: boolean; log?: { kind: string; at: number; note?: string }[]
+  goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
+  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
 export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[] }
 export type Ticket = {
@@ -120,10 +126,17 @@ export const gyoza = {
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
+  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string }) =>
+    text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`),
   agentTurn: (name: string) => text("agent", "turn", name),
-  agentSay: (name: string, message: string) => text("agent", "say", name, message),
+  // "--" keeps a message that starts with a dash from being read as an option.
+  agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
-  agentPush: (name: string, push: boolean) => text("agent", "set", name, "--push", push ? "on" : "off"),
+  agentModel: (name: string, model: string) => text("agent", "model", name, model),
+  agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
+  agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
+  openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   team: () => run<{ name: string; unread?: number }[]>("team"),
   appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
   updateEngine: () => text("update"),
@@ -146,7 +159,6 @@ export const gyoza = {
   pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
   merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
   update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
-  openFile: (folder: string, path: string) => bridge().invoke("gyoza", { args: ["open", folder, path] }),
   scripts: (folder: string) => run<Script[]>("scripts", folder),
   exec: (id: string, folder: string, cmd: string, on: (e: Output) => void) => stream("exec", id, [folder, cmd], on),
 }
