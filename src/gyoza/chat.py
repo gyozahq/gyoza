@@ -538,7 +538,7 @@ def _records(lines):
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False, watch: dict | None = None) -> int:
+         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
     from . import git, tickets
 
@@ -636,9 +636,6 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     done["chat"] = saved(tool, session)
     if report and (not reply or not done["ok"] or not done["chat"]):
         code, done["ok"] = 1, False
-    if watch is not None and not code:
-        from . import ci
-        done["watching"] = ci.set_watch(done["chat"], watch)
     done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
     if ticket:

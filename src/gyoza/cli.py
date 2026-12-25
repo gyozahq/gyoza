@@ -553,7 +553,7 @@ def main(argv: list[str] | None = None) -> int:
         ask.server().run()
         return 0
     if argv[:1] == ["chat"]:
-        from . import ask, chat, ci
+        from . import ask, chat
         from .git import copy_lock
 
         c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
@@ -576,15 +576,6 @@ def main(argv: list[str] | None = None) -> int:
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
         with copy_lock(folder):
-            if (request := ci.request(a.text)) is not None:
-                try:
-                    watch = ci.prepare(folder, request) if request else {}
-                except (OSError, ValueError) as e:
-                    print(json.dumps({"t": "error", "text": str(e)}))
-                    return 1
-                line = ci.label(watch) or "CI watch off"
-                return chat.send(a.tool, str(folder), f"{a.text}\n\nGyoza handles this. Reply with only: {line}",
-                                 a.resume, model=a.model, report=True, watch=watch)
             if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
                 try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
                     note = _refresh(folder, "codex" if a.tool in ("codex", "grok") else "claude-code")

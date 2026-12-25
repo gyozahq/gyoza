@@ -91,7 +91,6 @@ cat "{example}"
     # Wake that same thread, without starting another ticket run.
     from gyoza import ci, cli
 
-    folder = local._head(grok.path(t["session"]), "grok")["cwd"]
     monkeypatch.setattr(local, "MARKS", tmp_path / "threads.json")
     monkeypatch.setattr(ci.pulls, "_repo", lambda cwd: "example/app")
     runs = []
@@ -108,8 +107,7 @@ cat "{example}"
         return "test_title: AssertionError"
 
     monkeypatch.setattr(ci, "api", github)
-    message = ["chat", "grok", folder, "ping this thread when CI fails on main", "--resume", t["session"]]
-    assert cli.main(message) == 0
+    assert cli.main(["ci", "on", t["chat"]]) == 0
     assert local.chat(t["chat"])["watching"] == "Watching: CI on main"
     run = {"head_branch": "main", "head_repository": {"full_name": "example/app"}, "workflow_id": 42,
            "name": "tests", "updated_at": "2099-01-01T00:00:00Z", "html_url": "https://example.org/run",
@@ -118,10 +116,10 @@ cat "{example}"
     assert cli.main(["ci", "poll"]) == cli.main(["ci", "poll"]) == 0
     args = (bins / "args").read_text()
     assert all(x in args for x in ("--resume", "example-1", "read-only", "linux", "test_title", "abc123"))
-    assert len(local.chat(t["chat"])["turns"]) == 5
+    assert len(local.chat(t["chat"])["turns"]) == 4
     runs.extend([dict(run, id=4, conclusion="success"), dict(run, id=5)])
     assert cli.main(["ci", "poll"]) == 0
-    assert len(local.chat(t["chat"])["turns"]) == 6
+    assert len(local.chat(t["chat"])["turns"]) == 5
     assert cli.main(["ci", "off", t["chat"]]) == 0
     assert "watching" not in local.chat(t["chat"])
     assert tickets.all_tickets()[0]["runs"] == t["runs"]

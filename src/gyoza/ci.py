@@ -2,23 +2,12 @@
 
 import fcntl
 import json
-import re
 import subprocess
 import sys
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from . import chat, git, local, pulls
-
-
-def request(text):
-    text = text.strip().rstrip(".!").strip()
-    if re.fullmatch(r"(?:stop watching ci|turn off (?:the )?ci watch)(?: on \S+)?", text, re.I):
-        return False
-    match = re.fullmatch(r"(?:please )?(?:(?:ping|notify|alert) (?:me|this thread) (?:when|if) ci fails|watch ci)"
-                         r"(?: on (?:the )?(default branch|\S+))?", text, re.I)
-    if match:
-        return match[1] if match[1] and match[1].lower() != "default branch" else True
 
 
 def api(repo, path="", *, log=False):
@@ -32,13 +21,11 @@ def api(repo, path="", *, log=False):
     return result.stdout.decode(errors="replace") if log else json.loads(result.stdout)
 
 
-def prepare(folder, branch):
+def prepare(folder):
     repo = pulls._repo(folder)
     if not repo:
         raise ValueError("CI needs a github.com origin in this project.")
     default = api(repo)["default_branch"]
-    if branch is not True and branch != default:
-        raise ValueError(f"CI watches the default branch. Try: watch CI on {default}")
     return {"repo": repo, "branch": default, "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
@@ -125,16 +112,20 @@ def check(thread, watch):
         watch = new
 
 
+def switch(thread, on):
+    """Starts or stops the watch on one thread, and says what it watches now."""
+    path = local._file(thread)
+    if not path or not (head := local._head(path, thread.partition(":")[0])):
+        raise SystemExit("No such thread")
+    try:
+        return set_watch(thread, prepare(head["cwd"]) if on else {}) or "CI watch off"
+    except (OSError, ValueError) as e:
+        raise SystemExit(str(e)) from e
+
+
 def main(args):
     if len(args) == 2 and args[0] in ("on", "off"):
-        thread = args[1]
-        path = local._file(thread)
-        if not path or not (head := local._head(path, thread.partition(":")[0])):
-            raise SystemExit("No such thread")
-        try:
-            print(set_watch(thread, prepare(head["cwd"], True) if args[0] == "on" else {}) or "CI watch off")
-        except (OSError, ValueError) as e:
-            raise SystemExit(str(e)) from e
+        print(switch(args[1], args[0] == "on"))
         return 0
     if args != ["poll"]:
         raise SystemExit("usage: gyoza ci on|off <thread-id> or gyoza ci poll")
