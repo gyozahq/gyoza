@@ -20,6 +20,15 @@ stateDiagram-v2
 - Rows show total tokens, cost at list price and run time.
 - A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run.
 
+## Give and share
+
+- **Given to** names the person who has a ticket: anyone who has committed to the project or is already on a ticket. It is separate from the agent that runs it.
+- **Only you / Shared**, beside the Tickets title, shares the list with everyone who can open the repo. Nothing else to install or sign in to. Off until you turn it on, per project.
+- Shared: title, details, status, who has it, who wrote it. Kept on your Mac: threads, notes, folders, agents.
+- Changes go both ways every 30 seconds while the project is open, or with `gyoza tickets sync <folder>`. Two people can change one ticket at once: each field is merged, and if both rewrote the details, both texts are kept.
+- A project's lead never starts a ticket a teammate wrote. You read it and press Start.
+- It lives on the remote as `refs/gyoza/tickets`, outside your branches. On a public repo anyone can read it. To delete it: `git push origin :refs/gyoza/tickets`.
+
 ## Copy
 
 **Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
@@ -55,7 +64,7 @@ A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonn
 
 ## Code
 
-`src/gyoza/tickets.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
+`src/gyoza/tickets.py`, `shared.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
 
 ## Check it
 

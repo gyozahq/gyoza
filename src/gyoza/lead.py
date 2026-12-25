@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import agents, chat, git, tickets
+from . import agents, chat, git, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 STALE = 2 * 3600  # a run with no known process counts as running this long after its last news
@@ -162,7 +162,9 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     history, read = agents.log(name), time.time()
     seen = max((r.get("read", r["at"]) for r in history if r["kind"] == "lead" and r.get("status") == "ok"), default=0)
     said = any(r["kind"] == "person" and r["at"] > seen for r in history)
-    queue = tickets.all_tickets(project)
+    # Tickets that teammates wrote, or that are given to one, are left to people.
+    mine = shared.me(project) if any(t.get("who") for t in tickets.all_tickets(project)) else ""
+    queue = [t for t in tickets.all_tickets(project) if not t.get("from") and t.get("who", "") in ("", mine)]
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
     lines = []
     for t in queue:
@@ -192,12 +194,12 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
             row["ticket"] = ticket
         agents._write(name, row)
 
-    mine = {t["id"]: t for t in queue}
+    known = {t["id"]: t for t in queue}
     order = {"review": 0, "run": 2, "extend": 1, "file": 1}
     todo, reviewed, started = sorted(actions, key=lambda a: order.get(a.get("do"), 3)), False, set()
     while todo:
         a, start = todo.pop(0), time.time()
-        do, t = a.get("do"), mine.get(a.get("ticket", ""))
+        do, t = a.get("do"), known.get(a.get("ticket", ""))
         if t and do in ("review", "run") and t.get("note", "").startswith(HELD) and not said:
             continue  # waits for the person
         try:

@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router"
 import { Rows, Section } from "@/app/page"
 import { useUsed } from "@/app/thread-list"
 import { TicketDialog } from "@/app/tickets/dialog"
+import { Person, Sharing } from "@/app/tickets/sharing"
 import { STATUS, useStartTicket, useTicketList, useTicketThread } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -14,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { gyoza, usedText, type Ticket } from "@/lib/gyoza"
+import { cn } from "@/lib/utils"
 
 function TicketRow({ ticket, onOpen }: { ticket: Ticket; onOpen: () => void }) {
   const [, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
@@ -28,9 +30,10 @@ function TicketRow({ ticket, onOpen }: { ticket: Ticket; onOpen: () => void }) {
         <ItemContent className="min-w-0">
           <ItemTitle className="line-clamp-1 font-normal">{ticket.title}</ItemTitle>
           {(ticket.note || run.isError) && (
-            <ItemDescription className="line-clamp-1 text-wait">{run.isError ? "Could not start. The project needs to be a git repo." : ticket.note}</ItemDescription>
+            <ItemDescription className={cn("line-clamp-1", run.isError && "text-destructive")}>{run.isError ? "Could not start. The project needs to be a git repo." : ticket.note}</ItemDescription>
           )}
         </ItemContent>
+        {ticket.who && <Person name={ticket.who} />}
         {used && <ItemActions className="shrink-0 text-xs text-muted-foreground">{usedText(used)}</ItemActions>}
       </Item>
       {ticket.status === "todo" && !thread && (
@@ -64,7 +67,7 @@ export function Tickets({ folder }: { folder: string }) {
   const done = of("done")
 
   return (
-    <Section title="Tickets">
+    <Section title="Tickets" action={<Sharing folder={folder} />}>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (title.trim() && !add.isPending) add.mutate() }}>
         <Input aria-label="New ticket" placeholder="New ticket: what needs doing?" className="bg-card" value={title} onChange={(e) => setTitle(e.target.value)} />
         <Button type="submit" variant="outline" disabled={!title.trim() || add.isPending}><PlusIcon /> Add</Button>

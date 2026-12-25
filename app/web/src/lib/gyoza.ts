@@ -36,7 +36,10 @@ export type Ticket = {
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
   history?: TicketThread[]
+  who?: string // the person it is given to
+  from?: string // the teammate it came from, if it was not added on this Mac
 }
+export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
 export type KnowledgeFile = {
   path: string; status: "production" | "untested"; content: string; about?: string
@@ -158,6 +161,10 @@ export const gyoza = {
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
+  /** Who a project's tickets can go to, and whether they are shared through its repo. */
+  people: (folder: string) => run<People>("tickets", "people", folder),
+  shareTickets: (folder: string, on: boolean) => run<People>("tickets", "share", folder, ...(on ? [] : ["off"])),
+  syncTickets: (folder: string) => run<{ on: boolean }>("tickets", "sync", folder),
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),

@@ -30,6 +30,9 @@ pub struct Ticket {
     pub session: String,
     pub note: String,
     pub model: String,
+    /// The person it is given to, by name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
     pub created: f64,
     pub updated: f64,
     #[serde(flatten)]
@@ -50,6 +53,7 @@ pub struct Fields {
     session: Option<String>,
     note: Option<String>,
     model: Option<String>,
+    who: Option<String>,
 }
 
 /// A ticket's own copy of the repo, as `gyoza git copy` prints it.
@@ -180,6 +184,7 @@ impl Tickets {
                 (&mut t.session, fields.session),
                 (&mut t.note, fields.note),
                 (&mut t.model, fields.model),
+                (&mut t.who, fields.who),
             ] {
                 if let Some(new) = new {
                     *old = new;
