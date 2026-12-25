@@ -125,6 +125,19 @@ CLAUDE_EDIT_SETTINGS = {
     "permissions": {"blockReadsOutsideWorkingDirectories": True},
 }
 
+def _edit_settings(folder: str) -> dict:
+    """The Edit files sandbox. In a Rust project it may also read the toolchain and downloaded crates,
+    but not the rest of Cargo's folder, which can hold a registry token."""
+    from . import git
+
+    settings = json.loads(json.dumps(CLAUDE_EDIT_SETTINGS))
+    if git.manifests(folder):
+        cargo = os.environ.get("CARGO_HOME") or "~/.cargo"
+        settings["sandbox"]["filesystem"]["allowRead"] += [
+            *(f"{cargo}/{d}" for d in ("bin", "registry", "git")), os.environ.get("RUSTUP_HOME") or "~/.rustup"]
+    return settings
+
+
 # What a new Claude thread can start without: the person's own rule files (~/.claude/rules), and every
 # connector but Gyoza's two. Project files, hooks and skills always load.
 SKIPS = ("rules", "connectors")
@@ -188,7 +201,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
-    settings = dict(CLAUDE_EDIT_SETTINGS) if claude_mode == "acceptEdits" else {}
+    settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
     if browser and claude_mode != "plan":
         claude_mode = "auto"  # also in place of full access, which would skip every check
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode,

@@ -38,22 +38,37 @@ def is_copy(folder: str | Path) -> bool:
     return ROOT in f.parents
 
 
-def _install(copy: Path) -> None:
-    """Gives a copy of a uv project its own .venv, so an agent can run the tests from inside its sandbox.
+def manifests(folder: str | Path) -> list[Path]:
+    """The Rust packages committed in a folder's repo, as paths to their Cargo.toml."""
+    return [Path(folder) / f for f in _git(folder, "ls-files", "*Cargo.toml", check=False).splitlines()]
+
+
+def prepare(copy: str | Path) -> None:
+    """Gets what a copy's tests need while there is still network, since an agent's sandbox has none:
+    a .venv for a uv project, the downloaded crates for a Rust one. Neither runs the Rust code.
     A copy whose packages can't be installed is still usable."""
     from .chat import _env
 
-    if not (copy / "uv.lock").is_file():
-        return
-    env = _env()
-    try:
-        p = subprocess.run([shutil.which("uv", path=env["PATH"]) or "uv", "sync", "--frozen"], cwd=copy, env=env,
-                           capture_output=True, text=True, timeout=600)
-        problem = p.stderr.strip() if p.returncode else ""
-    except (OSError, subprocess.TimeoutExpired) as e:
-        problem = str(e)
-    if problem:
-        print(f"Could not install the copy's packages: {problem}", file=sys.stderr)
+    copy = Path(copy)
+    calls = [(["uv", "sync", "--frozen"], copy)] if (copy / "uv.lock").is_file() else []
+    for manifest in manifests(copy):
+        lock = str(manifest.with_name("Cargo.lock").relative_to(copy))
+        locked = bool(_git(copy, "ls-files", lock))
+        # Only where a new lock file is not an uncommitted change. Run from the filesystem root, so
+        # Cargo settings inside the copy are not followed outside the sandbox.
+        if locked or _git(copy, "check-ignore", lock, check=False):
+            fetch = ["cargo", "fetch", "--manifest-path", str(manifest), *(["--locked"] if locked else [])]
+            calls.append((fetch, Path(copy.anchor)))
+    env = _env() if calls else {}
+    for cmd, cwd in calls:
+        try:
+            p = subprocess.run([shutil.which(cmd[0], path=env["PATH"]) or cmd[0], *cmd[1:]], cwd=cwd, env=env,
+                               capture_output=True, text=True, timeout=600)
+            problem = p.stderr.strip() if p.returncode else ""
+        except (OSError, subprocess.TimeoutExpired) as e:
+            problem = str(e)
+        if problem:
+            print(f"Could not install the copy's packages: {problem}", file=sys.stderr)
 
 
 def isolate(folder: str, name: str = "") -> dict:
@@ -71,7 +86,7 @@ def isolate(folder: str, name: str = "") -> dict:
     base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
     _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
     _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
-    _install(dest)
+    prepare(dest)
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
 
 
