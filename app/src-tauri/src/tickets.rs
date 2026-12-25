@@ -200,6 +200,11 @@ impl Tickets {
             fields.copy = Some(made.path);
             fields.branch = Some(made.branch);
         }
+        self.change(|d| {
+            // A process id left by an earlier command line run.
+            d.items.iter_mut().filter(|x| x.id == t.id).for_each(|x| drop(x.other.remove("pid")));
+            Ok(())
+        })?;
         let ticket = self.set(id, fields)?;
         Ok(Begun { prompt: prompt(&ticket), ticket })
     }
