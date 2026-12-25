@@ -204,6 +204,11 @@ function currentProject() {
 
 // Every thread across projects, newest first, with its project.
 const threadList = (projects = data.projects || []) => projects.flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
+// A list as it is shown: archived threads left out, pinned ones first, then the newest.
+const inOrder = (cs) => cs.filter((c) => !c.archived).sort((x, y) => !!y.pinned - !!x.pinned || y.time - x.time);
+// Opens the menu to rename, pin or archive a thread.
+const moreBtn = (c) => `<button type="button" class="copybtn sm ghost tmore" data-more="${esc(c.id)}" data-title="${esc(chatTitle(c.title))}" data-pinned="${c.pinned ? 1 : ""}" data-archived="${c.archived ? 1 : ""}" title="Rename, pin or archive" aria-label="Rename, pin or archive">⋯</button>`;
+let listChanged = () => {}; // redraws the threads the page on screen shows
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
@@ -226,10 +231,10 @@ const memN = (l) => l.memory.facts.length + l.memory.episodes.length + l.memory.
 function projectsHtml() {
   const cur = currentProject();
   return (data.projects || []).map((p, i) => {
-    const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = [...p.chats].sort((x, y) => y.time - x.time);
+    const isOpen = !shut.has(p.path) && (opened.has(p.path) || i === cur), cs = inOrder(p.chats);
     return `<div class="proj ${isOpen ? "open" : ""}" data-path="${esc(p.path)}"><div class="prow"><button class="tw" aria-label="Show threads">${CHEVI}</button>
-      <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${p.chats.length || ""}</span></div>
-      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span>${whenHtml(c, "meta")}</a>`).join("")
+      <a class="pn" href="#/projects/${i}">${esc(p.name)}</a><span class="meta">${cs.length || ""}</span></div>
+      ${isOpen ? `<div class="pts">${cs.slice(0, 5).map((c) => `<a class="pt" href="#/chat/${encodeURIComponent(c.id)}"><span class="lbl">${esc(chatTitle(c.title))}</span>${whenHtml(c, "meta")}${moreBtn(c)}</a>`).join("")
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
@@ -266,7 +271,7 @@ function drawSide() {
   const sec = SECTION(), set = (t, act, html) => { $("side-title").textContent = t; $("side-act").innerHTML = act; $("ctx").innerHTML = html; };
   const waiting = (data.waiting || []).reduce((n, w) => n + w.files.length, 0);
   $("n-learn").textContent = waiting || ""; $("n-learn").className = waiting ? "y" : "";
-  $("n-threads").textContent = threadList().length || "";
+  $("n-threads").textContent = inOrder(threadList()).length || "";
   const working = (data.agents || []).filter((a) => agentState(a) === "run").length;
   $("n-agents").textContent = working ? "working" : (data.agents || []).length || ""; $("n-agents").className = working ? "y" : "";
   if (sec === "settings") return mark();
@@ -838,9 +843,15 @@ function project(i) {
     ${composer(true)}</div>
     <div id="lead"></div>
     <div id="tickets"></div>
-    <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
-  showUsed();
+    <div id="pthreads"></div>`);
+  const threads = () => {
+    const cs = inOrder((data.projects.find((x) => x.path === p.path) || p).chats);
+    $("pthreads").innerHTML = `<div class="section" style="margin-top:44px">${plural(cs.length, "thread")}</div>
+    ${cs.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}${c.pinned ? `<span class="chip">pinned</span>` : ""}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}${moreBtn(c)}</span></a>`).join("")}`;
+    showUsed();
+  };
+  threads();
+  listChanged = threads;
   $("composer").classList.add("top");
   wire((text) => openThread(p.path, p.name, text, "", $("composer")));
   tickets(p.path);
@@ -1214,6 +1225,20 @@ async function chat(id) {
     $("acts").insertAdjacentHTML("afterbegin", `<button class="copybtn sm ghost" id="learned">Learned</button>`);
     $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
   }
+  // The header's own copy of the name, pin and archive state.
+  const mine = { id, title: c.title || meta?.title || c.turns[0].request, pinned: c.pinned, archived: c.archived };
+  const header = () => {
+    $("thread-head")?.remove();
+    $("acts").insertAdjacentHTML("afterbegin", `<span id="thread-head">${["pinned", "archived"].map((k) => (mine[k] ? `<span class="chip">${k}</span>` : "")).join("")}${moreBtn(mine)}</span>`);
+  };
+  header();
+  listChanged = (change) => {
+    const i = data.projects.findIndex((x) => x.chats.some((t) => t.id === id)), found = data.projects[i]?.chats.find((t) => t.id === id);
+    Object.assign(mine, change);
+    if ("title" in change) mine.title = change.title || found?.title || c.turns[0].request;
+    crumb(i < 0 ? "Chat" : `<a href="#/projects/${i}">${esc(data.projects[i].name)}</a>`, esc(chatTitle(mine.title).slice(0, 80)));
+    header();
+  };
   const box = $("turns"), sentinel = $("more"), who = tool === "codex" ? "Codex" : "Claude";
   let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
   const liveAt = (i) => live && i === c.turns.length - 1;
@@ -1307,7 +1332,7 @@ function home() {
   const f = $("composer");
   // The project is picked inside the box, beside the model, from the same kind of menu.
   f.querySelector(".crow > span").outerHTML = `<button type="button" class="ppick" id="ppick" title="Project">${FOLDER}<span id="pname"></span>${DOWN}</button><input type="hidden" id="proj" value="${last}">
-    <div class="mpop ppop" id="ppop" hidden><div class="mg">Projects</div>${ps.map((p, i) => `<button type="button" class="mo" data-i="${i}">${esc(p.name)}<span class="pc">${p.chats.length || ""}</span></button>`).join("")}
+    <div class="mpop ppop" id="ppop" hidden><div class="mg">Projects</div>${ps.map((p, i) => `<button type="button" class="mo" data-i="${i}">${esc(p.name)}<span class="pc">${inOrder(p.chats).length || ""}</span></button>`).join("")}
     <button type="button" class="mo add" data-i="new">Add a folder or GitHub repo</button></div>`;
   const name = () => {
     $("pname").textContent = ps[+$("proj").value]?.name || "Pick a project";
@@ -1451,6 +1476,45 @@ async function fillModels(f, folder = "") {
   };
 }
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+
+// ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
+function threadMenu(b) {
+  $("tmenu")?.remove();
+  const { more: id, title: name, pinned, archived } = b.dataset;
+  const m = document.createElement("div");
+  m.id = "tmenu"; m.className = "mpop";
+  m.innerHTML = `<button type="button" class="mo" data-do="rename">Rename</button><button type="button" class="mo" data-do="pinned">${pinned ? "Unpin" : "Pin to top"}</button>`
+    + `<button type="button" class="mo" data-do="archived">${archived ? "Bring back" : "Archive"}</button><span class="tmsg"></span>`;
+  document.body.append(m);
+  const r = b.getBoundingClientRect();
+  Object.assign(m.style, { position: "fixed", right: "auto", bottom: "auto", width: "240px",
+    left: `${Math.max(8, Math.min(r.right - 240, innerWidth - 248))}px`, top: `${Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)}px` });
+  const save = async (key, value) => {
+    try {
+      await kf(["thread", id, `${key}=${value === true ? "on" : value || ""}`]);
+      data.projects = await th("projects");
+      m.remove(); drawSide(); await listChanged({ [key]: value });
+    } catch (e) { m.querySelector(".tmsg").textContent = String(e).replace(/^Error: /, ""); }
+  };
+  m.onclick = (e) => {
+    e.stopPropagation();
+    const what = e.target.closest("[data-do]")?.dataset.do;
+    if (what === "pinned") save(what, !pinned);
+    if (what === "archived") save(what, !archived);
+    if (what !== "rename") return;
+    m.innerHTML = `<form class="tbox"><input autocomplete="off" aria-label="Thread name" placeholder="Empty for the first message"><button class="act">Save</button></form><span class="tmsg"></span>`;
+    const f = m.querySelector("form"), input = f.querySelector("input");
+    input.value = name; input.select();
+    f.onsubmit = (x) => { x.preventDefault(); const next = input.value.trim(); if (next === name) m.remove(); else save("title", next); };
+  };
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-more]");
+  if (!b) return $("tmenu")?.remove();
+  e.preventDefault(); // the button sits inside the row's link
+  threadMenu(b);
+});
+document.addEventListener("keydown", (e) => e.key === "Escape" && $("tmenu")?.remove());
 // Browser use is off unless switched on in a thread; the choice is kept by the thread's session id.
 function setBrowser(f, on, session = f.dataset.session) {
   f.elements.browser.value = on;
@@ -1922,20 +1986,29 @@ async function threadsPage(tab = "") {
   if (pf >= 0) tab = "";
   let shared = null;
   if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
-  const project = data.projects?.[pf];
-  let list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
-  page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
+  const project = data.projects?.[pf], archive = tab === "archived";
+  let all = archive; // whether all dates are listed; the archive always is
+  const loadAll = () => th("projects", { older: true });
+  const rows = (projects) => {
+    const cs = threadList(pf < 0 ? projects : projects.filter((p) => p.path === project?.path));
+    return archive ? cs.filter((c) => c.archived) : inOrder(cs);
+  };
+  const hash = location.hash;
+  if (archive) page(BUN);
+  let list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : rows(archive ? await loadAll() : data.projects || []);
+  if (location.hash !== hash) return;
+  page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a><a href="#/threads/archived" class="${archive ? "on" : ""}">Archived</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
-    ${tab === "shared" ? "" : '<p class="sub" id="thread-range">Last 60 days · <button class="sm ghost" id="older">Show older</button></p>'}
+    ${tab ? "" : '<p class="sub" id="thread-range">Last 60 days · <button class="sm ghost" id="older">Show older</button></p>'}
     <div id="tl"></div>`);
   const day = (t) => { const d = Math.floor((new Date().setHours(24, 0, 0, 0) - (t < 1e12 ? t * 1000 : t)) / 864e5);
     return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "This week" : d < 30 ? "This month" : "Earlier"; };
   const draw = (q = "") => { let last = "";
     $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
-      const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
+      const g = c.pinned && !archive && tab !== "shared" ? "Pinned" : day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      <span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
-      || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
+      <span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh") + moreBtn(c)}</a>`; }).join("")
+      || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : archive && !list.length ? "Nothing is archived." : "No threads match."}</p>`; };
   draw();
   showUsed();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
@@ -1944,9 +2017,10 @@ async function threadsPage(tab = "") {
     older.disabled = true;
     older.textContent = "Loading…";
     try {
-      const projects = await th("projects", { older: true });
+      const projects = await loadAll();
       if (!older.isConnected) return;
-      list = threadList(pf < 0 ? projects : projects.filter((p) => p.path === project?.path));
+      list = rows(projects);
+      all = true;
       $("thread-range").textContent = "All dates";
       draw($("q").value.trim().toLowerCase());
     } catch (e) {
@@ -1956,12 +2030,21 @@ async function threadsPage(tab = "") {
     }
   };
   if (!tab) $("q").focus();
+  if (tab !== "shared") listChanged = async () => {
+    const projects = all ? await loadAll() : data.projects;
+    if (!$("tl")) return;
+    list = rows(projects);
+    draw($("q").value.trim().toLowerCase());
+    showUsed();
+  };
 }
 const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
 
 // ---------- Router: #/new, #/levels/<scope>, #/curator, #/data, #/agents/<name>, #/agents/new, #/projects/<i>, #/projects/new, #/folder/<path>, #/tickets/<id>, #/chat/<id> ----------
 function route() {
   clearEmpty();
+  listChanged = () => {};
+  $("tmenu")?.remove();
   main.parentElement.classList.remove("home");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) noActs();
   const [, kind, arg] = (location.hash || "#/new").match(/^#\/([^/]*)\/?(.*)$/) || [];
@@ -2042,7 +2125,7 @@ function switcher() {
   document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search all chat history" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
   const bg = $("sw"), inp = bg.querySelector("input"), list = bg.querySelector(".sw-list");
   const projects = data.projects || [];
-  const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).sort((a, b) => b.time - a.time);
+  const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).filter((c) => !c.archived).sort((a, b) => b.time - a.time);
   let rows = [], at = 0, found = [], timer = 0, asked = "";
   const close = () => { clearTimeout(timer); bg.remove(); };
   const draw = () => {

@@ -5,7 +5,7 @@ use crate::images::{self, Shown};
 use crate::tickets::Tickets;
 use crate::usage::{self, Tokens};
 use regex::{Captures, Regex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
@@ -53,6 +53,38 @@ pub struct Thread {
     cwd: String,
     title: String,
     time: f64,
+    #[serde(skip_serializing_if = "is_false")]
+    pinned: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    archived: bool,
+}
+
+/// What the person set on a thread, kept by `gyoza thread` in ~/.gyoza/threads.json.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pinned: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    archived: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+impl Thread {
+    fn marked(mut self, marks: &HashMap<String, Mark>) -> Self {
+        if let Some(m) = marks.get(&self.id) {
+            if let Some(title) = &m.title {
+                self.title.clone_from(title);
+            }
+            (self.pinned, self.archived) = (m.pinned, m.archived);
+        }
+        self
+    }
 }
 
 #[derive(Serialize)]
@@ -68,7 +100,16 @@ pub struct Project {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Chat {
-    Full { id: String, tool: String, time: f64, turns: Vec<Turn>, moments: Value, taught: Vec<Value> },
+    Full {
+        id: String,
+        tool: String,
+        time: f64,
+        turns: Vec<Turn>,
+        moments: Value,
+        taught: Vec<Value>,
+        #[serde(flatten)]
+        mark: Mark,
+    },
     Same { id: String, time: f64, same: bool },
     Missing { id: String, turns: [(); 0] },
 }
@@ -157,7 +198,21 @@ impl Threads {
         let mut found: Vec<(String, Vec<Thread>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
         let since = if older { 0.0 } else { now() - DAYS * 86400.0 };
-        for c in self.chats(since) {
+        let mut chats = self.chats(since);
+        if !older {
+            // a pinned thread stays listed however old it is
+            let marks = self.marks();
+            let seen: HashSet<String> = chats.iter().map(|c| c.id.clone()).collect();
+            for (id, _) in marks.iter().filter(|(id, m)| m.pinned && !m.archived && !seen.contains(*id)) {
+                let (tool, path) = id.split_once(':').unwrap_or((id, ""));
+                let Some(path) = self.file(path) else { continue };
+                let Some(time) = modified(&path) else { continue };
+                let found = head(&path, if tool == "codex" { "codex" } else { "claude" }, time);
+                chats.extend(found.filter(|c| self.is_project(Path::new(&c.cwd))).map(|c| c.marked(&marks)));
+            }
+            chats.sort_by(|a, b| b.time.total_cmp(&a.time));
+        }
+        for c in chats {
             let path = self.home_of(&c.cwd);
             let i = *at.entry(path.clone()).or_insert_with(|| {
                 found.push((path, vec![]));
@@ -188,10 +243,8 @@ impl Threads {
     pub fn read(&self, id: String, since: f64) -> Result<Chat, String> {
         let (tool, path) = id.split_once(':').unwrap_or((&id, ""));
         let path = Path::new(path);
-        let ours = [&self.claude, &self.codex].iter().any(|root| path.starts_with(root))
-            && !path.components().any(|c| c == Component::ParentDir);
         // The time is taken before reading, so a write during the read is seen next time.
-        let Some(time) = modified(path).filter(|_| ours) else {
+        let Some(time) = self.file(&path.to_string_lossy()).and_then(|p| modified(&p)) else {
             return Ok(Chat::Missing { id, turns: [] });
         };
         if time <= since {
@@ -206,17 +259,30 @@ impl Threads {
             (claude_turns(&text, &self.home), &*stem)
         };
         let (moments, taught) = self.noticed(session);
-        Ok(Chat::Full { tool: tool.into(), time, turns, moments, taught, id })
+        let mark = self.marks().remove(&id).unwrap_or_default();
+        Ok(Chat::Full { tool: tool.into(), time, turns, moments, taught, mark, id })
+    }
+
+    /// The path a thread id names, only if it is inside one of the tools' chat folders.
+    fn file(&self, path: &str) -> Option<PathBuf> {
+        let path = PathBuf::from(path);
+        let ours = [&self.claude, &self.codex].iter().any(|root| path.starts_with(root));
+        (ours && !path.components().any(|c| c == Component::ParentDir)).then_some(path)
+    }
+
+    fn marks(&self) -> HashMap<String, Mark> {
+        fs::read_to_string(self.home.join(".gyoza/threads.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     /// Every chat changed at or after `since`, newest first.
     fn chats(&self, since: f64) -> Vec<Thread> {
         let claude = files(&self.claude, 1).into_iter().map(|p| (p, "claude"));
         let codex = files(&self.codex, 3).into_iter().map(|p| (p, "codex"));
+        let marks = self.marks();
         let mut out: Vec<Thread> = claude.chain(codex)
             .filter_map(|(path, tool)| {
                 let time = modified(&path).filter(|t| *t >= since)?;
-                head(&path, tool, time).filter(|c| self.is_project(Path::new(&c.cwd)))
+                head(&path, tool, time).filter(|c| self.is_project(Path::new(&c.cwd))).map(|c| c.marked(&marks))
             })
             .collect();
         out.sort_by(|a, b| b.time.total_cmp(&a.time));
@@ -335,7 +401,7 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         return None;
     }
     let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time })
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, pinned: false, archived: false })
 }
 
 /// A chat's first request, for lists.
@@ -853,10 +919,15 @@ mod tests {
         };
         let threads = Threads::at(home.clone(), home.join(".codex"));
         File::options().write(true).open(&old).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+        // One thread of each tool renamed; the Codex one is also pinned, so it is listed although old.
+        let mut marks = Map::new();
+        marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true}));
+        marks.insert(format!("codex:{}", old.display()), json!({"title": "Old run", "pinned": true}));
+        write(home.join(".gyoza/threads.json"), Value::Object(marks).to_string());
         let projects = serde_json::to_value(threads.projects(false)).unwrap();
         assert_eq!(projects, python(&["projects"]));
         assert_eq!(projects.as_array().unwrap().iter().map(|p| (text(&p["name"]), list(&p["chats"]).len())).collect::<Vec<_>>(),
-            [("site".into(), 2), ("added".into(), 0), ("board".into(), 0)]);
+            [("site".into(), 3), ("added".into(), 0), ("board".into(), 0)]);
         let all = serde_json::to_value(threads.projects(true)).unwrap();
         assert_eq!(all, python(&["projects", "--all"]));
         assert_eq!(list(&all[0]["chats"]).len(), 3);
