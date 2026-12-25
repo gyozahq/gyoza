@@ -8,7 +8,7 @@ Nothing routes automatically.
 | --- | --- |
 | App thread | your pick, remembered per tool |
 | `gyoza chat` | `--model`, `--effort`, else tool default |
-| Ticket | its model, else Claude `sonnet`, Codex default |
+| Ticket | its model, else Claude `sonnet`, or the Codex or Grok Build CLI default |
 | Persistent agent | its model, else the same as tickets |
 | Curator and tests | `KF_MODEL` (setup sets your plan, e.g. `claude-code`); `gyoza run --judge` for the judge |
 | Chat reader | `KF_READER_MODEL`, else `KF_MODEL` |
@@ -16,6 +16,8 @@ Nothing routes automatically.
 | Screening (optional) | `raven-1`, with `OPENROUTER_API_KEY` |
 
 `KF_MODEL` also takes `claude-code:sonnet`, or an API provider's model.
+
+Grok Build appears when `grok` is on PATH. Gyoza checks availability with `grok models` and offers the CLI default. Use `--model` on the command line to override it.
 
 Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels.
 

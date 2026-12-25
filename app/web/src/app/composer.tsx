@@ -10,7 +10,8 @@ import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
 import { SlashList, useSlash, type Slash } from "@/app/slash"
-import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
+import { ticketModel } from "@/app/tickets/ticket"
+import { addFiles, drain, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
@@ -114,7 +115,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const tool: Tool = started ?? state.settings.tool ?? offered.find((p) => p.tool === last)?.tool ?? offered[0]?.tool ?? "claude"
   const plan = offered.find((p) => p.tool === tool)
   const picked = !state.settings.tool || state.settings.tool === tool ? state.settings : {}
-  const wanted = picked.model || (ticket ? ticketModel(ticket, tool) : keptPick(tool).model)
+  const wanted = picked.model || (ticket ? ticketModel(ticket.model, tool) : keptPick(tool).model)
   const model = ticket ? (wanted ?? "") : (plan?.models.find((m) => m.id === wanted)?.id ?? plan?.models[0]?.id ?? "")
   const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""

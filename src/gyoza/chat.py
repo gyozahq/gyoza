@@ -1,7 +1,7 @@
-"""Chat with Claude Code or Codex in a project folder, on the person's own plan.
+"""Chat with Claude Code, Codex or Grok Build in a project folder, on the person's own plan.
 
-Each message runs the real CLI, so the chat is saved where that tool always saves it, the knowledge
-factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
+Each message runs the local CLI with the project instructions. For Grok Build, Gyoza also
+saves the thread from the stream so it can reopen the chat.
 Prints one JSON event per line while the agent works:
   {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "id", "name", "input"}  {"t": "output", "id", "text"}
   (text, tool and output also carry "images": paths of the pictures to show with them)
@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import ask, images
+from . import ask, grok, images
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -186,6 +186,13 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
         text += images.ATTACHED + "\n".join(f"- {a}" for a in attach)
+    if tool == "grok":
+        if asked:
+            raise ValueError("Grok Build does not support the app tools")
+        profile = {"plan": "read-only", "edit": "workspace", "full": "off"}[access]
+        return ["grok", "-p", text, "--output-format", "streaming-json", "--cwd", folder, "--sandbox", profile,
+                *(["--always-approve"] if access == "full" else []), *(["--resume", resume] if resume else []),
+                *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     if asked and tool == "claude":
         return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--no-chrome", *ask.flags(tool),
                 *(["--resume", resume] if resume else []), "--model", model or "sonnet"]
@@ -245,7 +252,7 @@ def models() -> list[dict]:
                 "models": [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
                             "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms],
                 "efforts": []})
-    return out
+    return out + grok.plans(os.environ)
 
 
 LIMITS = Path.home() / ".gyoza" / "limits.json"
@@ -289,7 +296,7 @@ def _resets(text: str) -> float:
 
 def limit_event(tool: str, error: str, resets: float = 0) -> dict | None:
     """The event for an error that says the plan's usage limit is reached, or None for any other error."""
-    if not LIMIT.search(error):
+    if not LIMIT.search(error) and not (tool == "grok" and re.search(r"rate.limit|quota exceeded", error, re.I)):
         return None
     resets, when = resets or _resets(error), ""
     if resets:
@@ -452,6 +459,9 @@ def saved(tool: str, session: str) -> str:
     """The chat id the app opens once the message is done: where the CLI saved this session."""
     if not session:
         return ""
+    if tool == "grok":
+        path = grok.path(session)
+        return f"grok:{path}" if path and path.is_file() else ""
     hits = (list(importer.CODEX_ROOT.glob(f"*/*/*/*{session}.jsonl")) if tool == "codex"
             else list(importer.ROOT.glob(f"*/{session}.jsonl")))
     return f"{tool}:{hits[0]}" if hits else ""
@@ -509,6 +519,16 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
         print(f"The ticket was not updated: {e}", file=sys.stderr)
 
 
+def _records(lines):
+    for line in lines:
+        try:
+            record = json.loads(line)
+            if isinstance(record, dict):
+                yield record
+        except json.JSONDecodeError:
+            continue
+
+
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False) -> int:
@@ -540,11 +560,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
-    for line in p.stdout:
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    records = _records(p.stdout)
+    if tool == "grok":
+        records = grok.records(records, folder, cmd[2], access, model)
+    for d in records:
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
@@ -572,10 +591,18 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
-    if code and not done and not error:
+    if tool == "grok" and (code or error or not done):
+        code = code or 1
+        if done:
+            done["ok"] = False
+    if code and not error and (not done or tool == "grok"):
         err = (p.stderr.read() or "").strip().splitlines()
-        print(json.dumps({"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}), file=out, flush=True)
+        error = err[-1] if err else f"{tool} stopped (exit {code})"
+        limit = limit_event(tool, error) if tool == "grok" else None
+        print(json.dumps(limit or {"t": "error", "text": error}), file=out, flush=True)
     done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
+    if tool == "grok":
+        done.pop("ms", None)
     if limit:
         done["ok"] = False
         done["limit"] = limit["text"]

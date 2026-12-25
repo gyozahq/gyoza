@@ -1,4 +1,4 @@
-"""The person's own chats, read from where Claude Code and Codex keep them on this machine,
+"""The person's local Claude Code, Codex and Grok Build chats,
 grouped by the project folder they ran in. Nothing leaves the machine.
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from knowledge_factory import importer
 from knowledge_factory.sync import START
 
-from . import images, tickets
+from . import grok, images, tickets
 
 ADDED = Path.home() / ".gyoza" / "projects.jsonl"
 MARKS = Path.home() / ".gyoza" / "threads.json"  # names, pins and archiving, by thread id
@@ -124,7 +124,7 @@ def marks() -> dict:
 def _file(chat_id: str) -> Path | None:
     """The chat file a thread id names, only if it is one of the tools' chat files."""
     p = Path(chat_id.partition(":")[2])
-    ours = any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT))
+    ours = any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT, grok.ROOT))
     return p if ours and ".." not in p.parts and p.is_file() else None
 
 
@@ -151,13 +151,15 @@ def mark(chat_id: str, **changes: str) -> dict:
 
 
 def chats(days: int | None = 60, since: float = 0) -> list[dict]:
-    """Every Claude Code and Codex chat from the last `days` (None for all history), newest first.
+    """Every local chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
     if days is None:
         found = ([(p, "claude") for p in importer.ROOT.glob("*/*.jsonl")]
                  + [(p, "codex") for p in importer.CODEX_ROOT.glob("*/*/*/*.jsonl")])
     else:
         found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    cutoff = time.time() - days * 86400 if days is not None else 0
+    found.extend((p, "grok") for p in grok.ROOT.glob("*.jsonl") if p.stat().st_mtime >= cutoff)
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     marked = marks()
     return sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
@@ -379,7 +381,7 @@ def markdown(chat_id: str) -> dict:
     c = chat(chat_id)
     turns = c.get("turns") or []
     title = (c.get("title") or (turns[0]["request"] if turns else "") or "Thread").splitlines()[0][:80]
-    who = "Codex" if c.get("tool") == "codex" else "Claude"
+    who = {"codex": "Codex", "grok": "Grok Build"}.get(c.get("tool"), "Claude")
     lines = [f"# {title}", ""]
     for t in turns:
         lines += ["## You", "", t.get("request") or "", ""]

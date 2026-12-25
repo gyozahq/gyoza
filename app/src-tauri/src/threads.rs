@@ -185,6 +185,7 @@ pub struct Threads {
     home: PathBuf,
     claude: PathBuf,
     codex: PathBuf,
+    pub(crate) grok: PathBuf,
 }
 
 impl Threads {
@@ -195,7 +196,7 @@ impl Threads {
     }
 
     fn at(home: PathBuf, codex: PathBuf) -> Self {
-        Self { claude: home.join(".claude/projects"), codex: codex.join("sessions"), home }
+        Self { claude: home.join(".claude/projects"), codex: codex.join("sessions"), grok: home.join(".gyoza/grok"), home }
     }
 
     pub(crate) fn home(&self) -> &Path {
@@ -224,7 +225,7 @@ impl Threads {
                 let (tool, path) = id.split_once(':').unwrap_or((id, ""));
                 let Some(path) = self.file(path) else { continue };
                 let Some(time) = modified(&path) else { continue };
-                let found = head(&path, if tool == "codex" { "codex" } else { "claude" }, time);
+                let found = head(&path, match tool { "codex" => "codex", "grok" => "grok", _ => "claude" }, time);
                 chats.extend(found.filter(|c| self.is_project(Path::new(&c.cwd))).map(|c| c.marked(&marks)));
             }
             chats.sort_by(|a, b| b.time.total_cmp(&a.time));
@@ -283,7 +284,7 @@ impl Threads {
     /// The path a thread id names, only if it is inside one of the tools' chat folders.
     fn file(&self, path: &str) -> Option<PathBuf> {
         let path = PathBuf::from(path);
-        let ours = [&self.claude, &self.codex].iter().any(|root| path.starts_with(root));
+        let ours = [&self.claude, &self.codex, &self.grok].iter().any(|root| path.starts_with(root));
         (ours && !path.components().any(|c| c == Component::ParentDir)).then_some(path)
     }
 
@@ -295,8 +296,9 @@ impl Threads {
     fn chats(&self, since: f64) -> Vec<Thread> {
         let claude = files(&self.claude, 1).into_iter().map(|p| (p, "claude"));
         let codex = files(&self.codex, 3).into_iter().map(|p| (p, "codex"));
+        let grok = files(&self.grok, 0).into_iter().map(|p| (p, "grok"));
         let marks = self.marks();
-        let mut out: Vec<Thread> = claude.chain(codex)
+        let mut out: Vec<Thread> = claude.chain(codex).chain(grok)
             .filter_map(|(path, tool)| {
                 let time = modified(&path).filter(|t| *t >= since)?;
                 head(&path, tool, time).filter(|c| self.is_project(Path::new(&c.cwd))).map(|c| c.marked(&marks))
@@ -1252,6 +1254,16 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+        let grok = home.join(".gyoza/grok/example.jsonl");
+        write(grok.clone(), lines(&[
+            json!({"type":"user","cwd":site,"message":{"content":"Check it"}}),
+            json!({"type":"assistant","timestamp":"2026-01-02T03:04:07.001Z","message":{"content":[{"type":"text","text":"Checked."}],"usage":{"input_tokens":10,"output_tokens":2}}}),
+            json!({"type":"result","subtype":"success"}),
+        ]));
+        let id = format!("grok:{}", grok.display());
+        assert_eq!(read(&id, 0.0), python(&["chat", &id]));
+        assert_eq!(serde_json::to_value(threads.projects(false)).unwrap(), python(&["projects"]));
+        assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "grok").unwrap()["all"]["total"], 12);
         let reviewed = read(&format!("claude:{}", claude.display()), 0.0);
         assert_eq!(reviewed["turns"][1]["request"], "/code-review the header");
 

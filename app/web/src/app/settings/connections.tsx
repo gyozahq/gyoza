@@ -19,7 +19,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { clock, gyoza, type Connector, type ConnectorState, type Plan, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
-const TOOLS: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" }
+const TOOLS: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
 const LOGOS: Record<string, string> = { notion, slack, vercel, "google-drive": googledrive, node_repl: nodedotjs }
 
 function Logo({ name }: { name: string }) {
@@ -42,7 +42,7 @@ function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
           {[plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1), plan.models.map((m) => m.name).join(", ")].filter(Boolean).join(" · ")}
           {!!limit && limit * 1000 > Date.now() && <span className="block text-wait">At its limit until {clock(limit)}</span>}
         </>
-      ) : <>To sign in, run <Command>{plan.tool === "codex" ? "codex login" : "claude"}</Command> in a terminal, then check again.</>}
+      ) : <>To sign in, run <Command>{plan.tool === "claude" ? "claude" : `${plan.tool} login`}</Command> in a terminal, then check again.</>}
     >
       <Badge variant="outline" className={plan.signed_in ? "text-good" : "text-wait"}>{plan.signed_in ? "Signed in" : "Not signed in"}</Badge>
     </Row>

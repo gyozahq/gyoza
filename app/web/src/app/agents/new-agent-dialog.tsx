@@ -49,7 +49,7 @@ function Form() {
   const [picked, setPicked] = useState("")
   const [typed, setTyped] = useState("")
 
-  const models = (plans.data?.filter((p) => p.signed_in) ?? []).flatMap((p) => [
+  const models = (plans.data?.filter((p) => p.signed_in && p.tool !== "grok") ?? []).flatMap((p) => [
     ...(p.tool === "codex" ? [{ key: "codex:", label: "Codex's own", tool: p.tool as Tool, model: "" }] : []),
     ...p.models.map((m) => ({ key: `${p.tool}:${m.id}`, label: m.name, tool: p.tool, model: m.id })),
   ])

@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from gyoza import chat, git, tickets
+from gyoza import chat, git, grok, local, tickets
 
 
 def _ticket(tmp_path, monkeypatch):
@@ -52,6 +52,43 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500
 
 
+    # Example lines based on xAI's headless guide, not a recording of a live subscription.
+    monkeypatch.setattr(grok, "ROOT", tmp_path / "grok")
+    monkeypatch.setenv("PATH", str(bins))
+    assert [p["tool"] for p in chat.models()] == ["claude", "codex"]
+    example = Path(__file__).parent / "examples/grok.streaming-json.jsonl"
+    exe = bins / "grok"
+    exe.write_text(f"""#!/bin/sh
+if [ "$1" = models ]; then echo grok-example; exit 0; fi
+printf '%s\\n' "$@" > "{bins}/args"
+cat "{example}"
+""")
+    exe.chmod(0o755)
+    assert chat.models()[-1]["signed_in"] and chat.models()[-1]["tool"] == "grok"
+    monkeypatch.setenv("PATH", f"{bins}:/bin:/usr/bin")
+    monkeypatch.setenv("XAI_API_KEY", "example-secret")
+    for access, profile in [("plan", "read-only"), ("edit", "workspace"), ("full", "off")]:
+        out = io.StringIO()
+        assert tickets.run("APP-1", "grok", access, "grok-example", out, say="Check it") == 0
+        args = (bins / "args").read_text().splitlines()
+        assert args[0] == "-p" and args[args.index("--output-format") + 1] == "streaming-json"
+        assert args[args.index("--sandbox") + 1] == profile
+        assert ("--always-approve" in args) == (access == "full")
+        assert args[args.index("--model") + 1] == "grok-example" and "example-secret" not in args
+        assert ("--resume" in args) == (access != "plan")
+        events = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [e["t"] for e in events] == ["tool", "output", "text", "session", "done"]
+        assert events[2]["text"] == "Updated the title."
+        done = events[-1]
+        assert done["ok"] and done["tokens"]["in"] == 14 and done["tokens"]["out"] == 2
+    t = tickets.all_tickets()[0]
+    assert t["agent"] == "grok" and t["session"] == "example-1" and t["runs"][-1]["resumed"]
+    assert tickets.model_for(t, "codex") == "" and tickets.model_for({"model": "gpt-example"}, "grok") == ""
+    turns = local.chat(t["chat"])["turns"]
+    assert len(turns) == 3 and turns[-1]["steps"][0]["out"] == "Title"
+    assert tickets._last_reply(t) == "Updated the title."
+
+
 def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeypatch):
     bins = _ticket(tmp_path, monkeypatch)
     text = "You've hit your 5-hour limit · resets 5:30am (Asia/Calcutta)"
@@ -68,6 +105,18 @@ def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeyp
     assert not done["ok"] and done["limit"].startswith("Claude: limit reached")
     assert done["tokens"]["in"] == 12 and done["tokens"]["out"] == 4 and done["ms"] == 800_035
     assert run["failed"] and run["limit"] and run["in"] == 12 and run["out"] == 4
+
+
+    # Example error on the Grok Build stream.
+    exe = bins / "grok"
+    exe.write_text("""#!/bin/sh
+echo '{"type":"error","message":"Usage limit reached"}'
+exit 1
+""")
+    exe.chmod(0o755)
+    out = io.StringIO()
+    assert chat.send("grok", str(tmp_path), "Hi", out=out) == 1
+    assert not json.loads(out.getvalue().splitlines()[-1])["ok"] and "grok" in chat.limits()
 
 
 def test_the_box_on_every_page_has_only_the_apps_own_tools(tmp_path, monkeypatch):

@@ -62,6 +62,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
   }
 
   const tool = (ticket.agent || "claude") as Tool
+  const agents = { claude: "Claude Code", codex: "Codex", ...(tool === "grok" || plans.data?.some((p) => p.tool === "grok" && p.signed_in) ? { grok: "Grok Build" } : {}) }
   const model = ticketModel(ticket.model, tool)
   const offered = Object.fromEntries(plans.data?.find((p) => p.tool === tool)?.models.map((m) => [m.id, m.name]) ?? [])
   const models = { ...(tool === "codex" && { "": "Codex's own" }), ...offered, ...(model && !offered[model] && { [model]: model }) }
@@ -88,7 +89,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <Pick label="Status" value={ticket.status} onChange={(status) => save.mutate({ status: status as Ticket["status"] })}
             options={Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v[0]]))} />
           <Pick label="Given to" value={ticket.who ?? ""} options={{ "": "Nobody yet", ...names }} onChange={(who) => save.mutate({ who })} />
-          <Pick label="Agent" value={tool} options={{ claude: "Claude Code", codex: "Codex" }} onChange={(agent) => save.mutate({ agent, model: "" })} />
+          <Pick label="Agent" value={tool} options={agents} onChange={(agent) => save.mutate({ agent, model: "" })} />
           <Pick label="Model" value={model} options={models} onChange={(m) => save.mutate({ model: m })} />
         </div>
         {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
@@ -97,9 +98,9 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
             {[...threads].reverse().map((item, n) => (
               <Item key={item.chat} size="sm" className="flex-nowrap rounded-none text-left"
                 render={<button type="button" onClick={() => { saveText(); navigate(threadPath({ id: item.chat })) }} />}>
-                <ItemMedia variant="icon"><ToolLogo tool={item.agent === "codex" ? "codex" : "claude"} /></ItemMedia>
+                <ItemMedia variant="icon"><ToolLogo tool={item.agent as Tool} /></ItemMedia>
                 <ItemContent className="min-w-0">
-                  <ItemTitle className="font-normal">{item.agent === "codex" ? "Codex" : "Claude Code"}</ItemTitle>
+                  <ItemTitle className="font-normal">{item.agent === "grok" ? "Grok Build" : agents[item.agent as Tool]}</ItemTitle>
                   <ItemDescription>{n === 0 ? "Current thread" : "Earlier thread"}</ItemDescription>
                 </ItemContent>
               </Item>

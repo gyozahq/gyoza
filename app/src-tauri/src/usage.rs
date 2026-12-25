@@ -415,7 +415,7 @@ fn runs(tickets: &[Ticket], since: f64, until: f64, tool: &str) -> BTreeMap<&'st
 pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &str) -> Result<Value, String> {
     let tickets = Tickets::at(threads.home()).list("")?;
     let mut files = Vec::new();
-    for (kind, root) in [("claude", threads.claude_root()), ("codex", threads.codex_root())] {
+    for (kind, root) in [("claude", threads.claude_root()), ("codex", threads.codex_root()), ("grok", &threads.grok)] {
         let mut found = Vec::new();
         all_files(root, &mut found);
         files.extend(found.into_iter().filter(|p| threads::modified(p).is_some_and(|t| t >= since)).map(|p| (kind, p)));
@@ -450,7 +450,8 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
         if !(project.is_empty() || home == project) || !(tool.is_empty() || *kind == tool) {
             continue;
         }
-        if let Some(s) = f.start.as_ref().filter(|s| s.at >= since && s.at < until) {
+        // Grok reports a whole turn, so its first call cannot be measured separately.
+        if let Some(s) = f.start.as_ref().filter(|s| *kind != "grok" && s.at >= since && s.at < until) {
             let all = starts.entry(kind).or_default();
             (all.0, all.1) = (all.0 + 1, all.1 + s.tokens);
             s.parts.iter().for_each(|(k, n)| *all.2.entry(k).or_default() += n);
