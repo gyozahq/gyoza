@@ -900,8 +900,17 @@ async function lead(p) {
 const TICKET = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
 const isCopy = (folder) => folder.includes("/.gyoza/worktrees/");
 const liveCopies = new Set(); // copies with a run in progress in this window
+// Every thread the ticket has had, oldest first. Old records stored one thread per agent.
+const ticketThreads = (t) => {
+  const out = [], seen = new Set();
+  const add = (agent, chat) => { if (chat && !seen.has(chat)) { seen.add(chat); out.push({ agent, chat }); } };
+  for (const item of t.history || []) add(item.agent, item.chat);
+  for (const [agent, entry] of Object.entries(t.threads || {})) for (const x of Array.isArray(entry) ? entry : [entry]) add(agent, x.chat);
+  if (t.chat) add(t.chat.split(":")[0] || t.agent, t.chat);
+  return out;
+};
 // The ticket's thread: the one saved on it, or the newest chat in its copy while the first run is going.
-const ticketChat = (t) => t.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
+const ticketChat = (t) => t.chat || ticketThreads(t).at(-1)?.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
 
 function tickets(folder) {
   const box = $("tickets");
@@ -938,8 +947,8 @@ async function drawTickets(folder) {
   if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
   const line = (t) => {
-    const id = ticketChat(t), live = liveCopies.has(t.copy);
-    return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
+    const id = ticketChat(t), live = liveCopies.has(t.copy), many = ticketThreads(t).length > 1;
+    return `<a class="chat-row" href="#/${many || !id ? `tickets/${encodeURIComponent(t.id)}` : `chat/${encodeURIComponent(id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
       <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
@@ -971,7 +980,7 @@ async function ticketIn(folder) {
   return all.find((t) => t.status !== "done") || all.at(-1);
 }
 
-// One ticket: its text and fields, saved as they are edited. A ticket with a thread opens the thread instead.
+// One ticket: its text and fields, saved as they are edited. Each thread it has had can be opened from here.
 async function ticketPage(id) {
   const hash = location.hash;
   crumb("Ticket", esc(id));
@@ -981,24 +990,25 @@ async function ticketPage(id) {
   catch (e) { if (location.hash === hash) page(`<p class="sub">Could not open this ticket: ${esc(e)}</p>`); return; }
   if (location.hash !== hash) return;
   if (!t) return empty("No ticket by that id", "Open one from its project's page.");
-  const thread = ticketChat(t);
-  if (thread) return location.replace(`#/chat/${encodeURIComponent(thread)}`);
+  const threads = ticketThreads(t), thread = ticketChat(t);
   const pi = data.projects.findIndex((p) => p.path === t.project), name = data.projects[pi]?.name || t.project.split("/").pop();
   crumb(`<a href="#/${pi < 0 ? `folder/${encodeURIComponent(t.project)}` : `projects/${pi}`}">${esc(name)}</a>`, esc(t.id));
   const agent = t.agent || localStorage.getItem("pick:last") || "claude", live = liveCopies.has(t.copy);
   const picks = (field, all, on) => `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="${field}" value="${k}" ${k === on ? "checked" : ""}>${n}</label>`).join("")}</div>`;
+  const links = threads.length ? `<div class="lab">Threads</div>${[...threads].reverse().map((x, n) => `<a class="chat-row" href="#/chat/${encodeURIComponent(x.chat)}"><span>${MARK[x.agent] || ""}</span><span class="t">${esc(cap(x.agent || "claude"))}<span class="about">${n ? "Earlier thread" : "Current thread"}</span></span></a>`).join("")}` : "";
   page(`<form class="new" id="tk"><div class="path">${esc(t.id)} · added ${new Date(t.created * 1000).toLocaleDateString()}${t.branch ? ` · ${esc(t.branch)}` : ""}</div>
     <label>Title<input name="title" value="${esc(t.title)}" required autocomplete="off"></label>
     <label>Details<textarea name="body" rows="6">${esc(t.body)}</textarea></label>
     <div class="lab">Status${picks("status", TICKET, t.status)}</div>
     <div class="tk-who"><div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
     <div class="lab">Model<div id="tk-model"></div></div></div>
-    <div class="tk-end"><button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button><span class="hint" id="tk-saved"></span></div>
+    ${links}
+    <div class="tk-end">${thread ? `<a class="pill" href="#/chat/${encodeURIComponent(thread)}">Open thread</a>` : `<button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button>`}<span class="hint" id="tk-saved"></span></div>
     <div class="err" id="tk-err"></div></form>`);
   const f = $("tk"), start = $("tk-start"), saved = $("tk-saved"), errBox = $("tk-err"), { title, body, status } = f.elements;
   const err = (e) => (errBox.textContent = String(e).replace(/^Error: /, ""));
   const fit = () => { body.style.height = "auto"; body.style.height = `${body.scrollHeight + 2}px`; };
-  const showStart = () => (start.hidden = status.value === "done");
+  const showStart = () => { if (start) start.hidden = status.value === "done"; };
   // The chosen agent's models; `picked` stays null until the person chooses one.
   let picked = null, offered = [];
   const drawModels = () => {
@@ -1030,7 +1040,7 @@ async function ticketPage(id) {
     showStart(); save();
   };
   f.onsubmit = (e) => e.preventDefault(); // Enter in the title only saves
-  start.onclick = async () => {
+  if (start) start.onclick = async () => {
     start.disabled = true; start.textContent = "Starting";
     try { if (await save(true) && location.hash === hash) return await startTicket(t.id); }
     catch (x) { err(x); }
