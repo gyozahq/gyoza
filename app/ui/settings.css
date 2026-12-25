@@ -43,3 +43,6 @@ kbd { display: inline-block; min-width: 24px; height: 24px; padding: 0 7px; bord
 .snote { margin: 18px 0 0; padding: 10px 14px; border: 1px solid var(--line); color: var(--dim-text); font-size: 12.5px; }
 .snote.err { color: var(--red); }
 .spage .hint { margin: 12px 0 0; }
+.sform { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.sform .si.wide { width: 260px; }
+.sform .snote { flex: 1 0 100%; margin: 0; }

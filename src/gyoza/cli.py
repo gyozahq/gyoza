@@ -379,6 +379,23 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.models()))
         return 0
+    if argv[:2] == ["view", "providers"]:
+        from . import providers
+
+        print(json.dumps(providers.listed()))
+        return 0
+    if argv[:1] == ["provider"]:
+        from . import providers
+
+        if argv[1:2] == ["add"] and len(argv) >= 6:
+            print(json.dumps(providers.add(argv[2], argv[3], argv[4], *argv[5:])))
+            return 0
+        if argv[1:2] == ["remove"] and len(argv) == 3:
+            providers.remove(argv[2])
+            print(json.dumps(providers.listed()))
+            return 0
+        print("usage: gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]; gyoza provider remove NAME", file=sys.stderr)
+        return 2
     if argv[:2] == ["view", "limits"]:
         from . import chat
 

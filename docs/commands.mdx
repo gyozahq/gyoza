@@ -8,6 +8,7 @@ title: Commands
 
 ```bash
 gyoza chat claude|codex FOLDER TEXT   # --resume ID --model M --effort E --access plan|edit|full
+                                      # Codex also takes --model provider/model for a custom provider
                                       # --attach FILE (repeat) --without rules,connectors --browser (Claude)
 gyoza project add FOLDER|GIT_URL
 gyoza search TEXT                     # inside chats, 60 days
@@ -121,7 +122,15 @@ kf import claude|codex    # --days --folder --person --project --send
 
 For `git selected`, use the version from `view changes` and a JSON object mapping paths to zero-based block numbers or `null` for a whole file. For example, `'{"a.txt":[0],"b.txt":null}'` selects the first block in a.txt and all of b.txt. Pass an empty message for undo.
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+```bash
+gyoza view providers
+gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]
+gyoza provider remove NAME
+```
+
+`ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.
+
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
 `view files` lists the project's files and folders: tracked files and untracked files that `.gitignore` does not hide. `.git/` is left out. Outside a repo, hidden folders and `node_modules` are left out too.
 
 No command prints tokens or cost; see [token use](/token-use). `view limits` is when a full plan resets. `view activity` is the weekly numbers.

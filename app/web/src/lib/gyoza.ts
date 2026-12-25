@@ -29,6 +29,7 @@ export type Agent = {
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
 export type PlanModel = { id: string; name: string; efforts?: string[] }
+export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
@@ -189,6 +190,10 @@ export const gyoza = {
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
+  providers: () => run<Provider[]>("view", "providers"),
+  addProvider: (name: string, baseUrl: string, envKey: string, model: string) =>
+    run<Provider>("provider", "add", name, baseUrl, envKey, model),
+  removeProvider: (id: string) => run<Provider[]>("provider", "remove", id),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),

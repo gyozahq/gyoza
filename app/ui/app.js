@@ -1586,6 +1586,7 @@ const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+window.reloadPlans = () => { modelsP = null; localStorage.removeItem("view:models"); };
 let loadsP; // what a new Claude thread loads that it can start without
 const loads = () => (loadsP ||= json(["view", "loads"]).catch(() => null));
 const skips = () => (localStorage.getItem("pick:without") || "").split(",").filter(Boolean);
@@ -1602,7 +1603,7 @@ const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="
 async function fillModels(f, folder = "") {
   const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop):not(.pick)");
   if (!btn) return;
-  const list = (await plans()).filter((p) => p.signed_in);
+  const list = (await plans()).filter((p) => p.signed_in || p.models.some((m) => m.id.includes("/")));
   const rules = (await loads())?.rules;
   const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
