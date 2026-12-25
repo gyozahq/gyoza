@@ -56,6 +56,7 @@ export type Level = {
   }
   memory_file?: MemoryFile
 }
+export type Places = { person: string; teams: string[]; places: { scope: string; yes: boolean; nobody: boolean; people: number }[] }
 export type Change = {
   at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
   before?: string | null; after?: string | null; kept?: string[]
@@ -183,6 +184,10 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
+  /** The wider levels knowledge can be shared into. */
+  places: () => run<Places>("view", "places"),
+  shareKnowledge: (path: string, to: string) => run<{ text: string }>("teach", "share", path, to),
+  setTeams: (person: string, teams: string[]) => text("teams", person, ...teams),
   waiting: () => run<Waiting[]>("view", "waiting"),
   approve: (w: Waiting) => text("approve", w.kind === "test" ? "test" : "live", w.scope),
   drop: (scope: string, path: string) => text("drop", "--scope", scope, "--path", path),

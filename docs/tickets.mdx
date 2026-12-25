@@ -41,6 +41,23 @@ stateDiagram-v2
 
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
 
+## Take in pull requests
+
+For a GitHub.com `origin`, sign in with `gh`. Use Git with `merge-tree --write-tree` support.
+
+```bash
+gyoza prs list .
+gyoza prs take . 12 14 17
+```
+
+The list shows each open pull request, its ticket and the files Git predicts will conflict with another pull request to the same branch. Gyoza looks for a unique open ticket ID in the branch or title, then the description, then an exact branch or title match. The CLI and lead skip covered tickets even if you leave the pull request open. If GitHub can't be checked, ticket starts wait.
+
+Choose numbers with the same base, or omit them for all open pull requests. Check the list before confirming, especially for forks, as the reviewer runs project code. Use `--yes` to skip the question and `--tool claude` to switch from Codex.
+
+Gyoza starts one temporary copy at the remote base. At each step it picks the head with the fewest conflicting files against the joined result, breaking ties by remaining clashes and then number. An agent resolves conflicts. A fresh reviewer must report passing project checks and the real flow on the final commit. A failed or incomplete review stops the push and the temporary copy is removed.
+
+The push keeps each head in the branch history and requires direct push access. Gyoza waits for GitHub to confirm each merge before marking tickets done. A clean checkout still at the original base fast-forwards. Other checkouts stay as they were.
+
 ## Co-author
 
 Commits and merges Gyoza makes end with one line that shows it as co-author on GitHub. You stay the author. Commits an agent makes itself are not touched.

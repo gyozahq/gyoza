@@ -35,6 +35,8 @@ Approve in **What it learned**, with `gyoza approve test|live SCOPE`, or ask you
 
 Live knowledge is written into `CLAUDE.md` or `AGENTS.md` (in git: `CLAUDE.local.md` or `AGENTS.override.md`) and the skills folder. Goals and standard work load on every task. Other skills and domain files load when a task needs them. Your own text stays. With `KF_UNTESTED=1`, your level loads new lessons the same day, marked untested. The Knowledge page shows each file with that load rule.
 
+Knowledge shows the last saved levels on this machine while one window refreshes them in the background. Opening the page checks populated levels after a minute and empty levels after six hours. Only existing synced project folders count. Temporary folders and thread copies under `~/.gyoza/worktrees` are skipped.
+
 ## Code
 
 knowledge-factory `loop.py`, `reader.py`, `curator.py`, `checks.py`, `replay.py`, `hub.py`, `people.py`, `sync.py`; here `src/gyoza/knowledge.py`.
