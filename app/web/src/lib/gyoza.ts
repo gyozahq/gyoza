@@ -26,6 +26,14 @@ export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
 type Event = Step | { t: "done"; ok: boolean; chat?: string; limit?: string } | { t: "error"; text: string }
 type Send = { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }
+export type Changes = {
+  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean; diff: string
+  files: { path: string; status: string; committed: boolean }[]
+  commits: { id: string; title: string }[]
+  conflicts: string[]
+}
+export type Script = { name: string; cmd: string }
+type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 
 const text = (...args: string[]) => bridge().invoke("gyoza", { args })
 const run = async <T>(...args: string[]) => JSON.parse(String(await text(...args))) as T
@@ -36,13 +44,18 @@ export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
 const tickets = (folder: string) => bridge().invoke("tickets_list", { folder }) as Promise<Ticket[]>
 const setTicket = (id: string, fields: Partial<Ticket>) => bridge().invoke("tickets_set", { id, fields }) as Promise<Ticket>
 
-function chat(o: Send, on: (e: Event) => void) {
+/** A command that prints one event per line while it runs. */
+function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e: E) => void) {
   const channel = new (bridge().Channel)()
   channel.onmessage = (line) => {
     try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
   }
+  return bridge().invoke(command, { args, id, onEvent: channel })
+}
+
+function chat(o: Send, on: (e: Event) => void) {
   const args = [o.tool, o.folder, o.text, "--access", o.access, ...(o.resume ? ["--resume", o.resume] : []), ...(o.model ? ["--model", o.model] : [])]
-  return bridge().invoke("chat", { args, id: o.run, onEvent: channel })
+  return stream("chat", o.run, args, on)
 }
 
 /** Sends one message. In a ticket's copy of the repo the ticket follows the run: doing, then how it ended. */
@@ -98,6 +111,15 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   stop: (id: string) => bridge().invoke("stop", { id }),
   send,
+  changes: (folder: string) => run<Changes>("view", "changes", folder),
+  undo: (folder: string, path: string) => run("git", "undo", folder, path),
+  commit: (folder: string, message: string) => run("git", "commit", folder, message),
+  pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
+  merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
+  update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
+  openFile: (folder: string, path: string) => bridge().invoke("gyoza", { args: ["open", folder, path] }),
+  scripts: (folder: string) => run<Script[]>("scripts", folder),
+  exec: (id: string, folder: string, cmd: string, on: (e: Output) => void) => stream("exec", id, [folder, cmd], on),
 }
 
 export function ago(seconds: number) {
