@@ -34,7 +34,11 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
     ended = {"type": "result", "subtype": "success", "is_error": False}
     question = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {}}]}}
     tool = lambda name: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": name, "input": {}}]}}  # noqa: E731
+    result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}}
+    stopped = {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
     for want, age, records in [
+        ("live", 120, [ask, say("Reading it."), tool("Read"), result]),
+        ("failed", 120, [ask, tool("Read"), result, stopped]),
         ("live", 120, [ask, say("Running the build."), tool("Bash")]),
         ("live", 120, [ask, tool("Bash")]),
         ("failed", 7200, [ask, tool("Bash")]),

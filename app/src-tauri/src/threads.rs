@@ -449,16 +449,18 @@ fn claude_said(d: &Value) -> String {
 fn claude_end(records: &[Value]) -> (&'static str, bool) {
     let mut pending: HashMap<String, bool> = HashMap::new();
     let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
+    let mut unread = false; // a tool result the agent has not replied to yet
     for d in records {
         let kind = d["type"].as_str().unwrap_or("");
         if kind == "assistant" && !yes(&d["isSidechain"]) {
             for b in list(&d["message"]["content"]) {
                 if b["type"] == "tool_use" {
                     pending.insert(text(&b["id"]), b["name"].as_str().is_some_and(|n| ASKS.contains(&n)));
+                    unread = false;
                 } else if b["type"] == "text" {
                     let x = text(&b["text"]);
                     if !x.trim().is_empty() {
-                        (last_text, ended, closed) = (x.trim().into(), "", false);
+                        (last_text, ended, closed, unread) = (x.trim().into(), "", false, false);
                     }
                 }
             }
@@ -468,13 +470,14 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
         } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
             let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
             if !results.is_empty() {
+                unread = true;
                 for b in results {
                     pending.remove(&text(&b["tool_use_id"]));
                 }
             } else {
                 last_user = claude_said(d);
                 plan = d["permissionMode"] == "plan";
-                (last_text, ended, closed) = (String::new(), "", false);
+                (last_text, ended, closed, unread) = (String::new(), "", false, false);
                 pending.clear();
             }
         } else if kind == "result" {
@@ -485,7 +488,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
     if pending.values().any(|asks| *asks) {
         return ("waiting", true);
     }
-    if !pending.is_empty() && !closed {
+    if (!pending.is_empty() || unread) && !closed {
         return ("running", false);
     }
     if ended != "failed" && (asked(&last_text) || (plan && ended == "done")) {

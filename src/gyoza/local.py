@@ -224,6 +224,7 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
     """How a Claude chat's latest turn ended, and whether the file holds that end."""
     pending: dict[str, bool] = {}
     last_text, last_user, plan, ended, closed = "", "", False, "", False
+    unread = False  # a tool result the agent has not replied to yet
     for d in records:
         kind = d.get("type")
         if kind == "assistant" and not d.get("isSidechain"):
@@ -232,27 +233,29 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
                     continue
                 if b.get("type") == "tool_use":
                     pending[str(b.get("id") or "")] = b.get("name") in ASKS
+                    unread = False
                 elif b.get("type") == "text" and (x := str(b.get("text") or "").strip()):
-                    last_text, ended, closed = x, "", False
+                    last_text, ended, closed, unread = x, "", False, False
             if d.get("error"):  # after the text, which is the error message itself
                 ended, closed = "failed", True
         elif kind == "user" and not d.get("isMeta") and not d.get("isSidechain"):
             content = (d.get("message") or {}).get("content")
             results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
             if results:
+                unread = True
                 for b in results:
                     pending.pop(str(b.get("tool_use_id") or ""), None)
             else:
                 last_user = _claude_said(d)
                 plan = d.get("permissionMode") == "plan"
-                last_text, ended, closed = "", "", False
+                last_text, ended, closed, unread = "", "", False, False
                 pending.clear()
         elif kind == "result":
             ended = "failed" if d.get("is_error") or d.get("subtype") not in (None, "success") else "done"
             closed = True
     if any(pending.values()):
         return "waiting", True
-    if pending and not closed:
+    if (pending or unread) and not closed:
         return "running", False
     if ended != "failed" and (_asked(last_text) or (plan and ended == "done")):
         return "waiting", True
