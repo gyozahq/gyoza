@@ -23,6 +23,9 @@ WORKERS = 3
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
+TALK = """Your conversation with the person is given on every turn. A rule, order or plan they gave or agreed to
+holds until a later message of theirs changes it. Answer and act on the messages marked new, and do not repeat
+a one-off request you already handled."""
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
 agent that can read and write files in the workspace and search the web, and sees only your
@@ -120,6 +123,23 @@ def _write(name: str, row: dict) -> None:
         f.write(json.dumps({"at": time.time(), **row}) + "\n")
 
 
+def conversation(rows: list[dict]) -> str:
+    """Every message from the person, with your note before and after each, so that what was agreed
+    is not lost. Another agent's message is shown only until a turn has read it."""
+    noted = [i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"]
+    seen = max((rows[i].get("read", rows[i]["at"]) for i in noted), default=0)
+    keep = set()
+    for i, r in enumerate(rows):
+        if r["kind"] == "person" and (not r.get("from") or r["at"] > seen):
+            keep.update([i, *[j for j in noted if j < i][-1:], *[j for j in noted if j > i][:1]])
+    lines = []
+    for r in (rows[i] for i in sorted(keep)):
+        who = "you" if r["kind"] == "lead" else f"{r['from']} (agent)" if r.get("from") else "person"
+        new = " (new)" if r["kind"] == "person" and r["at"] > seen else ""
+        lines.append(f"- {who}{new}: {r.get('text') or r.get('note', '')}")
+    return "Conversation, oldest first:\n" + "\n".join(lines) + "\n\n" if lines else ""
+
+
 def _instructions(cfg: dict) -> str:
     t = Path(cfg["template"]) if cfg.get("template") else None
     if not t or not t.exists():
@@ -185,20 +205,16 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             refresh(ws, cfg["plan"])
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
-    rows = log(name, 30)
+    history, read = log(name), time.time()
     past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
-                     for r in rows if r["kind"] != "person") or "(nothing yet)"
-    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"), default=-1)
-    said = [(f"{r['from']} (agent): " if r.get("from") else "") + r["text"]
-            for r in rows[last_lead + 1:] if r["kind"] == "person"]
+                     for r in history[-30:] if r["kind"] != "person") or "(nothing yet)"
     others = "\n".join(f"- {c['name']}: {c['goal'][:160]} | last note: {next((r.get('note', '') for r in reversed(log(c['name'], 10)) if r['kind'] == 'lead'), '')[:200]}"
                        for c in _all() if c["name"] != name) or "(none)"
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
                       and not p.name.startswith("."))[:3000] or "(empty)"
-    system = LEAD.format(n=WORKERS) + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
-    prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}"
-    if said:  # the person's messages come first; answer them in the note and act on them in the tasks
-        prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
+    system = LEAD.format(n=WORKERS) + "\n" + TALK + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
+    prompt = (conversation(history)
+              + f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}")
     update(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
@@ -207,7 +223,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
         _finish(name, _why(e))
         return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
-    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks)})
+    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
     limited = ""
     for t in tasks:
         if t.get("agent"):  # a message to another agent, read on its next turn
