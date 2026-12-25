@@ -498,7 +498,7 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
     try:
         tickets.note(folder, tool, session, run)
-    except OSError as e:
+    except (OSError, SystemExit) as e:
         print(f"The ticket was not updated: {e}", file=sys.stderr)
 
 

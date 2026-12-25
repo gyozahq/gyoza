@@ -32,7 +32,8 @@ and the files its copy has changed, judge what it will touch. Do not start a tic
 files as one that is running, stopped with work, waiting for review, or one you are starting this turn. Merge
 finished work before starting work that overlaps it. Before you file, check the open tickets: if one covers the
 same problem or the same code, extend it instead.
-Finish work before starting more. Answer the person's messages in the note and act on them.
+Finish work before starting more. Answer the person's new messages in the note and act on them.
+A ticket's review notes reach its next run on their own, so do not copy them into "say".
 Reply with JSON only: {"note": "one line on where things stand", "actions": [...]}"""
 REVIEW = """Review ticket {id} in this folder before it is merged. Do not change or commit any file.
 Read the diff against {base} (git diff {base}...HEAD). Run the project's tests, and run the real flow the
@@ -92,7 +93,8 @@ def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
 
 def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
     with chat.without_own_env():
-        return agents.subscription.ask(plan, prompt, system=LEAD, model=model, cwd=str(cwd))["result"]
+        system = f"{LEAD}\n{agents.TALK}"
+        return agents.subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
 
 
 def _dirty(copy: str) -> bool:
@@ -121,19 +123,17 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     if result["conflicts"]:
         notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve and commit."
         return "sent back", notes, notes
-    tickets.merged(copy)
+    unmarked = tickets.merged(copy)
     if push:
         git._git(result["repo"], "push")
-    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}", ""
+    return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}" + (f"\n\n{unmarked}" if unmarked else ""), ""
 
 
 def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
     """One turn: read the queue, let the lead choose, then review, start runs and file tickets."""
     cfg = agents.load(name)
     project, runs = cfg["project"], cfg.get("runs", RUNS)
-    rows, read = agents.log(name, 40), time.time()
-    seen = max((r.get("read", r["at"]) for r in rows if r["kind"] == "lead"), default=0)
-    said = [r["text"] for r in rows if r["kind"] == "person" and r["at"] > seen]
+    history, read = agents.log(name), time.time()
     queue = tickets.all_tickets(project)
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
     lines = []
@@ -142,10 +142,11 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
             continue
         state = "running" if alive(t) else "stopped" if t["status"] == "doing" else t["status"]
         lines.append(f"{t['id']} [{state}] {t['title']}" + (f" | {t['note']}" if t.get("note") else "")
-                     + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else ""))
+                     + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else "")
+                     + (f"\n    last review: {t['review'][:600]}" if t.get("review") else ""))
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
-    past = "\n".join(agents.seen(r) for r in rows[-15:] if r["kind"] != "person")
-    prompt = (("Messages from the person:\n" + "\n".join(f"- {x}" for x in said) + "\n\n" if said else "")
+    past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] != "person")
+    prompt = (agents.conversation(history)
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}")
     plan = agents._plan_json(lead(cfg["plan"], prompt, agents.root() / name / "workspace", agents.model(cfg)))
@@ -185,8 +186,10 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
                 agents.update(name, doing=f"Reviewing {t['id']}")
                 status, text, notes = _review(t, tool, tickets.model_for(cfg, tool), cfg.get("push", False), reviewer)
                 log(f"Review {t['id']}: {t['title']}", status, text, start)
+                if status != "failed":  # the whole notes stay on the ticket, for whenever its next run is
+                    tickets.update(t["id"], review=notes)
                 if notes:  # goes back first, ahead of starting anything new
-                    todo.insert(0, {"do": "run", "ticket": t["id"], "tool": t["agent"], "say": notes})
+                    todo.insert(0, {"do": "run", "ticket": t["id"], "tool": t["agent"]})
             elif do == "run" and t and t["id"] not in started:
                 now = next(x for x in tickets.all_tickets(project) if x["id"] == t["id"])
                 tool = _tool(a.get("tool") or now["agent"] or "claude")
