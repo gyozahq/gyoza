@@ -31,7 +31,7 @@ function Logo({ name }: { name: string }) {
     const mask = `url("${LOGOS[name]}") center / contain no-repeat`
     return <span aria-hidden className="size-4 shrink-0 bg-current" style={{ mask, WebkitMask: mask }} />
   }
-  return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[10px] font-medium uppercase">{name[0]}</span>
+  return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[0.625rem] font-medium uppercase">{name[0]}</span>
 }
 
 /** Grok Bot runs in the cloud and joins through one link that holds its key. */
