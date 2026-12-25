@@ -1,0 +1,113 @@
+---
+title: Commands
+---
+
+`gyoza --help` lists only the learning commands.
+
+## Chats and projects
+
+```bash
+gyoza chat claude|codex FOLDER TEXT   # --resume ID --model M --effort E --access plan|edit|full
+                                      # --attach FILE (repeat) --without rules,connectors
+gyoza project add FOLDER|GIT_URL
+gyoza search TEXT                     # inside chats, 60 days
+gyoza open FOLDER PATH [LINE]
+gyoza scripts FOLDER                  # a project's commands
+gyoza exec FOLDER COMMAND
+gyoza attach-image                    # base64 PNG on stdin
+gyoza web                             # --port N --no-open
+```
+
+## Git
+
+```bash
+gyoza git copy FOLDER [NAME]     # own worktree
+gyoza git checkpoint FOLDER
+gyoza git rewind FOLDER ID
+gyoza git undo FOLDER PATH
+gyoza git commit FOLDER MESSAGE
+gyoza git update FOLDER          # bring in the latest
+gyoza git merge FOLDER
+gyoza git pr FOLDER [TITLE]
+```
+
+## Tickets
+
+```bash
+gyoza tickets list [FOLDER]
+gyoza tickets add FOLDER TITLE [DETAILS]
+gyoza tickets set ID key=value
+gyoza tickets begin ID               # copy and mark doing
+gyoza tickets end ID key=value       # record a run: ok, agent, chat, session, limit
+gyoza tickets run ID claude|codex    # --access --model --say --without
+```
+
+`tickets run` starts a new Claude thread without outside connectors. `--without ""` loads everything.
+
+## Agents and messages
+
+```bash
+gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR
+gyoza agent turn [NAME]
+gyoza agent say NAME TEXT
+gyoza agent model NAME MODEL
+gyoza team                           # members
+gyoza team send NAME TEXT
+gyoza team messages
+gyoza team read                      # your unread
+gyoza team mcp
+gyoza team serve [PORT]
+gyoza team add NAME [ABOUT]          # new key
+gyoza team link NAME
+```
+
+## Workspace
+
+```bash
+gyoza workspace invite
+gyoza workspace rename|me NAME
+gyoza workspace revoke CODE
+gyoza workspace remove MEMBER
+gyoza workspace sharing chats|skills|knowledge VALUE
+gyoza share chat ID on|off [TITLE]
+gyoza teams PERSON [TEAM...]
+```
+
+## Learning
+
+```bash
+gyoza setup          # --email --company --endpoint --only --nightly --dry-run
+gyoza run            # nightly: --model --judge
+gyoza watch          # daytime: --model --hours
+gyoza status
+gyoza metrics        # --weeks N
+gyoza sync claude|codex|agents     # --dir --person
+gyoza approve test|live SCOPE
+gyoza approve --scope SCOPE        # --commit
+gyoza drop --scope SCOPE --path PATH
+gyoza teach remember TEXT
+gyoza teach wrong TEXT [WHERE]
+gyoza export         # --out DIR, --reveal DIR
+gyoza import DIR     # --dry-run
+gyoza update         # --dry-run
+gyoza flag-server
+gyoza curator-server --state FILE
+```
+
+`gyoza import` replaces the factory's chat import. For past chats:
+
+```bash
+kf import claude|codex    # --days --folder --person --project --send
+```
+
+## Views (JSON for the app)
+
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+
+No command prints tokens or cost; see [token use](/token-use). `view limits` is when a full plan resets. `view activity` is the weekly numbers.
+
+## Environment
+
+- `GYOZA_BIN`: the `gyoza` the app runs.
+- `GYOZA_EDITOR`, `GYOZA_MEMBER`, `GYOZA_TEAM_URL`.
+- `KF_PERSON`: whose knowledge. Setup writes it.

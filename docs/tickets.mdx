@@ -1,69 +1,59 @@
 ---
 title: Tickets
-description: Work items that run in their own copy of a repo.
 ---
 
-## Lifecycle
+```mermaid
+stateDiagram-v2
+  todo: To do
+  [*] --> todo
+  todo --> Doing: Start
+  Doing --> Review: finished, or changed something
+  Doing --> todo: failed, no changes
+  Review --> Doing: reply or run again
+  Review --> Done: merge
+```
 
-| State | Meaning |
-| --- | --- |
-| To do | Not started, or a run failed and left no changes |
-| Doing | A run is in progress |
-| Review | A run finished, or stopped after changing something |
-| Done | The copy was merged back |
+- Ids come from the folder name, like `APP-3`. You can set any state by hand.
+- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock.
+- A failed run leaves a note, such as a plan limit.
+- The page saves as you edit. A ticket with a thread opens the thread.
+- Rows show total tokens, cost at list price and run time.
 
-Tickets are kept in `~/.gyoza/tickets.json`. The app and the command line share it, with a lock. Ids look like `APP-3`, from the project folder's name. You can also set the state by hand.
+## Copy
 
-A run that fails leaves a note on the ticket, such as the plan limit message.
+**Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed.
 
-## Copies
+## Merge
 
-Starting a ticket creates a git worktree (a second working folder of the same repo) under `~/.gyoza/worktrees/`, on a branch named `gyoza/...`, from the current commit. A project with a `uv.lock` also gets its packages installed. The copy is made once and reused.
+1. **Commit** in the Changes panel.
+2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
+3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
 
-## Merge and conflicts
+**Open pull request** pushes the branch and uses `gh`. The ticket stays open.
 
-In the **Changes** panel:
+## Run without the app
 
-1. **Commit** the work in the copy.
-2. **Merge into the project.** Both the copy and the project's tracked files must have nothing uncommitted. The copy and its branch are removed and the ticket is done.
-3. If files conflict, nothing changes and they are listed. **Bring in the latest** merges the project's branch into the copy, so you or the agent can resolve them there. A commit is refused while conflict markers remain.
+`gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
 
-**Open pull request** pushes the branch and uses the GitHub CLI. It does not mark the ticket done.
+- Codex: always.
+- Claude: last reply under an hour old, or session up to 80,000 tokens.
 
-## Resume or new session
+Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply.
 
-In the app, **Start** opens a new thread. To continue, reply in that thread.
+This command does not write fresh knowledge into the copy. The app does.
 
-`gyoza tickets run` decides for you:
+## Model
 
-| Situation | What happens |
-| --- | --- |
-| Codex has a saved session | Resumes it |
-| Claude's last reply was under an hour ago (cache still warm) | Resumes it |
-| Claude's session is 80,000 tokens or smaller | Resumes it |
-| Otherwise, with earlier work | New thread with the ticket, the commits, changed files and last reply |
-| Another agent takes over | New thread with the same summary, in the same copy |
+A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`, Codex its default.
 
-<Note>
-`gyoza tickets run` does not write fresh knowledge into the copy before it starts. Threads started from the app do.
-</Note>
+## Code
 
-## Model per ticket
+`src/gyoza/tickets.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
 
-A ticket can name a model. It is used if it belongs to the agent running the ticket. Otherwise Claude runs `sonnet` and Codex uses its own default. `--model` sets it and saves it on the ticket.
-
-## Where it lives
-
-- `src/gyoza/tickets.py`: lifecycle, resume choice, run records.
-- `app/src-tauri/src/tickets.rs`: the app's side of the same file. Change both together.
-- `src/gyoza/git.py`: copies, merge, pull request.
-
-## How to check it
+## Check it
 
 ```bash
-uv run gyoza tickets add . "Try a ticket" "Add one line to the README"
+uv run gyoza tickets add . "Try" "Add one line to the README"
 uv run gyoza tickets list .
-uv run gyoza tickets run GYOZA-1 claude   # use the id from add; uses your plan
-uv run pytest -q tests/test_git.py
-cd app/src-tauri && cargo test            # app and command line writing the file at once
+cd app/src-tauri && cargo test   # app and command writing at once
 ```
