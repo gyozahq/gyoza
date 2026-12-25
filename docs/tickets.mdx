@@ -61,6 +61,18 @@ Gyoza starts one temporary copy at the remote base. At each step it picks the he
 
 The push keeps each head in the branch history and requires direct push access. Gyoza waits for GitHub to confirm each merge before marking tickets done. A clean checkout still at the original base fast-forwards. Other checkouts stay as they were.
 
+## Private details
+
+Before a lead pushes, or `gyoza prs take` does, Gyoza reads the added lines and commit messages that the push would add, and looks for:
+
+- keys and tokens,
+- your home folder path,
+- the email in your git settings. A noreply address is fine, and so are `Signed-off-by` lines.
+
+If it finds one, nothing is pushed. A reviewed ticket stays merged on your computer. Joined pull requests are kept on a local branch, `gyoza/held-…`. The ticket goes under **Needs you** with the file and line.
+
+Rewrite those commits before you push: a later commit that removes a line still sends it. If it is a false alarm, push yourself. The check needs no setup.
+
 ## Co-author
 
 Commits and merges Gyoza makes end with one line that shows it as co-author on GitHub. You stay the author. Commits an agent makes itself are not touched.
