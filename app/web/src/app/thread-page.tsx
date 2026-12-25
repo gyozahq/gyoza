@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
 import { Streamdown } from "streamdown"
 
+import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
 import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from "@/app/data"
@@ -137,6 +138,9 @@ function ThreadView({ id }: { id: string }) {
 
   const running = !!state.run
   const busy = running || (!state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  useEffect(() => {
+    if (saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
+  }, [saved, thread.data?.time, chat?.time])
   const turns = merge(thread.data?.turns ?? [], state)
   const { limit, plan } = state
   const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])

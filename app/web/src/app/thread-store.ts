@@ -192,9 +192,12 @@ async function turn(e: Entry, message: Message) {
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
   set(e, { run: "", stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   for (const name of ["projects", "limits", "thread", "tickets"]) void e.queries?.invalidateQueries({ queryKey: [name] })
-  // Long runs only, and only when the person is not looking at this thread.
-  if (ms > 15_000 && (!document.hasFocus() || !e.listeners.size)) {
-    void gyoza.notify(`${tool === "codex" ? "Codex" : "Claude"} ${ok ? "finished" : "stopped"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`)
-  }
   return limited
+}
+
+/** How many messages this window is running now. */
+export function runningHere() {
+  let n = 0
+  for (const e of entries.values()) if (e.state.run) n += 1
+  return n
 }
