@@ -72,7 +72,7 @@ export function HomePage() {
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
   // A project's lead reviews its tickets, so only what it leaves to a person is shown here.
   const led = new Set((agents.data ?? []).filter((a) => a.project && !a.paused && !a.closed).map((a) => a.project))
-  const review = (tickets.data ?? []).filter((t) => t.status === "review" && (!led.has(t.project) || t.note?.startsWith("Your check:"))).sort((a, b) => b.updated - a.updated)
+  const review = (tickets.data ?? []).filter((t) => t.status === "review" && !t.from && (!led.has(t.project) || t.note?.startsWith("Your check:"))).sort((a, b) => b.updated - a.updated)
   const stopped = (agents.data ?? []).filter((a) => !a.doing && (a.error || a.limit * 1000 > Date.now()))
   const needs = useNeeds()
   const asking = recent(projects.data).filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed")
