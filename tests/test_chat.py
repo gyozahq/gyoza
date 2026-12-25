@@ -68,3 +68,19 @@ def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeyp
     assert not done["ok"] and done["limit"].startswith("Claude: limit reached")
     assert done["tokens"]["in"] == 12 and done["tokens"]["out"] == 4 and done["ms"] == 800_035
     assert run["failed"] and run["limit"] and run["in"] == 12 and run["out"] == 4
+
+
+def test_the_box_on_every_page_has_only_the_apps_own_tools(tmp_path, monkeypatch):
+    import asyncio
+
+    from gyoza import ask, tickets
+
+    call = chat.command("claude", str(tmp_path), "They are looking at: Home", asked=True)
+    assert call[call.index("--tools") + 1] == "" and "--strict-mcp-config" in call
+    assert "shell_tool" in chat.command("codex", str(tmp_path), "x", asked=True)
+
+    old = {"id": "APP-1", "status": "todo", "project": "/app", "title": "Fix login", "body": "", "updated": 1}  # saved before notes
+    monkeypatch.setattr(tickets, "all_tickets", lambda project="": [old])
+    say = lambda name, **kw: str(asyncio.run(ask.server().call_tool(name, kw)))  # noqa: E731
+    assert "APP-1" in say("find_tickets", words="login")
+    assert "No ticket" in say("run_ticket", id="APP-2")

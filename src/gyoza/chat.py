@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import images
+from . import ask, images
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -177,16 +177,21 @@ def loads() -> dict:
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-            browser: bool = False) -> list[str]:
+            browser: bool = False, asked: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
-    `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked."""
+    `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
+    to the app itself, which gets only the app's own tools."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
         text += images.ATTACHED + "\n".join(f"- {a}" for a in attach)
+    if asked and tool == "claude":
+        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--no-chrome", *ask.flags(tool),
+                *(["--resume", resume] if resume else []), "--model", model or "sonnet"]
     if tool == "codex":
-        head = ["codex", "exec", "--json", "--skip-git-repo-check", "-s", codex_box, "-C", folder]
+        codex_box = "read-only" if asked else codex_box
+        head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool) if asked else []), "-s", codex_box, "-C", folder]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
@@ -506,7 +511,7 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-         browser: bool = False, ticket: bool = True) -> int:
+         browser: bool = False, ticket: bool = True, asked: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -520,7 +525,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

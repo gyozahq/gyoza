@@ -506,8 +506,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Could not save the image: {e}", file=sys.stderr)
             return 1
         return 0
+    if argv == ["ask-tools"]:
+        from . import ask
+
+        ask.server().run()
+        return 0
     if argv[:1] == ["chat"]:
-        from . import chat
+        from . import ask, chat
 
         c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
         c.add_argument("tool", choices=["claude", "codex"])
@@ -520,7 +525,11 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
+        c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         a = c.parse_args(argv[1:])
+        if a.ask:
+            ask.FOLDER.mkdir(parents=True, exist_ok=True)
+            return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
             note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")

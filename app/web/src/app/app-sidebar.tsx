@@ -3,6 +3,7 @@ import { BookOpenIcon, BrainIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIc
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
+import { openAsk } from "@/app/ask-store"
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
@@ -83,7 +84,7 @@ export function AppSidebar() {
   const at = decodeURIComponent(pathname)
   const [searching, setSearching] = useState(false)
   const [adding, setAdding] = useState(false)
-  const searchKeys = useChord("search")
+  const searchKeys = useChord("search"), askKeys = useChord("ask")
   useShortcut("search", () => setSearching(true))
   const waiting = countWaiting(useWaiting().data, useNotNow())
 
@@ -112,6 +113,11 @@ export function AppSidebar() {
                 {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
+            <SidebarMenuItem>
+              <SidebarMenuButton onClick={openAsk}>
+                <Mark className="w-4" /> Ask Gyoza <Kbd className="ml-auto bg-transparent">{format(askKeys)}</Kbd>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton onClick={() => setSearching(true)}>
                 <SearchIcon /> Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>

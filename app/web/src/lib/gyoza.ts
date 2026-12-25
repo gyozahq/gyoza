@@ -272,6 +272,9 @@ export const gyoza = {
     ]
     return stream("chat", o.run, args, on)
   },
+  /** One message to Gyoza itself, which can look things up in the app and act on them. */
+  ask: (o: { run: string; tool: Tool; text: string; resume: string }, on: (e: Event) => void) =>
+    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : [])], on),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
