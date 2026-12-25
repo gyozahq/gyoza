@@ -7,13 +7,13 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Python, `src/gyoza/`
 
 - `cli.py`: routes commands, background job, update.
-- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit), connectors. `reply_cost` prices one reply from its tokens.
+- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens.
 - `ci.py`: thread watches, GitHub Actions polling and read-only failure reports.
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
 - `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments.
 - `commands.py`: the `/` list for one agent in one folder.
 - `images.py`: images in chats.
-- `git.py`: copies, rewind, merge, pull request, commit history, one file's text, and the file list for `@`.
+- `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch.
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents.
@@ -50,7 +50,7 @@ Change twins together.
 
 ## `app/web/`
 
-The newer screens. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 `src/app/workspace.tsx` owns the project layout and opens `ThreadView` from `thread-page.tsx` for each chat. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
 

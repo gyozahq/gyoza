@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react"
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
 
 import { useEscape } from "@/app/shortcuts"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { paint, type Token } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
@@ -8,6 +9,23 @@ import { cn } from "@/lib/utils"
 export type Line = { kind: "add" | "del" | "same" | "hunk"; text: string; at: number; old: number }
 export type FileDiff = { lines: Line[]; added: number; removed: number; binary: boolean }
 export type Note = { file: string; line: number; code: string; text: string }
+export type Finding = { file: string; line: number; text: string }
+export type Picks = Map<string, number[] | null>
+export const Selection = createContext<{ picks: Picks; pick: (file: string, block?: number) => void; blocks: Set<string> } | null>(null)
+export const Findings = createContext<{ items: Finding[]; busy: boolean; remove: (item: Finding, fix: boolean) => void } | null>(null)
+
+export function FindingRow({ item }: { item: Finding }) {
+  const review = useContext(Findings)
+  if (!review) return null
+  return (
+    <div className="sticky left-0 max-w-sm px-3 py-1 font-sans whitespace-normal">
+      <p className="text-wait">{item.text}</p>
+      <Button size="sm" variant="outline" disabled={review.busy} onClick={() => review.remove(item, true)}>Fix</Button>
+      <Button size="sm" variant="ghost" onClick={() => review.remove(item, false)}>Dismiss</Button>
+    </div>
+  )
+}
+
 export type View = "unified" | "split"
 
 const VIEW = "diff-view"
@@ -140,6 +158,7 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
   view: View
   source?: string
 }) {
+  const review = useContext(Findings)
   const [writing, setWriting] = useState(-1)
   const [open, setOpen] = useState<Record<number, boolean>>({})
   const [colour, setColour] = useState<Token[][]>()
@@ -177,6 +196,11 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
   const pairs = view === "split" ? pair(shown.map((s) => s.row), shown.map((s) => s.at)) : null
   const noteFor = (line: Line) => notes.filter((x) => x.file === file && x.line === line.at && x.code === line.text.slice(1).trim())
 
+  const hunks = diff.lines.filter((l) => l.kind === "hunk")
+  const findings = (line?: Line) => line && line.kind !== "del" && review?.items
+    .filter((item) => item.file === file && item.line === line.at)
+    .map((item, i) => <FindingRow key={i} item={item} />)
+
   const write = (n: number, line: Line) => line.kind !== "hunk" && setWriting(n)
 
   return (
@@ -185,7 +209,7 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
         {pairs
           ? pairs.map((pairRow, n) => (
             <div key={n}>
-              {pairRow.hunk && <Hunk text={pairRow.hunk} />}
+              {pairRow.hunk && <Hunk file={file} line={pairRow.hunk} index={hunks.indexOf(pairRow.hunk)} />}
               {pairRow.gap && <GapRow gap={pairRow.gap} open={!!open[pairRow.gapAt!]} onOpen={() => setOpen({ ...open, [pairRow.gapAt!]: true })} />}
               {(pairRow.left || pairRow.right) && (
                 <div className="flex">
@@ -196,6 +220,7 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
               {(pairRow.left ?? pairRow.right) && noteFor((pairRow.right ?? pairRow.left)!).map((x, i) => (
                 <p key={i} className="sticky left-0 max-w-sm px-3 py-1 font-sans whitespace-normal text-wait">{x.text}</p>
               ))}
+              {findings(pairRow.right)}
               {writing === n && (pairRow.right ?? pairRow.left) && <NoteBox line={(pairRow.right ?? pairRow.left)!} file={file} onNote={onNote} onClose={() => setWriting(-1)} />}
             </div>
           ))
@@ -203,7 +228,7 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
             if (row.kind === "gap") {
               return <GapRow key={n} gap={row} open={!!open[at]} onOpen={() => setOpen({ ...open, [at]: true })} />
             }
-            if (row.kind === "hunk") return <Hunk key={n} text={row.text} />
+            if (row.kind === "hunk") return <Hunk key={n} file={file} line={row} index={hunks.indexOf(row)} />
             const mate = row.kind === "del" ? shown[n + 1]?.row : row.kind === "add" ? shown[n - 1]?.row : undefined
             return (
               <div key={n}>
@@ -224,6 +249,7 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
                 {noteFor(row).map((x, i) => (
                   <p key={i} className="sticky left-0 max-w-sm px-3 py-1 font-sans whitespace-normal text-wait">{x.text}</p>
                 ))}
+                {findings(row)}
                 {writing === n && <NoteBox line={row} file={file} onNote={onNote} onClose={() => setWriting(-1)} />}
               </div>
             )
@@ -233,8 +259,18 @@ export function Diff({ file, diff, notes, onNote, view, source }: {
   )
 }
 
-function Hunk({ text }: { text: string }) {
-  return <div className="bg-muted/60 px-3 py-0.5 text-muted-foreground">{text}</div>
+function Hunk({ file, line, index }: { file: string; line: Line; index: number }) {
+  const selection = useContext(Selection)
+  const picked = selection?.picks.get(file)
+  return (
+    <div className="flex items-center gap-2 bg-muted/60 px-3 py-0.5 text-muted-foreground">
+      {selection?.blocks.has(file) && (
+        <input type="checkbox" aria-label={`Select block ${index + 1} in ${file}`} checked={picked === null || !!picked?.includes(index)}
+          onChange={() => selection.pick(file, index)} />
+      )}
+      {line.text}
+    </div>
+  )
 }
 
 function GapRow({ gap, open, onOpen }: { gap: Gap; open: boolean; onOpen: () => void }) {
@@ -284,13 +320,13 @@ function NoteBox({ line, file, onNote, onClose }: { line: Line; file: string; on
   )
 }
 
-type Pair = { hunk?: string; gap?: Gap; gapAt?: number; left?: Line; right?: Line; leftMarks?: boolean[]; rightMarks?: boolean[] }
+type Pair = { hunk?: Line; gap?: Gap; gapAt?: number; left?: Line; right?: Line; leftMarks?: boolean[]; rightMarks?: boolean[] }
 
 function pair(rows: Row[], gapAt: number[]): Pair[] {
   const out: Pair[] = []
   for (let n = 0; n < rows.length; n++) {
     const row = rows[n]
-    if (row.kind === "hunk") { out.push({ hunk: row.text }); continue }
+    if (row.kind === "hunk") { out.push({ hunk: row }); continue }
     if (row.kind === "gap") { out.push({ gap: row, gapAt: gapAt[n] }); continue }
     if (row.kind === "same") { out.push({ left: row, right: row }); continue }
     if (row.kind === "del") {

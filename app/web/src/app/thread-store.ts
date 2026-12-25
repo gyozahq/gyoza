@@ -19,7 +19,7 @@ type State = {
   error: string
   limit?: { tool: Tool; text: string; message: Message }
   plan?: Message // a finished read-only run that can now be carried out
-  marks: { at: number; text: string; id: string; folder: string }[] // snapshots to rewind to
+  marks: { at: number; text: string; id: string; folder: string; after?: string }[] // snapshots to rewind to
   tool?: Tool
   folder: string
   session: string // the agent's own id for the thread
@@ -187,6 +187,11 @@ async function turn(e: Entry, message: Message) {
   }
 
   const ms = Date.now() - from
+  const mark = e.state.marks.at(-1)
+  if (mark?.at === from) {
+    const after = await gyoza.checkpoint(folder).catch(() => undefined)
+    if (after?.id) set(e, { marks: [...e.state.marks.slice(0, -1), { ...mark, after: after.id }] })
+  }
   const ok = !!done && done.ok !== false
   change((t) => ({ ...t, ms }))
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)

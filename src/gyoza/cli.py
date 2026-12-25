@@ -248,6 +248,14 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     apply_env()  # the person's settings from kf.toml, as for every kf command
+    if argv[:1] == ["open-url"] and len(argv) == 2:
+        import webbrowser
+        from urllib.parse import urlsplit
+
+        url = urlsplit(argv[1])
+        if url.scheme not in ("http", "https") or not url.hostname or not webbrowser.open(argv[1]):
+            raise SystemExit("Could not open that web link.")
+        return 0
     if argv[:1] == ["ci"]:
         from . import ci
         return ci.main(argv[1:])
@@ -269,6 +277,11 @@ def main(argv: list[str] | None = None) -> int:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
         print(json.dumps(agents.overview(), default=str))
+        return 0
+    if argv[:2] == ["view", "review"] and len(argv) == 5:
+        from . import chat
+
+        print(json.dumps(chat.review(*argv[2:])))
         return 0
     if argv[:2] == ["view", "changes"] and len(argv) in (3, 4):
         from . import chat
@@ -522,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
         from . import git
 
         do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
+              "selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
+              "pr-status": lambda: git.pull_status(argv[2]),
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "credit": lambda: {"on": git.credit(argv[2], argv[3] if len(argv) > 3 else "")},

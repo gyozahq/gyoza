@@ -3,6 +3,8 @@ import { ArrowLeftIcon, PauseIcon, PlayIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Streamdown } from "streamdown"
 
+import { replyLinks } from "@/app/web-link"
+
 import { useEscape } from "@/app/shortcuts"
 import { Count, tone } from "@/app/thread-parts"
 import type { SentTurn } from "@/app/thread-store"
@@ -143,7 +145,7 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
               </li>
             ))}
           </ol>
-          {reply && <Streamdown className="mt-4 px-3 text-sm leading-relaxed">{reply}</Streamdown>}
+          {reply && <Streamdown components={replyLinks} className="mt-4 px-3 text-sm leading-relaxed">{reply}</Streamdown>}
         </div>
         {composer}
       </aside>
