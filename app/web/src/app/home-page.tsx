@@ -82,7 +82,7 @@ export function HomePage() {
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin" data-tauri-drag-region>
       <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
-          <h1 className="text-2xl font-semibold tracking-tight">What should we work on?</h1>
+          <h1 className="text-center text-3xl font-semibold tracking-tight">What should we work on?</h1>
           <Composer placeholder="Ask, or describe what you want done" folder={project?.path ?? ""} onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
@@ -117,7 +117,8 @@ export function HomePage() {
                 </Item>
               ))}
               {(all ? review : review.slice(0, 4)).map((t) => <TicketLine key={t.id} ticket={t} />)}
-              {stopped.map((a) => <AgentLine key={a.name} agent={a} />)}
+              {stopped.length === 1 && <AgentLine agent={stopped[0]} />}
+              {stopped.length > 1 && <Waiting to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />}
             </Rows>
           </Section>
         )}

@@ -93,7 +93,7 @@ export function AppSidebar() {
           <Mark className="text-foreground dark:text-live" />
           gyoza
         </Link>
-        <Button variant="outline" className="justify-start bg-card" onClick={() => navigate("/")}>
+        <Button variant="ghost" className="justify-start" onClick={() => navigate("/")}>
           <PlusIcon /> New thread
         </Button>
         <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setSearching(true)}>
@@ -121,13 +121,11 @@ export function AppSidebar() {
             const state = agentState(a)
             return (
               <SidebarMenuItem key={a.name}>
-                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} className="h-auto gap-2.5 py-1.5" title={a.error || state.text}>
-                  <AgentMark className="w-6! h-auto!" name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
-                  <span className="flex min-w-0 flex-col leading-tight">
-                    <span className="truncate font-medium">{a.name}</span>
-                    <span className={cn("truncate text-xs text-muted-foreground", state.tone === "wait" && "text-wait")}>{state.text}</span>
-                  </span>
+                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} title={a.error || state.text}>
+                  <AgentMark name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
+                  <span>{a.name}</span>
                 </SidebarMenuButton>
+                {state.tone === "busy" && <SidebarMenuBadge><Spinner className="text-live" /></SidebarMenuBadge>}
               </SidebarMenuItem>
             )
           })}
@@ -140,7 +138,7 @@ export function AppSidebar() {
             const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
             return (
             <SidebarMenuItem key={c.id}>
-              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className="pr-10" render={<Link to={threadPath(c)} />}>
+              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className={need ? "pr-20!" : "pr-10"} render={<Link to={threadPath(c)} />}>
                 {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
                 <span>{chatTitle(c.title)}</span>
               </SidebarMenuButton>

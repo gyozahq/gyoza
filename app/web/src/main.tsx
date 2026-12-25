@@ -13,9 +13,9 @@ const theme = () => document.documentElement.classList.toggle("dark", (localStor
 // In the Mac app the window is glass, and its tint follows the theme picked here.
 if ("__TAURI_INTERNALS__" in window && navigator.platform.startsWith("Mac")) {
   document.documentElement.classList.add("mac")
-  const tint = () => void gyoza.windowTheme(localStorage.getItem("theme") as "light" | "dark" | null)
+  const tint = () => void gyoza.windowTheme(localStorage.getItem("theme") as "light" | "dark" | null ?? null)
   new MutationObserver(tint).observe(document.documentElement, { attributeFilter: ["class"] })
-  tint()
+  if (localStorage.getItem("theme")) tint()
 }
 dark.addEventListener("change", theme)
 theme()
