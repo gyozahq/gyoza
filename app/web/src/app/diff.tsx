@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 
+import { useEscape } from "@/app/shortcuts"
 import { Input } from "@/components/ui/input"
 import { paint, type Token } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
@@ -267,6 +268,7 @@ function Half({ line, side, tokens, marks, onClick }: {
 }
 
 function NoteBox({ line, file, onNote, onClose }: { line: Line; file: string; onNote: (n: Note) => void; onClose: () => void }) {
+  useEscape(true, onClose)
   return (
     <form
       className="sticky left-0 max-w-sm px-3 py-1 font-sans"

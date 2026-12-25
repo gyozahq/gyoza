@@ -8,7 +8,7 @@ import { Autocomplete, rankItems, triggerAt, type PickItem } from "@/app/autocom
 import { useLimits, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
-import { binding, matches, useShortcut } from "@/app/shortcuts"
+import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
 import { SlashList, useSlash, type Slash } from "@/app/slash"
 import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
@@ -149,6 +149,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   }
 
   const slash = useSlash(folder, tool, state.draft)
+  useEscape(open, () => setDismissed(true))
+  useEscape(slash.open, slash.close)
   const [note, setNote] = useState("")
   const fail = (text: string) => { slash.setError(""); setNote(text) }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
 
+import { useEscape } from "@/app/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { Hit } from "@/lib/find"
@@ -17,6 +18,7 @@ type Props = {
 export function ThreadFind({ query, hits, at, onQuery, onStep, onClose }: Props) {
   const box = useRef<HTMLInputElement>(null)
   useEffect(() => { box.current?.focus() }, [])
+  useEscape(true, onClose)
   const label = !query.trim() ? "" : hits.length ? `${at + 1} of ${hits.length}` : "No matches"
   return (
     <div className="flex items-center gap-1">

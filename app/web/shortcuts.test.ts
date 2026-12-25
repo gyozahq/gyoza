@@ -10,7 +10,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 })
 
-const { binding, bindings, format, matches, problem, rebind, reset } = await import("./src/app/shortcuts.ts")
+const { binding, bindings, closeOnEscape, closeTop, format, matches, problem, rebind, reset } = await import("./src/app/shortcuts.ts")
 
 beforeEach(() => {
   store.clear()
@@ -50,4 +50,12 @@ test("a clash is refused and named", () => {
 
 test("a plain letter is refused so typing still works", () => {
   assert.match(problem("search", { code: "KeyA", key: "a", meta: false, shift: false, alt: false }), /Command or Control/)
+})
+
+test("Esc closes what was opened last, and only then has nothing left to close", () => {
+  const closed: string[] = []
+  const find = closeOnEscape(() => { closed.push("find"); find() })
+  const list = closeOnEscape(() => { closed.push("list"); list() })
+  assert.deepEqual([closeTop(), closeTop(), closeTop()], [true, true, false])
+  assert.deepEqual(closed, ["list", "find"])
 })

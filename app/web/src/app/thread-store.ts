@@ -110,12 +110,6 @@ export async function drain(key: string) {
   }
 }
 
-/** Stops this thread's run, or any run if this one is idle. */
-export function stopAny(prefer?: string) {
-  if (prefer && entry(prefer).state.run) return stop(prefer)
-  for (const [key, e] of entries) if (e.state.run) return stop(key)
-}
-
 export function stop(key: string) {
   const e = entry(key)
   const run = e.state.run
