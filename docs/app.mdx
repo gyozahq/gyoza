@@ -13,15 +13,23 @@ Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, 
 
 Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu. `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
 
-## Arrange panes
+## Cut the screen
 
-Open a chat and hover over its top bar. Choose **+** or press `⌘⌥P` to pick a side and add a chat, an agent, Changes, Run or a file. In the Mac app, **Terminal** starts a shell in the thread’s folder. You can also drag a thread or agent from the sidebar onto an edge of a pane.
+Press `⌘D` to cut the current pane to the right, or `⌘⇧D` to cut it down. The **+** in a pane’s top bar does the same as `⌘D`. Cutting works from any page. From Home or another page, it opens the screen of the project the page is about, or the project picked on Home.
 
-Drag a pane by its title to move it. Drag a divider to resize, double-click the title to fill the work area or restore it, and click **×** to close. Chats keep working when you switch panes. Closing a terminal ends its shell.
+The new half asks what goes there. Pick with the arrows and `Enter`, type to filter, or press `Esc` to close it. The list has:
 
-Use `⌘⌥.` to focus the next pane, `⌘⌥` with an arrow to move it, `⌘⌥R` then arrows to resize, `⌘⌥Enter` to fill or restore, and `⌘⌥W` to close. See `⌘/` for the current bindings.
+- **Terminal**, in the Mac app only.
+- A new chat for each installed agent: Claude Code, Codex or Grok Build.
+- **Changes** and **Files**.
+- Recent threads and persistent agents.
+- Saved layouts. Type a name and pick **Save layout** to keep the current one.
 
-Each project remembers its panes and sizes. Restarting opens fresh shells in the saved folders. In **Arrange panes**, name and save a layout, pick a saved name to restore it, or choose **Single view** to return to one chat.
+The first row names the project the new pane opens in. Pick it to choose another, so two projects can sit side by side. Each pane’s top bar then shows its project.
+
+Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, double-click the title to fill the work area or restore it, and click **×** to close. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
+
+Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
 
 Drag the right edge of the sidebar to resize it. **Arrange sidebar** beside Settings lets you reorder or hide Threads, Agents and Projects. Press `⌘B` to hide or show the sidebar.
 

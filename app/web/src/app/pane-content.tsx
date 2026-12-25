@@ -31,7 +31,7 @@ function FileView({ folder, path, pick }: { folder: string; path?: string; pick:
   )
 }
 
-type ToolPane = Exclude<Pane, { kind: "page" }>
+type ToolPane = Exclude<Pane, { kind: "page" | "empty" }>
 
 export function PaneContent({ pane, replace, wide }: { pane: ToolPane; replace: (p: Pane) => void; wide: boolean }) {
   if (pane.kind === "terminal") return desktop && <Suspense fallback="Opening shell…"><Terminal folder={pane.folder} /></Suspense>

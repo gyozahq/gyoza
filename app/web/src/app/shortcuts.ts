@@ -4,10 +4,11 @@ import { useEffect, useRef, useSyncExternalStore } from "react"
 export type Chord = { code: string; key: string; meta: boolean; shift: boolean; alt: boolean }
 
 export type ActionId =
-  | "paneMenu" | "paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
+  | "paneCutRight" | "paneCutDown" |"paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
   | "modelMenu" | "accessMenu" | "newThread" | "search" | "settings" | "sidebar"
-  | "recall" | "ask" | "back" | "forward" | "send" | "newline"
+  | `screen${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
+  | "recall" |"ask" | "back" | "forward" | "send" | "newline"
 
 export type Action = {
   id: ActionId
@@ -39,7 +40,8 @@ export const ACTIONS: Action[] = [
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },
-  { id: "paneMenu", title: "Arrange panes", chord: chord("KeyP", "p", { meta: true, alt: true }) },
+  { id: "paneCutRight", title: "Cut pane to the right", chord: chord("KeyD", "d", { meta: true }) },
+  { id: "paneCutDown", title: "Cut pane down", chord: chord("KeyD", "d", { meta: true, shift: true }) },
   { id: "paneNext", title: "Focus next pane", chord: chord("Period", ".", { meta: true, alt: true }) },
   { id: "paneFill", title: "Fill or restore pane", chord: chord("Enter", "Enter", { meta: true, alt: true }) },
   { id: "paneClose", title: "Close pane", chord: chord("KeyW", "w", { meta: true, alt: true }) },
@@ -48,7 +50,9 @@ export const ACTIONS: Action[] = [
   { id: "paneRight", title: "Move pane right", chord: chord("ArrowRight", "ArrowRight", { meta: true, alt: true }) },
   { id: "paneUp", title: "Move pane up", chord: chord("ArrowUp", "ArrowUp", { meta: true, alt: true }) },
   { id: "paneDown", title: "Move pane down", chord: chord("ArrowDown", "ArrowDown", { meta: true, alt: true }) },
-  { id: "recall", title: "Recall last message", about: "In an empty message box.", chord: chord("ArrowUp", "ArrowUp") },
+  ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n): Action => (
+    { id: `screen${n}`, title: `Open project ${n}'s screen`, chord: chord(`Digit${n}`, `${n}`, { meta: true }) })),
+  { id: "recall",title: "Recall last message", about: "In an empty message box.", chord: chord("ArrowUp", "ArrowUp") },
   { id: "back", title: "Back", chord: chord("BracketLeft", "[", { meta: true }) },
   { id: "forward", title: "Forward", chord: chord("BracketRight", "]", { meta: true }) },
   { id: "send", title: "Send", chord: chord("Enter", "Enter"), fixed: true },
@@ -105,7 +109,7 @@ const NAMES: Record<string, string> = {
 
 /** How a binding is shown: ⌘⇧] on a Mac, Ctrl+Shift+] elsewhere. */
 export function format(c: Chord) {
-  const name = NAMES[c.code] ?? NAMES[c.key] ?? (c.code.startsWith("Key") ? c.code.slice(3) : c.key.length === 1 ? c.key.toUpperCase() : c.key)
+  const name = NAMES[c.code] ?? NAMES[c.key] ?? (/^(Key|Digit)/.test(c.code) ? c.code.replace(/^(Key|Digit)/, "") : c.key.length === 1 ? c.key.toUpperCase() : c.key)
   if (mac) return `${c.meta ? "⌘" : ""}${c.alt ? "⌥" : ""}${c.shift ? "⇧" : ""}${name}`
   return [c.meta && "Ctrl", c.alt && "Alt", c.shift && "Shift", name].filter(Boolean).join("+")
 }

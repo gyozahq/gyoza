@@ -37,6 +37,7 @@ function useHere(): { about: string; name: string; ideas: string[] } {
     const title = chatTitle(chats.find((c) => c.id === id)?.title)
     return { about: `the thread ${id} (${title})`, name: "this thread", ideas: ["Sum this up", "Add a ticket for what is left", "Have I solved this before?"] }
   }
+  if (page === "screen") return { about: `the split screen of project ${id}`, name: id.split("/").pop() || "this screen", ideas: ["What is running?", "What needs me today?"] }
   if (page === "agent") return { about: `the persistent agent ${id}`, name: id, ideas: ["What has it done lately?", "Is it stuck?", "Pause it"] }
   if (page === "agents") return { about: "the Agents page", name: "your agents", ideas: ["What is everyone doing?", "Is anyone stuck?"] }
   if (page === "memory") return { about: "the Memory page", name: "your memory", ideas: ["How do I like replies written?", "What do you know about my projects?"] }
@@ -149,7 +150,7 @@ export function Ask() {
     send(words.trim())
   }
   // Pages that already have a message box keep the bottom of the screen for it.
-  const boxed = pathname === "/" || /^\/(thread|agent)\//.test(pathname)
+  const boxed = pathname === "/" || /^\/(thread|agent|screen)\//.test(pathname)
   if (!open && boxed && !run) return null
   if (!open) return (
     <button type="button" onPointerDown={(e) => { e.preventDefault(); openAsk() }} onClick={openAsk}
