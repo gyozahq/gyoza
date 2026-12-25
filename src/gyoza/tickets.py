@@ -100,6 +100,8 @@ def begin(tid: str) -> dict:
     if not t["copy"] or not Path(t["copy"]).exists():
         c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
+    with _change() as d:
+        _find(d, tid).pop("pid", None)  # left by an earlier run; `run` sets its own
     return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
 
 
@@ -123,7 +125,7 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             kept = old["session"] if chat in ("", old["chat"]) else ""
             threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
         worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
-        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(),
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(), pid=0,
                  status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
     return t
 
@@ -140,7 +142,8 @@ def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
         if t := mine(d):
             threads = _threads(t)
             threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
-            t.update(threads[tool], agent=tool, threads=threads, updated=time.time())
+            # pid is this run's process while it goes, so a long run is not taken for a stopped one.
+            t.update(threads[tool], agent=tool, threads=threads, pid=0 if run else os.getpid(), updated=time.time())
             if run:
                 t.setdefault("runs", []).append(run)
 
@@ -212,10 +215,12 @@ def _old_session(chat_id: str) -> str:
     return ""
 
 
-def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "") -> int:
+def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "",
+        without: list[str] | None = None) -> int:
     """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
     `gyoza chat`. It resumes the stored session when that is the cheaper way. A new thread on a ticket
-    with earlier work, by another agent or the same one, gets the ticket and the work so far."""
+    with earlier work, by another agent or the same one, gets the ticket and the work so far.
+    A new Claude thread starts without outside connectors unless `without` says otherwise."""
     from . import chat
 
     t = _find(_load(), tid)
@@ -229,7 +234,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     worked = bool(threads)
     first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads, **({"model": model} if model else {}))
+        _find(d, tid).update(mine, agent=tool, threads=threads, pid=os.getpid(), **({"model": model} if model else {}))
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -253,7 +258,8 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
 
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
-    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access)
+    code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
+                     without=["connectors"] if without is None else without)
     last = stream.last
     end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
     return code

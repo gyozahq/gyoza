@@ -27,7 +27,7 @@ SHIM = """<script>(() => {
   const own = {
     tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
     tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
-    threads_projects: () => ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
+    threads_projects: ({ older }) => older ? ["view", "projects", "--all"] : ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
   };
   async function invoke(cmd, opts = {}) {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
@@ -59,7 +59,8 @@ def allowed(args: list) -> bool:
     return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
-            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"])
+            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
+                            ["agent", "resume"], ["agent", "set"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["remove"]))
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])

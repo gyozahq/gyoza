@@ -1,0 +1,53 @@
+---
+title: Threads and projects
+---
+
+- A **thread** is one Claude Code or Codex chat, read from the files those tools write. Gyoza keeps no second copy.
+- A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
+- A chat in a ticket's copy counts under the original repo.
+- Temporary and Gyoza folders are left out, except ticket and thread copies.
+- **My threads** shows the last 60 days. **Show older** adds all dates, including projects with only older threads. In one project's list, it adds that project's older threads.
+- `⌘K` and 3 or more characters searches what was said, across all dates.
+- A chat written in the last 30 seconds shows **live**.
+
+## A message, to merge
+
+```mermaid
+flowchart TD
+  A[Send] --> B[Snapshot folder]
+  B --> C[Write knowledge into folder]
+  C --> D[Run claude or codex]
+  D --> E[Review Changes]
+  E --> F[Commit]
+  F --> G{Own copy?}
+  G -- yes --> H[Merge into project]
+  G -- no --> I[Done]
+```
+
+## Access levels
+
+No level asks for approval mid-run.
+
+| Level | Claude Code | Codex |
+| --- | --- | --- |
+| Plan | plan mode | read-only |
+| Edit files (default) | sandbox, stays in the folder | workspace-write |
+| Full access | no checks | no sandbox |
+
+## Safety
+
+- **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch.
+- **Rewind to here:** restores files to before that message and deletes files made since. Click twice. Git repos only; commits and ignored files stay.
+- **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.
+
+## Code
+
+`chat.py`, `git.py`, `local.py`, `images.py`; app: `threads.rs`, `images.rs`.
+
+## Check it
+
+```bash
+uv run gyoza view projects
+uv run gyoza view projects --all
+uv run gyoza chat claude . "Say hello" --access plan   # uses your plan
+```

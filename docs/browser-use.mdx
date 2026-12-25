@@ -1,0 +1,35 @@
+---
+title: Browser use
+---
+
+A Claude thread can open pages in your Chrome, read them, click and type. Off by default.
+
+## Use
+
+- **Model menu → Browser → On.** Kept per thread. The model button shows **Browser on**.
+- Actions show as steps, with screenshots when Claude takes them.
+- The stop button ends the run. What was done in the browser stays done.
+
+## Needs
+
+Chrome or another Chromium browser, the Claude in Chrome extension, and a direct Anthropic plan signed in with `/login`. No API keys. See [Claude Code with Chrome](https://code.claude.com/docs/en/chrome).
+
+## Safety
+
+- It is your real Chrome, with your sign-ins.
+- The thread runs in Claude's `auto` mode, which blocks risky actions, also in place of **Full access**. **Plan** stays.
+- A run cannot stop to ask you. An action that needs your answer does not happen.
+
+## Support
+
+| Agent | Browser | Desktop apps |
+| --- | --- | --- |
+| Claude Code | [Yes](https://code.claude.com/docs/en/chrome) | No: [computer use](https://code.claude.com/docs/en/computer-use) does not run non-interactively |
+| Codex | No switch yet | No switch yet |
+| Grok Bot | No switch yet | No switch yet |
+
+Browser connectors you added to an agent yourself are not affected by the switch.
+
+## Code
+
+`chat.py` (`command`); `app.js` (`setBrowser`, `openThread`).

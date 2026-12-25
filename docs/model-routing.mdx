@@ -1,0 +1,22 @@
+---
+title: Model routing
+---
+
+Nothing routes automatically.
+
+| Work | Model |
+| --- | --- |
+| App thread | your pick, remembered per tool |
+| `gyoza chat` | `--model`, `--effort`, else tool default |
+| Ticket | its model, else Claude `sonnet`, Codex default |
+| Persistent agent | its model, else the same as tickets |
+| Curator and tests | `KF_MODEL` (setup sets your plan, e.g. `claude-code`); `gyoza run --judge` for the judge |
+| Chat reader | `KF_READER_MODEL`, else `KF_MODEL` |
+| Memory folding | `KF_DREAM_MODEL`, else `KF_MODEL` |
+| Screening (optional) | `raven-1`, with `OPENROUTER_API_KEY` |
+
+`KF_MODEL` also takes `claude-code:sonnet`, or an API provider's model.
+
+Code: `src/gyoza/tickets.py` (`model_for`), `chat.py` (`models`).
+
+Check: `uv run gyoza view models`.

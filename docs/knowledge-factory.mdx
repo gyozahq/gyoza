@@ -1,0 +1,51 @@
+---
+title: Knowledge factory
+---
+
+## Levels
+
+| In the app | Stored as | Read by | Approved by |
+| --- | --- | --- | --- |
+| Me | `person:`, `agent:` | you and your agents | you |
+| Project | `project:` (repo name) | anyone in that repo | listed owners, else anyone |
+| Workspace | `org`, `team:` | everyone, or a team | listed owners (a team: else its members) |
+
+Each level is a Context Hub repo; each write is a version. Agents load `production`. Tested changes wait in `staging`. People are anonymous labels.
+
+## What gets written
+
+Workflows (as skills), domain notes, standard work (rules for every task) and goals. Facts and preferences go to [memory](/memory).
+
+## Rules for writing
+
+A reader notes corrections, frustration, repeats, preferences and routines. The curator writes; code checks:
+
+- Cites evidence it was shown, which every reader may see.
+- No duplicated lines.
+- Shared levels need two kinds of support, else it waits unread and is dropped after 14 days.
+- Per level: 8 workflows, 6 domains, 10 rules.
+
+## Tests and approval
+
+The nightly run replays past cases with old and new knowledge. Better goes to `staging`, worse is rolled back, a tie is your call. A test over 300,000 tokens needs your yes; on a plan one case is about 312,000, so tests wait.
+
+Approve in **What it learned**, with `gyoza approve test|live SCOPE`, or ask your agent. Approving an untested change skips its test. `KF_APPROVAL=auto` skips approval.
+
+## Loading
+
+Live knowledge is written into `CLAUDE.md` or `AGENTS.md` (in git: `CLAUDE.local.md` or `AGENTS.override.md`) and the skills folder. Your own text stays. With `KF_UNTESTED=1`, your level loads new lessons the same day, marked untested.
+
+## Code
+
+knowledge-factory `loop.py`, `reader.py`, `curator.py`, `checks.py`, `replay.py`, `hub.py`, `people.py`, `sync.py`; here `src/gyoza/knowledge.py`.
+
+<Note>
+These pages describe knowledge-factory `7e097df` (a new install). This repo's `uv.lock` pins the older `700ce3f`, without the Project level or the waiting list.
+</Note>
+
+## Check it
+
+```bash
+uv run gyoza status         # levels and versions
+uv run gyoza view lessons   # tested or untested
+```

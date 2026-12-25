@@ -1,0 +1,61 @@
+---
+title: Persistent agents
+---
+
+## A turn
+
+1. Your knowledge is written into the workspace.
+2. A **lead** reads the goal, last 30 log entries, file list, other agents and new messages.
+3. It writes a note and at most 3 tasks.
+4. A fresh **worker** does each, in order. A task can instead message another agent.
+5. All of it is logged.
+
+## State
+
+In `~/.gyoza/agents/NAME/`:
+
+- `agent.json`: goal, interval, plan, model, template, last and next turn, last good turn, error, plan limit, failure count.
+- `log.jsonl`: messages, lead notes, worker results.
+- `workspace/`: the agent's files.
+
+A `--template` folder adds `instructions.md` and `skills/` to the lead.
+
+## Schedule
+
+Default every 60 minutes. After a failure: retry in 5 minutes once, then the usual interval. At a plan limit: a minute after the reset.
+
+`gyoza setup` runs due agents every 15 minutes, app closed (log: `~/.gyoza/daytime.log`). Without it, the open app does.
+
+## Limits
+
+- Time: lead 30 minutes, worker 20.
+- Kept from a worker: last 4,000 characters.
+- Claude workers: read, write, edit, search, web. No shell. Codex workers write only in the workspace.
+- No token budget.
+- Lead and workers are not saved as chats, so nothing is learned from them.
+
+## Project lead
+
+An agent with a project works that project's [tickets](/tickets). Make one with `gyoza agent new NAME --project FOLDER` or **Add a lead** on the project page. A project has one lead. There is no workspace lead.
+
+A turn reads the queue and your messages. The model then picks:
+
+1. **Review** one finished ticket. The lead commits it and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes.
+2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
+3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
+
+It never pushes unless you allow it with `--push on` or on the project page. `gyoza agent pause NAME` and `resume` stop and start its schedule.
+
+## Use
+
+```bash
+uv run gyoza agent new repo-watch --goal "Track new issues" --every 180
+uv run gyoza agent say repo-watch "Start with bugs"   # runs a turn
+uv run gyoza agent turn                               # all due agents
+uv run gyoza agent model repo-watch opus              # default: sonnet on Claude
+uv run gyoza view agents
+```
+
+## Code
+
+`src/gyoza/agents.py`, `lead.py`; `cli.py` (`agent`, `daytime`); the open-app loop is in `main.rs`.

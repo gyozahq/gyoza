@@ -75,6 +75,13 @@ struct Data {
     other: Map<String, Value>,
 }
 
+impl Ticket {
+    /// A field only the Python side writes, such as `runs`.
+    pub fn other(&self, name: &str) -> &Value {
+        self.other.get(name).unwrap_or(&Value::Null)
+    }
+}
+
 impl Data {
     fn find(&mut self, id: &str) -> Result<&mut Ticket> {
         self.items.iter_mut().find(|t| t.id.eq_ignore_ascii_case(id)).ok_or_else(|| format!("No ticket {id}."))
@@ -193,6 +200,11 @@ impl Tickets {
             fields.copy = Some(made.path);
             fields.branch = Some(made.branch);
         }
+        self.change(|d| {
+            // A process id left by an earlier command line run.
+            d.items.iter_mut().filter(|x| x.id == t.id).for_each(|x| drop(x.other.remove("pid")));
+            Ok(())
+        })?;
         let ticket = self.set(id, fields)?;
         Ok(Begun { prompt: prompt(&ticket), ticket })
     }

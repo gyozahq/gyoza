@@ -1,0 +1,40 @@
+---
+title: Overview
+---
+
+Gyoza is a Mac app and a `gyoza` command on top of Claude Code and Codex, on your own plans.
+
+- [Threads and projects](/threads-and-projects): your chats in one place.
+- [Tickets](/tickets): work that runs in its own copy of a repo.
+- [Persistent agents](/persistent-agents): one goal, worked on a schedule.
+- [Knowledge factory](/knowledge-factory): lessons from your chats.
+
+## Set up
+
+Paste into Claude Code or Codex:
+
+```text
+Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
+```
+
+You give an email and a LangSmith API key. Setup:
+
+1. Writes `~/.knowledge-factory/kf.toml`.
+2. Connects Claude Code, Codex and OpenCode: knowledge tools and LangSmith tracing.
+3. Schedules a nightly run, and a run every 15 minutes (learn, then agent turns).
+
+Codex: type `/hooks` once and trust the LangSmith hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).
+
+The Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build`.
+
+## Where your data is
+
+- Chats: files Claude Code and Codex write on your Mac, plus traces in your LangSmith.
+- Knowledge and memory: your LangSmith Context Hub.
+- Everything else: `~/.gyoza/`.
+
+## Check it
+
+```bash
+uv run gyoza setup --dry-run --email you@example.com --nightly
+```

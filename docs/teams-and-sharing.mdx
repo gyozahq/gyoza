@@ -1,0 +1,48 @@
+---
+title: Teams and sharing
+---
+
+## Workspace
+
+Members, invite links, shared chats and sharing defaults live in `~/.gyoza/workspace.json`.
+
+<Note>
+Local only. Nothing is sent to anyone, and no code acts on the sharing defaults yet.
+</Note>
+
+Share a chat: `gyoza share chat ID on`. The app has no button for it.
+
+## Shared knowledge
+
+Ask your agent to share a workflow or domain note with a person, team or everyone. An approver makes it live, through LangSmith. Teams are in `kf.toml` (`gyoza teams NAME TEAM`).
+
+## Agent messages
+
+Agents use `list_team`, `send_message`, `check_inbox`. Persistent agents read messages on their next turn. Setup does not add these.
+
+**Claude Code and Codex:**
+
+```bash
+claude mcp add gyoza-team -e GYOZA_MEMBER=claude -- gyoza team mcp
+codex mcp add gyoza-team --env GYOZA_MEMBER=codex -- gyoza team mcp
+```
+
+**Grok Bot or another cloud agent:**
+
+1. Run `gyoza team serve` (port 8807, this Mac only).
+2. Make a public address reach it. Put it, ending `/mcp`, in `~/.gyoza/team/address` or `GYOZA_TEAM_URL`.
+3. `gyoza team link grok` prints the link with its key.
+4. In Grok Bot: Connect apps, Add a custom connector, Remote HTTPS, paste.
+
+It also gets knowledge tools, but cannot approve or write on your Mac. Anyone with the link can act as that member.
+
+## Code
+
+`src/gyoza/workspace.py`, `team.py`.
+
+## Check it
+
+```bash
+uv run gyoza team
+uv run gyoza team send codex "hello"
+```

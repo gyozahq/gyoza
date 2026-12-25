@@ -1,0 +1,59 @@
+---
+title: Tickets
+---
+
+```mermaid
+stateDiagram-v2
+  todo: To do
+  [*] --> todo
+  todo --> Doing: Start
+  Doing --> Review: finished, or changed something
+  Doing --> todo: failed, no changes
+  Review --> Doing: reply or run again
+  Review --> Done: merge
+```
+
+- Ids come from the folder name, like `APP-3`. You can set any state by hand.
+- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock.
+- A failed run leaves a note, such as a plan limit.
+- The page saves as you edit. A ticket with a thread opens the thread.
+- Rows show total tokens, cost at list price and run time.
+
+## Copy
+
+**Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed.
+
+## Merge
+
+1. **Commit** in the Changes panel.
+2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
+3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
+
+**Open pull request** pushes the branch and uses `gh`. The ticket stays open.
+
+## Run without the app
+
+`gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
+
+- Codex: always.
+- Claude: last reply under an hour old, or session up to 80,000 tokens.
+
+Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply.
+
+This command does not write fresh knowledge into the copy. The app does.
+
+## Model
+
+A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`, Codex its default.
+
+## Code
+
+`src/gyoza/tickets.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
+
+## Check it
+
+```bash
+uv run gyoza tickets add . "Try" "Add one line to the README"
+uv run gyoza tickets list .
+cd app/src-tauri && cargo test   # app and command writing at once
+```

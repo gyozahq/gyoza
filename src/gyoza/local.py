@@ -13,7 +13,7 @@ from pathlib import Path
 from knowledge_factory import importer
 from knowledge_factory.sync import START
 
-from . import tickets
+from . import images, tickets
 
 ADDED = Path.home() / ".gyoza" / "projects.jsonl"
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
@@ -77,10 +77,14 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
-def chats(days: int = 60, since: float = 0) -> list[dict]:
-    """Every Claude Code and Codex chat from the last `days`, newest first.
+def chats(days: int | None = 60, since: float = 0) -> list[dict]:
+    """Every Claude Code and Codex chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
-    found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
+    if days is None:
+        found = ([(p, "claude") for p in importer.ROOT.glob("*/*.jsonl")]
+                 + [(p, "codex") for p in importer.CODEX_ROOT.glob("*/*/*/*.jsonl")])
+    else:
+        found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     return sorted(out, key=lambda c: -c["time"])
 
@@ -107,7 +111,7 @@ def live() -> list[dict]:
     return chats(1, time.time() - LIVE)
 
 
-def projects(days: int = 60) -> list[dict]:
+def projects(days: int | None = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
     by: dict[str, list] = {}
     for c in chats(days):
@@ -155,16 +159,56 @@ def _secs(stamp) -> float:
         return 0.0
 
 
-def _turn(time, request, cwd="") -> dict:
-    return {"time": time, "end": time, "request": request, "cwd": cwd, "steps": [], "tokens": 0}
+def _turn(time, request, cwd="", pics=()) -> dict:
+    """`pics` are images inside the message itself, used when it does not list them as attached files."""
+    request, listed = images.attached(request)
+    return {"time": time, "end": time, "request": request, "images": listed or list(pics), "cwd": cwd, "steps": [], "tokens": 0, "cached": 0, "out": 0}
+
+
+def _add_images(step: dict, t: dict, result, stamp, shown: set) -> None:
+    said = [step["input"], step.get("out", "")]
+    if pics := images.of_step(said, result, t["cwd"], _secs(t["time"]), _secs(stamp), shown):
+        step["images"] = pics
 
 
 def _finish(out: list[dict]) -> list[dict]:
-    """Adds how long each turn took, from its first to its last record."""
+    """Adds how long each turn took, from its first to its last record, and the images its closing text names."""
     for t in out:
         a, b = _secs(t["time"]), _secs(t.pop("end"))
         t["ms"] = int((b - a) * 1000) if a and b > a else 0
+        last = next((s for s in reversed(t["steps"]) if s["t"] == "text"), None)
+        if last and (pics := images.written(last["text"], t["cwd"], a, b)):
+            last["images"] = pics
     return out
+
+
+def hook_lines(said: str) -> set[str]:
+    """The lines a session-start hook told the model, from its plain or JSON output."""
+    try:
+        said = json.loads(said)["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        pass
+    lines = (importer.clean(x).strip().strip("`") for x in str(said).splitlines())
+    return {x for x in lines if len(x) >= 20}  # short lines could be anyone's words
+
+
+def split_setup(text: str, hooked: set[str]) -> tuple[str, str]:
+    """A reply split into the hook lines it opens by repeating, with or without a code fence, and the rest."""
+    lines = text.splitlines()
+    key = lambda x: importer.clean(x).strip().strip("`")
+    copied, found, fenced, end = [], [], False, 0
+    for i, line in enumerate(lines):
+        if line.strip().startswith("```"):
+            if not fenced and not (i + 1 < len(lines) and key(lines[i + 1]) in hooked):
+                break
+            fenced = not fenced
+        elif key(line) in hooked:
+            found.append(line.strip().strip("`"))
+        elif line.strip():
+            break
+        if not fenced and line.strip():
+            copied, end = list(found), i + 1
+    return ("\n".join(copied), "\n".join(lines[end:]).strip()) if copied else ("", text)
 
 
 def _claude_turns(path: Path) -> list[dict]:
@@ -172,19 +216,29 @@ def _claude_turns(path: Path) -> list[dict]:
     (input, output, and for edits the changed lines)."""
     out: list[dict] = []
     calls: dict[str, dict] = {}
+    hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
+    shown: set = set()
+    counted: dict = {}  # by message id
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
+        a = d.get("attachment") or {}
+        if a.get("hookEvent") == "SessionStart":
+            c = a.get("content") or ""
+            hooked |= hook_lines("\n".join(map(str, c)) if isinstance(c, list) else c)
         if d.get("isSidechain") or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
             continue
         msg, stamp = d.get("message") or {}, d.get("timestamp")
         content = msg.get("content")
         if d["type"] == "user":
             text = importer.clean(importer._text(content))
-            if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
-                out.append(_turn(stamp, text, d.get("cwd", "")))
+            blocks = content if isinstance(content, list) else []
+            pics = images.inline([b for b in blocks if isinstance(b, dict) and b.get("type") == "image"])
+            if (text or pics) and not text.startswith(("<command-", "<local-command", "Caveat:")):
+                out.append(_turn(stamp, text, d.get("cwd", ""), pics))
+                shown = images.known(out[-1]["images"])
                 continue
             for b in content if isinstance(content, list) else []:
                 k = calls.get(b.get("tool_use_id")) if isinstance(b, dict) and b.get("type") == "tool_result" else None
@@ -193,6 +247,7 @@ def _claude_turns(path: Path) -> list[dict]:
                 c = b.get("content")
                 k["out"] = trim(c if isinstance(c, str) else importer._text(c))
                 k["error"] = bool(b.get("is_error"))
+                _add_images(k, out[-1], c, stamp, shown)
                 r = d.get("toolUseResult")
                 if isinstance(r, dict) and r.get("structuredPatch"):
                     k["patch"] = trim([ln for h in r["structuredPatch"] for ln in [f"@@ {h.get('oldStart', '')}"] + h.get("lines", [])][:400], 400)
@@ -203,15 +258,27 @@ def _claude_turns(path: Path) -> list[dict]:
                 if not isinstance(b, dict):
                     continue
                 if b.get("type") == "text" and (x := importer.clean(b.get("text", ""))):
-                    t["steps"].append({"t": "text", "text": x})
+                    setup, x = split_setup(x, hooked)
+                    hooked.clear()
+                    if setup:
+                        t["steps"].append({"t": "setup", "text": setup})
+                    if x:
+                        t["steps"].append({"t": "text", "text": x})
                 elif b.get("type") == "thinking" and (x := importer.clean(b.get("thinking", ""))):
                     t["steps"].append({"t": "think", "text": x})
                 elif b.get("type") == "tool_use":
                     k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
                     calls[b.get("id")] = k
                     t["steps"].append(k)
-            u = msg.get("usage") or {}
-            t["tokens"] += sum(int(u.get(k, 0) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+            if u := msg.get("usage"):
+                n = lambda k: int(u.get(k, 0) or 0)  # noqa: E731
+                now = (n("input_tokens") + n("cache_creation_input_tokens") + n("output_tokens"), n("cache_read_input_tokens"), n("output_tokens"))
+                # Each block of a reply is its own line with the same counts, so a call is counted once.
+                before = counted.get(msg.get("id"), (0, 0, 0))
+                if msg.get("id"):
+                    counted[msg["id"]] = now
+                for key, a, b in zip(("tokens", "cached", "out"), now, before):
+                    t[key] += a - b
     return _finish(out)
 
 
@@ -223,8 +290,10 @@ def _codex_turns(path: Path) -> list[dict]:
     older ones only hold the scripts the agent ran, so commands are read out of those."""
     out: list[dict] = []
     calls: dict[str, list] = {}
+    shown: set = set()
     cwd = ""
     items = '"item_completed"' in path.read_text(errors="replace")
+    last = None
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
@@ -236,10 +305,13 @@ def _codex_turns(path: Path) -> list[dict]:
             cwd = p.get("cwd", "")
             continue
         if d.get("type") == "response_item" and kind == "message" and p.get("role") in ("user", "assistant"):
-            text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
+            text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict))
+            text = importer.clean(re.sub(r"(?m)^</?image(?: name=\[[^>]*)?>$\n?", "", text))  # Codex puts these around each image
             if p["role"] == "user":
-                if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
-                    out.append(_turn(stamp, text, cwd))
+                pics = images.inline(p.get("content"))
+                if (text or pics) and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                    out.append(_turn(stamp, text, cwd, pics))
+                    shown = images.known(out[-1]["images"])
             elif out and text:
                 out[-1]["steps"].append({"t": "text", "text": text})
         if not out:
@@ -250,11 +322,16 @@ def _codex_turns(path: Path) -> list[dict]:
         if d.get("type") == "event_msg" and kind == "task_complete" and p.get("error"):
             steps.append({"t": "text", "text": importer.clean(p["error"].get("message", ""))})
         elif d.get("type") == "event_msg" and kind == "token_count":
-            u = (p.get("info") or {}).get("last_token_usage") or {}
-            t["tokens"] += int(u.get("input_tokens", 0)) - int(u.get("cached_input_tokens", 0)) + int(u.get("output_tokens", 0))
+            info = p.get("info") or {}
+            u, total = info.get("last_token_usage"), info.get("total_token_usage")
+            if u and (total is None or total != last):  # else the same count reported again
+                last, cached, made = total, int(u.get("cached_input_tokens", 0)), int(u.get("output_tokens", 0))
+                t["tokens"] += int(u.get("input_tokens", 0)) - cached + made
+                t["cached"] += cached
+                t["out"] += made
         elif items and d.get("type") == "event_msg" and kind == "item_completed":
             it = p.get("item") or {}
-            k = it.get("type")
+            k, had = it.get("type"), len(steps)
             if k == "CommandExecution":
                 cmd = it.get("command")
                 steps.append({"t": "tool", "name": "shell", "input": {"command": trim(cmd[-1] if isinstance(cmd, list) else str(cmd))},
@@ -271,6 +348,13 @@ def _codex_turns(path: Path) -> list[dict]:
                               "error": it.get("status") == "failed"})
             elif k == "ImageView":
                 steps.append({"t": "tool", "name": "view image", "input": {"path": str(it.get("path", "")).removeprefix("file://")}})
+            if len(steps) > had:
+                _add_images(steps[-1], t, it.get("result"), stamp, shown)
+            if k == "ImageView":  # shown even if the file is older than this turn
+                seen = images.known([steps[-1]["input"]["path"]]) - shown
+                shown |= seen
+                if seen:
+                    steps[-1]["images"] = [path for path, _ in seen]
         elif not items and d.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
             raw = str(p.get("arguments") or p.get("input") or "")
             found = []
@@ -297,6 +381,7 @@ def _codex_turns(path: Path) -> list[dict]:
             text = o if isinstance(o, str) else "\n".join(b.get("text", "") for b in o or [] if isinstance(b, dict))
             if found := calls.get(p.get("call_id")):
                 found[-1]["out"] = trim(text)
+                _add_images(found[-1], t, o, stamp, shown)
     return _finish(out)
 
 
@@ -333,7 +418,7 @@ def _said(o: dict) -> list[str]:
     return [t for t in items if t and not t.lstrip().startswith("<")]
 
 
-def search(query: str, days: int = 60, limit: int = 30) -> list[dict]:
+def search(query: str, days: int | None = None, limit: int = 30) -> list[dict]:
     """Chats whose words contain the query, newest first, each with the matching passage."""
     q = query.strip().lower()
     if len(q) < 2:

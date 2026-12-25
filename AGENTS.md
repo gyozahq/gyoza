@@ -7,10 +7,12 @@ Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step)
 - `app/ui/`: the app. `index.html`, one `app.js` (pages are functions routed by `location.hash`), `style.css`, `settings.css`.
 - `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
   `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
-  `threads.rs` reads chats the way `local.py` does, which the command line still uses: change both together.
+  `usage.rs` counts tokens and cost from the chat files; its list prices are at the top.
+  `threads.rs` and `images.rs` read chats the way `local.py` and `images.py` do, which the command line still uses: change both together.
 
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
+- A change to how the harness behaves updates its page in `docs/` in the same commit. Preview: `npx mint dev` from `docs/` (Node 22.20+, not 25); check links: `npx mint broken-links`.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
 - Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
 - Rust test: `cargo test` in `app/src-tauri` (needs `python3`, and `uv sync` run once in the repo).

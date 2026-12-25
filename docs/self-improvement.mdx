@@ -1,0 +1,33 @@
+---
+title: Learning loop
+---
+
+```mermaid
+flowchart TD
+  A[Chats] --> B[Curator writes lesson]
+  F[That was wrong / flag_knowledge] --> B
+  B --> C[Night test]
+  C -- worse --> X[Rolled back]
+  C -- better or tie --> D[You approve]
+  D --> E[Agents load it]
+  E --> A
+```
+
+- Chats come from LangSmith traces, or local files if tracing drops them.
+- Every 15 minutes `gyoza watch` writes untested lessons.
+- Nightly `gyoza run` reviews, tests and folds memory.
+- Token limits: nightly 200,000 (or half of what it read, if less), watch 150,000.
+
+No run files a ticket by itself. You or an agent with a shell adds it.
+
+## Check it
+
+```bash
+uv run gyoza watch          # uses your plan
+uv run gyoza view curator
+uv run gyoza metrics        # problems per chat, by week
+```
+
+Logs: `watch.log`, `nightly.log` in `~/.knowledge-factory/`.
+
+Past chats: `uv run kf import claude --days 14` previews, `--send` uploads.

@@ -56,8 +56,18 @@ const ended = new Map(); // agent name -> "done" or "blocked", shown for a short
 function agentState(a) {
   if (running.has(a.name)) return "run";
   if (ended.has(a.name)) return ended.get(a.name);
-  return a.last && Date.now() / 1000 > a.last + a.every * 60 ? "due" : "";
+  if (a.error) return "blocked";
+  return a.next && Date.now() / 1000 > a.next ? "due" : "";
 }
+// A time of day, with the date if it is not today.
+const clock = (t) => {
+  const d = new Date(t * 1000), time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+// An agent's state in plain words: why its last turn failed, its last good turn, and its next one.
+const failure = (a) => (a.error && !running.has(a.name) ? `failed: ${a.limit ? `limit until ${clock(a.limit)}` : a.error.split("\n")[0]}` : "");
+const goodText = (a) => (a.good ? `last good ${clock(a.good)}` : "no good turn yet");
+const nextText = (a) => (running.has(a.name) ? "working now" : a.paused ? "paused" : !a.next ? "not started" : a.next <= Date.now() / 1000 ? "next turn due now" : `next turn ${clock(a.next)}`);
 
 // ---------- Markdown: escape first, then a small safe subset ----------
 const BLOCK = /^\s*(```|\||[-*+]\s|\d+\.\s|#{1,6}\s|&gt;|(-{3,}|\*{3,})\s*$)/;
@@ -150,6 +160,12 @@ async function loadSide() {
   plans().then(drawMe);
 }
 
+// Turns run in the background, so the agents' state is read again each minute.
+async function loadAgents() {
+  if (document.hidden) return;
+  try { data.agents = await json(["view", "agents"]); drawSide(); } catch {}
+}
+
 // Marks the threads being written right now, whoever started them. A thread not seen before reloads the projects.
 let liveIds = "";
 async function markLive() {
@@ -187,7 +203,7 @@ function currentProject() {
 }
 
 // Every thread across projects, newest first, with its project.
-const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
+const threadList = (projects = data.projects || []) => projects.flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
@@ -217,11 +233,14 @@ function projectsHtml() {
         || `<span class="pt none">No threads yet</span>`}${cs.length > 5 ? `<a class="pt more" href="#/threads/p/${i}">All ${cs.length}</a>` : ""}</div>` : ""}</div>`;
   }).join("") || `<div class="side-empty">No projects yet</div>`;
 }
+// An agent in the sidebar, with its state under its name.
+const agentRow = (a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}`
+  + `${failure(a) ? `<small class="err" title="${esc(failure(a))}">${esc(failure(a))}</small>` : ""}<small>${esc(goodText(a))}</small><small>${esc(nextText(a))}</small></span></a>`;
 // The persistent agents, each with its own gyoza, under the projects.
 function crewHtml() {
   const as = data.agents || [];
   return `<div class="head"><a href="#/agents">Agents</a><a class="plus" href="#/agents/new" title="New agent">+</a></div>`
-    + (as.map((a, i) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a, i)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+    + (as.map(agentRow).join("")
       || `<a class="sn" href="#/agents/new"><span class="lbl">Make an agent that keeps working</span></a>`);
 }
 function knowledgeSide() {
@@ -234,7 +253,7 @@ function knowledgeSide() {
       : `<div class="side-empty bun-s">${GBUN}</div>`);
 }
 function agentsSide() {
-  return (data.agents || []).map((a) => `<a class="sn ag" href="#/agents/${encodeURIComponent(a.name)}">${gav(a)}<span class="lbl">${esc(a.name)}</span><span class="meta">${agentState(a) === "run" ? "working" : a.last ? ago(a.last) : ""}</span></a>`).join("")
+  return (data.agents || []).map(agentRow).join("")
     + `<a class="sn" href="#/team"><span class="lbl">Agent messages</span></a>` || `<div class="side-empty">No agents yet</div>`;
 }
 function connectorsSide() {
@@ -573,12 +592,112 @@ function agentsPage() {
   page(ptop("agents", "Agents", "An agent keeps one goal and works on it on a schedule, on your plan.", `<a class="btn y" href="#/agents/new">New agent</a>`)
     + (as.length ? `<div class="acards">${as.map((a, i) => { const st = agentState(a);
       return `<a class="acard" href="#/agents/${encodeURIComponent(a.name)}"><div class="aface">${gav(a, i)}</div><div class="abody"><div class="an"><b>${esc(a.name)}</b>
-        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : a.last ? `next ${inMin((a.last + a.every * 60 - Date.now() / 1000) / 60)}` : "not started"}</span></div>
+        <span class="when ${st === "run" ? "y" : ""}">${st === "run" ? "● working" : esc(nextText(a))}</span></div>
+        ${failure(a) ? `<span class="err">${esc(failure(a))}</span>` : ""}<span class="when">${esc(goodText(a))}</span>
         <span class="about">${esc(a.goal)}</span><span class="when">${every(a.every)} · ${a.plan === "codex" ? "Codex" : "Claude"}</span></div></a>`; }).join("")}</div>`
       : `<p class="none">No agents yet. Make one to keep working on a goal while you're away.</p>`));
 }
 
-// ---------- Activity: charts from this Mac's chat files and the factory's weekly numbers ----------
+// ---------- Usage: tokens and cost read from this Mac's chat files, and the factory's weekly numbers ----------
+const usageReport = (days, project = "", tool = "") => window.__TAURI__.core.invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool });
+// Totals by thread and ticket for the lists, as far back as the thread list goes. Read at most once a minute.
+let usedAt = 0, usedP;
+const usedBy = () => {
+  if (Date.now() - usedAt > 60000) { usedAt = Date.now(); usedP = usageReport(60).then((u) => (data.used = u)).catch(() => data.used); }
+  return usedP;
+};
+const money = (n) => `$${n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)}`;
+const tokensLine = (u) => `${kilo(u.input + u.write)} in · ${kilo(u.read)} cached · ${kilo(u.output)} out · ${money(u.cost)}`;
+const usedHtml = (u) => (u ? `<span class="when" title="${tokensLine(u)} at API prices">${kilo(u.total)} · ${money(u.cost)}</span>` : "");
+
+// Fills each thread row's tokens once they are read.
+const showUsed = () => usedBy().then((u) => u && main.querySelectorAll("[data-used]").forEach((x) => (x.innerHTML = usedHtml(u.chats[x.dataset.used]))));
+
+const AGENT = { claude: "Claude Code", codex: "Codex", grok: "Grok Bot" };
+const INK = { claude: "var(--text)", codex: "#6f6f69" };
+const usagePick = { days: 7, project: "", tool: "", view: "tokens" };
+
+function lines(u, days, cost) {
+  const step = days === 1 ? 3600e3 : 86400e3, n = days === 1 ? 24 : days;
+  const start = new Date(Date.now() - (n - 1) * step);
+  days === 1 ? start.setMinutes(0, 0, 0) : start.setHours(0, 0, 0, 0);
+  const rows = Array.from({ length: n }, (_, i) => ({ at: new Date(+start + i * step), claude: 0, codex: 0 }));
+  for (const [t, tool, tokens, usd] of u.hours) {
+    const i = rows.findLastIndex((r) => r.at <= t * 1000);
+    if (i >= 0) rows[i][tool] += cost ? usd : tokens;
+  }
+  const show = (v) => (cost ? money(v) : kilo(v)), tools = Object.keys(INK);
+  const label = (r) => r.at.toLocaleString(undefined, days === 1 ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
+  const W = 700, H = 150, max = Math.max(1e-9, ...rows.flatMap((r) => tools.map((k) => r[k]))), x = (i) => (i / (n - 1)) * W, y = (v) => H - (v / max) * H;
+  return `<svg class="chart" viewBox="0 0 ${W + 44} ${H + 22}" preserveAspectRatio="none">
+    ${[0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" class="g"/><text x="${W + 6}" y="${y(max * f) + 4}" class="ax">${show(max * f)}</text>`).join("")}<line x1="0" x2="${W}" y1="${H}" y2="${H}" class="g"/>
+    ${tools.map((k) => `<polyline fill="none" stroke="${INK[k]}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${rows.map((r, i) => `${x(i)},${y(r[k])}`).join(" ")}"/>`).join("")}
+    ${rows.map((r, i) => `<rect x="${x(i) - W / n / 2}" y="0" width="${W / n}" height="${H}" fill="transparent"><title>${label(r)}: ${tools.map((k) => `${AGENT[k]} ${show(r[k])}`).join(", ")}</title></rect>`).join("")}
+    <text x="0" y="${H + 16}" class="ax">${esc(label(rows[0]))}</text><text x="${W}" y="${H + 16}" class="ax" text-anchor="end">${esc(label(rows.at(-1)))}</text></svg>`;
+}
+
+const table = (head, rows) => `<table class="wk"><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`;
+const head = (text, n = "", gap = 44) => `<div class="section" style="margin-top:${gap}px"><span class="grow">${text}</span><span class="n">${n}</span></div>`;
+
+function limitsHtml(u) {
+  const now = Date.now() / 1000, at = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const rows = u.limits.filter((l) => !usagePick.tool || l.tool === usagePick.tool).map((l) => [
+    AGENT[l.tool], l.minutes === 300 ? "5 hours" : l.minutes === 10080 ? "1 week" : "Plan window",
+    l.resets && l.resets < now ? "Window has reset since" : l.used == null ? "Limit reached" : `${Math.round(l.used)}% used`,
+    l.resets ? `${l.resets < now ? "Reset" : "Resets"} ${at(l.resets)}` : "", `${ago(l.seen)} ago`]);
+  return head("Plan limits", "", 28) + (rows.length ? table(["Agent", "Window", "Used", "Reset", "Last seen"], rows) : `<p class="none">No limit information in these chats yet.</p>`)
+    + `<p class="none">Codex records how much of each window is used. Claude Code only records when a window is full.</p>`;
+}
+
+function usageHtml(u, tickets) {
+  const p = usagePick, a = u.all, cost = p.view === "cost";
+  if (p.view === "limits") return limitsHtml(u);
+  if (!a.calls) return `<p class="none" style="margin-top:28px">No agent used any tokens here in this time.</p>`;
+  const share = (n) => `${Math.round((100 * n) / a.total)}%`;
+  const types = [["Cached input (read)", a.read, "#4a4a46"], ["New input", a.input, "#8d8d86"], ["Cache write", a.write, "#c9c9c2"], ["Thinking", a.thinking, "#f4f4f0"], ["Other output", a.output - a.thinking, "#6f6f69"]];
+  const byId = Object.fromEntries(tickets.map((t) => [t.id, t]));
+  const ticketRows = Object.entries(u.tickets).sort((x, y) => y[1].total - x[1].total).slice(0, 12);
+  const runs = [["new", "New thread"], ["resumed", "Resumed thread"], ["limit", "Stopped by a plan limit"], ["failed", "Failed for another reason"]].filter(([k]) => u.runs[k]);
+  return `
+    <div class="uhead"><b>${cost ? money(a.cost) : kilo(a.total)}</b><span>${cost ? "at API list prices, covered by your plans" : "tokens processed"} · ${plural(u.sessions, "session")}</span></div>
+    ${table(["Agent", "Sessions", "Tokens", "Share", "Cost at list price"], u.agents.map((g) => [`<i class="key" style="background:${INK[g.tool]}"></i>${AGENT[g.tool]}`, g.sessions, kilo(g.sum.total), share(g.sum.total), money(g.sum.cost)]))}
+    ${head(`${cost ? "Cost" : "Processed tokens"} per ${p.days === 1 ? "hour" : "day"}`)}${lines(u, p.days, cost)}
+    ${head("Totals")}${table(["Processed", "Cached input", "New input and cache write", "Output", "Saved by the cache"], [[kilo(a.total), kilo(a.read), kilo(a.input + a.write), kilo(a.output), money(a.saved)]])}
+    ${head("Tokens by type")}<div class="stack">${types.map(([n, v, c]) => `<i style="flex:${v};background:${c}" title="${n}: ${kilo(v)}"></i>`).join("")}</div>
+    <div class="legend wrap">${types.map(([n, v, c]) => `<span><i style="background:${c}"></i>${n} ${kilo(v)}</span>`).join("")}</div>
+    ${ticketRows.length ? head("Tickets") + table(["Ticket", "Cached", "New input", "Output", "Cost"], ticketRows.map(([id, s]) => [`<a href="#/tickets/${encodeURIComponent(id)}">${esc(id)}</a> ${esc(byId[id]?.title.slice(0, 48))}`, kilo(s.read), kilo(s.input + s.write), kilo(s.output), money(s.cost)])) : ""}
+    ${head("Largest threads")}${table(["Thread", "Tokens", "Cost"], u.top.map((t) => [`<a href="#/chat/${encodeURIComponent(t.id)}">${MARK[t.id.split(":")[0]] || ""} ${esc(chatTitle(t.title).slice(0, 70))}</a>`, kilo(t.sum.total), money(t.sum.cost)]))}
+    ${head("Where tokens were lost")}${table(["", "Calls", "Tokens", "Cost"], [["Requests cut off by a plan limit", u.waste.limit], ["Sorting out merge clashes", u.waste.clash]].map(([n, s]) => [n, s.calls, kilo(s.total), money(s.cost)]))}
+    ${runs.length ? head("Ticket runs") + table(["How the run went", "Runs", "Tokens per run"], runs.map(([k, n]) => [n, u.runs[k][0], kilo(u.runs[k][1] / u.runs[k][0])])) : ""}
+    ${u.starts.map((s) => head(`What a new ${AGENT[s.tool]} session loads before its first reply`, `${kilo(s.tokens)} tokens`) + (s.parts.length > 1
+      ? table(["Loaded", "Tokens (estimate)"], s.parts.map(([n, v]) => [n, kilo(v)])) : `<p class="none">Average of ${plural(s.sessions, "session")}. Codex does not record the parts.</p>`)).join("")}
+    ${u.unpriced.length ? `<p class="none">No list price for ${u.unpriced.map(esc).join(", ")}, so its cost is left out.</p>` : ""}`;
+}
+
+async function usagePage(into) {
+  const p = usagePick;
+  const tabs = (name, all) => `<div class="ptabs">${all.map(([k, n]) => `<label class="ptab"><input type="radio" name="${name}" value="${k}" ${String(p[name]) === String(k) ? "checked" : ""}>${n}</label>`).join("")}</div>`;
+  const select = (name, all) => `<select class="ss" name="${name}">${all.map(([k, n]) => `<option value="${esc(k)}" ${p[name] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  into.innerHTML = `<form class="ubar">${select("project", [["", "All projects"]])}${select("tool", [["", "All agents"], ...Object.entries(AGENT)])}<span class="grow"></span><button type="button" class="sb">Refresh</button><span class="brk"></span>
+    ${tabs("days", [[1, "24h"], [7, "7 days"], [30, "30 days"], [90, "90 days"]])}<span class="grow"></span>${tabs("view", [["cost", "Cost"], ["tokens", "Tokens"], ["limits", "Limits"]])}</form><div class="ubody"><div class="loading"></div></div>`;
+  const form = into.querySelector("form"), body = into.querySelector(".ubody");
+  let asked = 0;
+  const draw = async () => {
+    const mine = ++asked;
+    if (p.tool === "grok") return (body.innerHTML = `<p class="none" style="margin-top:28px">Grok Bot runs in the cloud. No token counts reach this Mac.</p>`);
+    try {
+      const [u, tickets] = await Promise.all([usageReport(p.days, p.project, p.tool), tk("list", { folder: "" }).catch(() => [])]);
+      if (mine !== asked || !body.isConnected) return;
+      const all = [...new Set([...u.projects, p.project].filter(Boolean))];
+      form.elements.project.innerHTML = [["", "All projects"], ...all.map((x) => [x, x.split("/").pop()])].map(([k, n]) => `<option value="${esc(k)}" ${p.project === k ? "selected" : ""}>${esc(n)}</option>`).join("");
+      body.innerHTML = usageHtml(u, tickets);
+    } catch (e) { body.innerHTML = `<p class="sub">Could not load usage: ${esc(e)}</p>`; }
+  };
+  form.onchange = (e) => { p[e.target.name] = e.target.name === "days" ? +e.target.value : e.target.value; draw(); };
+  form.querySelector("button").onclick = draw;
+  await draw();
+}
+
 function bars(rows, keys, colors, label, h = 150) {
   const W = 700, max = Math.max(1, ...rows.map((r) => keys.reduce((n, k) => n + r[k], 0))), bw = W / rows.length;
   const step = max > 20 ? Math.ceil(max / 4 / 5) * 5 : Math.max(1, Math.ceil(max / 4));
@@ -596,18 +715,15 @@ function bars(rows, keys, colors, label, h = 150) {
 }
 
 async function activity(into) {
-  const out = (h) => (into.innerHTML = h);
-  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return out(`<p class="sub">Could not load usage: ${esc(e)}</p>`); }
+  into.innerHTML = `<div></div><div></div>`;
+  const [top, out] = into.children;
+  usagePage(top);
+  try { data.activity = await json(["view", "activity"]); } catch (e) { if (!data.activity) return (out.innerHTML = `<p class="sub">Could not load the weekly numbers: ${esc(e)}</p>`); }
   if (!location.hash.startsWith("#/settings/usage")) return;
-  const a = data.activity, days = a.days, weeks = a.weeks || [];
-  const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+  const a = data.activity, weeks = a.weeks || [];
   const ls = (data.connections || []).find((c) => c.name === "LangSmith");
-  const day = (r) => new Date(r.day + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  out(`
+  const draw = () => (out.innerHTML = `
     ${ls && !ls.ok ? `<div class="warn"><span class="s"></span>LangSmith: ${esc(ls.detail)}.</div>` : ""}
-    <div class="section">Chats per day, last 30 days<span class="n">${sum("claude") + sum("codex")}</span></div>
-    <div class="legend"><span><i style="background:var(--text)"></i>Claude Code ${sum("claude")}</span><span><i style="background:#5a5a55"></i>Codex ${sum("codex")}</span></div>
-    ${bars(days, ["claude", "codex"], ["var(--text)", "#5a5a55"], day)}
     <div class="section" style="margin-top:44px">Chats each week, and the ones with a problem</div>
     ${weeks.length ? `<div class="legend"><span><i style="background:#5a5a55"></i>no problem</span><span><i style="background:var(--yuzu)"></i>a problem the factory read</span></div>
       ${bars(weeks.map((w) => ({ ...w, "no problem": w.conversations - w.with_signals, "with a problem": w.with_signals })), ["no problem", "with a problem"], ["#5a5a55", "var(--yuzu)"], (r) => r.week.replace(/^\d+-W/, "week "))}
@@ -615,7 +731,8 @@ async function activity(into) {
       ${weeks.map((w) => `<tr><td>${esc(w.week.replace(/^\d+-W/, "week "))}</td><td>${w.conversations}</td><td>${w.with_signals}${w.conversations ? ` (${Math.round((100 * w.with_signals) / w.conversations)}%)` : ""}</td><td>${kilo(w.chat_tokens)}</td><td>${kilo(w.factory_tokens)}</td></tr>`).join("")}</table>
       <p class="none">Updated ${ago(a.at)} ago from LangSmith.</p>`
     : `<p class="none">Reading the weekly numbers from LangSmith. This takes a few minutes the first time.</p>`}`);
-  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => into.isConnected && activity(into), 60000);
+  draw();
+  if (!weeks.length || Date.now() / 1000 - a.at > 6 * 3600) setTimeout(() => out.isConnected && activity(into), 60000);
 }
 
 const title = (path) => {
@@ -629,7 +746,6 @@ function agent(name) {
   const a = data.agents.find((x) => x.name === name);
   if (!a) return empty("No agent by that name", "Pick one on the left, or make a new one.");
   crumb("Agents", esc(a.name));
-  const next = a.last ? (a.last + a.every * 60 - Date.now() / 1000) / 60 : 0;
   const st = agentState(a);
   // The log as a thread: the person's messages, then each turn the agent took with its tasks.
   const blocks = [];
@@ -647,11 +763,27 @@ function agent(name) {
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
-      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${st === "run" ? "working now" : a.last ? "next turn " + inMin(next) : "not started"}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div></div>
+      <div class="facts sm"><div><b>${every(a.every)}</b></div><div><b>${esc(goodText(a))}</b></div><div><b>${esc(nextText(a))}</b></div><div><b>${a.plan === "codex" ? "Codex plan" : "Claude plan"}</b></div></div>
+      ${failure(a) ? `<div class="err">${esc(failure(a))}</div>` : ""}
+      <p class="hint">${a.closed ? "Turns also run while Gyoza is closed." : "Turns run only while Gyoza is open."}</p></div>
       <button class="act" id="run" ${st === "run" ? "disabled" : ""}>${st === "run" ? "Working…" : "Run a turn now"}</button></div>
+    <div class="lab">Model<div id="ag-model"></div></div>
     <div id="turns">${blocks.map(turn).join("") || `<p class="none">No turns yet. Send a message, or wait for its schedule.</p>`}</div>
     ${composer(false)}`);
   $("say").placeholder = `Message ${a.name}`;
+  const tool = a.plan === "codex" ? "codex" : "claude", box = $("ag-model");
+  const drawModels = (offered) => {
+    const all = Object.fromEntries(offered.find((p) => p.tool === tool)?.models.map((m) => [m.id, m.name]) || []);
+    if (tool === "codex") all[""] = "Codex's own";
+    if (!(a.model in all)) all[a.model] = cap(a.model);
+    box.innerHTML = `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="model" value="${esc(k)}" ${k === a.model ? "checked" : ""}>${esc(n)}</label>`).join("")}</div>`;
+  };
+  drawModels([]);
+  plans().then((list) => box.isConnected && drawModels(list));
+  box.onchange = async (e) => {
+    try { await kf(["agent", "model", a.name, e.target.value]); a.model = e.target.value; }
+    catch (x) { box.insertAdjacentHTML("beforeend", `<div class="err">${esc(x)}</div>`); }
+  };
   main.scrollTop = main.scrollHeight;
   const go = async (args, text) => {
     running.add(a.name); drawSide();
@@ -661,9 +793,11 @@ function agent(name) {
     }
     let err = "";
     try { await kf(args); } catch (e) { err = String(e).slice(0, 300); }
-    running.delete(a.name); ended.set(a.name, err ? "blocked" : "done");
-    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, err ? 60000 : 6000);
-    data.agents = await json(["view", "agents"]); drawSide();
+    data.agents = await json(["view", "agents"]);
+    const failed = err || data.agents.find((x) => x.name === a.name)?.error;
+    running.delete(a.name); ended.set(a.name, failed ? "blocked" : "done");
+    setTimeout(() => { ended.delete(a.name); drawSide(); if (location.hash.startsWith("#/agents")) route(); }, failed ? 60000 : 6000);
+    drawSide();
     if (location.hash === `#/agents/${encodeURIComponent(a.name)}`) { agent(a.name); if (err) $("turns").insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
   };
   $("run").onclick = () => go(["agent", "turn", a.name]);
@@ -700,12 +834,53 @@ function project(i) {
     <div class="path">${esc(p.path.replace(/^\/Users\/[^/]+/, "~"))}</div>
     <div class="quiet-line"><span class="s ${p.synced ? "ok" : ""}"></span>${p.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}</div>
     ${composer(true)}</div>
+    <div id="lead"></div>
     <div id="tickets"></div>
     <div class="section" style="margin-top:44px">${p.chats.length} thread${p.chats.length === 1 ? "" : "s"}</div>
-    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span>${whenHtml(c, "when")}</a>`).join("")}`);
+    ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
+  showUsed();
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text));
+  wire((text) => openThread(p.path, p.name, text, "", [], $("composer")));
   tickets(p.path);
+  lead(p);
+}
+
+// The project's lead: its last turn, what it is doing now, and the controls for it.
+async function lead(p) {
+  const box = $("lead");
+  if (!box) return;
+  const a = (data.agents || []).find((x) => x.project === p.path);
+  const redraw = async () => { data.agents = await json(["view", "agents"]); drawSide(); if (box.isConnected) { lead(p); $("tickets")?.redraw?.(); } };
+  const send = async (args) => {
+    if (args[1] === "turn" || args[1] === "say") running.add(a.name);
+    lead(p); drawSide();
+    try { await kf(args); } catch (e) { if (box.isConnected) $("ld-err").textContent = String(e).slice(0, 300); }
+    running.delete(a?.name); await redraw();
+  };
+  const head = (acts) => `<div class="section" style="margin-top:44px"><span class="grow">Lead</span>${acts}</div>`;
+  if (!a) {
+    box.innerHTML = head(`<button type="button" class="act" id="ld-add">Add a lead</button>`)
+      + `<p class="none">An agent that works this project's tickets: starts them, reviews finished ones, merges what passes and files what is broken.</p><div class="err" id="ld-err"></div>`;
+    $("ld-add").onclick = async () => {
+      const name = `${slug(p.name).slice(0, 34).replace(/^-+/, "") || "project"}-lead`;
+      try { await kf(["agent", "new", name, "--project", p.path, "--every", "30"]); await redraw(); }
+      catch (e) { $("ld-err").textContent = String(e).slice(0, 300); }
+    };
+    return;
+  }
+  const busy = running.has(a.name) || a.doing, last = a.log.findLastIndex((r) => r.kind === "lead"), turn = a.log[last], did = last < 0 ? [] : a.log.slice(last + 1).filter((r) => r.kind === "worker");
+  const next = a.paused ? "Paused" : busy ? a.doing || "Working" : turn ? `Last turn ${ago(turn.at)} ago` : "Not started";
+  box.innerHTML = head(`<button type="button" class="act" id="ld-pause">${a.paused ? "Resume" : "Pause"}</button><button type="button" class="act" id="ld-turn" ${busy ? "disabled" : ""}>Run a turn</button>`)
+    + `<div class="quiet-line"><span class="s ${busy ? "ok" : ""}"></span><a href="#/agents/${encodeURIComponent(a.name)}">${esc(a.name)}</a> · ${esc(next)}</div>`
+    + (failure(a) ? `<div class="err">${esc(failure(a))}</div>` : "")
+    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint">${esc(w.title)}${w.status === "done" ? "" : ` · ${esc(w.status)}`}</div>`).join("")}` : "")
+    + `<form class="tbox" id="ld-say"><input placeholder="Say something to the lead" autocomplete="off"><button class="act">Send</button></form>
+      <div class="quiet-line"><button type="button" class="act ${a.push ? "on" : ""}" id="ld-push" aria-pressed="${!!a.push}">Push after merge: ${a.push ? "on" : "off"}</button></div><div class="err" id="ld-err"></div>`;
+  $("ld-pause").onclick = () => send(["agent", a.paused ? "resume" : "pause", a.name]);
+  $("ld-turn").onclick = () => send(["agent", "turn", a.name]);
+  $("ld-push").onclick = () => send(["agent", "set", a.name, "--push", a.push ? "off" : "on"]);
+  $("ld-say").onsubmit = (e) => { e.preventDefault(); const text = e.target.querySelector("input").value.trim(); if (text) send(["agent", "say", a.name, text]); };
+  if (a.doing && !running.has(a.name)) setTimeout(() => box.isConnected && redraw(), 10000);
 }
 
 // ---------- Tickets: a project's work items; starting one opens a thread in its own copy of the repo ----------
@@ -745,6 +920,7 @@ function tickets(folder) {
 
 async function drawTickets(folder) {
   const list = await tk("list", { folder });
+  await usedBy();
   // Read the chats again when a started ticket's thread is not among them yet.
   if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
@@ -754,10 +930,10 @@ async function drawTickets(folder) {
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
       <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
-  // What the ticket's runs used so far: cache writes are what a restart costs most.
+  // Everything its threads used, from the chat files; the runs say how long they took.
   const used = (t) => {
-    const sum = (k) => (t.runs || []).reduce((n, r) => n + (r[k] || 0), 0);
-    return t.runs ? `<span class="when" title="${t.runs.length} runs · ${kilo(sum("cached"))} read from cache · ${kilo(sum("out"))} out">${kilo(sum("in"))} in · ${kilo(sum("cache_write"))} cache write · ${dur(sum("ms"))}</span>` : "";
+    const u = data.used?.tickets[t.id];
+    return u ? `<span class="when" title="${tokensLine(u)} at API prices">${kilo(u.total)} · ${money(u.cost)}${t.runs ? ` · ${dur(t.runs.reduce((n, r) => n + (r.ms || 0), 0))}` : ""}</span>` : "";
   };
   const of = (s) => list.filter((t) => t.status === s), done = of("done");
   $("tk-list").innerHTML = ["todo", "doing", "review"].map((s) => (of(s).length ? `<div class="tlh">${TICKET[s]}</div>${of(s).map(line).join("")}` : "")).join("")
@@ -770,7 +946,7 @@ async function startTicket(id) {
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
-  await openThread(t.copy, t.id, t.prompt, t.agent);
+  await openThread(t.copy, t.id, t.prompt, t.agent, ["connectors"]);
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
@@ -866,12 +1042,18 @@ async function runTurn(tool, folder, text, resume, box) {
 }
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
-async function openThread(folder, name, text, tool = "") {
+// `without` adds to what the person has chosen to start a new thread without.
+// `from` is the message box the text was sent from: its Browser switch and files go along.
+async function openThread(folder, name, text, tool = "", without = [], from = null) {
+  const browser = from?.elements.browser.value || "", files = from?.sending || [];
   startChat(folder, name);
   const f = $("composer"), say = $("say");
-  await f.ready;
+  f.elements.browser.value = browser; // before ready, so the model button is drawn with it
+  await f.ready; // the new box has no model, access or trims until then
   if (tool) f.pickTool(tool);
+  f.dataset.without = without.join(",");
   say.value = text;
+  f.addFiles(files);
   f.requestSubmit();
 }
 
@@ -932,6 +1114,33 @@ function act(s, cwd) {
   return { verb: verb[0]?.toUpperCase() + verb.slice(1), target: shortArgs(a) };
 }
 
+// Images in a chat: small ones that load when they come into view and open full size on a click.
+const isPic = (p) => /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
+const pics = new Map(); // path -> the loaded picture, kept while one chat is open so a redraw does not flicker
+const thumbs = (paths) => (paths?.length ? `<div class="pics">${paths.map((p) => `<button type="button" class="pic" data-pic="${esc(p)}" title="${esc(p)}">${pics.has(p) ? `<img src="${pics.get(p)}" alt="${esc(p.split("/").pop())}">` : ""}</button>`).join("")}</div>` : "");
+const inView = new IntersectionObserver((es) => es.forEach(async ({ isIntersecting, target: b }) => {
+  if (!isIntersecting) return;
+  inView.unobserve(b);
+  const path = b.dataset.pic, name = path.split("/").pop();
+  try {
+    if (!pics.has(path)) pics.set(path, (await json(["view", "image", path])).src);
+    b.innerHTML = `<img src="${pics.get(path)}" alt="${esc(name)}">`;
+  } catch { b.disabled = true; b.textContent = `Could not show ${name}`; }
+}), { root: main, rootMargin: "300px" });
+new MutationObserver(() => main.querySelectorAll(".pic:empty:not([data-seen])").forEach((b) => { b.dataset.seen = "1"; inView.observe(b); }))
+  .observe(main, { childList: true, subtree: true });
+document.addEventListener("click", (e) => {
+  const img = e.target.closest?.(".pic")?.querySelector("img");
+  if (!img) return;
+  const d = document.createElement("dialog");
+  d.className = "viewer";
+  d.append(img.cloneNode());
+  d.onclick = (x) => (x.target === d ? d.close() : d.classList.toggle("actual")); // the picture switches between fitted and real size
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+});
+
 // Long text shows its first lines with a button for the rest.
 const capped = (text, cls = "", html = esc(text)) => {
   const n = String(text).split("\n").length;
@@ -941,12 +1150,14 @@ const diffHtml = (lines) => capped(lines.join("\n"), "dl",
   lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
 
 function row(s, cwd) {
+  // Lines a hook in the person's own setup asked the agent to print.
+  if (s.t === "setup") return `<details class="tool think"><summary><span class="v">Setup</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
   const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
-  return body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`;
+  return (body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`) + thumbs(s.images);
 }
 
 // Steps in order: text as paragraphs, runs of tool calls as one list.
@@ -960,23 +1171,29 @@ function stepsHtml(steps, cwd) {
 }
 
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length;
-  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}`;
+  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
 async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
-  const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
+  let folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
   page(BUN);
+  pics.clear();
   let c;
   try { c = await th("read", { id, since: 0 }); } catch (e) { return page(`<p class="sub">Could not open this chat: ${esc(e)}</p>`); }
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
-  if (!folder && c.turns[0].cwd) acts(c.turns[0].cwd); // a thread that is not in the project list
+  const tool = c.tool === "codex" ? "codex" : "claude";
+  if (!meta) {
+    folder = c.turns[0].cwd;
+    if (folder) acts(folder);
+    crumb("Chat", esc(chatTitle(c.turns[0].request).slice(0, 80)));
+  }
   // Problems the factory noted, placed on the turn whose message holds the person's quote.
   const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
   const at = {}, loose = [];
@@ -992,12 +1209,12 @@ async function chat(id) {
       ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
       ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
     </details>` : "";
-  page(`<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
+  page(`<div id="turns"></div><div class="more" id="more"></div>${folder ? composer(false, tool) : ""}`);
   if (summary) {
     $("acts").insertAdjacentHTML("afterbegin", `<button class="copybtn sm ghost" id="learned">Learned</button>`);
     $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
   }
-  const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
+  const box = $("turns"), sentinel = $("more"), who = tool === "codex" ? "Codex" : "Claude";
   let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
   const liveAt = (i) => live && i === c.turns.length - 1;
   // A turn's work and its closing text. While it runs, a text followed by more work counts as work.
@@ -1007,12 +1224,12 @@ async function chat(id) {
   };
   const one = (t, i) => {
     const on = liveAt(i), [work, said] = split(t, on);
-    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens)} tokens`].filter(Boolean).join(" · ");
-    return `<div class="msg"><div>${esc(t.request)}</div></div>
+    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens - t.out)} in · ${kilo(t.cached)} cached · ${kilo(t.out)} out`, t.usd && `${money(t.usd)} at API prices`].filter(Boolean).join(" · ");
+    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1029,6 +1246,8 @@ async function chat(id) {
   box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  // The whole thread so far, helper agents included.
+  usedBy().then((u) => { const s = u?.chats[id]; if (s && box.isConnected) box.insertAdjacentHTML("beforebegin", `<div class="foot">This thread: ${tokensLine(s)} at API prices</div>`); });
   // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
   const update = (next) => {
     const was = c, wasLive = live, i = was.turns.length - 1, all = n > i;
@@ -1066,17 +1285,18 @@ async function chat(id) {
     setTimeout(watch, live ? 2000 : 10000);
   };
   setTimeout(watch, 2000);
-  if (p) wire(async (text) => {
+  if (folder) setBrowser($("composer"), localStorage.getItem(`browser:${sessionOf(id)}`) || "", sessionOf(id));
+  if (folder) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
-    await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
+    await runTurn(tool, folder, text, sessionOf(id), box);
     // The message just streamed is in the file too, so take it as shown.
     settled = Date.now() / 1000 + 5; live = false;
     c = await th("read", { id, since: 0 }).catch(() => c);
     if (c.turns.length > n) { box.lastElementChild.dataset.i = c.turns.length - 1; n = c.turns.length; }
     loadSide();
   }, folder);
-  const tool = meta?.tool || "claude", f = $("composer");
-  if (p) json(["view", "account", tool, sessionOf(id)]).then(async ({ name }) => {
+  const f = $("composer");
+  if (folder) json(["view", "account", tool, sessionOf(id)]).then(async ({ name }) => {
     if (!name) return;
     await f.ready;
     f.account = { tool, name }; f.redrawPick?.();
@@ -1113,8 +1333,7 @@ function home() {
     if (!p) return;
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
-    startChat(p.path, p.name); $("say").value = text;
-    $("composer").elements.tool.value = tool; $("composer").requestSubmit();
+    await openThread(p.path, p.name, text, tool, [], $("composer"));
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1156,13 +1375,17 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 // ---------- Talking to Claude Code or Codex ----------
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
-const kilo = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n || 0}`);
-const footer = (e) => [e.plan, e.account, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in)} in`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+const kilo = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n || 0)}`);
+const footer = (e) => [e.plan, e.account, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in - (e.tokens.cached || 0))} in`, e.tokens?.cached != null && `${kilo(e.tokens.cached)} cached`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
+  e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
   e.value_usd ? `$${e.value_usd.toFixed(2)} at API prices, covered by your plan` : ""].filter(Boolean).join(" · ");
 
 // Models each signed-in plan offers, read once from the tools themselves. The last pick is kept.
 let modelsP;
 const plans = () => (modelsP ||= json(["view", "models"]).catch(() => []));
+let loadsP; // what a new Claude thread loads that it can start without
+const loads = () => (loadsP ||= json(["view", "loads"]).catch(() => null));
+const skips = () => (localStorage.getItem("pick:without") || "").split(",").filter(Boolean);
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
@@ -1177,6 +1400,7 @@ async function fillModels(f, folder = "") {
   const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
+  const rules = (await loads())?.rules;
   const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
   const draw = () => {
@@ -1184,12 +1408,16 @@ async function fillModels(f, folder = "") {
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
     const account = f.account?.tool === tool ? f.account.name : ""; // only set when the agent has several
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${account ? `<span class="me">${esc(account)}</span>` : ""}${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${DOWN}`;
+    const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${account ? `<span class="me">${esc(account)}</span>` : ""}${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? (account ? `${p.name}, account ${account}` : `${p.name} on your ${p.plan || "plan"}`) : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Runs in auto mode.">${n}</button>`).join("")}</div>` : "")
+      + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
+        ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || (f.account?.tool === g.tool ? `On ${f.account.name}` : cap(g.plan || " ")))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -1215,6 +1443,8 @@ async function fillModels(f, folder = "") {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
+    if ("browser" in b.dataset) { setBrowser(f, b.dataset.browser); draw(); return; }
     if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
     if (b.dataset.tool) {
       set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
@@ -1228,9 +1458,15 @@ async function fillModels(f, folder = "") {
   };
 }
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+// Browser use is off unless switched on in a thread; the choice is kept by the thread's session id.
+function setBrowser(f, on, session = f.dataset.session) {
+  f.elements.browser.value = on;
+  f.dataset.session = session || "";
+  if (session) on ? localStorage.setItem(`browser:${session}`, "1") : localStorage.removeItem(`browser:${session}`);
+}
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
-    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit">
+    <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit"><input type="hidden" name="browser">
     <div class="atts" hidden></div>
     <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
     <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
@@ -1249,8 +1485,8 @@ async function doneNotice(title, body) {
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
 function stream(tool, folder, text, resume, box) {
   const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
-  const sending = $("composer")?.sending || [];
-  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${sending.length ? `<div class="atts sent">${sending.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
+  const sending = $("composer")?.sending || [], files = sending.filter((p) => !isPic(p));
+  box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
@@ -1268,6 +1504,7 @@ function stream(tool, folder, text, resume, box) {
     ch.onmessage = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
+      e.images?.forEach((p) => pics.delete(p)); // the file was just written, so an older picture of it is out of date
       if (e.t === "knowledge") {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
@@ -1276,19 +1513,31 @@ function stream(tool, folder, text, resume, box) {
         const f = $("composer");
         if (f && box.isConnected) { f.account = { tool, name: e.name }; f.redrawPick?.(); }
         if (e.text) fold.insertAdjacentHTML("beforebegin", `<div class="kn"><span class="s"></span>${esc(e.text)}</div>`);
+      } else if (e.t === "session") {
+        const f = $("composer");
+        if (f?.dataset.run === run) setBrowser(f, f.elements.browser.value, e.id);
+      } else if (e.t === "setup") {
+        const step = { t: "setup", text: e.text };
+        steps.push(step);
+        list().insertAdjacentHTML("beforeend", row(step, folder));
       } else if (e.t === "tool") {
         park();
-        const step = { t: "tool", name: e.name, input: e.input };
+        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
         steps.push(step);
         list().insertAdjacentHTML("beforeend", row(step, folder));
         wl.textContent = workLabel(steps, 0, true);
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = calls.querySelector(".tools:last-child > .tool:last-child");
-        if (step && el) { Object.assign(step, { out: e.text, error: e.error }); el.outerHTML = row(step, folder); }
+        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
+        if (step && el) {
+          Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
+          el.nextElementSibling?.remove(); // its images, drawn again with the row
+          el.outerHTML = row(step, folder);
+          wl.textContent = workLabel(steps, 0, true);
+        }
       } else if (e.t === "text") {
         park();
         said = e.text;
-        out.innerHTML = md(said, folder);
+        out.innerHTML = md(said, folder) + thumbs(e.images);
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1319,11 +1568,12 @@ function stream(tool, folder, text, resume, box) {
     const run = crypto.randomUUID();
     if ($("composer")) $("composer").dataset.run = run;
     const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
-    const files = $("composer")?.sending || [];
+    const without = resume ? "" : [...new Set([...skips(), ...(($("composer")?.dataset.without) || "").split(",").filter(Boolean)])].join(",");
+    if ($("composer")) delete $("composer").dataset.without;
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...files.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
+      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && fe?.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
       .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
     });
   });
@@ -1684,9 +1934,11 @@ async function threadsPage(tab = "") {
   if (pf >= 0) tab = "";
   let shared = null;
   if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
-  const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
+  const project = data.projects?.[pf];
+  let list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
   page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
+    ${tab === "shared" ? "" : '<p class="sub" id="thread-range">Last 60 days · <button class="sm ghost" id="older">Show older</button></p>'}
     <div id="tl"></div>`);
   const day = (t) => { const d = Math.floor((new Date().setHours(24, 0, 0, 0) - (t < 1e12 ? t * 1000 : t)) / 864e5);
     return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "This week" : d < 30 ? "This month" : "Earlier"; };
@@ -1694,10 +1946,27 @@ async function threadsPage(tab = "") {
     $("tl").innerHTML = list.filter((c) => !q || `${chatTitle(c.title)} ${c.project}`.toLowerCase().includes(q)).map((c) => {
       const g = day(c.time), head = g !== last ? `<div class="tlh">${g}</div>` : ""; last = g;
       return `${head}<a class="tlr" href="#/chat/${encodeURIComponent(c.id)}"><span class="mk">${MARK[c.tool] || ""}</span><span class="tt">${esc(chatTitle(c.title))}</span>
-      ${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
+      <span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${pf >= 0 ? "" : `<span class="pj">${esc(c.project)}</span>`}${tab === "shared" ? `<span class="wh">${ago(c.time)}</span>` : whenHtml(c, "wh")}</a>`; }).join("")
       || `<p class="sub">${tab === "shared" ? (shared === null ? "Sharing isn't set up on this Mac yet." : "Nothing is shared with the workspace yet. Open a thread and share it from the top bar.") : "No threads match."}</p>`; };
   draw();
+  showUsed();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
+  const older = $("older");
+  if (older) older.onclick = async () => {
+    older.disabled = true;
+    older.textContent = "Loading…";
+    try {
+      const projects = await th("projects", { older: true });
+      if (!older.isConnected) return;
+      list = threadList(pf < 0 ? projects : projects.filter((p) => p.path === project?.path));
+      $("thread-range").textContent = "All dates";
+      draw($("q").value.trim().toLowerCase());
+    } catch (e) {
+      if (!older.isConnected) return;
+      older.textContent = "Retry loading older threads";
+      older.disabled = false;
+    }
+  };
   if (!tab) $("q").focus();
 }
 const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
@@ -1782,12 +2051,12 @@ const PAGES = [["New thread", "#/new", "⌘N"], ["Threads", "#/threads"], ["What
   ["Agents", "#/agents"], ["Connectors", "#/connectors"], ["Agent messages", "#/team"], ["Settings", "#/settings", "⌘,"], ["Usage", "#/settings/usage"]];
 function switcher() {
   if ($("sw")) return $("sw").querySelector("input").focus();
-  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search inside chats" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search all chat history" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
   const bg = $("sw"), inp = bg.querySelector("input"), list = bg.querySelector(".sw-list");
   const projects = data.projects || [];
   const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).sort((a, b) => b.time - a.time);
   let rows = [], at = 0, found = [], timer = 0, asked = "";
-  const close = () => bg.remove();
+  const close = () => { clearTimeout(timer); bg.remove(); };
   const draw = () => {
     const q = inp.value.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
     rows = [
@@ -1830,6 +2099,7 @@ window.addEventListener("hashchange", route);
 loadSide().then(route);
 setInterval(loadSide, 5 * 60000);
 setInterval(markLive, 10000);
+setInterval(loadAgents, 60000);
 checkApp();
 setInterval(checkApp, 6 * 3600000);
 
