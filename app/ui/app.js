@@ -946,7 +946,7 @@ async function startTicket(id) {
   const t = await tk("begin", { id });
   // From the ticket's own page the thread takes its place, so Back returns to the project.
   history[location.hash.startsWith("#/tickets/") ? "replaceState" : "pushState"](null, "", `#/folder/${encodeURIComponent(t.copy)}`);
-  await openThread(t.copy, t.id, t.prompt, t.agent, ["connectors"]);
+  await openThread(t.copy, t.id, t.prompt, t.agent, ["rules", "connectors"]);
 }
 
 // The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
