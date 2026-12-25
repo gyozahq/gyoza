@@ -5,6 +5,13 @@ export type Line = { kind: Kind; title: string; detail: string }
 
 const file = (path: unknown) => String(path ?? "").split("/").pop() ?? ""
 
+/** The connector that ran this MCP tool, from the event or from Claude's `mcp__name__tool`. */
+export function connectorOf(step: Step) {
+  if (step.t !== "tool") return ""
+  if (step.connector) return step.connector
+  return step.name.match(/^mcp__(.+?)__(.+)$/)?.[1] ?? ""
+}
+
 /** One step of an agent's work as a short line a person can read. */
 export function describe(step: Step): Line {
   const line = lineOf(step)

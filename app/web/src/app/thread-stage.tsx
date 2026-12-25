@@ -10,7 +10,7 @@ import { Count, tone } from "@/app/thread-parts"
 import type { SentTurn } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import type { Step } from "@/lib/gyoza"
-import { chapters, describe, edited, split } from "@/lib/steps"
+import { chapters, connectorOf, describe, edited, split } from "@/lib/steps"
 import { cn } from "@/lib/utils"
 
 type Row = { kind: "+" | "-" | " " | "$"; n?: number; text: string }
@@ -155,6 +155,7 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
             <div className="min-w-0">
               <p className="truncate text-sm text-muted-foreground">{path ? inFolder.replace(/\/?[^/]*$/, "") || "This folder" : line.kind === "run" ? "Command" : "Step"}</p>
               <h2 className="mt-0.5 truncate text-xl font-semibold tracking-tight">{path ? path.split("/").pop() : line.title}</h2>
+              {step.t === "tool" && connectorOf(step) && <p className="mt-1 text-xs text-muted-foreground">{connectorOf(step)}</p>}
             </div>
             <span className="shrink-0 text-sm">{step.t === "tool" && step.error ? <span className="text-destructive">Failed</span> : sum && <Count {...sum} />}</span>
             <Button variant="ghost" size="sm" className="shrink-0 @4xl:hidden" onClick={onClose}>Back</Button>

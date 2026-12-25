@@ -2,7 +2,7 @@
 title: Connectors
 ---
 
-Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off).
+Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off). A thread can leave some of them off: **Connectors** in the message box, or `gyoza chat ... --off NAME,NAME`. They start on. Claude then gets `--strict-mcp-config` and an `--mcp-config` with the rest. Codex gets `-c mcp_servers.NAME.enabled=false` for each one left off. An MCP tool call in the thread names the connector that ran it. Keys and env values stay out of the screens and the chat events.
 
 - Add: `claude mcp add ...`, `codex mcp add NAME --url URL`.
 - Sign in: `/mcp` in Claude Code, `codex mcp login NAME`.

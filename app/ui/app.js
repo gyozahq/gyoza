@@ -1201,7 +1201,8 @@ function row(s, cwd) {
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
-  const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
+  const from = s.connector || (String(s.name || "").match(/^mcp__(.+?)__(.+)$/) || [])[1] || "";
+  const head = `<span class="v">${esc(a.verb)}</span><span class="tg">${esc(a.target)}</span>${from ? `<span class="cn">${esc(from)}</span>` : ""}${add || del ? `<span class="ds"><i>+${add}</i> <u>−${del}</u></span>` : ""}${s.error ? `<span class="fail">failed</span>` : ""}`;
   return (body ? `<details class="tool ${s.error ? "bad" : ""}"><summary>${head}</summary><div class="tb">${body}</div></details>` : `<div class="tool ${s.error ? "bad" : ""}"><div class="sm">${head}</div></div>`) + thumbs(s.images);
 }
 
@@ -1606,20 +1607,27 @@ async function fillModels(f, folder = "") {
   const rules = (await loads())?.rules;
   const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
+  let listed = [], listProblem = "";
+  try { listed = await connectorList(); } catch { listProblem = "Could not list your connectors."; }
+  const threadOff = () => f.thread.off || (localStorage.getItem(`off:${f.dataset.session || ""}`) || "").split(",").filter(Boolean);
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
     const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
+    const left = threadOff();
+    f.thread.off = left;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${left.length ? `<span class="me" title="Connectors left off">${left.length} off</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
+    const mine = listed.filter((c) => c[tool]);
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
       + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Runs in auto mode.">${n}</button>`).join("")}</div>` : "")
       + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
         ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
+      + (tool !== "grok" ? `<div class="mg">Connectors</div>${listProblem ? `<p class="hint">${esc(listProblem)}</p>` : mine.length ? `<div class="effs">${mine.map((c) => `<button type="button" class="ef ${left.includes(c.name) ? "" : "on"}" data-off="${esc(c.name)}" aria-pressed="${!left.includes(c.name)}" title="On for this thread">${esc(c.name)}</button>`).join("")}</div>` : `<p class="hint">No connectors for this agent yet.</p>`}` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
@@ -1655,6 +1663,13 @@ async function fillModels(f, folder = "") {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
+    if (b.dataset.off) {
+      const name = b.dataset.off, left = threadOff();
+      f.thread.off = left.includes(name) ? left.filter((x) => x !== name) : [...left, name];
+      if (f.dataset.session) localStorage.setItem(`off:${f.dataset.session}`, f.thread.off.join(","));
+      draw();
+      return;
+    }
     if ("browser" in b.dataset) { setBrowser(f, b.dataset.browser); draw(); return; }
     if (b.dataset.access) { f.setAccess(b.dataset.access); return; }
     if (b.dataset.tool) {
@@ -1672,6 +1687,13 @@ document.addEventListener("click", (e) => document.querySelectorAll(".mpop").for
   if (x.classList.contains("pick") && (x.contains(e.target) || e.target.id === "say")) return;
   x.hidden = true;
 }));
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const open = [...document.querySelectorAll(".mpop")].filter((x) => !x.hidden);
+  if (!open.length) return;
+  open.forEach((x) => { x.hidden = true; });
+  e.preventDefault();
+});
 
 // ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
 function threadMenu(b) {
@@ -1809,6 +1831,7 @@ function stream(tool, folder, text, resume, box, f) {
       } else if (e.t === "session") {
         if (e.id && !resume) {
           threadStates.set(e.id, thread);
+          if (thread.off?.length) localStorage.setItem(`off:${e.id}`, thread.off.join(","));
           setBrowser(f, f.elements.browser.value, e.id);
           th("projects").then((projects) => {
             const chat = projects.flatMap((p) => p.chats).find((c) => sessionOf(c.id) === e.id);
@@ -1821,7 +1844,7 @@ function stream(tool, folder, text, resume, box, f) {
         draw();
       } else if (e.t === "tool") {
         if (!e.parent_tool_use_id) park();
-        into(e, { t: "tool", id: e.id, name: e.name, input: e.input, images: e.images, steps: [] });
+        into(e, { t: "tool", id: e.id, name: e.name, input: e.input, images: e.images, steps: [], connector: e.connector });
         draw();
       } else if (e.t === "output") {
         const step = findCall(steps, e.id) || [...steps].reverse().find((s) => s.t === "tool");
@@ -1870,12 +1893,13 @@ function stream(tool, folder, text, resume, box, f) {
     };
     const { model, effort, access } = pick;
     const without = resume ? "" : skips().join(",");
+    const left = (thread.off || []).join(",");
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
     const cp = await json(["git", "checkpoint", folder]).catch(() => ({}));
 
     try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), "--off", left, ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
     } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
     if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
     return result;

@@ -365,6 +365,7 @@ div.more { height: 1px; }
 .tool .ds { flex: none; font: 11.5px var(--mono); }
 .tool .ds i { font-style: normal; color: #e8ffa0; } .tool .ds u { text-decoration: none; color: #ffb3a8; }
 .tool .fail { flex: none; font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--red); }
+.tool .cn { flex: none; font: 11px var(--mono); color: var(--dim); }
 .tool.think .v, .tool.think .tg { color: var(--dim-text); font-family: var(--font); font-style: italic; }
 .tool .tb { padding: 2px 12px 12px; }
 .tb pre { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line); background: var(--bg); font: 11.5px/1.6 var(--mono); color: var(--text-2); white-space: pre; overflow: auto; max-height: 520px; user-select: text; -webkit-user-select: text; }

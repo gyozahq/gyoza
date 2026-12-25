@@ -5,8 +5,9 @@ import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
 } from "@/components/ui/trace"
 import { Spinner } from "@/components/ui/spinner"
+import { Badge } from "@/components/ui/badge"
 import type { Step } from "@/lib/gyoza"
-import { describe, isHelper, type Kind } from "@/lib/steps"
+import { connectorOf, describe, isHelper, type Kind } from "@/lib/steps"
 
 const ICONS: Record<Kind, typeof WrenchIcon> = {
   read: FileTextIcon, edit: PencilIcon, run: TerminalIcon, search: SearchIcon, web: GlobeIcon, think: BrainIcon, note: MessageSquareIcon, other: WrenchIcon,
@@ -20,12 +21,14 @@ export const StepLine = (p: LineProps) =>
 function PlainStep({ step, running, open }: LineProps) {
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
+  const connector = connectorOf(step)
   const [shown, setShown] = useState(!!open)
   useEffect(() => { if (open) setShown(true) }, [open])
   const line = (
     <TraceLine status={running ? "running" : step.t === "tool" && step.error ? "error" : undefined}>
       <TraceIcon><Icon /></TraceIcon>
       <TraceTitle>{title}</TraceTitle>
+      {connector && <Badge variant="outline" className="font-normal text-muted-foreground">{connector}</Badge>}
     </TraceLine>
   )
   const body = step.t === "tool" && step.out && !detail ? step.out : detail

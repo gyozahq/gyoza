@@ -34,6 +34,15 @@ _COMMAND = re.compile(
 )
 
 
+_MCP_TOOL = re.compile(r"^mcp__(.+?)__(.+)$")
+
+
+def chat_mcp(name: str) -> str:
+    """The connector in a Claude MCP tool name, or empty."""
+    hit = _MCP_TOOL.match(name or "")
+    return hit.group(1) if hit else ""
+
+
 def command_said(text: str) -> str:
     """A slash-command envelope as `/name` plus arguments, or empty if it is not one."""
     if not (text or "").startswith("<command-"):
@@ -550,7 +559,10 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
                 elif b.get("type") == "thinking" and (x := importer.clean(b.get("thinking", ""))):
                     t["steps"].append({"t": "think", "text": x})
                 elif b.get("type") == "tool_use":
-                    k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
+                    name = b.get("name", "?")
+                    k = {"t": "tool", "name": name, "input": trim(b.get("input") or {})}
+                    if connector := chat_mcp(name):
+                        k["connector"] = connector
                     if b.get("id"):
                         k["id"] = b["id"]
                     calls[b.get("id")] = k
@@ -629,8 +641,11 @@ def _codex_turns(path: Path) -> list[dict]:
             elif k == "Extension":
                 steps.append({"t": "tool", "name": "web search", "input": {"query": trim(it.get("query", ""))}})
             elif k == "McpToolCall":
-                steps.append({"t": "tool", "name": it.get("tool", "?"), "input": trim(it.get("arguments") or {}),
-                              "error": it.get("status") == "failed"})
+                step = {"t": "tool", "name": it.get("tool", "?"), "input": trim(it.get("arguments") or {}),
+                        "error": it.get("status") == "failed"}
+                if connector := (it.get("server") or it.get("server_name") or ""):
+                    step["connector"] = connector
+                steps.append(step)
             elif k == "ImageView":
                 steps.append({"t": "tool", "name": "view image", "input": {"path": str(it.get("path", "")).removeprefix("file://")}})
             elif k == "CollabAgentToolCall" and it.get("tool") == "spawn_agent":
