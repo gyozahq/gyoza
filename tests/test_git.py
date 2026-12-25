@@ -269,9 +269,9 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     original = subprocess.run
     def reviewer(args, **kw):
         if args[0] == "claude":
-            assert kw["input"].startswith("/code-review") and "+    return a - b" in kw["input"]
+            assert "+    return a - b" in kw["input"]
             assert args[args.index("--tools") + 1] == ""
-            return subprocess.CompletedProcess(args, 0, '[{"file":"math_ops.py","line":3,"text":"Subtracts"}]', "")
+            return subprocess.CompletedProcess(args, 0, 'One bug.\n```json\n[{"file":"math_ops.py","line":3,"summary":"Subtracts"}]\n```', "")
         if args[0] == "codex":
             assert "--base" in args and "read-only" in args
             return subprocess.CompletedProcess(args, 0, f"- [P1] Subtracts — {repo}/math_ops.py:3-3\n  Should add.", "")

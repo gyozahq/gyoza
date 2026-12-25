@@ -20,7 +20,7 @@ const DOING: Record<string, string> = {
   find_tickets: "Looking through tickets", read_ticket: "Reading the ticket", add_ticket: "Adding a ticket", change_ticket: "Changing the ticket",
   run_ticket: "Starting work", list_projects: "Looking at your projects", find_threads: "Looking through threads", read_thread: "Reading the thread",
   find_knowledge: "Looking through memory and knowledge", remember: "Remembering", correct: "Noting the correction", list_agents: "Checking your agents",
-  message_agent: "Writing to the agent", pause_agent: "Changing the agent", open_page: "Opening it", show: "Bringing it up",
+  message_agent: "Writing to the agent", pause_agent: "Changing the agent", watch_ci: "Setting the CI watch", open_page: "Opening it", show: "Bringing it up",
 }
 const PAGES = ["threads", "knowledge", "memory", "learning", "agents", "settings"]
 

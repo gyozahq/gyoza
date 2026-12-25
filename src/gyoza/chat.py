@@ -178,7 +178,7 @@ def loads() -> dict:
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-            browser: bool = False, asked: bool = False) -> list[str]:
+            browser: bool = False, asked: bool = False, report: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
@@ -200,6 +200,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     if tool == "codex":
         codex_box = "read-only" if asked else codex_box
         head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool) if asked else []), "-s", codex_box, "-C", folder]
+        if report:
+            head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
@@ -208,11 +210,13 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         claude_mode = "auto"  # also in place of full access, which would skip every check
     head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode,
             "--chrome" if browser else "--no-chrome"]
+    if report:
+        head += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", ""]
     if "rules" in (without or []):
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
     if settings:
         head += ["--settings", json.dumps(settings)]
-    if "connectors" in (without or []):
+    if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
@@ -535,7 +539,7 @@ def _records(lines):
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-         browser: bool = False, ticket: bool = True, asked: bool = False) -> int:
+         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
     from . import git, tickets
 
@@ -543,6 +547,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if not Path(folder).is_dir():
         print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
         return 1
+    if report:
+        access, ticket, browser = "plan", False, False
     start, session, done = time.time(), resume, None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
@@ -555,7 +561,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     reply = ""
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -629,6 +635,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if report and (not reply or not done["ok"] or not done["chat"]):
+        code, done["ok"] = 1, False
     done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
     if ticket:
@@ -751,10 +759,8 @@ def review(folder: str, tool: str, scope: str) -> dict:
             cmd = ["codex", "exec", "--sandbox", "read-only", "review", "--ignore-user-config", "--ephemeral",
                    "-o", str(output), *(["--base", base] if base else ["--uncommitted"])]
         try:
-            p = subprocess.run(cmd, cwd=folder, input="/code-review " + prompt if tool == "claude" else "",
+            p = subprocess.run(cmd, cwd=folder, input=prompt if tool == "claude" else "",
                                text=True, capture_output=True, timeout=600)
-            if tool == "claude" and re.search(r"unknown (?:skill|slash command|command)", p.stdout + p.stderr, re.I):
-                p = subprocess.run(cmd, cwd=folder, input=prompt, text=True, capture_output=True, timeout=600)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"Could not run {tool}: {e}") from e
         if p.returncode:
@@ -767,8 +773,9 @@ def review(folder: str, tool: str, scope: str) -> dict:
 
 def review_result(answer: str, folder: str) -> dict:
     """Claude's JSON or Codex's standard priority, title, location and explanation."""
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)\n\s*```", answer, re.S)  # the list may come with words around it
     try:
-        rows = json.loads(answer.removeprefix("```json").removesuffix("```").strip())
+        rows = json.loads(fenced[1] if fenced else answer)
     except ValueError:
         rows = []
     if isinstance(rows, dict):
@@ -780,7 +787,7 @@ def review_result(answer: str, folder: str) -> dict:
         loc = item.get("code_location") or {}
         file = item.get("file") or loc.get("absolute_file_path")
         line = item.get("line") or loc.get("line_range", {}).get("start")
-        text = item.get("text") or item.get("body")
+        text = item.get("text") or item.get("body") or item.get("summary")
         if isinstance(file, str) and isinstance(line, int) and isinstance(text, str):
             findings.append(dict(file=file, line=line, text=text))
     pattern = r"(?m)^\s*(?:[-*] )?(\[P\d\].+?) (?:—|–|-) (.+?):(\d+)(?:-\d+)?\s*$"
@@ -790,4 +797,4 @@ def review_result(answer: str, folder: str) -> dict:
         findings.append(dict(file=m[2], line=int(m[3]), text=(m[1] + " " + body).strip()))
     for item in findings:
         item["file"] = item["file"].removeprefix(str(Path(folder).resolve()) + "/").removeprefix("./")
-    return {"findings": findings, "summary": "" if findings else ("No findings." if answer == "[]" else answer or "No review returned.")}
+    return {"findings": findings, "summary": "" if findings else ("No findings." if rows == [] and re.fullmatch(r"(?s)(```(json)?\s*)?\[\s*\](\s*```)?", answer) else answer or "No review returned.")}

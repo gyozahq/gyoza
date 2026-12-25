@@ -5,8 +5,6 @@ import {
 } from "lucide-react"
 import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 
-import { useParams } from "react-router"
-
 import { threadKey, useThreadState } from "@/app/thread-store"
 import { WebLink } from "@/app/web-link"
 import { Diff, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
@@ -48,6 +46,7 @@ export function ChangesButton({ folder, busy, open, onClick }: { folder: string;
 
 type Props = {
   folder: string
+  thread: string
   busy: boolean
   onAsk: (text: string) => void
   wide?: boolean
@@ -133,15 +132,15 @@ function bar(data: Changes) {
   return bits.join(" · ")
 }
 
-function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
+function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props) {
   const { data, error, isPending } = useChanges(folder, busy)
   const [notes, setNotes] = useState(() => written.get(folder) ?? [])
   const [view, setView] = useState<View>(readView)
   const [commit, setCommit] = useState("")
   const [picked, setPicked] = useState(focus ?? "")
   const keep = (next: Note[]) => { written.set(folder, next); setNotes(next) }
-  const thread = useThreadState(threadKey(decodeURIComponent(useParams().id ?? "")))
-  const last = thread.marks.findLast((m) => m.folder === folder && m.after)
+  const chat = useThreadState(threadKey(thread))
+  const last = chat.marks.findLast((m) => m.folder === folder && m.after)
   const [selection, setSelection] = useState<{ version: string; picks: Picks }>()
   const [menu, setMenu] = useState(false)
   const [reviewing, setReviewing] = useState("")
@@ -308,7 +307,7 @@ function ChangesTab({ folder, busy, onAsk, wide, onWide, focus }: Props) {
   )
 }
 
-function PullStatus({ folder, branch, busy, onAsk }: Props & { branch: string }) {
+function PullStatus({ folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { branch: string }) {
   const { data, error } = useQuery({
     queryKey: ["pull", folder, branch], queryFn: () => gyoza.pullStatus(folder), refetchInterval: 60000, retry: false,
   })
@@ -501,7 +500,7 @@ function Picked({ folder, file, diffs, notes, onNote, view, rev }: {
 }
 
 /** The next step for this folder: commit what is pending, then a pull request or merging the copy back. */
-function Actions({ folder, data, busy, onAsk, picks, clear }: Props & { data: Changes; picks: Picks; clear: () => void }) {
+function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folder" | "busy" | "onAsk"> & { data: Changes; picks: Picks; clear: () => void }) {
   const queries = useQueryClient()
   const [message, setMessage] = useState("")
   const [doing, setDoing] = useState("")

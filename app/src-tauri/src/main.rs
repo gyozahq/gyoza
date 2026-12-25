@@ -2,6 +2,7 @@
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
 mod images;
+mod term;
 mod threads;
 mod tickets;
 mod usage;
@@ -224,6 +225,11 @@ fn fix_path() {
 
 fn main() {
     fix_path();
+    // Keep thread watches independent of the slower daytime job and long agent turns.
+    thread::spawn(|| loop {
+        let _ = run(&["ci".into(), "poll".into()], None);
+        thread::sleep(Duration::from_secs(120));
+    });
     // one loop: due agents get their turn each minute, learning runs every 15, both after a short wait.
     // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -244,7 +250,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, stop, keep_awake, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close])
         .setup(|app| {
             let handle = app.handle().clone();
             // A click on a thread notification brings the window forward and opens that thread.

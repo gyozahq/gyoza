@@ -4,6 +4,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react"
 export type Chord = { code: string; key: string; meta: boolean; shift: boolean; alt: boolean }
 
 export type ActionId =
+  | "paneMenu" | "paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
   | "modelMenu" | "accessMenu" | "newThread" | "search" | "settings" | "sidebar"
   | "recall" | "ask" | "back" | "forward" | "send" | "newline"
@@ -38,6 +39,15 @@ export const ACTIONS: Action[] = [
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },
+  { id: "paneMenu", title: "Arrange panes", chord: chord("KeyP", "p", { meta: true, alt: true }) },
+  { id: "paneNext", title: "Focus next pane", chord: chord("Period", ".", { meta: true, alt: true }) },
+  { id: "paneFill", title: "Fill or restore pane", chord: chord("Enter", "Enter", { meta: true, alt: true }) },
+  { id: "paneClose", title: "Close pane", chord: chord("KeyW", "w", { meta: true, alt: true }) },
+  { id: "paneResize", title: "Focus divider to resize with arrows", chord: chord("KeyR", "r", { meta: true, alt: true }) },
+  { id: "paneLeft", title: "Move pane left", chord: chord("ArrowLeft", "ArrowLeft", { meta: true, alt: true }) },
+  { id: "paneRight", title: "Move pane right", chord: chord("ArrowRight", "ArrowRight", { meta: true, alt: true }) },
+  { id: "paneUp", title: "Move pane up", chord: chord("ArrowUp", "ArrowUp", { meta: true, alt: true }) },
+  { id: "paneDown", title: "Move pane down", chord: chord("ArrowDown", "ArrowDown", { meta: true, alt: true }) },
   { id: "recall", title: "Recall last message", about: "In an empty message box.", chord: chord("ArrowUp", "ArrowUp") },
   { id: "back", title: "Back", chord: chord("BracketLeft", "[", { meta: true }) },
   { id: "forward", title: "Forward", chord: chord("BracketRight", "]", { meta: true }) },

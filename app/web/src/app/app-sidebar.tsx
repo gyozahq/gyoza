@@ -3,6 +3,9 @@ import { BookOpenIcon, BrainIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIc
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
+import { ArrowDownIcon, ArrowUpIcon, ListFilterIcon } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DragLink } from "@/app/dock"
 import { openAsk } from "@/app/ask-store"
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
@@ -77,6 +80,18 @@ function Update() {
 }
 
 export function AppSidebar() {
+  const [editing, edit] = useState(false)
+  const [groups, setGroups] = useState<{ name: string; hidden: boolean }[]>(() => {
+    const saved = localStorage.getItem("sidebar-groups")
+    return saved ? JSON.parse(saved) : ["Threads", "Agents", "Projects"].map((name) => ({ name, hidden: false }))
+  })
+  const moveGroup = (i: number, by: number) => {
+    const next = [...groups]
+    if (!by) next[i] = { ...next[i], hidden: !next[i].hidden }
+    else next.splice(i + by, 0, ...next.splice(i, 1))
+    setGroups(next)
+    localStorage.setItem("sidebar-groups", JSON.stringify(next))
+  }
   const projects = useProjects()
   const agents = useAgents()
   const { pathname } = useLocation()
@@ -93,6 +108,60 @@ export function AppSidebar() {
   const needs = useNeeds()
   const first = chats.filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed" || c.pinned)
   const listed = [...first, ...chats.filter((c) => !first.includes(c)).slice(0, Math.max(3, 8 - first.length))]
+
+  const sections: Record<string, React.ReactNode> = {
+    Threads: <Group key="Threads" name="Threads" to="/threads">
+          {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
+          {projects.data && !listed.length && <p className="px-2 text-xs text-muted-foreground">Start one from Home.</p>}
+          {listed.map((c) => {
+            const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
+            return (
+            <SidebarMenuItem key={c.id}>
+              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className={need ? "pr-20!" : "pr-10"} render={<DragLink to={threadPath(c)} />}>
+                {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
+                <span>{chatTitle(c.title)}</span>
+              </SidebarMenuButton>
+              <SidebarMenuBadge className={cn("font-normal group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0", need ? needClass(need) : "text-muted-foreground")}>
+                {need ? needWords(need) : ago(c.time)}
+              </SidebarMenuBadge>
+              <ThreadMenu chat={c} trigger={<SidebarMenuAction showOnHover />} />
+            </SidebarMenuItem>
+            )
+          })}
+        </Group>,
+    Agents: <Group key="Agents" name="Agents" to="/agents">
+          {agents.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
+          {agents.isError && <p className="px-2 text-xs text-destructive">Could not read your agents.</p>}
+          {agents.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Make one on the Agents page.</p>}
+          {agents.data?.map((a) => {
+            const state = agentState(a)
+            return (
+              <SidebarMenuItem key={a.name}>
+                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<DragLink to={`/agent/${encodeURIComponent(a.name)}`} />} title={a.error || state.text}>
+                  <AgentMark name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
+                  <span>{a.name}</span>
+                </SidebarMenuButton>
+                {state.tone === "busy" && <SidebarMenuBadge><Spinner className="text-live" /></SidebarMenuBadge>}
+              </SidebarMenuItem>
+            )
+          })}
+        </Group>,
+    Projects: <Group key="Projects" name="Projects" action={
+          <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
+        }>
+          {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
+          {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
+          {projects.data?.map((p) => (
+            <SidebarMenuItem key={p.path}>
+              <SidebarMenuButton isActive={at === `/project/${p.path}`} className="pr-10" render={<Link to={projectPath(p.path)} />}>
+                <FolderIcon className="text-muted-foreground" />
+                <span>{p.name}</span>
+              </SidebarMenuButton>
+              <SidebarMenuBadge className="font-normal text-muted-foreground">{inOrder(p.chats).length || ""}</SidebarMenuBadge>
+            </SidebarMenuItem>
+          ))}
+        </Group>,
+  }
 
   return (
     <Sidebar>
@@ -126,59 +195,7 @@ export function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
 
-        <Group name="Threads" to="/threads">
-          {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
-          {projects.data && !listed.length && <p className="px-2 text-xs text-muted-foreground">Start one from Home.</p>}
-          {listed.map((c) => {
-            const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
-            return (
-            <SidebarMenuItem key={c.id}>
-              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className={need ? "pr-20!" : "pr-10"} render={<Link to={threadPath(c)} />}>
-                {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
-                <span>{chatTitle(c.title)}</span>
-              </SidebarMenuButton>
-              <SidebarMenuBadge className={cn("font-normal group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0", need ? needClass(need) : "text-muted-foreground")}>
-                {need ? needWords(need) : ago(c.time)}
-              </SidebarMenuBadge>
-              <ThreadMenu chat={c} trigger={<SidebarMenuAction showOnHover />} />
-            </SidebarMenuItem>
-            )
-          })}
-        </Group>
-
-        <Group name="Agents" to="/agents">
-          {agents.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
-          {agents.isError && <p className="px-2 text-xs text-destructive">Could not read your agents.</p>}
-          {agents.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Make one on the Agents page.</p>}
-          {agents.data?.map((a) => {
-            const state = agentState(a)
-            return (
-              <SidebarMenuItem key={a.name}>
-                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} title={a.error || state.text}>
-                  <AgentMark name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
-                  <span>{a.name}</span>
-                </SidebarMenuButton>
-                {state.tone === "busy" && <SidebarMenuBadge><Spinner className="text-live" /></SidebarMenuBadge>}
-              </SidebarMenuItem>
-            )
-          })}
-        </Group>
-
-        <Group name="Projects" action={
-          <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
-        }>
-          {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
-          {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
-          {projects.data?.map((p) => (
-            <SidebarMenuItem key={p.path}>
-              <SidebarMenuButton isActive={at === `/project/${p.path}`} className="pr-10" render={<Link to={projectPath(p.path)} />}>
-                <FolderIcon className="text-muted-foreground" />
-                <span>{p.name}</span>
-              </SidebarMenuButton>
-              <SidebarMenuBadge className="font-normal text-muted-foreground">{inOrder(p.chats).length || ""}</SidebarMenuBadge>
-            </SidebarMenuItem>
-          ))}
-        </Group>
+        {groups.map(({ name, hidden }) => !hidden && sections[name])}
       </SidebarContent>
       <SidebarFooter>
         <Update />
@@ -186,6 +203,19 @@ export function AppSidebar() {
           <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={() => navigate("/settings")}>
             <SettingsIcon /> Settings
           </Button>
+          <Button variant="ghost" size="icon-sm" className="ml-auto" onClick={() => edit(true)} aria-label="Arrange sidebar"><ListFilterIcon /></Button>
+          <Dialog open={editing} onOpenChange={edit}>
+            <DialogContent className="sm:max-w-sm">
+              <DialogHeader><DialogTitle>Arrange sidebar</DialogTitle></DialogHeader>
+              {groups.map(({ name, hidden }, i) => (
+                <div key={name} className="flex items-center gap-2">
+                  <label className="flex flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={!hidden} onChange={() => moveGroup(i, 0)} />{name}</label>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Move ${name} up`} disabled={!i} onClick={() => moveGroup(i, -1)}><ArrowUpIcon /></Button>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Move ${name} down`} disabled={i === groups.length - 1} onClick={() => moveGroup(i, 1)}><ArrowDownIcon /></Button>
+                </div>
+              ))}
+            </DialogContent>
+          </Dialog>
           <Button variant="ghost" size="icon-sm" onClick={toggleTheme} aria-label="Switch between light and dark">
             <SunIcon className="hidden dark:block" />
             <MoonIcon className="dark:hidden" />

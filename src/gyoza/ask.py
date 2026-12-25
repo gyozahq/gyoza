@@ -171,6 +171,12 @@ def server():
         _start("agent", "say", name, *(["--"] if text.startswith("-") else []), text)
         return f"Sent to {name}."
 
+    @tool("Tells a thread when CI fails on its project's default branch, or stops telling it.")
+    def watch_ci(thread: str, on: bool) -> str:
+        from . import ci
+
+        return ci.switch(thread, on)
+
     @tool("Pauses a persistent agent, or lets it go on.")
     def pause_agent(name: str, paused: bool) -> str:
         agents.update(name, paused=paused)

@@ -256,6 +256,9 @@ def main(argv: list[str] | None = None) -> int:
         if url.scheme not in ("http", "https") or not url.hostname or not webbrowser.open(argv[1]):
             raise SystemExit("Could not open that web link.")
         return 0
+    if argv[:1] == ["ci"]:
+        from . import ci
+        return ci.main(argv[1:])
     if argv[:1] == ["open"]:
         if len(argv) not in (3, 4):
             raise SystemExit("usage: gyoza open <folder> <path> [line]")
