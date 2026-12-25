@@ -458,6 +458,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     used = done.get("tokens") or {}
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume), "ms": done["ms"],
+                                      "failed": not done["ok"], "limit": bool(limit),
                                       **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
     return 0 if code == 0 else 1

@@ -75,6 +75,13 @@ struct Data {
     other: Map<String, Value>,
 }
 
+impl Ticket {
+    /// A field only the Python side writes, such as `runs`.
+    pub fn other(&self, name: &str) -> &Value {
+        self.other.get(name).unwrap_or(&Value::Null)
+    }
+}
+
 impl Data {
     fn find(&mut self, id: &str) -> Result<&mut Ticket> {
         self.items.iter_mut().find(|t| t.id.eq_ignore_ascii_case(id)).ok_or_else(|| format!("No ticket {id}."))
