@@ -5,15 +5,20 @@ commit, open a pull request, or merge the copy back and remove it.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "worktrees"
+REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "target", "dist", ".DS_Store"}  # tools make these again
 COAUTHOR = "Co-authored-by: Gyoza <373429774+gyoza-cook[bot]@users.noreply.github.com>"
 
 
@@ -36,6 +41,179 @@ def main_repo(folder: str | Path) -> Path | None:
 def is_copy(folder: str | Path) -> bool:
     f = Path(folder).expanduser().resolve()
     return ROOT in f.parents
+
+
+def _copy_repo(copy: Path) -> Path:
+    """Accept only the root of a registered linked worktree in Gyoza's copy folders."""
+    if copy.parent.parent != ROOT.resolve() or not (copy / ".git").is_file():
+        raise SystemExit("Choose a Gyoza copy.")
+    repo = main_repo(copy)
+    admin = Path(_git(copy, "rev-parse", "--absolute-git-dir"))
+    backlink = admin / "gitdir"
+    if not repo or repo == copy or not backlink.is_file() or Path(backlink.read_text().rstrip("\n")).resolve() != copy / ".git":
+        raise SystemExit("Choose a registered Gyoza copy.")
+    return repo
+
+
+@contextmanager
+def copy_lock(folder: str | Path, removing: bool = False):
+    """Runs share the copy's git file. Removal needs it exclusively."""
+    path = Path(folder).expanduser().resolve()
+    parts = path.relative_to(ROOT.resolve()).parts if path.is_relative_to(ROOT.resolve()) else ()
+    copy = ROOT.resolve().joinpath(*parts[:2])
+    if len(parts) < 2 or not (copy / ".git").is_file():  # not a copy, or one that was removed
+        yield
+        return
+    with (copy / ".git").open() as lock:
+        try:
+            fcntl.flock(lock, (fcntl.LOCK_EX if removing else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("This copy has a run or removal in progress.")
+        yield
+
+
+def _owners(copy: Path, items: list, chats: list):
+    from . import lead, local, tickets
+
+    owners = [t for t in items if t.get("copy") and Path(t["copy"]).resolve() == copy]
+    ids = {v["chat"] for t in owners for v in tickets._threads(t).values() if v.get("chat")}
+    threads = [c for c in chats if c["id"] in ids or Path(c["cwd"]).resolve().is_relative_to(copy)]
+    running = any(lead.alive({**t, "status": "doing"} if t.get("pid") else t) for t in owners)
+    return owners, threads, running or any(time.time() - c["time"] < local.LIVE for c in threads)
+
+
+@contextmanager
+def _idle_copy(copy: Path, repo: Path, manual: bool, chats: list | None = None):
+    """Holds a copy that no run is using. `chats` are ones being written, which also count as runs."""
+    from . import agents, tickets
+
+    with copy_lock(copy, removing=True), tickets._change() as data:
+        owners, _, busy = _owners(copy, data["items"], chats or [])
+        if busy:
+            raise SystemExit("This copy has a run in progress.")
+        # A project lead reviews tickets in-process while holding its turn lock.
+        lead = next((a for a in agents._all() if a.get("project") == str(repo)), None) if manual and owners else None
+        turn = agents._one_turn(lead["name"]) if lead else nullcontext(True)
+        with turn as free:
+            if not free:
+                raise SystemExit("The project lead has a turn in progress. Try again when it finishes.")
+            yield owners
+
+
+def _rebuilt(path: Path) -> bool:
+    """Whether an ignored path is something a tool writes again."""
+    tauri = path.parts[-2:] == ("src-tauri", "gen")  # a `gen` folder elsewhere may be someone's work
+    return bool(REBUILT & set(path.parts)) or path.name == "Cargo.lock" or tauri
+
+
+def _loss(copy: Path, repo: Path, branch: str):
+    status = subprocess.run(["git", "-C", str(copy), "status", "--porcelain", "-z", "--untracked-files=all",
+                             "--ignored=matching", "--ignore-submodules=none"],
+                            capture_output=True, text=True, errors="surrogateescape", timeout=120)
+    if status.returncode:
+        raise SystemExit(status.stderr.strip() or "git status failed")
+    entries, files = iter(status.stdout.split("\0")), []
+    for entry in filter(None, entries):
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries, None)  # the name it had before
+        ignored = copy / entry[3:] if entry.startswith("!! ") else None
+        empty = ignored and ignored.is_dir() and not any(p.is_file() or p.is_symlink() for p in ignored.rglob("*"))
+        if not (ignored and (empty or _rebuilt(Path(entry[3:])))):
+            files.append(entry)
+    base = _git(copy, "config", f"branch.{branch}.gyoza-base", check=False) if branch else ""
+    base_id = _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False) if base else ""
+    merged = [_git(repo, "rev-parse", "HEAD")]
+    if base_id and base != branch:
+        merged.append(base_id)
+    commits = _git(copy, "log", "--format=%h %s", "HEAD", "--not", *merged).splitlines()
+    return files, commits
+
+
+def _code(copy: Path, files: list[str], commits: list[str]) -> str:
+    """A short code for exactly this unsaved work: what is staged, the commits and every file's contents."""
+    seen = hashlib.sha256()
+    add = lambda text: seen.update(text.encode(errors="surrogateescape") + b"\0")  # noqa: E731
+    add(json.dumps([files, commits, _git(copy, "ls-files", "-s")]))
+    for entry in files:
+        top = copy / entry[3:]
+        for path in sorted(top.rglob("*")) if top.is_dir() and not top.is_symlink() else [top]:
+            add(str(path.relative_to(copy)))
+            if path.is_symlink():
+                add(os.readlink(path))
+            elif path.is_file():
+                with path.open("rb") as f:
+                    add(hashlib.file_digest(f, "sha256").hexdigest())
+    return seen.hexdigest()[:12]
+
+
+def copies() -> list[dict]:
+    from . import local, tickets
+
+    markers = sorted(ROOT.glob("*/*/.git"))
+    if not markers:
+        return []
+    items, chats = tickets.all_tickets(), local.chats(None)
+    result = []
+    for marker in markers:
+        copy = marker.parent
+        entry = {"path": str(copy)}
+        try:
+            repo = _copy_repo(copy.resolve())
+            owners, threads, busy = _owners(copy.resolve(), items, chats)
+            branch = _git(copy, "branch", "--show-current")
+            files, commits = _loss(copy, repo, branch)
+            size = subprocess.check_output(["du", "-sk", str(copy)], text=True)
+            try:
+                with copy_lock(copy, removing=True):
+                    pass
+            except SystemExit:
+                busy = True
+            known = {c["id"] for c in threads}
+            titles = [c["title"] for c in threads]
+            for ticket in owners:
+                for tool, thread in tickets._threads(ticket).items():
+                    if thread.get("chat") not in known and thread.get("session"):
+                        titles.append(f"{tool} {thread['session']}")
+            entry.update(branch=branch, size=int(size.split()[0]) * 1024, files=files, commits=commits,
+                         tickets=[t["id"] + " " + t["title"] for t in owners],
+                         threads=titles, running=busy)
+        except (OSError, SystemExit, subprocess.SubprocessError) as e:
+            entry["error"] = str(e)
+        result.append(entry)
+    return result
+
+
+def remove(folder: str, seen: str = "") -> dict:
+    """Removes a copy. One with unsaved work goes only when `seen` is the code from the warning about it."""
+    from . import local
+
+    copy = Path(folder).expanduser().resolve()
+    repo = _copy_repo(copy)
+    result = {"removed": str(copy)}
+    with _idle_copy(copy, repo, manual=True, chats=local.live()) as owners:
+        branch = _git(copy, "branch", "--show-current")
+        files, commits = _loss(copy, repo, branch)
+        loss = []
+        if files:
+            loss.append("Uncommitted files: " + ", ".join(files))
+        if commits:
+            loss.append("Unmerged commits: " + ", ".join(commits))
+        confirmed = False
+        if loss:
+            code = _code(copy, files, commits)
+            confirmed = seen == code
+            if not confirmed:  # one line: the app shows only the last line of an error
+                text = ". ".join(loss).replace("\n", "\\n")
+                raise SystemExit(f"Removing this copy would discard: {text} [confirm {code}]")
+        _git(repo, "worktree", "remove", *(["--force"] if confirmed else []), str(copy))
+        if branch == f"gyoza/{copy.name}":
+            try:
+                _git(repo, "branch", "-D" if confirmed else "-d", branch)
+            except SystemExit as e:
+                result["warning"] = f"Copy removed. Branch {branch} was kept. {e}"
+        for t in owners:
+            t.update(copy="", branch="")
+    return result
 
 
 def manifests(folder: str | Path) -> list[Path]:
@@ -77,16 +255,21 @@ def isolate(folder: str, name: str = "") -> dict:
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or time.strftime("%m%d-%H%M%S")
-    branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
-    n = 2
-    while dest.exists() or _git(repo, "branch", "--list", branch):
-        branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
-        n += 1
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
-    _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
-    _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
-    prepare(dest)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    # Copies of one repo are made one at a time: they share its branch names and git config.
+    with (ROOT / f"{repo.name}.lock").open("w") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
+        n = 2
+        while dest.exists() or _git(repo, "branch", "--list", branch):
+            branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
+            n += 1
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
+        _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
+        _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
+    with copy_lock(dest):  # it can't be removed while its packages install
+        prepare(dest)
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
 
 
@@ -295,23 +478,25 @@ def pull_request(folder: str, title: str = "") -> dict:
     return {"url": url}
 
 
-def merge_back(folder: str) -> dict:
+def merge_back(folder: str, *, manual: bool = False) -> dict:
     """Merge a thread's copy into the main checkout's branch, then remove the copy. If they conflict,
     nothing changes and the result lists the files."""
     f = Path(folder).expanduser().resolve()
     if not is_copy(f):
         raise SystemExit("This thread works in the project folder itself; there is no copy to merge.")
-    if _git(f, "status", "--porcelain"):
-        raise SystemExit("Commit or undo the changes in this copy first.")
-    repo, branch = main_repo(f), _git(f, "branch", "--show-current")
-    if _git(repo, "status", "--porcelain", "--untracked-files=no"):
-        raise SystemExit(f"{repo.name} has uncommitted changes; commit or stash them, then merge.")
-    into, files = base(f), _merge(repo, branch)
-    if files:
-        return {"merged": "", "into": into, "repo": str(repo), "conflicts": files}
-    _git(repo, "worktree", "remove", str(f))
-    _git(repo, "branch", "-d", branch, check=False)
-    return {"merged": branch, "into": into, "repo": str(repo), "conflicts": []}
+    repo = _copy_repo(f)
+    with _idle_copy(f, repo, manual):
+        if _git(f, "status", "--porcelain"):
+            raise SystemExit("Commit or undo the changes in this copy first.")
+        branch = _git(f, "branch", "--show-current")
+        if _git(repo, "status", "--porcelain", "--untracked-files=no"):
+            raise SystemExit(f"{repo.name} has uncommitted changes; commit or stash them, then merge.")
+        into, files = base(f), _merge(repo, branch)
+        if files:
+            return {"merged": "", "into": into, "repo": str(repo), "conflicts": files}
+        _git(repo, "worktree", "remove", str(f))
+        _git(repo, "branch", "-d", branch, check=False)
+        return {"merged": branch, "into": into, "repo": str(repo), "conflicts": []}
 
 
 def update(folder: str) -> dict:

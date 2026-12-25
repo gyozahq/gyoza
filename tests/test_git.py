@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, git, tickets
+from gyoza import chat, cli, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -77,11 +78,12 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     (repo / "a.txt").write_text("three\n")
     run("commit", "-qam", "Change a too")
+    tickets.end(t["id"], ok=True)
     capsys.readouterr()
     assert cli.main(["git", "merge", str(w)]) == 0  # both changed the same line: nothing moves in the project
     assert json.loads(capsys.readouterr().out)["conflicts"] == ["a.txt"]
     assert (repo / "a.txt").read_text() == "three\n" and not (repo / ".git" / "MERGE_HEAD").exists()
-    assert w.exists() and tickets.all_tickets()[0]["status"] == "doing"
+    assert w.exists() and tickets.all_tickets()[0]["status"] == "review"
 
     assert git.update(str(w)) == {"from": "work", "conflicts": ["a.txt"]}
     assert chat.changes(str(w))["conflicts"] == ["a.txt"]
@@ -91,12 +93,99 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     run("config", "gyoza.coauthor", "false")
     head = git.commit(str(w), "Resolve a")["commit"]
     assert git.COAUTHOR not in git._git(w, "log", "-1", "--format=%B")
+    # An agent that has just finished leaves a freshly written chat file, which doesn't hold up a merge.
+    monkeypatch.setattr(local, "COPIES", git.ROOT)
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    thread = tmp_path / "claude" / "project" / "thread.jsonl"
+    thread.parent.mkdir(parents=True)
+    thread.write_text(json.dumps({"type": "user", "cwd": str(w), "message": {"content": "Resolve it"}}))
     assert cli.main(["git", "merge", str(w)]) == 0
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()
+    good = (tmp_path / "tickets.json").read_text()
     (tmp_path / "tickets.json").write_text("not json")  # the merge still reports, and says the ticket was left
     assert "not marked done" in cli._merged(dict(merged=True), str(w))["note"]
+    (tmp_path / "tickets.json").write_text(good)
+
+    # Removing old copies is independent of merging them or changing the main checkout.
+    clean, dirty, ahead = [Path(git.isolate(str(repo), name)["path"]) for name in ("clean", "dirty", "ahead")]
+    (dirty / "a.txt").write_text("edited")
+    (dirty / "draft.txt").write_text("draft")
+    run("add", "a.txt", cwd=dirty)
+    run("commit", "--allow-empty", "-qm", "Only in this copy", cwd=ahead)
+    (repo / "keep.txt").write_text("main checkout only")
+    (repo / "a.txt").write_text("main checkout edit")
+    before = run("status", "--porcelain").stdout
+    thread.write_text(json.dumps({"type": "user", "cwd": str(dirty), "message": {"content": "Edit the draft"}}))
+    capsys.readouterr()
+    assert cli.main(["git", "copies"]) == 0
+    listed = {r["path"]: r for r in json.loads(capsys.readouterr().out)}
+    assert set(listed) == {str(p) for p in (clean, dirty, ahead)}
+    assert listed[str(clean)]["files"] == listed[str(clean)]["commits"] == []
+    assert listed[str(ahead)]["branch"] == "gyoza/ahead" and listed[str(ahead)]["size"] > 0
+    assert listed[str(dirty)]["threads"] == ["Edit the draft"] and listed[str(dirty)]["running"]
+    for path in (repo, clean.parent, clean / "subfolder"):
+        with pytest.raises(SystemExit, match="Gyoza copy"):
+            git.remove(str(path), seen="x")
+    for flag in ([], ["--confirm", "x"]):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "remove", str(dirty), *flag])
+    os.utime(thread, (1, 1))
+
+    def during_chat(*args, **kwargs):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "merge", str(clean)])
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(clean), seen="x")
+        assert lead._review({"copy": str(clean)}, "codex", "", False, None)[0] == "waiting"  # no review is paid for
+        return 0
+
+    with monkeypatch.context() as m:
+        m.setattr(cli, "_refresh", lambda *args: "")
+        m.setattr(chat, "send", during_chat)
+        assert cli.main(["chat", "codex", str(clean), "Start a thread"]) == 0
+    tickets.update(t["id"], copy=str(clean), status="doing")
+    with pytest.raises(SystemExit, match="in progress"):
+        git.remove(str(clean), seen="x")
+    tickets.update(t["id"], status="review")
+    (repo / ".git" / "info" / "exclude").write_text(".venv/\n*.pyc\nCargo.lock\ngen/\n")  # build output is not work
+    for made in (".venv/lib.py", "pkg/__pycache__/x.pyc", "src-tauri/Cargo.lock", "src-tauri/gen/schema.json"):
+        (clean / made).parent.mkdir(parents=True, exist_ok=True)
+        (clean / made).write_text("x\n")
+    assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
+    capsys.readouterr()
+    assert cli.main(["exec", str(clean), "true"]) == 0 and "no such folder" in capsys.readouterr().out
+    assert cli.main(["chat", "codex", str(clean), "Still there?"]) == 1 and not clean.exists()
+    assert not tickets.all_tickets()[0]["copy"]
+    for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):
+        args = ["git", "remove", str(path)]
+        assert web.allowed(args)
+        with pytest.raises(SystemExit, match=loss) as warned:
+            cli.main(args)
+        confirm = lambda e: ["--confirm", re.search(r"\[confirm (\w+)\]$", str(e.value))[1]]  # noqa: E731
+        assert web.allowed([*args, *confirm(warned)])
+        # Work added after a warning is named in a new one, even inside a new folder or a file already listed.
+        for name, text in (("new/late.txt", "one"), ("new/later.txt", "two"), ("new/later.txt", "three")):
+            (path / name).parent.mkdir(exist_ok=True)
+            (path / name).write_text(text)
+            with pytest.raises(SystemExit, match=name) as again:
+                cli.main([*args, *confirm(warned)])
+            warned = again
+        assert path.exists() and cli.main([*args, *confirm(warned)]) == 0 and not path.exists()
+
+    def installing(path):
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(path))
+
+    with monkeypatch.context() as m:
+        m.setattr(git, "prepare", installing)
+        git.remove(git.isolate(str(repo), "setting up")["path"])
+    assert web.allowed(["git", "copies"]) and not web.allowed(["git", "remove", str(repo), "--force"])
+    assert run("status", "--porcelain").stdout == before and (repo / "keep.txt").read_text() == "main checkout only"
+    assert (repo / "a.txt").read_text() == "main checkout edit" and git._git(repo, "rev-parse", "--short", "HEAD") == head
+    assert not git._git(repo, "branch", "--list", "gyoza/*")
 
     # Runs started at the same moment all keep their ticket, and the file stays valid.
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(Path(tickets.__file__).parents[1])}
@@ -105,6 +194,12 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert [p.wait() for p in procs] == [0] * 20
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
+
+    # Copies of one repo made at the same moment all succeed.
+    copying = "import sys; from gyoza import git; git.isolate(sys.argv[1], 'same')"
+    procs = [subprocess.Popen([sys.executable, "-c", copying, str(repo)], env=env) for _ in range(4)]
+    assert [p.wait() for p in procs] == [0] * 4
+    assert len(list((tmp_path / "home" / ".gyoza" / "worktrees").glob("*/*/.git"))) == 4
 
 
 def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
