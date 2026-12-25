@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, Navigate, useParams } from "react-router"
 
+import { AgentSetup } from "@/app/agent-setup"
 import { Composer } from "@/app/composer"
 import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
@@ -110,6 +111,7 @@ export function ProjectPage() {
             )}
           </div>
           <Tickets key={path} folder={path} />
+          <AgentSetup key={`setup:${path}`} folder={path} />
           <Lead key={`lead:${path}`} folder={path} name={name} />
           <Section title="Threads">
             {projects.isPending ? <Skeleton className="h-24" /> : projects.isError ? (

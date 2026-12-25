@@ -51,6 +51,7 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert box["enabled"] is True and "~/.local/share/uv/python" in box["filesystem"]["allowRead"]
     assert not any("cargo" in p for p in box["filesystem"]["allowRead"])  # only a Rust project reads it
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
+    assert "--include-hook-events" in edit
     # Chrome is off unless the thread turns it on, and then full access does not skip the checks.
     browsing = chat.command("claude", site["path"], "open the page", access="full", browser=True)
     assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing and "--no-chrome" in edit

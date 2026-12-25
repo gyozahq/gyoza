@@ -374,6 +374,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(commands.listed(argv[2], argv[3] if len(argv) > 3 else "claude")))
         return 0
+    if argv[:2] == ["view", "setup"] and len(argv) == 3:
+        from . import setup
+
+        print(json.dumps(setup.listed(argv[2])))
+        return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
 

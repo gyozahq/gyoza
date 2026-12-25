@@ -844,6 +844,7 @@ function project(i) {
     ${composer(true)}</div>
     <div id="lead"></div>
     <div id="tickets"></div>
+    <div id="psetup"></div>
     <div id="pthreads"></div>`);
   const threads = () => {
     const cs = inOrder((data.projects.find((x) => x.path === p.path) || p).chats);
@@ -856,7 +857,41 @@ function project(i) {
   $("composer").classList.add("top");
   wire((text) => openThread(p.path, p.name, text, "", $("composer")), p.path);
   tickets(p.path);
+  agentSetup(p);
   lead(p);
+}
+
+// Instruction files, skills, subagents and hooks Claude and Codex load for this project.
+async function agentSetup(p) {
+  const box = $("psetup");
+  if (!box) return;
+  box.innerHTML = `<div class="section" style="margin-top:44px"><span class="grow">Agent setup</span></div><p class="hint">Reading what Claude Code and Codex load…</p>`;
+  let data;
+  try { data = await json(["view", "setup", p.path]); }
+  catch (e) { if (box.isConnected) box.innerHTML = `<div class="section" style="margin-top:44px"><span class="grow">Agent setup</span></div><div class="err">Gyoza could not read this project's agent setup.</div>`; return; }
+  if (!box.isConnected) return;
+  const file = (item, about) => item.folder && item.path
+    ? `<a class="chat-row" href="#" data-setup-file="${esc(item.path)}" data-folder="${esc(item.folder)}"><span></span><span class="t">${esc(item.name)}<span class="about">${esc(about || item.shown)}</span></span></a>`
+    : `<div class="chat-row"><span></span><span class="t">${esc(item.name)}<span class="about">${esc(about || item.shown)}</span></span></div>`;
+  const group = (title, items, line) => items.length ? `<div class="hint">${esc(title)}</div>${items.map((item) => file(item, line ? line(item) : "")).join("")}` : "";
+  const side = (title, s) => {
+    const empty = !s.instructions.length && !s.skills.length && !s.subagents.length && !s.hooks.length;
+    return `<div class="section" style="margin-top:18px"><span class="grow">${esc(title)}</span></div>`
+      + (empty ? `<p class="none">Nothing loaded from this folder.</p>` : "")
+      + group("Instructions", s.instructions) + group("Skills", s.skills) + group("Subagents", s.subagents)
+      + group("Hooks", s.hooks, (h) => `${h.event}${h.matcher ? ` · ${h.matcher}` : ""} · ${h.shown}`);
+  };
+  box.innerHTML = `<div class="section" style="margin-top:44px"><span class="grow">Agent setup</span></div>`
+    + side("Claude Code", data.claude) + side("Codex", data.codex) + `<div class="err" id="setup-err"></div>`;
+  box.onclick = async (e) => {
+    const link = e.target.closest("[data-setup-file]");
+    if (!link) return;
+    e.preventDefault();
+    const err = $("setup-err");
+    if (err) err.textContent = "";
+    try { await kf(["open", link.dataset.folder, link.dataset.setupFile]); }
+    catch (x) { if (err) err.textContent = String(x).replace(/^Error: /, ""); }
+  };
 }
 
 // The project's lead: its last turn, what it is doing now, and the controls for it.
