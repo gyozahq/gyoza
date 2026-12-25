@@ -155,3 +155,31 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+
+def test_each_model_lists_only_the_thinking_levels_it_supports(monkeypatch):
+    """The model menu reads thinking levels from each model, not from a shared list."""
+    import subprocess
+    from types import SimpleNamespace
+
+    def run(cmd, **kw):
+        out = ""
+        if cmd[:3] == ("claude", "auth", "status"):
+            out = json.dumps({"loggedIn": True, "subscriptionType": "max"})
+        elif cmd[:3] == ("codex", "login", "status"):
+            out = "Logged in using ChatGPT"
+        elif cmd[:3] == ("codex", "debug", "models"):
+            out = json.dumps({"models": [
+                {"slug": "gpt-fast", "display_name": "Fast", "visibility": "list",
+                 "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
+                {"slug": "gpt-deep", "display_name": "Deep", "visibility": "list",
+                 "supported_reasoning_levels": ["low", "medium", "high", "xhigh"]},
+                {"slug": "hidden", "visibility": "hide", "supported_reasoning_levels": ["max"]},
+            ]})
+        return SimpleNamespace(stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    claude, codex = chat.models()
+    assert all(m["efforts"] == ["low", "medium", "high", "xhigh", "max"] for m in claude["models"])
+    assert [m["id"] for m in codex["models"]] == ["gpt-fast", "gpt-deep"]
+    assert [m["efforts"] for m in codex["models"]] == [["low", "medium"], ["low", "medium", "high", "xhigh"]]

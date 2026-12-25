@@ -286,25 +286,36 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .ppick svg { width: 13px; height: 13px; flex: none; } .ppick .dn, .mpick .dn { width: 9px; height: 9px; color: var(--dim); }
 .ppick select { position: absolute; inset: 0; opacity: 0; }
 .mpick .mark { width: 12px; height: 12px; }
+.mpick .mark.tile { display: inline-flex; align-items: center; justify-content: center; font: 600 9px var(--font); letter-spacing: 0; }
 .mpick .me { color: var(--dim); }
 .mpick .me.on { color: var(--yuzu); }
+.mpick .mn.full, .apick .mn.full { color: var(--red); } .mpick .mn.plan, .apick .mn.plan { color: var(--text-2); }
+.pickmsg { display: block; padding: 4px 2px 0; } .pickmsg:empty { display: none; }
 .send { margin-left: auto; height: 32px; min-width: 32px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--yuzu); color: #0a0a0a; flex: none; }
 .send svg { width: 15px; height: 15px; }
 .send:hover { background: #e6ff70; }
 .send.stop { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
 .mpop { position: absolute; right: 10px; bottom: calc(100% + 8px); width: 280px; max-height: 420px; overflow: auto; padding: 6px; z-index: 6; }
 .composer.top .mpop { bottom: auto; top: calc(100% + 8px); }
+.mmenu, .amenu { overflow: visible; }
+.amenu { width: 180px; }
 .mpop .mg { display: flex; align-items: center; gap: 7px; padding: 10px 8px 6px; color: var(--dim); }
 .mpop .mg span { margin-left: auto; text-align: right; }
 .mpop .mg .mark { width: 12px; height: 12px; }
 .mpop .mo { display: flex; width: 100%; padding: 8px 10px 8px 27px; font-size: 13px; color: var(--text-2); text-align: left; }
-.mpop .mo:hover { background: var(--hover); color: var(--text); }
+.mpop .mo:hover, .mpop .mo.hi, .mpop .mo:focus { background: var(--hover); color: var(--text); outline: 0; }
 .mpop .mo.on { color: var(--text); }
 .mpop .mo.on::after { content: ""; width: 6px; height: 6px; margin: 6px 0 0 auto; background: var(--yuzu); }
+.mpop .mo .gt { margin-left: auto; color: var(--dim); }
+.mmenu .mo { position: relative; }
+.mmenu .mo.on:has(.gt)::after { display: none; }
+.mmenu .mo.on:has(.gt)::before { content: ""; position: absolute; left: 12px; top: 13px; width: 6px; height: 6px; background: var(--yuzu); }
 .mpop .effs { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 6px 6px; }
 .mpop .ef { padding: 4px 9px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2); }
-.mpop .ef:hover { color: var(--text); }
+.mpop .ef:hover, .mpop .ef:focus { color: var(--text); outline: 0; }
 .mpop .ef.on { background: var(--yuzu); color: #0a0a0a; box-shadow: none; }
+.msub { position: absolute; right: auto; bottom: auto; left: calc(100% + 4px); width: 180px; max-height: 320px; overflow: auto; z-index: 7; }
+.msub .mo { padding-left: 10px; }
 
 /* ---------- Reading a chat ---------- */
 #turns { padding-top: 26px; }
@@ -599,6 +610,7 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .cf summary .undo { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line-2); background: none; color: var(--dim-text); font: 10.5px var(--mono); cursor: pointer; opacity: 0; }
 .cf summary:hover .undo, .cf summary .undo:focus { opacity: 1; } .cf summary .undo:hover { color: var(--text); }
 .mpick .me.full { color: var(--red); } .mpick .me.plan { color: var(--text-2); }
+.mmenu .mo .gt { flex: none; }
 .diff > div[data-line] { cursor: pointer; } .diff > div[data-line]:hover { outline: 1px solid var(--line-2); outline-offset: -1px; }
 .lnote { margin: 2px 0 4px; padding: 0 8px; } .lnote input { width: 100%; height: 28px; padding: 0 8px; background: #151515; border: 1px solid var(--line-2); color: var(--text); font: 12.5px var(--font); outline: 0; }
 .lnote.done { padding: 4px 10px; font: 12.5px var(--font); color: var(--text); border-left: 1px solid var(--line-2); background: #131313; white-space: normal; }

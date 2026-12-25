@@ -186,10 +186,11 @@ def models() -> list[dict]:
         st = json.loads(run("claude", "auth", "status") or "{}")
     except json.JSONDecodeError:
         st = {}
+    claude_efforts = ["low", "medium", "high", "xhigh", "max"]
     out.append({"tool": "claude", "name": "Claude", "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
-                "models": [{"id": m, "name": m.title()} for m in ("opus", "sonnet", "haiku", "fable")],
-                "efforts": ["low", "medium", "high", "xhigh", "max"]})
+                "models": [{"id": m, "name": m.title(), "efforts": claude_efforts} for m in ("opus", "sonnet", "haiku", "fable")],
+                "efforts": claude_efforts})
     status = run("codex", "login", "status")
     try:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]

@@ -50,6 +50,7 @@ const CHEV = `<span class="chev">›</span>`;
 const MARK = {
   claude: `<svg class="mark claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${[0, 45, 90, 135].map((a) => `<line x1="8" y1="2" x2="8" y2="14" transform="rotate(${a} 8 8)"/>`).join("")}</g></svg>`,
   codex: `<svg class="mark codex" viewBox="0 0 16 16"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 6.6l1.6 1.4L6 9.4M8.6 9.6h1.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+  grok: `<i class="mark tile">G</i>`,
 };
 
 const ended = new Map(); // agent name -> "done" or "blocked", shown for a short while after a run
@@ -1410,42 +1411,67 @@ const skips = () => (localStorage.getItem("pick:without") || "").split(",").filt
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
 const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
-const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
+const effortName = (x) => (x ? cap(x) : "Default");
+// A model's own thinking levels, else the plan's. Extra keys on the model are its other options.
+const levelsOf = (p, m) => (m?.efforts?.length ? m.efforts : p?.efforts) || [];
+const extrasOf = (m) => Object.entries(m || {}).filter(([k, v]) => k !== "id" && k !== "name" && k !== "efforts" && v != null && v !== "");
 const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ARROW = `<svg viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg>`;
 
 // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
 async function fillModels(f, folder = "") {
-  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
+  const btn = f.querySelector(".mpick:not(.apick)"), accBtn = f.querySelector(".apick");
+  const pop = f.querySelector(".mmenu"), accPop = f.querySelector(".amenu");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
   const rules = (await loads())?.rules;
   const ticket = isCopy(folder) ? await ticketIn(folder).catch(() => null) : null;
   const kept = (t) => JSON.parse(localStorage.getItem(`pick:${t}`) || "{}");
+  const msg = f.querySelector(".pickmsg");
+  let openFor = null; // { tool, model } whose side menu is open
+  const hide = () => { pop.hidden = accPop.hidden = true; openFor = null; btn.ariaExpanded = accBtn.ariaExpanded = "false"; };
+  const rows = (root) => [...root.querySelectorAll("button")].filter((b) => root.classList.contains("msub") || !b.closest(".msub"));
+  const focusAt = (root, i) => { const all = rows(root); if (!all.length) return; all.forEach((b, n) => b.classList.toggle("hi", n === i)); all[(i + all.length) % all.length].focus(); };
+  const atOf = (root) => Math.max(0, rows(root).indexOf(document.activeElement));
+  const place = (row, sub) => {
+    const menu = pop.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const flip = menu.right + 4 + sub.offsetWidth > innerWidth - 8;
+    let top = r.top - menu.top;
+    if (menu.top + top + sub.offsetHeight > innerHeight - 8) top = innerHeight - 8 - menu.top - sub.offsetHeight;
+    Object.assign(sub.style, { position: "absolute", top: `${Math.max(0, top)}px`, left: flip ? "auto" : "calc(100% + 4px)", right: flip ? "calc(100% + 4px)" : "auto", bottom: "auto" });
+  };
   const draw = () => {
     const tool = f.elements.tool.value, p = list.find((x) => x.tool === tool), model = f.elements.model.value, effort = f.elements.effort.value;
     const m = p?.models.find((x) => x.id === model);
-    const acc = f.elements.access.value;
+    const acc = f.elements.access.value, accName = ACCESS.find(([k]) => k === acc)?.[1] || "Edit files";
     const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
+    const name = m ? m.name : model || p?.name || "Model";
+    btn.innerHTML = `${MARK[tool] || ""}<span class="mn">${esc(name)}${effort ? ` · ${esc(effortName(effort))}` : ""}</span>${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
+    accBtn.innerHTML = `<span class="mn ${acc}">${esc(accName)}</span>${DOWN}`;
+    accBtn.title = ACCESS.find(([k]) => k === acc)?.[2] || "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
-    const access = f.elements.access.value;
-    pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
-      <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
+    const side = openFor && groups.find((g) => g.tool === openFor.tool)?.models.find((x) => x.id === openFor.model);
+    const sidePlan = openFor && list.find((g) => g.tool === openFor.tool);
+    const sideLevels = side ? levelsOf(sidePlan, side) : [];
+    pop.innerHTML = groups.map((g) => `<div class="mg">${MARK[g.tool] || ""}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || (g.plan ? cap(g.plan) : ""))}</span></div>
+      ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}" aria-haspopup="menu">${esc(x.name)}<span class="gt">›</span></button>`).join("")}`).join("")
       + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Runs in auto mode.">${n}</button>`).join("")}</div>` : "")
       + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
         ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
-      + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
-      ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
-;
+      + (side ? `<div class="msub mpop" role="menu"><div class="mg">Thinking</div>${["", ...sideLevels].map((x) => `<button type="button" class="mo ${openFor.tool === tool && openFor.model === model && x === effort ? "on" : ""}" data-effort="${x}" data-tool="${openFor.tool}" data-model="${esc(openFor.model)}">${esc(effortName(x))}</button>`).join("")}${extrasOf(side).map(([k, v]) => Array.isArray(v)
+        ? `<div class="mg">${esc(cap(k))}</div>${v.map((item) => { const id = item?.id ?? item, label = item?.name ?? item; return `<button type="button" class="mo" data-opt="${esc(k)}" data-val="${esc(id)}" data-tool="${openFor.tool}" data-model="${esc(openFor.model)}">${esc(label)}</button>`; }).join("")}`
+        : `<div class="mg">${esc(cap(k))}<span>${esc(v)}</span></div>`).join("")}</div>` : "");
+    accPop.innerHTML = ACCESS.map(([k, n, t]) => `<button type="button" class="mo ${k === acc ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("");
+    if (side) { const row = pop.querySelector(`[data-tool="${openFor.tool}"][data-model="${CSS.escape(openFor.model)}"]`); if (row) place(row, pop.querySelector(".msub")); }
   };
   const set = (tool, model, effort, remember = true) => {
-    const ms = list.find((x) => x.tool === tool)?.models || [];
+    const plan = list.find((x) => x.tool === tool), ms = plan?.models || [];
     if (!ticket && !ms.some((x) => x.id === model)) model = ms[0]?.id || "";
-    Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
+    const allowed = levelsOf(plan, ms.find((x) => x.id === model));
+    Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = allowed.includes(effort) ? effort : "";
     // A ticket's model is not the person's usual pick, so that one is left as it was.
     f.thread.pick = { model, effort: f.elements.effort.value, access: f.elements.access.value };
     if (remember) {
@@ -1467,26 +1493,84 @@ async function fillModels(f, folder = "") {
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
   f.pickTool = (tool) => { const k = kept(tool); set(tool, ticket ? ticketModel(ticket, tool) : k.model || "", k.effort || ""); };
-  btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) readLimits().then(draw); };
+  const saveTicket = (model) => {
+    if (!ticket) return;
+    ticket.model = model;
+    msg.textContent = "";
+    tk("set", { id: ticket.id, fields: { model: ticket.model } }).catch((x) => (msg.textContent = `The ticket was not updated: ${String(x).replace(/^Error: /, "")}`));
+  };
+  const openMenu = (which) => {
+    const other = which === pop ? accPop : pop;
+    other.hidden = true; which.hidden = false; openFor = null;
+    btn.ariaExpanded = String(which === pop); accBtn.ariaExpanded = String(which === accPop);
+    draw();
+    if (which === pop) {
+      focusAt(pop, Math.max(0, rows(pop).findIndex((b) => b.classList.contains("on") && b.dataset.model)));
+      readLimits().then(() => {
+        if (pop.hidden) return;
+        const keep = document.activeElement?.dataset || {};
+        draw();
+        const again = keep.effort != null ? pop.querySelector(`.msub [data-effort="${keep.effort}"]`)
+          : keep.model ? pop.querySelector(`[data-tool="${keep.tool}"][data-model="${CSS.escape(keep.model)}"]`) : null;
+        (again || pop.querySelector(".mo"))?.focus();
+      });
+    } else focusAt(accPop, Math.max(0, rows(accPop).findIndex((b) => b.classList.contains("on"))));
+  };
+  const openSide = (row, focus = true) => {
+    if (openFor?.tool === row.dataset.tool && openFor?.model === row.dataset.model && pop.querySelector(".msub")) {
+      if (focus) { const sub = pop.querySelector(".msub"); focusAt(sub, Math.max(0, rows(sub).findIndex((b) => b.classList.contains("on")))); }
+      return;
+    }
+    openFor = { tool: row.dataset.tool, model: row.dataset.model };
+    draw();
+    const sub = pop.querySelector(".msub");
+    if (focus && sub) focusAt(sub, Math.max(0, rows(sub).findIndex((b) => b.classList.contains("on"))));
+  };
+  btn.onclick = (e) => { e.stopPropagation(); pop.hidden ? openMenu(pop) : hide(); };
+  accBtn.onclick = (e) => { e.stopPropagation(); accPop.hidden ? openMenu(accPop) : hide(); };
+  btn.onkeydown = (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") { e.preventDefault(); openMenu(pop); } };
+  accBtn.onkeydown = (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") { e.preventDefault(); openMenu(accPop); } };
   pop.onclick = (e) => {
     e.stopPropagation();
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
     if ("browser" in b.dataset) { setBrowser(f, b.dataset.browser); draw(); return; }
-    if (b.dataset.access) { f.setAccess(b.dataset.access); return; }
-    if (b.dataset.tool) {
-      set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
-      pop.hidden = true;
-      if (ticket) {
-        ticket.model = b.dataset.model;
-        tk("set", { id: ticket.id, fields: { model: ticket.model } }).catch((x) => (btn.title = `The ticket was not updated: ${x}`));
-      }
+    if (b.dataset.effort != null && b.closest(".msub")) {
+      set(b.dataset.tool, b.dataset.model, b.dataset.effort);
+      hide(); saveTicket(b.dataset.model); btn.focus();
+      return;
     }
-    else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
+    if (b.dataset.opt) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); hide(); saveTicket(b.dataset.model); return; }
+    if (b.dataset.tool) { set(b.dataset.tool, b.dataset.model, f.elements.effort.value); saveTicket(b.dataset.model); openSide(b); }
   };
+  let hoverT;
+  pop.onmouseover = (e) => {
+    if (e.target.closest(".msub")) return clearTimeout(hoverT);
+    const b = e.target.closest(".mo[data-model]");
+    if (!b) return;
+    clearTimeout(hoverT);
+    hoverT = setTimeout(() => openSide(b, false), 140);
+  };
+  accPop.onclick = (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("[data-access]");
+    if (b) { f.setAccess(b.dataset.access); hide(); accBtn.focus(); }
+  };
+  const onKey = (e, root, fromBtn) => {
+    if (root.hidden) return;
+    const sub = pop.querySelector(".msub"), inSub = sub && sub.contains(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (inSub) { const { tool, model } = openFor; openFor = null; draw(); pop.querySelector(`[data-tool="${tool}"][data-model="${CSS.escape(model)}"]`)?.focus(); } else { hide(); fromBtn.focus(); } return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const box = inSub ? sub : root; focusAt(box, atOf(box) + (e.key === "ArrowDown" ? 1 : -1)); return; }
+    if (e.key === "ArrowRight" && root === pop && !inSub) { const b = document.activeElement; if (b?.dataset.model) { e.preventDefault(); openSide(b); } return; }
+    if (e.key === "ArrowLeft" && inSub) { e.preventDefault(); const { tool, model } = openFor; openFor = null; draw(); pop.querySelector(`[data-tool="${tool}"][data-model="${CSS.escape(model)}"]`)?.focus(); return; }
+    if (e.key === "Enter" || e.key === " ") { const b = document.activeElement; if (b?.tagName === "BUTTON") { e.preventDefault(); b.click(); } }
+  };
+  pop.onkeydown = (e) => onKey(e, pop, btn);
+  accPop.onkeydown = (e) => onKey(e, accPop, accBtn);
 }
 document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".mmenu, .amenu").forEach((x) => (x.hidden = true)); });
 
 // ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
 function threadMenu(b) {
@@ -1536,8 +1620,8 @@ function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit"><input type="hidden" name="browser">
     <div class="atts" hidden></div>
-    <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
-    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
+    <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model" aria-haspopup="menu" aria-expanded="false"></button><button type="button" class="mpick apick" aria-label="Access" aria-haspopup="menu" aria-expanded="false"></button>
+    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop mmenu" role="menu" hidden></div><div class="mpop amenu" role="menu" hidden></div><span class="tmsg pickmsg"></span></form>`;
 }
 
 // When a thread finishes while the person is in another app or on another page, Gyoza says so.
