@@ -35,6 +35,9 @@ Default every 60 minutes. After a failure: retry in 5 minutes once, then the usu
 - Time: lead 30 minutes, worker 20.
 - Kept from a worker: last 4,000 characters.
 - Workers read files, search the web, and write and run commands only in the workspace. Claude workers are also refused destructive commands such as sudo, git push and force-delete.
+- Workers can't file tickets or open apps from their sandbox. They ask in their final reply, and Gyoza does it when they finish:
+  - Up to 3 tickets a turn, only in a project you added, ticketed or gave a lead. An open ticket with the same title is not filed again. A project lead may run a filed ticket like any other.
+  - Open the Gyoza app (Mac). Workers can't see or click it.
 - No token budget.
 - Lead and workers are not saved as chats, so nothing is learned from them.
 
