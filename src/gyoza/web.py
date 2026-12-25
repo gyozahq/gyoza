@@ -34,9 +34,10 @@ SHIM = """<script>(() => {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
     const { args, input, onEvent, id } = opts;
     if (cmd === "stop") return call("/stop", [id || ""]);
-    const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : { args, input });
+    const live = cmd === "chat" || cmd === "connect";
+    const r = await call(live ? "/" + cmd : "/api", live ? [id || "", ...args] : { args, input });
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
-    if (cmd !== "chat") return r.text();
+    if (!live) return r.text();
     const read = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -123,16 +124,18 @@ def handler(token: str, port: int):
                     return self.send(200, out)
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
-                return self.chat(args[0], args[1:])
+                return self.stream(args[0], ["chat", *args[1:]])
+            if self.path == "/connect" and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
+                return self.stream(args[0], ["connect", *args[1:]])
             if self.path == "/stop" and isinstance(args, list) and args:
                 if RUNNING.get(args[0]):
                     RUNNING[args[0]].terminate()
                 return self.send(200, b"")
             self.send(403, b"command not allowed")
 
-        def chat(self, run: str, args: list[str]):
-            """Passes each line `gyoza chat` prints to the page as it arrives."""
-            p = gyoza(["chat", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        def stream(self, run: str, args: list[str]):
+            """Passes each line a command prints to the page as it arrives."""
+            p = gyoza(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             RUNNING[run] = p
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")

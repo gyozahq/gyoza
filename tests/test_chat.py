@@ -55,7 +55,7 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     # Example lines based on xAI's headless guide, not a recording of a live subscription.
     monkeypatch.setattr(grok, "ROOT", tmp_path / "grok")
     monkeypatch.setenv("PATH", str(bins))
-    assert [p["tool"] for p in chat.models()] == ["claude", "codex"]
+    assert [p["tool"] for p in chat.models()] == ["claude", "codex", "grok"]
     example = Path(__file__).parent / "examples/grok.streaming-json.jsonl"
     exe = bins / "grok"
     exe.write_text(f"""#!/bin/sh

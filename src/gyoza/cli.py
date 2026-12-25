@@ -489,6 +489,10 @@ def main(argv: list[str] | None = None) -> int:
 
         with copy_lock(argv[1]):
             return run.run(argv[1], argv[2])
+    if argv[:1] == ["connect"]:
+        from . import connect
+
+        return connect.step(*[*argv[1:3], "", ""][:2])
     if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
         from . import knowledge
 

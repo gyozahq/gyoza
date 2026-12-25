@@ -8,9 +8,10 @@ import { useAskHere } from "@/app/ask"
 import { useAsk } from "@/app/ask-store"
 import { needClass, needWords, useNeeds } from "@/app/attention"
 import { Composer } from "@/app/composer"
-import { agentState, projectPath, recent, threadPath, useAgents, useProjects, useNewThread } from "@/app/data"
+import { agentState, projectPath, recent, threadPath, useAgents, useProjects, useNewThread, usePlans } from "@/app/data"
 import { AgentMark, Mark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
+import { PlanRow } from "@/app/settings/plan-row"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -60,6 +61,7 @@ export function HomePage() {
   const waiting = useQuery({ queryKey: ["waiting"], queryFn: gyoza.waiting, retry: false })
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false })
   const start = useNewThread()
+  const plans = usePlans()
   const [picked, setPicked] = useState(() => localStorage.getItem("lastProject") ?? "")
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -91,6 +93,18 @@ export function HomePage() {
     ...(stopped.length > 1 ? [<Waiting key="stopped" to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />] : []),
   ]
 
+  if (plans.data && !plans.data.some((p) => p.signed_in)) return (
+    <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
+      <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
+      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-6 pb-12">
+        <div className="flex flex-col gap-2 text-center">
+          <h1 className="text-4xl font-semibold tracking-tight">Connect a plan to start</h1>
+          <p className="text-sm text-muted-foreground">Use a plan you already pay for. You sign in on that company's page, and Gyoza never sees your login.</p>
+        </div>
+        <Rows>{plans.data.map((p) => <PlanRow key={p.tool} plan={p} />)}</Rows>
+      </div>
+    </div>
+  )
   if (answering) return <div className="h-8" data-tauri-drag-region /> // one message box at a time
   return (
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">

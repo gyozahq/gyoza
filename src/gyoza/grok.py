@@ -13,14 +13,14 @@ ROOT = Path.home() / ".gyoza" / "grok"
 def plans(env: dict) -> list[dict]:
     exe = shutil.which("grok", path=env["PATH"])
     if not exe:
-        return []
+        return [{"tool": "grok", "name": "Grok Build", "installed": False, "signed_in": False, "plan": "", "models": [], "efforts": []}]
     # The CLI has no login status command. Probe model access without starting a session.
     try:
         status = subprocess.run([exe, "models"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         ready = status.returncode == 0 and bool(status.stdout.strip())
     except (OSError, subprocess.TimeoutExpired):
         ready = False
-    return [{"tool": "grok", "name": "Grok Build", "signed_in": ready, "plan": "",
+    return [{"tool": "grok", "name": "Grok Build", "installed": True, "signed_in": ready, "plan": "",
              "models": [{"id": "", "name": "Grok Build default", "efforts": []}], "efforts": []}]
 
 
