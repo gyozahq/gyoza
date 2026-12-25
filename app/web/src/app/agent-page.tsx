@@ -90,7 +90,7 @@ function View({ agent: a }: { agent: Agent }) {
 
       <div className="sticky bottom-0 -mb-16 flex flex-col gap-2 pt-2 pb-5">
         <Failed what="Your message may not have reached it." error={say.error} />
-        <InputGroup className="rounded-3xl glass-card dark:bg-(--card)">
+        <InputGroup className="glass-thick rounded-3xl opacity-100!">
           <InputGroupTextarea className="max-h-40 min-h-12 px-4 pt-3.5" placeholder={`Message ${a.name}`} aria-label={`Message ${a.name}`} value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

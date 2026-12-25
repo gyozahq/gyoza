@@ -29,11 +29,11 @@ const last = (path: string) => path.split("/").pop() || path
 /** Figures in columns: the first column names the row, the rest are numbers. */
 function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
   return (
-    <div className="overflow-x-auto rounded-xl border bg-card">
+    <div className="overflow-x-auto rounded-2xl glass-card">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-muted-foreground">
-            {head.map((h, i) => <th key={i} className={cn("px-3 py-2 font-normal", i ? "text-right" : "text-left")}>{h}</th>)}
+            {head.map((h, i) => <th key={i} className={cn("px-3 py-2 font-normal whitespace-nowrap", i ? "text-right" : "text-left")}>{h}</th>)}
           </tr>
         </thead>
         <tbody className="divide-y">
@@ -176,7 +176,7 @@ function Weeks() {
       {activity.isError && <Failed text="Could not load the weekly numbers." retry={() => activity.refetch()} />}
       {activity.data && !weeks.length && <p className="text-sm text-muted-foreground">No weekly numbers yet. They come from LangSmith once learning is set up.</p>}
       {!!weeks.length && (
-        <Table head={["Week", "Chats", "With a problem", "Tokens in chats", "Tokens used to learn"]} rows={weeks.map((w) => [
+        <Table head={["Week", "Chats", "With a problem", "Chat tokens", "Learning tokens"]} rows={weeks.map((w) => [
           w.week.replace(/^\d+-W/, "Week "), w.conversations,
           `${w.with_signals}${w.conversations ? ` (${Math.round((100 * w.with_signals) / w.conversations)}%)` : ""}`,
           count(w.chat_tokens), count(w.factory_tokens),

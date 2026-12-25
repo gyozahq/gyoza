@@ -25,7 +25,7 @@ function TicketLine({ ticket }: { ticket: Ticket }) {
       <ItemMedia variant="icon"><Icon className={color} /></ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="line-clamp-1 font-normal">{ticket.title}</ItemTitle>
-        {ticket.note && <ItemDescription className="line-clamp-1 text-wait">{ticket.note}</ItemDescription>}
+        {ticket.note && <ItemDescription className="line-clamp-1">{ticket.note}</ItemDescription>}
       </ItemContent>
       <ItemActions className="shrink-0 text-xs text-muted-foreground">{ticket.project.split("/").pop()} · {label}</ItemActions>
     </Item>
@@ -66,7 +66,7 @@ export function HomePage() {
 
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
-  const review = (tickets.data ?? []).filter((t) => t.status === "review" || (t.status === "todo" && t.note)).sort((a, b) => b.updated - a.updated)
+  const review = (tickets.data ?? []).filter((t) => t.status === "review").sort((a, b) => b.updated - a.updated)
   const stopped = (agents.data ?? []).filter((a) => !a.doing && (a.error || a.limit * 1000 > Date.now()))
   const working = (agents.data ?? []).filter((a) => a.doing)
   const doing = (tickets.data ?? []).filter((t) => t.status === "doing")
@@ -79,7 +79,8 @@ export function HomePage() {
   const marked = chats.filter((c) => needs[c.id])
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin" data-tauri-drag-region>
+    <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
+      <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
       <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-center text-3xl font-semibold tracking-tight">What should we work on?</h1>
@@ -103,8 +104,8 @@ export function HomePage() {
         </div>
 
         {(review.length > 0 || stopped.length > 0 || approvals.length > 0 || unread > 0 || marked.length > 0) && (
-          <Section title="Needs you" action={review.length > 4 && (
-            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${review.length - 4} more to review`}</Button>
+          <Section title="Needs you" action={review.length > 3 && (
+            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${review.length - 3} more to review`}</Button>
           )}>
             <Rows>
               {unread > 0 && <Waiting to="/agents" text={`${unread} unread from your agents`} />}
@@ -116,7 +117,7 @@ export function HomePage() {
                   <ItemActions className={`shrink-0 text-xs ${needClass(needs[c.id])}`}>{needWords(needs[c.id])}</ItemActions>
                 </Item>
               ))}
-              {(all ? review : review.slice(0, 4)).map((t) => <TicketLine key={t.id} ticket={t} />)}
+              {(all ? review : review.slice(0, 3)).map((t) => <TicketLine key={t.id} ticket={t} />)}
               {stopped.length === 1 && <AgentLine agent={stopped[0]} />}
               {stopped.length > 1 && <Waiting to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />}
             </Rows>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 
 import { savedFile, tintOf, useBackdrop } from "@/lib/backdrop"
 import { cn } from "@/lib/utils"
@@ -45,15 +45,35 @@ export function useTint() {
   }, [tint])
 }
 
+const CONTROLS = "a,button,input,textarea,label,[data-slot=item-group],[data-slot=input-group],[data-slot=sidebar-container],[role=menu],[role=listbox],[role=dialog]"
+
+/** The page sits on top of the water, so the pointer is passed down to it. Presses count only on empty space. */
+function useTouchWater(on: boolean) {
+  const layer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!on) return
+    const pass = (e: PointerEvent) => {
+      if (e.type === "pointerdown" && (e.button !== 0 || (e.target as Element).closest(CONTROLS))) return
+      const { clientX, clientY, pointerType } = e
+      layer.current?.querySelector("canvas")?.dispatchEvent(new PointerEvent(e.type, { clientX, clientY, pointerType }))
+    }
+    addEventListener("pointermove", pass)
+    addEventListener("pointerdown", pass)
+    return () => { removeEventListener("pointermove", pass); removeEventListener("pointerdown", pass) }
+  }, [on])
+  return layer
+}
+
 /** The quiet picture behind Home, sidebar included. It never takes clicks and fades out around the text. */
 export function Backdrop({ shown }: { shown: boolean }) {
   const { kind, strength, file } = useBackdrop()
   const used = useInUse()
+  const water = useTouchWater(shown && used && kind === "koi")
   if (kind === "none") return null
   return (
-    <div aria-hidden className={cn("backdrop pointer-events-none absolute inset-0 overflow-hidden transition-[opacity,display] transition-discrete duration-700 starting:opacity-0", STRENGTH[strength], (!shown || (kind === "koi" && !used)) && "hidden opacity-0")}>
+    <div ref={water} aria-hidden className={cn("backdrop pointer-events-none absolute inset-0 overflow-hidden transition-[opacity,display] transition-discrete duration-700 starting:opacity-0", STRENGTH[strength], (!shown || (kind === "koi" && !used)) && "hidden opacity-0")}>
       {kind === "koi"
-        ? <Suspense><KoiPond style={{ height: "100%" }} fish={7} pads={3} petals={4} minnows={0} rain={0} border={false} scale={0.35} interactive={false} cursor={false} scrollCurrent={false} /></Suspense>
+        ? <Suspense><KoiPond style={{ height: "100%" }} fish={7} pads={3} petals={4} minnows={0} rain={0} border={false} scale={0.35} cursor={false} /></Suspense>
         : <OwnFile id={file} />}
     </div>
   )

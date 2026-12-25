@@ -48,29 +48,27 @@ export function Everything() {
   const pick = (file: TreeFile) => setParams({ tab: "everything", scope: file.scope, path: file.path }, { replace: true })
   const level = open && (levels.data ?? []).find((l) => l.scope === open.scope)
 
-
   return (
     <Loaded view={levels} what="your knowledge">
       {levels.data?.length ? (
         <>
-          <InputGroup>
-            <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput aria-label="Search knowledge" placeholder="Search files" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </InputGroup>
-          <p className="text-sm text-muted-foreground">These are the files agents read. Memory is the JSON beside them.</p>
-          {found.length ? (
-            <div className="grid min-h-[32rem] gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
-              <div className="min-h-0 overflow-y-auto rounded-xl border bg-card p-2 scrollbar-thin">
-                <Tree groups={found} open={open} onOpen={pick} />
+            <div className="grid h-[calc(100svh-15rem)] min-h-96 overflow-hidden rounded-2xl glass-card md:grid-cols-[17rem_minmax(0,1fr)]">
+              <div className="flex min-h-0 flex-col gap-3 border-r p-2.5">
+                <InputGroup>
+                  <InputGroupAddon><SearchIcon /></InputGroupAddon>
+                  <InputGroupInput aria-label="Search knowledge" placeholder="Search files" value={query} onChange={(e) => setQuery(e.target.value)} />
+                </InputGroup>
+                <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+                  {found.length ? <Tree groups={found} open={open} onOpen={pick} /> : <p className="px-2 text-sm text-muted-foreground">No files match.</p>}
+                </div>
               </div>
-              <div className="min-h-0 min-w-0">
+              <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-6 scrollbar-thin">
                 {missing && <Nothing title="This file is gone" about="Pick another file on the left." />}
                 {!missing && open && level
                   ? open.memory ? <MemoryView key={open.key} file={open} level={level} /> : <FileView key={open.key} file={open} />
                   : !missing && <Nothing title="Pick a file" about="Choose a file on the left to read what an agent reads." />}
               </div>
             </div>
-          ) : <Nothing title="No matches" about="Try fewer or different words." />}
           <Export />
         </>
       ) : <Nothing title="No knowledge yet" about="Run gyoza setup in a terminal, then chat as usual." />}

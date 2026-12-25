@@ -244,7 +244,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             onIndex={setIndex} onPick={insert} />
       )}
       {slash.open && <SlashList rows={slash.rows} pick={slash.pick} up={!!thread} onPick={pickSlash} />}
-      <InputGroup className="rounded-3xl glass-card has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-(--card)">
+      <InputGroup className="glass-thick rounded-3xl has-[[data-slot=input-group-control]:focus-visible]:ring-0!">
         {!!state.files.length && (
           <InputGroupAddon align="block-start" className="px-4 pt-3.5">
             <Attachments files={state.files} onRemove={(path) => update(key, { files: state.files.filter((f) => f !== path) })} />

@@ -291,6 +291,7 @@ export function ago(seconds: number) {
 export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 /** A thread's first message as a name, without the tags tools add to it. */
-export const chatTitle = (title?: string) => (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "Pasted text"
+export const chatTitle = (title?: string) =>
+  (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
