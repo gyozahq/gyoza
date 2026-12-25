@@ -6,17 +6,19 @@ import { useNavigate } from "react-router"
 import { projectPath, recent, threadPath, useProjects } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Command, CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
+import { format, useBindings } from "@/app/shortcuts"
 import { ago, chatTitle, gyoza, type Chat } from "@/lib/gyoza"
 
 const PAGES = [
-  ["/", "Home", HouseIcon, "⌘N"], ["/threads", "Threads", MessagesSquareIcon, ""], ["/knowledge", "Knowledge", BookOpenIcon, ""],
-  ["/agents", "Agents", BotIcon, ""], ["/settings", "Settings", SettingsIcon, "⌘,"],
+  ["/", "Home", HouseIcon, "newThread"], ["/threads", "Threads", MessagesSquareIcon, ""], ["/knowledge", "Knowledge", BookOpenIcon, ""],
+  ["/agents", "Agents", BotIcon, ""], ["/settings", "Settings", SettingsIcon, "settings"],
 ] as const
 
 /** Jump to a page, project or thread by name, or find a thread by what was said in it. */
 export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const projects = useProjects()
   const navigate = useNavigate()
+  const keys = useBindings()
   const [text, setText] = useState("")
   const [asked, setAsked] = useState("")
   const query = text.trim().toLowerCase()
@@ -61,7 +63,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
           {!!pages.length && (
             <CommandGroup heading="Pages">
               {pages.map(([to, name, Icon, key]) => (
-                <CommandItem key={to} value={to} onSelect={() => go(to)}><Icon /> {name}{key && <CommandShortcut>{key}</CommandShortcut>}</CommandItem>
+                <CommandItem key={to} value={to} onSelect={() => go(to)}><Icon /> {name}{key ? <CommandShortcut>{format(keys[key])}</CommandShortcut> : null}</CommandItem>
               ))}
             </CommandGroup>
           )}

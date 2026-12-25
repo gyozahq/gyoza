@@ -145,11 +145,11 @@ document.addEventListener("click", (e) => {
 // Copy buttons on code blocks, and "show all" on long tool output.
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.(".copy, .showall");
-  if (!b) return;
-  if (b.classList.contains("copy")) {
+  if (!b || b.classList.contains("reply-copy")) return;
+  if (b.classList.contains("copy") && b.closest(".code")) {
     navigator.clipboard?.writeText(b.closest(".code").querySelector("code").innerText);
     b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200);
-  } else { b.previousElementSibling.classList.remove("capped"); b.remove(); }
+  } else if (b.classList.contains("showall")) { b.previousElementSibling.classList.remove("capped"); b.remove(); }
 });
 
 // ---------- Sidebar ----------
@@ -766,7 +766,7 @@ function agent(name) {
       : `<div class="msg"><div>${esc(t.person.text)}</div></div>`) :
     `<div class="smsg">${gav(a)}<div><b class="who">${esc(a.name)} · ${t.lead ? ago(t.lead.at) + " ago" : ""}</b>
       ${t.tasks.length ? `<details class="worked"><summary>${CHEV}Worked · ${t.tasks.length} task${t.tasks.length === 1 ? "" : "s"}</summary><div class="calls">
-        ${t.tasks.map((w) => `<details class="task"><summary>${CHEV}<span>${esc(w.title)}</span><span class="st">${w.status === "done" ? "" : esc(w.status) + " · "}${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
+        ${t.tasks.map((w) => `<details class="task"${w.status === "failed" || w.status === "blocked" ? " open" : ""}><summary>${CHEV}<span>${esc(w.title)}</span><span class="st${w.status === "failed" || w.status === "blocked" ? " bad" : ""}">${esc(w.status)} · ${w.seconds}s</span></summary><div class="body">${md(w.result || "", a.workspace)}</div></details>`).join("")}</div></details>` : ""}
       ${t.lead ? `<div class="note ${t.lead.status === "failed" ? "failed" : ""}">${md(t.lead.note || "", a.workspace)}${t.lead.status === "failed" ? `<div class="err">This turn failed.</div>` : ""}</div>` : ""}</div></div>`;
   page(`<div class="agent-head">${gav(a).replace('class="gav', 'class="gav big')}
       <div class="grow"><h1>${esc(a.name)}</h1><div class="sub">${esc(a.goal)}</div>
@@ -853,7 +853,7 @@ function project(i) {
   threads();
   listChanged = threads;
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text, "", $("composer")));
+  wire((text) => openThread(p.path, p.name, text, "", $("composer")), p.path);
   tickets(p.path);
   lead(p);
 }
@@ -886,7 +886,7 @@ async function lead(p) {
   box.innerHTML = head(`<button type="button" class="act" id="ld-pause">${a.paused ? "Resume" : "Pause"}</button><button type="button" class="act" id="ld-turn" ${busy ? "disabled" : ""}>Run a turn</button>`)
     + `<div class="quiet-line"><span class="s ${busy ? "ok" : ""}"></span><a href="#/agents/${encodeURIComponent(a.name)}">${esc(a.name)}</a> · ${esc(next)}</div>`
     + (failure(a) ? `<div class="err">${esc(failure(a))}</div>` : "")
-    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint">${esc(w.title)}${w.status === "done" ? "" : ` · ${esc(w.status)}`}</div>`).join("")}` : "")
+    + (turn ? `<p class="hint">${esc(turn.note)}</p>${did.map((w) => `<div class="hint${w.status === "failed" || w.status === "blocked" ? " err" : ""}">${esc(w.title)} · ${esc(w.status)}</div>`).join("")}` : "")
     + `<form class="tbox" id="ld-say"><input placeholder="Say something to the lead" autocomplete="off"><button class="act">Send</button></form>
       <div class="quiet-line"><button type="button" class="act ${a.push ? "on" : ""}" id="ld-push" aria-pressed="${!!a.push}">Push after merge: ${a.push ? "on" : "off"}</button></div><div class="err" id="ld-err"></div>`;
   $("ld-pause").onclick = () => send(["agent", a.paused ? "resume" : "pause", a.name]);
@@ -900,8 +900,17 @@ async function lead(p) {
 const TICKET = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
 const isCopy = (folder) => folder.includes("/.gyoza/worktrees/");
 const liveCopies = new Set(); // copies with a run in progress in this window
+// Every thread the ticket has had, oldest first. Old records stored one thread per agent.
+const ticketThreads = (t) => {
+  const out = [], seen = new Set();
+  const add = (agent, chat) => { if (chat && !seen.has(chat)) { seen.add(chat); out.push({ agent, chat }); } };
+  for (const item of t.history || []) add(item.agent, item.chat);
+  for (const [agent, entry] of Object.entries(t.threads || {})) for (const x of Array.isArray(entry) ? entry : [entry]) add(agent, x.chat);
+  if (t.chat) add(t.chat.split(":")[0] || t.agent, t.chat);
+  return out;
+};
 // The ticket's thread: the one saved on it, or the newest chat in its copy while the first run is going.
-const ticketChat = (t) => t.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
+const ticketChat = (t) => t.chat || ticketThreads(t).at(-1)?.chat || (t.copy && threadList().find((c) => c.cwd === t.copy)?.id) || "";
 
 function tickets(folder) {
   const box = $("tickets");
@@ -938,8 +947,8 @@ async function drawTickets(folder) {
   if (list.some((t) => t.copy && ["doing", "review"].includes(t.status) && !threadList().some((c) => c.cwd === t.copy))) { data.projects = await th("projects"); drawSide(); }
   if (!$("tk-list")) return;
   const line = (t) => {
-    const id = ticketChat(t), live = liveCopies.has(t.copy);
-    return `<a class="chat-row" href="#/${id ? `chat/${encodeURIComponent(id)}` : `tickets/${encodeURIComponent(t.id)}`}"><span>${MARK[t.agent] || ""}</span>
+    const id = ticketChat(t), live = liveCopies.has(t.copy), many = ticketThreads(t).length > 1;
+    return `<a class="chat-row" href="#/${many || !id ? `tickets/${encodeURIComponent(t.id)}` : `chat/${encodeURIComponent(id)}`}"><span>${MARK[t.agent] || ""}</span>
       <span class="t"><span class="path">${esc(t.id)}</span>&ensp;${esc(t.title)}${t.body ? `<span class="about">${esc(t.body)}</span>` : ""}</span>
       <span class="tk-end">${used(t)}<span class="when ${live ? "y" : ""}">${t.note && !live ? `${esc(t.note)} · ` : t.agent ? `${esc(cap(t.agent))} · ` : ""}${live ? "Running" : TICKET[t.status]}</span>${!id && !live && t.status !== "done" ? `<button type="button" class="act" data-id="${esc(t.id)}">Start</button>` : ""}</span></a>`;
   };
@@ -971,7 +980,7 @@ async function ticketIn(folder) {
   return all.find((t) => t.status !== "done") || all.at(-1);
 }
 
-// One ticket: its text and fields, saved as they are edited. A ticket with a thread opens the thread instead.
+// One ticket: its text and fields, saved as they are edited. Each thread it has had can be opened from here.
 async function ticketPage(id) {
   const hash = location.hash;
   crumb("Ticket", esc(id));
@@ -981,24 +990,25 @@ async function ticketPage(id) {
   catch (e) { if (location.hash === hash) page(`<p class="sub">Could not open this ticket: ${esc(e)}</p>`); return; }
   if (location.hash !== hash) return;
   if (!t) return empty("No ticket by that id", "Open one from its project's page.");
-  const thread = ticketChat(t);
-  if (thread) return location.replace(`#/chat/${encodeURIComponent(thread)}`);
+  const threads = ticketThreads(t), thread = ticketChat(t);
   const pi = data.projects.findIndex((p) => p.path === t.project), name = data.projects[pi]?.name || t.project.split("/").pop();
   crumb(`<a href="#/${pi < 0 ? `folder/${encodeURIComponent(t.project)}` : `projects/${pi}`}">${esc(name)}</a>`, esc(t.id));
   const agent = t.agent || localStorage.getItem("pick:last") || "claude", live = liveCopies.has(t.copy);
   const picks = (field, all, on) => `<div class="ptabs">${Object.entries(all).map(([k, n]) => `<label class="ptab"><input type="radio" name="${field}" value="${k}" ${k === on ? "checked" : ""}>${n}</label>`).join("")}</div>`;
+  const links = threads.length ? `<div class="lab">Threads</div>${[...threads].reverse().map((x, n) => `<a class="chat-row" href="#/chat/${encodeURIComponent(x.chat)}"><span>${MARK[x.agent] || ""}</span><span class="t">${esc(cap(x.agent || "claude"))}<span class="about">${n ? "Earlier thread" : "Current thread"}</span></span></a>`).join("")}` : "";
   page(`<form class="new" id="tk"><div class="path">${esc(t.id)} · added ${new Date(t.created * 1000).toLocaleDateString()}${t.branch ? ` · ${esc(t.branch)}` : ""}</div>
     <label>Title<input name="title" value="${esc(t.title)}" required autocomplete="off"></label>
     <label>Details<textarea name="body" rows="6">${esc(t.body)}</textarea></label>
     <div class="lab">Status${picks("status", TICKET, t.status)}</div>
     <div class="tk-who"><div class="lab">Agent${picks("agent", { claude: "Claude", codex: "Codex" }, agent)}</div>
     <div class="lab">Model<div id="tk-model"></div></div></div>
-    <div class="tk-end"><button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button><span class="hint" id="tk-saved"></span></div>
+    ${links}
+    <div class="tk-end">${thread ? `<a class="pill" href="#/chat/${encodeURIComponent(thread)}">Open thread</a>` : `<button type="button" class="pill" id="tk-start" ${live ? "disabled" : ""}>${live ? "Running" : "Start"}</button>`}<span class="hint" id="tk-saved"></span></div>
     <div class="err" id="tk-err"></div></form>`);
   const f = $("tk"), start = $("tk-start"), saved = $("tk-saved"), errBox = $("tk-err"), { title, body, status } = f.elements;
   const err = (e) => (errBox.textContent = String(e).replace(/^Error: /, ""));
   const fit = () => { body.style.height = "auto"; body.style.height = `${body.scrollHeight + 2}px`; };
-  const showStart = () => (start.hidden = status.value === "done");
+  const showStart = () => { if (start) start.hidden = status.value === "done"; };
   // The chosen agent's models; `picked` stays null until the person chooses one.
   let picked = null, offered = [];
   const drawModels = () => {
@@ -1030,7 +1040,7 @@ async function ticketPage(id) {
     showStart(); save();
   };
   f.onsubmit = (e) => e.preventDefault(); // Enter in the title only saves
-  start.onclick = async () => {
+  if (start) start.onclick = async () => {
     start.disabled = true; start.textContent = "Starting";
     try { if (await save(true) && location.hash === hash) return await startTicket(t.id); }
     catch (x) { err(x); }
@@ -1116,7 +1126,7 @@ function act(s, cwd) {
   if (["grep", "glob", "search", "find"].includes(n)) return { verb: "Searched", target: `${a.pattern ?? a.query ?? ""}${a.path ? `  in ${rel(a.path, cwd)}` : ""}` };
   if (["websearch", "web_search", "web__run"].includes(n)) return { verb: "Searched the web", target: a.query ?? shortArgs(a) };
   if (["webfetch", "fetch", "navigate"].includes(n)) return { verb: n === "navigate" ? "Opened" : "Fetched", target: a.url ?? shortArgs(a) };
-  if (["task", "agent"].includes(n)) return { verb: "Asked an agent", target: a.description ?? shortArgs(a) };
+  if (["task", "agent", "spawn_agent"].includes(n)) return { verb: "Asked an agent", target: a.description ?? a.prompt ?? shortArgs(a) };
   if (["todowrite", "update_plan"].includes(n)) {
     const items = a.todos || a.plan || [];
     return { verb: "Updated the plan", target: plural(items.length, "step"), code: items.map((t) => `${/complete/.test(t.status) ? "✓" : "·"} ${t.content ?? t.step ?? ""}`).join("\n") };
@@ -1160,10 +1170,27 @@ const capped = (text, cls = "", html = esc(text)) => {
 const diffHtml = (lines) => capped(lines.join("\n"), "dl",
   lines.map((l) => `<span class="${{ "+": "add", "-": "del", "@": "hunk" }[l[0]] || ""}">${esc(l)}</span>`).join(""));
 
+const helper = (s) => s.t === "tool" && ["task", "agent", "spawn_agent"].includes(String(s.name || "").split("__").pop().toLowerCase());
+const findCall = (steps, id) => {
+  if (!id) return null;
+  for (const s of steps) {
+    if (s.t === "tool" && s.id === id) return s;
+    const nested = s.steps && findCall(s.steps, id);
+    if (nested) return nested;
+  }
+  return null;
+};
+
 function row(s, cwd) {
   // Lines a hook in the person's own setup asked the agent to print.
   if (s.t === "setup") return `<details class="tool think"><summary><span class="v">Setup</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
   if (s.t === "think") return `<details class="tool think"><summary><span class="v">Thought</span><span class="tg">${esc(s.text.split("\n")[0])}</span></summary><div class="tb">${md(s.text)}</div></details>`;
+  if (helper(s)) {
+    const a = act(s, cwd), live = s.out == null;
+    const last = [...(s.steps || [])].reverse().find((x) => x.t === "text");
+    const body = (s.steps?.length ? stepsHtml(s.steps, cwd) : "") + (s.out && s.out !== last?.text ? capped(s.out, "o") : "");
+    return `<details class="task"${live ? " open" : ""}><summary>${CHEV}<span>${esc(a.target || a.verb)}</span><span class="st">${live ? "running" : s.error ? "failed" : "done"}</span></summary><div class="body">${body}</div></details>` + thumbs(s.images);
+  }
   const a = act(s, cwd), diff = (a.diff || []).filter((l) => !l.startsWith("@@"));
   const add = diff.filter((l) => l[0] === "+").length, del = diff.filter((l) => l[0] === "-").length;
   const body = (a.code ? capped(a.code, "cmd") : "") + (a.diff?.length ? diffHtml(a.diff) : "") + (s.out && !a.diff?.length ? capped(s.out, "o") : "");
@@ -1176,19 +1203,94 @@ function stepsHtml(steps, cwd) {
   let html = "", run = "";
   for (const s of steps) {
     if (s.t === "text") { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += `<div class="note-r">${md(s.text, cwd)}</div>`; }
+    else if (helper(s)) { if (run) html += `<div class="tools">${run}</div>`; run = ""; html += row(s, cwd); }
     else run += row(s, cwd);
   }
   return html + (run ? `<div class="tools">${run}</div>` : "");
 }
 
+const toolCount = (steps) => steps.reduce((n, s) => n + (s.t === "tool" ? 1 + toolCount(s.steps || []) : 0), 0);
 const workLabel = (steps, ms, live) => {
-  const n = steps.filter((s) => s.t === "tool").length, shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
+  const n = toolCount(steps), shots = steps.reduce((k, s) => k + (s.images?.length || 0), 0);
   return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
+// Find, copy and save in the open thread. Search uses the loaded turns, not only what is drawn.
+let threadFind = null;
+const replyMarkdown = (t) => {
+  const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
+  return last >= 0 ? steps[last].text : "";
+};
+function turnBits(t) {
+  const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
+  const bits = [{ where: "request", text: t.request || "", step: -1 }];
+  steps.forEach((s, i) => {
+    if (s.t === "text" && i === last) bits.push({ where: "reply", text: s.text || "", step: i });
+    else if (s.t === "text" || s.t === "think" || s.t === "setup") bits.push({ where: "work", text: s.text || "", step: i });
+    else if (s.t === "tool") {
+      const input = typeof s.input === "string" ? s.input : JSON.stringify(s.input || {});
+      bits.push({ where: "tool", text: [s.name, input, s.out, (s.patch || []).join("\n")].filter(Boolean).join("\n"), step: i });
+    }
+  });
+  return bits;
+}
+function threadMatches(turns, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const found = [];
+  turns.forEach((t, n) => {
+    for (const bit of turnBits(t)) {
+      const hay = String(bit.text).toLowerCase();
+      for (let i = 0, at; (at = hay.indexOf(q, i)) >= 0; i = at + q.length)
+        found.push({ turn: n, where: bit.where, step: bit.step, at });
+    }
+  });
+  return found;
+}
+async function copyReply(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "Copied";
+    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy"; }, 1200);
+  } catch { btn.textContent = "Could not copy"; }
+}
+function downloadMarkdown(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function clearHits(root) {
+  root.querySelectorAll("mark.hit").forEach((m) => m.replaceWith(...m.childNodes));
+  root.normalize();
+}
+function markHits(root, q) {
+  if (!q) return [];
+  const hits = [], low = q.toLowerCase();
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.parentElement?.closest("mark.hit, button, .foot, .reply-act") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue, hay = text.toLowerCase();
+    let start = 0, last = 0, frag = null, i;
+    while ((i = hay.indexOf(low, start)) >= 0) {
+      frag ||= document.createDocumentFragment();
+      if (i > last) frag.append(text.slice(last, i));
+      const mark = document.createElement("mark");
+      mark.className = "hit"; mark.textContent = text.slice(i, i + q.length);
+      frag.append(mark); hits.push(mark);
+      last = start = i + q.length;
+    }
+    if (frag) { if (last < text.length) frag.append(text.slice(last)); node.replaceWith(frag); }
+  }
+  return hits;
+}
+
 async function chat(id) {
-  const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
-  const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
+  const pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
+  const p = data.projects?.[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
   let folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
@@ -1232,6 +1334,16 @@ async function chat(id) {
     $("acts").insertAdjacentHTML("afterbegin", `<span id="thread-head">${["pinned", "archived"].map((k) => (mine[k] ? `<span class="chip">${k}</span>` : "")).join("")}${moreBtn(mine)}</span>`);
   };
   header();
+  $("acts").insertAdjacentHTML("afterbegin", `<button type="button" class="copybtn sm ghost" id="save-thread">Save</button><span class="tmsg" id="save-note" hidden></span>`);
+  $("save-thread").onclick = async () => {
+    const b = $("save-thread"), note = $("save-note");
+    note.hidden = true;
+    try {
+      const { markdown, name } = JSON.parse(await kf(["view", "markdown", id]));
+      downloadMarkdown(name, markdown);
+      b.textContent = "Saved"; setTimeout(() => { if (b.isConnected) b.textContent = "Save"; }, 1200);
+    } catch (e) { note.hidden = false; note.textContent = "Could not save"; }
+  };
   listChanged = (change) => {
     const i = data.projects.findIndex((x) => x.chats.some((t) => t.id === id)), found = data.projects[i]?.chats.find((t) => t.id === id);
     Object.assign(mine, change);
@@ -1254,7 +1366,7 @@ async function chat(id) {
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) + `<div class="reply-act"><button type="button" class="copy reply-copy">Copy</button></div>` : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1269,8 +1381,70 @@ async function chat(id) {
     if (!list.innerHTML && t) list.innerHTML = stepsHtml(split(t, liveAt(i))[0], t.cwd || p?.path);
   };
   box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest?.(".reply-copy");
+    if (!b) return;
+    const i = +b.closest("section")?.dataset.i;
+    copyReply(replyMarkdown(c.turns[i] || { steps: [] }), b);
+  });
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  const loadAll = () => { while (n < c.turns.length) more(); };
+  const reveal = (m) => {
+    loadAll();
+    const sec = box.querySelector(`section[data-i="${m.turn}"]`);
+    if (!sec) return null;
+    if (m.where === "work" || m.where === "tool") {
+      const fold = sec.querySelector(".worked");
+      if (fold) { fold.open = true; fill(fold); }
+      if (m.where === "tool")
+        sec.querySelectorAll(".calls .tool").forEach((el) => { if (el.matches("details") && el.textContent.toLowerCase().includes(threadFind.q)) el.open = true; });
+    }
+    return sec;
+  };
+  const paintFind = () => {
+    const bar = $("findbar");
+    if (!threadFind || !bar) return;
+    clearHits(box);
+    const q = threadFind.q;
+    threadFind.matches = threadMatches(c.turns, q);
+    if (threadFind.at >= threadFind.matches.length) threadFind.at = 0;
+    bar.querySelector(".find-n").textContent = q ? (threadFind.matches.length ? `${threadFind.at + 1} of ${threadFind.matches.length}` : "No matches") : "";
+    if (!threadFind.matches.length) return;
+    const m = threadFind.matches[threadFind.at];
+    const sec = reveal(m);
+    const hits = markHits(box, q);
+    const before = threadFind.matches.slice(0, threadFind.at).filter((x) => x.turn === m.turn).length;
+    const inTurn = [...(sec?.querySelectorAll("mark.hit") || [])];
+    const on = inTurn[before] || inTurn[0] || hits[0];
+    hits.forEach((h) => h.classList.remove("on"));
+    if (on) { on.classList.add("on"); on.scrollIntoView({ block: "center" }); }
+  };
+  const closeFind = () => {
+    $("findbar")?.remove();
+    clearHits(box);
+    if (threadFind) { threadFind.q = ""; threadFind.matches = []; threadFind.at = 0; }
+  };
+  const openFind = () => {
+    if ($("findbar")) return $("findbar").querySelector("input").focus();
+    $("acts").insertAdjacentHTML("beforeend", `<span class="findbar" id="findbar"><input placeholder="Find in thread" autocomplete="off" spellcheck="false" aria-label="Find in thread"><span class="find-n"></span><button type="button" class="copybtn sm ghost" data-find="-1" aria-label="Previous match">↑</button><button type="button" class="copybtn sm ghost" data-find="1" aria-label="Next match">↓</button><button type="button" class="copybtn sm ghost" data-find="0" aria-label="Close find">Esc</button></span>`);
+    const bar = $("findbar"), inp = bar.querySelector("input");
+    threadFind = { q: "", matches: [], at: 0, paint: paintFind, close: closeFind, open: openFind };
+    inp.oninput = () => { threadFind.q = inp.value; threadFind.at = 0; paintFind(); };
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); threadFind.at = (threadFind.at + (e.shiftKey ? -1 : 1) + threadFind.matches.length) % (threadFind.matches.length || 1); paintFind(); }
+      if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+    };
+    bar.onclick = (e) => {
+      const d = e.target.closest("[data-find]")?.dataset.find;
+      if (d === "0") return closeFind();
+      if (!threadFind.matches.length) return;
+      threadFind.at = (threadFind.at + +d + threadFind.matches.length) % threadFind.matches.length;
+      paintFind();
+    };
+    inp.focus();
+  };
+  threadFind = { q: "", matches: [], at: 0, paint: paintFind, close: closeFind, open: openFind };
   // The whole thread so far, helper agents included.
   usedBy().then((u) => { const s = u?.chats[id]; if (s && box.isConnected) box.insertAdjacentHTML("beforebegin", `<div class="foot">This thread: ${tokensLine(s)} at API prices</div>`); });
   // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
@@ -1298,6 +1472,7 @@ async function chat(id) {
     }
     if (all) while (n < c.turns.length) more();
     main.scrollTop = atEnd ? main.scrollHeight : y;
+    if (threadFind?.q) threadFind.paint();
   };
   // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
   const busy = () => box === $("composer")?.thread?.run?.box;
@@ -1353,7 +1528,7 @@ function home() {
     localStorage.setItem("lastProject", p.path);
     main.parentElement.classList.remove("home");
     await openThread(p.path, p.name, text, tool, $("composer"));
-  });
+  }, () => ps[+$("proj").value]?.path || "");
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 // Files dropped anywhere on the window go to the chat box on screen.
@@ -1418,7 +1593,7 @@ const STOPI = `<svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="
 
 // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
 async function fillModels(f, folder = "") {
-  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop)");
+  const btn = f.querySelector(".mpick"), pop = f.querySelector(".mpop:not(.ppop):not(.pick)");
   if (!btn) return;
   const list = (await plans()).filter((p) => p.signed_in);
   const rules = (await loads())?.rules;
@@ -1486,7 +1661,10 @@ async function fillModels(f, folder = "") {
     else set(f.elements.tool.value, f.elements.model.value, b.dataset.effort);
   };
 }
-document.addEventListener("click", () => document.querySelectorAll(".mpop").forEach((x) => (x.hidden = true)));
+document.addEventListener("click", (e) => document.querySelectorAll(".mpop").forEach((x) => {
+  if (x.classList.contains("pick") && (x.contains(e.target) || e.target.id === "say")) return;
+  x.hidden = true;
+}));
 
 // ---------- A thread's name, pin and archive, kept by Gyoza. The chat file is never touched ----------
 function threadMenu(b) {
@@ -1532,12 +1710,50 @@ function setBrowser(f, on, session = f.dataset.session) {
   f.dataset.session = session || "";
   if (session) on ? localStorage.setItem(`browser:${session}`, "1") : localStorage.removeItem(`browser:${session}`);
 }
+// The `@query` or `/query` under the caret, if the trigger starts a word.
+function triggerAt(text, caret, mark, atStart) {
+  const left = text.slice(0, caret);
+  if (atStart) return left.startsWith(mark) && !/\s/.test(left) ? { start: 0, query: left.slice(mark.length) } : null;
+  const m = left.match(new RegExp(`(?:^|[\\s])\\${mark}([^\\s]*)$`));
+  return m ? { start: caret - m[1].length - 1, query: m[1] } : null;
+}
+function matchPath(path, query) {
+  if (!query) return 0;
+  const p = path.toLowerCase(), q = query.toLowerCase(), base = p.slice(p.lastIndexOf("/") + 1);
+  if (base === q) return 0;
+  if (base.startsWith(q)) return 1;
+  if (base.includes(q)) return 2;
+  if (p.includes(q)) return 3;
+  let i = 0;
+  for (const c of base) if (i < q.length && c === q[i]) i++;
+  return i === q.length ? 4 : null;
+}
+function rankItems(items, query, limit = 40) {
+  const ranked = items.map((it) => ({ it, s: matchPath(it.path, query) })).filter((x) => x.s !== null);
+  const close = ranked.some((x) => x.s < 4) ? ranked.filter((x) => x.s < 4) : ranked;
+  return close.sort((a, b) => a.s - b.s || a.it.path.length - b.it.path.length || a.it.path.localeCompare(b.it.path))
+    .slice(0, limit).map((x) => x.it);
+}
+// Draws a filtered popup list. The caller handles keys and picking.
+function drawAutocomplete(pop, items, index, empty, problem) {
+  pop.hidden = false;
+  pop.innerHTML = problem ? `<div class="mg">${esc(problem)}</div>`
+    : !items.length ? `<div class="mg">${esc(empty)}</div>`
+      : items.map((it, n) => `<button type="button" class="mo${n === index ? " on" : ""}" data-i="${n}">${esc(it.path)}${it.dir ? "/" : ""}</button>`).join("");
+  const on = pop.querySelector(".mo.on");
+  if (on) {
+    const br = pop.getBoundingClientRect(), ir = on.getBoundingClientRect();
+    if (ir.top < br.top) pop.scrollTop -= br.top - ir.top;
+    else if (ir.bottom > br.bottom) pop.scrollTop += ir.bottom - br.bottom;
+  }
+}
+
 function composer(pick, tool = "") {
   return `<form class="composer" id="composer" data-tool="${tool}"><textarea id="say" rows="1" placeholder="${pick ? "Ask anything" : "Reply"}"></textarea>
     <input type="hidden" name="tool" value="${tool || "claude"}"><input type="hidden" name="model"><input type="hidden" name="effort"><input type="hidden" name="access" value="edit"><input type="hidden" name="browser">
     <div class="atts" hidden></div>
     <div class="crow"><span></span><button type="button" class="attach" aria-label="Attach files" title="Attach files (or drop them here)">${CLIP}</button><button type="button" class="mpick" aria-label="Model"></button>
-    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div></form>`;
+    <button class="send" id="send" aria-label="Send">${ARROW}</button></div><div class="mpop" hidden></div><div class="mpop pick" hidden></div></form>`;
 }
 
 // When a thread finishes while the person is in another app or on another page, Gyoza says so.
@@ -1564,10 +1780,13 @@ function stream(tool, folder, text, resume, box, f) {
   const follow = () => { if (box.isConnected && main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
   const steps = [], t0 = Date.now();
   let said = "";
-  // Tool calls join the current list; a text followed by more work moves into the fold.
-  const list = () => (calls.lastElementChild?.classList.contains("tools") ? calls.lastElementChild
-    : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
+  // A text followed by more work moves into the fold.
   const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
+  const draw = () => { calls.innerHTML = stepsHtml(steps, folder); wl.textContent = workLabel(steps, 0, true); };
+  const into = (e, step) => {
+    const parent = e.parent_tool_use_id && findCall(steps, e.parent_tool_use_id);
+    (parent ? (parent.steps ||= []) : steps).push(step);
+  };
   follow();
   return (async () => {
     let result;
@@ -1591,26 +1810,27 @@ function stream(tool, folder, text, resume, box, f) {
         }
       } else if (e.t === "setup") {
         const step = { t: "setup", text: e.text };
-        steps.push(step);
-        list().insertAdjacentHTML("beforeend", row(step, folder));
+        into(e, step);
+        draw();
       } else if (e.t === "tool") {
-        park();
-        const step = { t: "tool", name: e.name, input: e.input, images: e.images };
-        steps.push(step);
-        list().insertAdjacentHTML("beforeend", row(step, folder));
-        wl.textContent = workLabel(steps, 0, true);
+        if (!e.parent_tool_use_id) park();
+        into(e, { t: "tool", id: e.id, name: e.name, input: e.input, images: e.images, steps: [] });
+        draw();
       } else if (e.t === "output") {
-        const step = steps.at(-1), el = [...calls.querySelectorAll(".tools:last-child > .tool")].at(-1);
-        if (step && el) {
+        const step = findCall(steps, e.id) || [...steps].reverse().find((s) => s.t === "tool");
+        if (step) {
           Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
-          el.nextElementSibling?.remove(); // its images, drawn again with the row
-          el.outerHTML = row(step, folder);
-          wl.textContent = workLabel(steps, 0, true);
+          draw();
         }
       } else if (e.t === "text") {
-        park();
-        said = e.text;
-        out.innerHTML = md(said, folder) + thumbs(e.images);
+        if (e.parent_tool_use_id) {
+          into(e, { t: "text", text: e.text, images: e.images });
+          draw();
+        } else {
+          park();
+          said = e.text;
+          out.innerHTML = md(said, folder) + thumbs(e.images);
+        }
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
@@ -1618,6 +1838,10 @@ function stream(tool, folder, text, resume, box, f) {
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
         s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || pick.model || "" })) + TEACH;
+        if (said) {
+          out.insertAdjacentHTML("afterend", `<div class="reply-act"><button type="button" class="copy reply-copy">Copy</button></div>`);
+          s.querySelector(".reply-copy").onclick = (x) => copyReply(said, x.currentTarget);
+        }
         if (box.isConnected && !$("changes").hidden) showChanges(folder);
         // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
         if (planned && e.ok !== false) {
@@ -1657,10 +1881,54 @@ function wire(go, folder = "") {
   const session = f.dataset.session;
   const thread = f.thread = threadStates.get(session) || { draft: "", queue: [], attached: [], run: null };
   if (session) threadStates.set(session, thread);
-  f.ready = fillModels(f, folder);
+  const here = () => (typeof folder === "function" ? folder() : folder);
+  f.ready = fillModels(f, here());
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
   t.value = thread.draft; grow();
-  t.oninput = () => { thread.draft = t.value; grow(); };
+  // `@` lists files in the project; the same popup can later serve a `/` command menu.
+  const pop = f.querySelector(".mpop.pick");
+  let items = [], hits = [], pick = 0, dismissed = false, listed = "", listing = null;
+  const mention = () => triggerAt(t.value, t.selectionStart ?? t.value.length, "@");
+  const closePick = () => { pop.hidden = true; };
+  const placePick = () => {
+    const r = f.getBoundingClientRect();
+    const below = !(r.top > 280 && innerHeight - r.bottom < 280);
+    pop.classList.toggle("below", below);
+    pop.style.maxHeight = `${Math.max(96, Math.min(240, (below ? innerHeight - r.bottom : r.top) - 16))}px`;
+  };
+  const showPick = async () => {
+    const hit = mention(), path = here();
+    if (!hit || dismissed) return closePick();
+    placePick();
+    if (!path) {
+      if (typeof folder !== "function" && !folder) return closePick();
+      drawAutocomplete(pop, [], 0, "", "Pick a project to point at a file.");
+      return;
+    }
+    if (listed !== path) {
+      listed = path; items = [];
+      listing = json(["view", "files", path]).then((d) => { if (listed === path) items = d.items || []; }).catch(() => { listed = ""; throw 0; });
+    }
+    hits = [];
+    drawAutocomplete(pop, [], 0, "", "Looking through the folder…");
+    try { await listing; } catch { drawAutocomplete(pop, [], 0, "", "Could not list files in this folder."); return; }
+    if (!mention() || dismissed) return closePick();
+    hits = rankItems(items, mention().query); pick = Math.min(pick, Math.max(0, hits.length - 1));
+    drawAutocomplete(pop, hits, pick, "No files match.");
+  };
+  const takePick = (it) => {
+    const hit = mention();
+    if (!hit || !it) return;
+    const token = `@${it.path}${it.dir ? "/" : ""}`, caret = t.selectionStart ?? t.value.length;
+    t.value = `${t.value.slice(0, hit.start)}${token}${it.dir ? "" : " "}${t.value.slice(caret)}`;
+    const at = hit.start + token.length + (it.dir ? 0 : 1);
+    t.setSelectionRange(at, at); thread.draft = t.value; grow();
+    if (!it.dir) f.addFiles?.([`${here().replace(/\/$/, "")}/${it.path}`]);
+    pick = 0; dismissed = false; showPick();
+  };
+  pop.onmousedown = (e) => e.preventDefault();
+  pop.onclick = (e) => { const b = e.target.closest(".mo"); if (b) takePick(hits[+b.dataset.i]); };
+  t.oninput = () => { thread.draft = t.value; grow(); pick = 0; dismissed = false; showPick(); };
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
   const { queue } = thread;
   f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
@@ -1676,10 +1944,18 @@ function wire(go, folder = "") {
   drawQueue();
   qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
   t.onkeydown = (e) => {
+    if (!pop.hidden) {
+      if (e.key === "Escape") { e.preventDefault(); dismissed = true; closePick(); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); pick = hits.length ? (pick + 1) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); pick = hits.length ? (pick - 1 + hits.length) % hits.length : 0; drawAutocomplete(pop, hits, pick, "No files match."); return; }
+      if ((e.key === "Enter" || e.key === "Tab") && hits[pick]) { e.preventDefault(); takePick(hits[pick]); return; }
+    }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     send();
   };
+  t.onclick = t.onkeyup = () => showPick();
+  if (here()) { listed = here(); listing = json(["view", "files", listed]).then((d) => { items = d.items || []; }).catch(() => { listed = ""; }); }
   // Files to send with the next message: picked with the clip, dropped on the window, or pasted.
   f.attached = thread.attached;
   const abox = f.querySelector(".atts");
@@ -2091,6 +2367,8 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 function route() {
   clearEmpty();
   listChanged = () => {};
+  threadFind?.close();
+  threadFind = null;
   $("tmenu")?.remove();
   main.parentElement.classList.remove("home");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) noActs();
@@ -2162,6 +2440,8 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "k") { e.preventDefault(); switcher(); }
   if (e.metaKey && e.key === "[") { e.preventDefault(); history.back(); }
   if (e.metaKey && e.key === "]") { e.preventDefault(); history.forward(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === "f" && threadFind) { e.preventDefault(); threadFind.open(); }
+  if (e.key === "Escape" && threadFind && $("findbar")) { e.preventDefault(); threadFind.close(); }
 });
 
 // Cmd+K: jump to any page, project or thread by name, or find a chat by what was said in it.

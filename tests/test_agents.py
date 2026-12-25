@@ -107,6 +107,50 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 
+def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    agents.new("scout", "Watch the repo.")
+    seen = []
+
+    def lead(plan, system, prompt, cwd, model):
+        seen.append(prompt)
+        return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}'
+
+    agents.turn("scout", lead, lambda *a: 'I tried.\n{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
+    agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
+    assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
+    assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
+
+
+def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "One")
+    tickets.add(str(repo), "Two")
+    agents.new("app-lead", agents.LEAD_GOAL, project=str(repo))
+    start = lambda tid: '{"note": "go", "actions": [{"do": "run", "ticket": "%s"}]}' % tid  # noqa: E731
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-1"), spawn=lambda *a: None)
+    started = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
+    assert started["status"] == "running" and started["ticket"] == "APP-1"
+    tickets.end("APP-1", ok=True, agent="claude")
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-1")["status"] == "done"
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-2"), spawn=lambda *a: None)
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")["status"] == "running"
+    tickets.end("APP-2", ok=False, agent="claude")
+    ended = next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")
+    assert ended["status"] == "failed" and "did not finish" in ended["result"]
+
+
 # Stands in for both claude and codex: notes how it was run, sends a message of its own, then answers.
 STAND_IN = """#!{python}
 import json, os, sys, time

@@ -33,6 +33,8 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     w = tmp_path / "copies" / "app" / "app-1-fix-the-title"
     assert t["id"] == "APP-1" and copy["copy"] == str(w) and copy["branch"] == "gyoza/app-1-fix-the-title" and copy["status"] == "doing"
 
+    assert chat.changes(str(w))["commits"] == []  # a new copy has no work of its own yet
+
     snap = git.checkpoint(str(w))["id"]
     (w / "a.txt").write_text("bad\n")
     (w / "stray.txt").write_text("x\n")
@@ -43,6 +45,14 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     (w / "junk.txt").write_text("x\n")
     git.undo(str(w), "junk.txt")
     assert not (w / "junk.txt").exists()
+
+    run("mv", "a.txt", "b.txt", cwd=w)
+    git.undo(str(w), "b.txt")
+    assert (w / "a.txt").exists() and not (w / "b.txt").exists()
+    run("rm", "-qf", "a.txt", cwd=w)
+    git.undo(str(w), "a.txt")
+    assert (w / "a.txt").read_text() == "one\n"
+    (w / "a.txt").write_text("two\n")
 
     monkeypatch.setenv("GYOZA_EDITOR", "true")
     assert cli.main(["open", str(w), "a.txt", "2"]) == 0
@@ -55,8 +65,9 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     (w / "new file.txt").write_text("x\n")
     seen = chat.changes(str(w))
     assert seen["branch"] == copy["branch"] and seen["base"] == "work" and [c["title"] for c in seen["commits"]] == ["Change a"]
-    assert {f["path"]: f["committed"] for f in seen["files"]} == {"a.txt": True, "new file.txt": False}
-    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"]
+    assert seen["commits"][0]["author"] == "t" and seen["commits"][0]["time"] > 0 and seen["ahead"] == 1
+    assert {f["path"]: (f["committed"], f["status"]) for f in seen["files"]} == {"a.txt": (True, "M"), "new file.txt": (False, "A")}
+    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"] and "+x" in seen["pending"] and "+two" not in seen["pending"]
     git.undo(str(w), "new file.txt")
 
     (repo / "a.txt").write_text("three\n")
@@ -87,6 +98,43 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert [p.wait() for p in procs] == [0] * 20
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
+
+
+def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "Ada")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "old.txt").write_text("keep\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "work")
+    (repo / "a.txt").write_text("two\n")
+    run("commit", "-qam", "Change a")
+    run("mv", "old.txt", "renamed.txt")
+    (repo / "fresh.txt").write_text("x\n")
+
+    seen = chat.changes(str(repo))
+    assert {f["path"]: f for f in seen["files"] if not f["committed"]}["renamed.txt"]["from"] == "old.txt"
+    assert {f["path"]: f["status"] for f in seen["files"] if not f["committed"]} == {"renamed.txt": "R", "fresh.txt": "A"}
+    one = chat.changes(str(repo), commit=seen["commits"][0]["id"])
+    assert [f["path"] for f in one["files"]] == ["a.txt"] and "+two" in one["diff"] and "fresh.txt" not in one["diff"]
+    assert git.file_text(str(repo), "a.txt")["text"] == "two\n"
+    assert git.file_text(str(repo), "a.txt", "HEAD")["text"] == "two\n"
+
+    run("checkout", "-q", "main")
+    (repo / "a.txt").write_text("three\n")
+    run("commit", "-qam", "On main")
+    run("checkout", "-q", "work")
+    seen = chat.changes(str(repo))
+    assert seen["ahead"] == 1 and seen["behind"] == 1 and seen["base"] == "main"
+    run("stash", "-u", "-m", "test")
+    run("checkout", "-q", "main")
+    seen = chat.changes(str(repo))
+    assert seen["commits"] == [] and [c["title"] for c in seen["history"]] == ["On main", "init"]
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):
@@ -177,6 +225,8 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert "--strict-mcp-config" not in asked and "claudeMdExcludes" not in asked  # a ticket thread loads the whole setup
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
+    assert [x["session"] for x in t["history"] if x["agent"] == "claude"] == ["cl", "new"]  # the earlier thread is kept
+    assert t["threads"]["claude"]["session"] == "new"  # resume still uses the newest
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "failed": False, "limit": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
 
     capsys.readouterr()

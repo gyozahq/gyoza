@@ -5,6 +5,7 @@ commit, open a pull request, or merge the copy back and remove it.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -93,9 +94,81 @@ def branch_start(folder: str | Path) -> dict:
     start = _git(folder, "merge-base", "HEAD", *refs, check=False) if branch != base else ""
     if not start:
         return {}
-    log = _git(folder, "log", "--format=%h%x09%s", "HEAD", "--not", *refs)
-    commits = [dict(zip(("id", "title"), line.split("\t", 1))) for line in log.splitlines()]
-    return {"base": base, "start": start, "commits": commits}
+    commits = log(folder, "HEAD", "--not", *refs)
+    ahead = int(_git(folder, "rev-list", "--count", "HEAD", "--not", *refs, check=False) or 0)
+    behind = int(_git(folder, "rev-list", "--count", f"HEAD..{refs[0]}", check=False) or 0)
+    return {"base": base, "start": start, "commits": commits, "ahead": ahead, "behind": behind}
+
+
+def log(folder: str | Path, *rev: str, limit: int = 40) -> list[dict]:
+    """Commits as short hash, subject, author and unix time, newest first."""
+    text = _git(folder, "log", f"-{limit}", "--format=%h%x09%an%x09%at%x09%s", *rev, check=False)
+    rows = []
+    for line in text.splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4:
+            rows.append({"id": parts[0], "author": parts[1], "time": int(parts[2] or 0), "title": parts[3]})
+    return rows
+
+
+def letter(status: str) -> str:
+    """One Git status letter: M, A, D or R."""
+    code = (status or "").strip()[:1]
+    if code in "RC":
+        return "R"
+    if code in "AMD":
+        return code
+    return "A" if status.strip() in ("??", "A") else "M"
+
+
+def names(folder: str | Path, *diff: str) -> list[dict]:
+    """Files a diff touches, with Git's status letter and the old name of a rename."""
+    raw = _git(folder, "-c", "core.quotePath=false", "diff", "--name-status", "-M", "-z", *diff, check=False)
+    parts, files, i = [p for p in raw.split("\0") if p], [], 0
+    while i < len(parts):
+        status, i = parts[i], i + 1
+        if status[:1] in "RC" and i + 1 < len(parts):
+            files.append({"status": letter(status), "from": parts[i], "path": parts[i + 1]})
+            i += 2
+        elif i < len(parts):
+            files.append({"status": letter(status), "path": parts[i]})
+            i += 1
+    return files
+
+
+def commit_diff(folder: str | Path, commit: str, limit: int = 400_000) -> dict:
+    """One commit's files and diff. Empty files when that commit is not in this folder."""
+    if not re.fullmatch(r"[0-9a-fA-F]{4,40}", commit):
+        raise SystemExit("That commit is not in this folder.")
+    if not _git(folder, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False):
+        raise SystemExit("That commit is not in this folder.")
+    files = names(folder, f"{commit}^", commit) if _git(folder, "rev-parse", "--verify", "--quiet", f"{commit}^", check=False) else [
+        {"status": "A", "path": p} for p in _git(folder, "ls-tree", "-r", "--name-only", commit, check=False).splitlines() if p]
+    diff = _git(folder, "-c", "core.quotePath=false", "show", "--format=", "--no-color", "--no-ext-diff", "-M", commit, check=False)
+    return {"files": files, "diff": diff[:limit], "cut": len(diff) > limit}
+
+
+def file_text(folder: str, path: str, rev: str = "") -> dict:
+    """A file's text in the working tree, or at `rev` when given. Missing files come back empty."""
+    f = Path(folder).expanduser().resolve()
+    target = (f / path).resolve()
+    if f not in target.parents:
+        raise SystemExit("That file is outside the folder.")
+    if rev:
+        if rev != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{4,40}\^?", rev):
+            raise SystemExit("That commit is not in this folder.")
+        shown = subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", "show", f"{rev}:{path}"],
+                               capture_output=True, timeout=20)
+        if shown.returncode:
+            return {"text": ""}
+        try:
+            return {"text": shown.stdout.decode()}
+        except UnicodeDecodeError:
+            return {"text": ""}
+    try:
+        return {"text": target.read_text()}
+    except (OSError, UnicodeDecodeError):
+        return {"text": ""}
 
 
 def work(folder: str | Path) -> str:
@@ -112,8 +185,13 @@ def work(folder: str | Path) -> str:
 def undo(folder: str, path: str) -> dict:
     """Put one file back the way it is in the last commit (a new file is deleted)."""
     f = Path(folder).expanduser()
-    if _git(f, "ls-files", "--error-unmatch", "--", path, check=False):
-        _git(f, "restore", "--staged", "--worktree", "--source=HEAD", "--", path)
+    # A renamed file goes back under its old name; a removed one is only known to the last commit.
+    moved = _git(f, "diff", "--cached", "-M", "--diff-filter=R", "--name-status", "-z", check=False).split("\0")
+    old = next((a for a, b in zip(moved[1::3], moved[2::3]) if b == path), "")
+    if old and _git(f, "ls-files", "--others", "--", old, check=False):
+        raise SystemExit(f"A new file is now at {old}. Move it first.")
+    if _git(f, "ls-files", "--", path, check=False) or _git(f, "ls-tree", "--name-only", "HEAD", "--", path, check=False):
+        _git(f, "restore", "--staged", "--worktree", "--source=HEAD", "--", *filter(None, (old, path)))
     else:
         target = (f / path).resolve()
         if f.resolve() not in target.parents:
@@ -239,7 +317,6 @@ def update(folder: str) -> dict:
 def checkpoint(folder: str) -> dict:
     """A snapshot of every file in the folder (new files too) before an agent turn, without touching
     the branch, the commits or what is staged. Returns the snapshot's id."""
-    import os
     import tempfile
 
     f = Path(folder).expanduser()
@@ -265,3 +342,36 @@ def rewind(folder: str, snapshot: str) -> dict:
     if keep:
         _git(f, "restore", f"--source={snapshot}", "--worktree", "--", ".")
     return {"restored": len(keep), "removed": len(now - keep)}
+
+
+LISTED = 20_000
+
+
+def _listed_names(folder: Path) -> list[str]:
+    """Tracked files plus untracked files that gitignore does not hide. Outside git, up to LISTED
+    files, leaving out hidden folders and installed packages, so a home folder stays quick."""
+    p = subprocess.run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                       capture_output=True, timeout=30)
+    if p.returncode == 0:
+        names = [n for n in p.stdout.decode("utf-8", "replace").split("\0") if n]
+    else:
+        names = []
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = [d for d in dirnames if d[0] != "." and d != "node_modules"]
+            rel = Path(dirpath).relative_to(folder)
+            for name in filenames:
+                names.append(name if rel == Path(".") else str(rel / name).replace("\\", "/"))
+            if len(names) >= LISTED:
+                break
+    return [n.replace("\\", "/") for n in names if n != ".git" and not n.startswith(".git/")]
+
+
+def listed(folder: str) -> dict:
+    """Files and folders in a project, for the message box `@` picker."""
+    f = Path(folder).expanduser().resolve()
+    if not f.is_dir():
+        raise SystemExit(f"no such folder: {folder}")
+    files = sorted(set(_listed_names(f)))
+    folders = sorted({"/".join(n.split("/")[:i]) for n in files for i in range(1, n.count("/") + 1)})
+    items = [{"path": p, "dir": True} for p in folders] + [{"path": p, "dir": False} for p in files]
+    return {"items": items}

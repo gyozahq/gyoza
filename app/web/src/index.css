@@ -148,6 +148,9 @@
   body { overflow: hidden; -webkit-font-smoothing: antialiased; }
 }
 
+::highlight(find) { background-color: color-mix(in oklch, var(--wait) 25%, transparent); }
+::highlight(find-on) { background-color: color-mix(in oklch, var(--wait) 60%, transparent); }
+
 @keyframes breathe {
   0%, 100% { transform: scale(1); }
   45% { transform: scale(1.08, 0.86); }

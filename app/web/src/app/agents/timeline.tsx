@@ -50,10 +50,17 @@ function sentence(w: Of<"worker">, titles: Titles) {
     if (w.status === "sent back") return `Reviewed ${t} and sent it back`
     return failed ? `Could not finish reviewing ${t}` : `Waiting to review ${t}`
   }
-  if ((m = w.title.match(/^Started (\S+) on (\w+)/))) return `Started ${ticket(m[1])} on ${m[2]}`
+  if ((m = w.title.match(/^Started (\S+) on (\w+)/))) {
+    const t = ticket(m[1])
+    if (w.status === "running") return `Started ${t} on ${m[2]}; still running`
+    if (failed) return `Started ${t} on ${m[2]}, but the run did not finish`
+    return `Ran ${t} on ${m[2]}`
+  }
   if ((m = w.title.match(/^Run (\S+)$/))) return failed ? `Could not start ${ticket(m[1])}` : `Waiting to start ${ticket(m[1])}`
   if ((m = w.title.match(/^(?:Extend|File) (\S*)$/))) return `Could not update ${m[1] ? ticket(m[1]) : "the tickets"}`
   if ((m = w.title.match(/^Asked (\S+?): (.*)/))) return failed ? `Tried to ask ${m[1]}, but there is no agent by that name` : `Asked ${m[1]}: ${m[2]}`
+  if (w.status === "blocked") return `${named(w.title, titles)} (blocked)`
+  if (w.status === "running") return `${named(w.title, titles)} (running)`
   return failed ? `${named(w.title, titles)} (did not finish)` : named(w.title, titles)
 }
 
@@ -77,20 +84,25 @@ function Files({ folder, text }: { folder: string; text: string }) {
 }
 
 function Task({ task: w, agent, titles }: { task: Of<"worker">; agent: Agent; titles: Titles }) {
-  const Icon = w.status === "done" ? CheckIcon : w.status === "failed" ? XIcon : ClockIcon
-  const color = w.status === "done" ? "text-good" : w.status === "failed" ? "text-destructive" : "text-wait"
+  const bad = w.status === "failed" || w.status === "blocked"
+  const Icon = w.status === "done" ? CheckIcon : bad ? XIcon : ClockIcon
+  const color = w.status === "done" ? "text-good" : bad ? "text-destructive" : w.status === "running" ? "text-live" : "text-wait"
+  const line = w.status === "running" ? "running" : bad ? "error" : undefined
   return (
-    <TraceCollapsible>
+    <TraceCollapsible defaultOpen={bad}>
       <TraceCollapsibleTrigger>
-        <TraceLine>
+        <TraceLine status={line}>
           <TraceIcon><Icon className={color} /></TraceIcon>
           <TraceTitle>{sentence(w, titles)}</TraceTitle>
-          {w.seconds > 0 && <TraceDescription>{took(w.seconds * 1000)}</TraceDescription>}
+          <TraceDescription className={bad ? "text-destructive" : w.status === "running" ? "text-live" : w.status === "done" ? "text-good" : undefined}>
+            {w.status}{w.seconds > 0 ? ` · ${took(w.seconds * 1000)}` : ""}
+          </TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <div className="flex flex-col gap-2">
-          {w.result && <Streamdown className="text-sm">{w.result}</Streamdown>}
+          {bad && w.result && <p className="text-sm text-destructive">{w.result}</p>}
+          {!bad && w.result && <Streamdown className="text-sm">{w.result}</Streamdown>}
           <Files folder={agent.workspace} text={w.result ?? ""} />
           <Details label="Exact record"><Raw text={[w.title, w.prompt, w.result].filter(Boolean).join("\n\n")} /></Details>
         </div>

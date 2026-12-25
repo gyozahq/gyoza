@@ -144,7 +144,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
         lines.append(f"{t['id']} [{state}] {t['title']}" + (f" | {t['note']}" if t.get("note") else "")
                      + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else ""))
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
-    past = "\n".join(f"- {r.get('title') or r.get('note', '')} [{r.get('status', '')}]" for r in rows[-15:] if r["kind"] != "person")
+    past = "\n".join(agents.seen(r) for r in rows[-15:] if r["kind"] != "person")
     prompt = (("Messages from the person:\n" + "\n".join(f"- {x}" for x in said) + "\n\n" if said else "")
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}")
@@ -156,9 +156,12 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
 
     titles = []
 
-    def log(title: str, status: str, result: str, start: float) -> None:
+    def log(title: str, status: str, result: str, start: float, ticket: str = "") -> None:
         titles.append(title)
-        agents._write(name, {"kind": "worker", "title": title, "status": status, "result": result, "seconds": round(time.time() - start)})
+        row = {"kind": "worker", "title": title, "status": status, "result": result, "seconds": round(time.time() - start)}
+        if ticket:
+            row["ticket"] = ticket
+        agents._write(name, row)
 
     mine = {t["id"]: t for t in queue}
     order = {"review": 0, "run": 2, "extend": 1, "file": 1}
@@ -199,7 +202,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
                 tickets.begin(t["id"])
                 started.add(t["id"])
                 spawn(t["id"], tool, a.get("say", ""))
-                log(f"Started {t['id']} on {tool.title()} {model}".strip(), "done", a.get("say", "") or t["title"], start)
+                log(f"Started {t['id']} on {tool.title()} {model}".strip(), "running", a.get("say", "") or t["title"], start, t["id"])
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed action does not stop the others
             log(f"{str(do).title()} {a.get('ticket', '')}", "failed", str(e)[:600], start)
     return {"note": plan.get("note", ""), "tasks": titles}

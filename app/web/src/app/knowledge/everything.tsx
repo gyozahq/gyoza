@@ -1,78 +1,17 @@
 import { useMutation } from "@tanstack/react-query"
-import { ChevronRightIcon, SearchIcon } from "lucide-react"
+import { SearchIcon } from "lucide-react"
 import { useState } from "react"
+import { useSearchParams } from "react-router"
 
-import { useProjects } from "@/app/data"
-import { entries, useLevels, why, type Entry } from "@/app/knowledge/data"
+import { findFile, groups, useLevels, why, type TreeFile } from "@/app/knowledge/data"
+import { FileView } from "@/app/knowledge/file"
+import { MemoryView } from "@/app/knowledge/memory"
 import { Loaded, Nothing } from "@/app/knowledge/parts"
-import { Reader } from "@/app/knowledge/reader"
-import { Rows, Section } from "@/app/page"
-import { ThreadList } from "@/app/thread-list"
-import { Badge } from "@/components/ui/badge"
+import { Tree } from "@/app/knowledge/tree"
 import { Button } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
-import { gyoza, type Chat, type Level, type Project } from "@/lib/gyoza"
-
-type Group = { id: string; title: string; items: Entry[]; chats: Chat[] }
-
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-
-/** You first, then each project, then what the whole workspace shares. */
-function groups(levels: Level[], projects: Project[]): Group[] {
-  const all = projects.flatMap((p) => p.chats).sort((a, b) => b.time - a.time)
-  const of = (...kinds: string[]) => levels.filter((l) => kinds.includes(l.scope.split(":")[0])).flatMap(entries)
-  return [
-    { id: "you", title: "You", items: of("person", "agent"), chats: all },
-    ...levels.filter((l) => l.scope.startsWith("project:")).map((l) => ({
-      id: l.scope, title: `Project ${l.scope.slice(8)}`, items: entries(l),
-      chats: projects.filter((p) => slug(p.path.split("/").pop()!) === l.scope.slice(8)).flatMap((p) => p.chats),
-    })),
-    { id: "workspace", title: "Your workspace", items: of("org", "team"), chats: all },
-  ]
-}
-
-const tag = (e: Entry) => [e.kind, e.scope.startsWith("team:") && `team ${e.scope.slice(5)}`,
-  e.scope.startsWith("agent:") && (e.scope.endsWith("codex") ? "Codex only" : e.scope.endsWith("claude-code") ? "Claude Code only" : "one agent only")]
-  .filter(Boolean).join(" · ")
-
-function GroupView({ group, searching, open }: { group: Group; searching: boolean; open: (e: Entry) => void }) {
-  const [more, setMore] = useState(false)
-  const shown = searching || more ? group.items : group.items.slice(0, 8)
-  return (
-    <Section title={group.title}>
-      {group.items.length ? (
-        <Rows>
-          {shown.map((e) => (
-            <Item key={e.key} size="sm" className="cursor-pointer rounded-none text-left hover:bg-muted" render={<button type="button" onClick={() => open(e)} />}>
-              <ItemContent className="min-w-0">
-                <ItemTitle className="line-clamp-1 font-normal">{e.title}</ItemTitle>
-                {e.about && e.about !== e.title && <ItemDescription className="line-clamp-1">{e.about}</ItemDescription>}
-              </ItemContent>
-              <ItemActions className="text-xs text-muted-foreground">
-                {e.trying && <Badge variant="outline" className="text-muted-foreground">Being tried</Badge>}
-                {tag(e)}
-              </ItemActions>
-            </Item>
-          ))}
-        </Rows>
-      ) : <p className="text-sm text-muted-foreground">Nothing here yet. Add a sentence above, or keep chatting.</p>}
-      {shown.length < group.items.length && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setMore(true)}>Show all {group.items.length}</Button>
-      )}
-      {!searching && !!group.chats.length && (
-        <Collapsible>
-          <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="text-muted-foreground aria-expanded:[&>svg]:rotate-90" />}>
-            <ChevronRightIcon /> Chats it learns from
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-2"><ThreadList chats={group.chats.slice(0, 20)} /></CollapsibleContent>
-        </Collapsible>
-      )}
-    </Section>
-  )
-}
+import { gyoza } from "@/lib/gyoza"
 
 function Export() {
   const save = useMutation({ mutationFn: gyoza.exportKnowledge })
@@ -93,13 +32,22 @@ function Export() {
 
 export function Everything() {
   const levels = useLevels()
-  const projects = useProjects()
+  const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState("")
-  const [open, setOpen] = useState<Entry>()
   const q = query.trim().toLowerCase()
-  const found = groups(levels.data ?? [], projects.data ?? [])
-    .map((g) => ({ ...g, items: g.items.filter((e) => `${e.title}\n${e.text}`.toLowerCase().includes(q)) }))
-    .filter((g) => !q || g.items.length)
+  const all = groups(levels.data ?? [])
+  const found = all
+    .map((g) => ({ ...g, files: g.files.filter((f) => `${f.path}\n${f.content}`.toLowerCase().includes(q)) }))
+    .filter((g) => !q || g.files.length)
+  const scope = params.get("scope") ?? ""
+  const path = params.get("path") ?? ""
+  const listed = found.flatMap((g) => g.files)
+  const chosen = scope && path ? findFile(levels.data ?? [], scope, path) : undefined
+  const missing = !!(scope && path && levels.data && !chosen)
+  const open = chosen ?? (!path ? listed[0] : undefined)
+  const pick = (file: TreeFile) => setParams({ tab: "everything", scope: file.scope, path: file.path }, { replace: true })
+  const level = open && (levels.data ?? []).find((l) => l.scope === open.scope)
+
 
   return (
     <Loaded view={levels} what="your knowledge">
@@ -107,15 +55,25 @@ export function Everything() {
         <>
           <InputGroup>
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput aria-label="Search knowledge" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <InputGroupInput aria-label="Search knowledge" placeholder="Search files" value={query} onChange={(e) => setQuery(e.target.value)} />
           </InputGroup>
-          <p className="text-sm text-muted-foreground">An agent uses what is under You, under the project it works in, and under Your workspace.</p>
-          {found.map((g) =><GroupView key={g.id} group={g} searching={!!q} open={setOpen} />)}
-          {!found.length && <Nothing title="No matches" about="Try fewer or different words." />}
+          <p className="text-sm text-muted-foreground">These are the files agents read. Memory is the JSON beside them.</p>
+          {found.length ? (
+            <div className="grid min-h-[32rem] gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
+              <div className="min-h-0 overflow-y-auto rounded-xl border bg-card p-2 scrollbar-thin">
+                <Tree groups={found} open={open} onOpen={pick} />
+              </div>
+              <div className="min-h-0 min-w-0">
+                {missing && <Nothing title="This file is gone" about="Pick another file on the left." />}
+                {!missing && open && level
+                  ? open.memory ? <MemoryView key={open.key} file={open} level={level} /> : <FileView key={open.key} file={open} />
+                  : !missing && <Nothing title="Pick a file" about="Choose a file on the left to read what an agent reads." />}
+              </div>
+            </div>
+          ) : <Nothing title="No matches" about="Try fewer or different words." />}
           <Export />
         </>
       ) : <Nothing title="No knowledge yet" about="Run gyoza setup in a terminal, then chat as usual." />}
-      <Reader entry={open} onClose={() => setOpen(undefined)} />
     </Loaded>
   )
 }
