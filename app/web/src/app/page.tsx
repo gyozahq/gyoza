@@ -2,11 +2,11 @@ import { cn } from "@/lib/utils"
 import { ItemGroup } from "@/components/ui/item"
 
 /** A page: a title, an optional action beside it, and sections in one readable column. */
-export function Page({ title, about, action, children }: { title: string; about?: string; action?: React.ReactNode; children: React.ReactNode }) {
+export function Page({ title, about, action, wide, children }: { title: string; about?: string; action?: React.ReactNode; wide?: boolean; children: React.ReactNode }) {
   return (
     <div className="h-full overflow-y-auto px-6 scrollbar-thin">
       <div className="h-8" data-tauri-drag-region />
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 pt-8 pb-16">
+      <div className={cn("mx-auto flex w-full flex-col gap-8 pt-8 pb-16", wide ? "max-w-6xl" : "max-w-3xl")}>
         <header className="flex items-start justify-between gap-6">
           <div className="flex flex-col gap-1">
             <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>

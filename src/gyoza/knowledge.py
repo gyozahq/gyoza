@@ -39,6 +39,91 @@ def _kind(path: str) -> str:
     return "skills"
 
 
+def _lines(content: str) -> int:
+    """How many lines a file has. An empty file is 0."""
+    if not content:
+        return 0
+    return content.count("\n") + (0 if content.endswith("\n") else 1)
+
+
+def _agents(scope: str) -> list[str]:
+    """Who reads this level, in the names the app uses."""
+    if scope.startswith("agent:"):
+        name = scope.split(":", 1)[1]
+        if name.endswith("codex"):
+            return ["Codex"]
+        if name.endswith("claude-code"):
+            return ["Claude Code"]
+        return ["This agent"]
+    if scope.startswith("project:"):
+        return ["Agents in this project"]
+    return ["Claude Code", "Codex"]
+
+
+def loads(scope: str, path: str) -> dict:
+    """Which agents read a knowledge file, and whether they always load it or only when a task needs it."""
+    always = path in ("goals.md", "skills/standard-work/SKILL.md")
+    return {"agents": _agents(scope), "when": "always" if always else "needed"}
+
+
+def memory_loads(scope: str) -> dict:
+    """Preferences go into instructions. Facts, past sessions and notes are recalled when a task needs them."""
+    return {"agents": _agents(scope), "when": "mixed",
+            "always": "preferences", "needed": "facts, past sessions and notes"}
+
+
+def _file(scope: str, item: dict) -> dict:
+    content = item.get("content") or ""
+    return {**item, "lines": _lines(content), "loads": loads(scope, item["path"])}
+
+
+def _prod(store, scope: str):
+    from knowledge_factory.hub import PRODUCTION, Snapshot
+
+    try:
+        return store.kb(scope).pull(PRODUCTION)
+    except Exception:  # noqa: BLE001 - no production tag yet
+        return Snapshot(None, {})
+
+
+def file_changes(store, scope: str, paths: list[str]) -> list[dict]:
+    """Each waiting file as the live text and the text waiting to replace it."""
+    latest, prod = store.kb(scope).pull(), _prod(store, scope)
+    return [{"path": p, "before": prod.files.get(p) or "", "after": latest.files.get(p) or ""}
+            for p in paths if not p.startswith("proposals/")]
+
+
+def _changed(latest, prod) -> list[str]:
+    return sorted(p for p in set(latest.files) | set(prod.files)
+                  if not p.startswith("proposals/") and latest.files.get(p) != prod.files.get(p))
+
+
+def _waiting_here(org, store, who: str) -> list[dict]:
+    """What waits for this person's OK, when the factory has no waiting list of its own."""
+    from knowledge_factory.hub import PENDING, REVIEW, STAGING
+
+    scopes = ["org", *[f"team:{t}" for t in org.teams(who)], f"person:{who}", *[f"agent:{a}" for a in org.agents]]
+    out = []
+    for scope in scopes:
+        if who not in org.approvers(scope):
+            continue
+        latest, prod = store.kb(scope).pull(), _prod(store, scope)
+        if latest.commit is None or latest.commit == prod.commit:
+            continue
+        files = _changed(latest, prod)
+        test = json.loads(latest.files[PENDING]) if PENDING in latest.files else None
+        if test and not test.get("approved"):
+            out.append({"scope": scope, "kind": "test", "cases": len(test["fix"]) + len(test["rest"]),
+                        "tokens": test["estimate"], "files": files})
+        elif files:
+            why = json.loads(latest.files[REVIEW])["why"] if REVIEW in latest.files else ""
+            kb = store.kb(scope)
+            won = kb.version(STAGING) and kb.pull(STAGING).commit == latest.commit
+            out.append({"scope": scope, "kind": "live" if won or why else "untested",
+                        "files": files, "unjudged": why})
+    return out
+
+
 def memory_md(label: str, mem: dict) -> str:
     """One level's memory as a page a person can read."""
     p = mem.get("profile") or {}
@@ -117,8 +202,12 @@ def levels(agent_names: list[str]) -> list[dict]:
     for scope, s in scopes.items():
         mem = mems[scope].result() if scope in mems else load(store.mem(scope))
         mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
-        out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
-                    "memory_md": memory_md(_label(scope), mem)})
+        raw = json.dumps(mem, indent=1)
+        out.append({"scope": scope, "label": _label(scope),
+                    "files": [_file(scope, f) for f in s["lessons"]], "memory": mem,
+                    "memory_md": memory_md(_label(scope), mem),
+                    "memory_file": {"path": "memory.json", "lines": _lines(raw), "loads": memory_loads(scope),
+                                    "content": raw}})
     order = {"Team": 0, "You": 2}
     return sorted(out, key=lambda x: (order.get(x["label"], 1 if x["label"].startswith("Team") else 3), x["label"]))
 
@@ -244,13 +333,22 @@ if __name__ == "__main__":
 
 
 def waiting() -> list[dict]:
-    """What waits for the person's OK: costly tests to run tonight, tested changes to make live."""
+    """What waits for the person's OK: costly tests to run tonight, tested changes to make live.
+    Each item also carries the live text and the waiting text of every changed file."""
     from knowledge_factory import people
 
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, _, me = _setup()
-    return people.waiting(org, store, me)
+    rows = people.waiting(org, store, me) if hasattr(people, "waiting") else _waiting_here(org, store, me)
+    out = []
+    for w in rows:
+        try:
+            changes = file_changes(store, w["scope"], w.get("files") or [])
+        except Exception:  # noqa: BLE001 - the list still shows if a file cannot be read
+            changes = []
+        out.append({**w, "changes": changes})
+    return out
 
 
 def approve(scope: str, test: bool) -> str:
@@ -279,7 +377,9 @@ def curator(days: int = 14) -> dict:
         except json.JSONDecodeError:
             continue
         if d.get("at", 0) >= since:
-            changes.append(d)
+            # learned.jsonl keeps when, kind, scope, item, reason and evidence. It does not keep the earlier text.
+            changes.append({**d, "before": None, "after": None,
+                            "kept": [k for k in ("at", "kind", "scope", "item", "reason", "evidence") if k in d]})
     noticed = []
     for p in (HOME / "moments").glob("*.json"):
         if p.stat().st_mtime < since:
