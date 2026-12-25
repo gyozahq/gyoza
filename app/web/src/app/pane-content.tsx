@@ -56,6 +56,6 @@ function Review({ pane, replace, wide }: { pane: Extract<Pane, { kind: "changes"
     if (saved && !state.session) update(key, { session: key })
     void send(key, message, folder, queries)
   }
-  return <ThreadPanel folder={folder} tab={pane.kind} onTab={(kind) => replace({ ...pane, kind })} wide={wide}
+  return <ThreadPanel folder={folder} thread={thread} tab={pane.kind} onTab={(kind) => replace({ ...pane, kind })} wide={wide}
     busy={!!state.run || (!!chat.data && isLive(chat.data))} onAsk={ask} />
 }

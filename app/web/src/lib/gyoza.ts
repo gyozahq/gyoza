@@ -111,7 +111,7 @@ export type FileChange = { path: string; status: string; committed: boolean; fro
 export type Commit = { id: string; title: string; author: string; time: number }
 export type Changes = {
   git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean
-  diff: string; pending: string
+  diff: string; pending: string; version: string
   files: FileChange[]
   commits: Commit[]
   history?: Commit[]
@@ -298,6 +298,13 @@ export const gyoza = {
   ask: (o: { run: string; tool: Tool; text: string; resume: string }, on: (e: Event) => void) =>
     stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : [])], on),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
+  openUrl: (url: string) => text("open-url", url),
+  selected: (folder: string, action: "commit" | "undo", version: string, picks: Map<string, number[] | null>, message: string) =>
+    run("git", "selected", folder, action, version, JSON.stringify(Object.fromEntries(picks)), message),
+  review: (folder: string, tool: string, scope: string) =>
+    run<{ findings: { file: string; line: number; text: string }[]; summary: string }>("view", "review", folder, tool, scope),
+  pullStatus: (folder: string) => run<{ number?: number; state: string; url: string; title: string
+    checks: { name: string; state: string; url?: string }[]; comments: { text: string; url: string }[] }>("git", "pr-status", folder),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),

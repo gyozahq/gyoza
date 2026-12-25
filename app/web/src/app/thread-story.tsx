@@ -3,6 +3,8 @@ import { ChevronRightIcon, Maximize2Icon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Streamdown } from "streamdown"
 
+import { replyLinks } from "@/app/web-link"
+
 import { ToolLogo } from "@/app/marks"
 import { Count, Marks } from "@/app/thread-parts"
 import type { SentTurn } from "@/app/thread-store"
@@ -61,7 +63,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
   const now = tools.at(-1)
 
   // A plain answer stays plain text. Only work gets a card.
-  if (!tools.length && !running) return reply ? <div className="px-1"><Streamdown className="text-[15px] leading-relaxed">{reply}</Streamdown>{children}</div> : null
+  if (!tools.length && !running) return reply ? <div className="px-1"><Streamdown components={replyLinks} className="text-[15px] leading-relaxed">{reply}</Streamdown>{children}</div> : null
 
   const open = (path: string) => {
     const at = work.findLastIndex((s) => s.t === "tool" && s.input.file_path === path && describe(s).kind === "edit")
@@ -79,8 +81,8 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
         </p>
         {reply ? (
           <>
-            {lead && <Streamdown className="text-[19px] leading-[1.5] font-medium tracking-[-0.01em] text-pretty" isAnimating={running}>{lead}</Streamdown>}
-            {rest && whole && <Streamdown className={cn("text-[15px] leading-relaxed", lead && "mt-4 text-foreground/85")} isAnimating={running}>{rest}</Streamdown>}
+            {lead && <Streamdown components={replyLinks} className="text-[19px] leading-[1.5] font-medium tracking-[-0.01em] text-pretty" isAnimating={running}>{lead}</Streamdown>}
+            {rest && whole && <Streamdown components={replyLinks} className={cn("text-[15px] leading-relaxed", lead && "mt-4 text-foreground/85")} isAnimating={running}>{rest}</Streamdown>}
             {rest && !whole && <Button variant="ghost" size="sm" className="mt-2 -ml-2.5 text-muted-foreground" onClick={() => setAll(true)}>Read the full answer</Button>}
           </>
         ) : running ? (

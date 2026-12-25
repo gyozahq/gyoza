@@ -56,6 +56,16 @@ flowchart TD
   G -- no --> I[Done]
 ```
 
+## Changes
+
+Choose **Uncommitted** for the working tree or **Whole branch** for changes since the branch left its base, including current edits. **Last turn** compares the snapshots taken before and after the most recent completed turn in this window.
+
+Choose **Review**, then pick the scope and Claude or Codex. The reviewer can be different from the thread's agent. Claude receives the diff with tools disabled. Codex runs its review in a read-only sandbox. **Fix** sends one finding to the thread's agent. **Dismiss** drops it. You can still click a line to write your own note.
+
+In **Uncommitted**, check files or individual blocks in modified text files. **Commit selected** keeps unrelated staged changes in the index. **Undo selected** restores only the selection, deleting selected new files. If staged and unstaged edits overlap within a block, resolve the overlap in Git first. With nothing selected, **Commit all** includes every change.
+
+For a GitHub branch with a pull request, Changes uses the signed-in GitHub CLI to refresh its state, checks and comments when you reopen the panel and every minute. Send a failed check or a comment to the thread for follow-up. Web links in the panel and replies open in your browser.
+
 ## Grok Build
 
 Install it and sign in from **Settings, Plans and connections**, then choose **Grok Build** in a new thread or ticket. Gyoza uses the CLI login or inherited environment. It never passes a key as an argument.

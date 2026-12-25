@@ -388,11 +388,11 @@ def undo(folder: str, path: str) -> dict:
     old = next((a for a, b in zip(moved[1::3], moved[2::3]) if b == path), "")
     if old and _git(f, "ls-files", "--others", "--", old, check=False):
         raise SystemExit(f"A new file is now at {old}. Move it first.")
-    if _git(f, "ls-files", "--", path, check=False) or _git(f, "ls-tree", "--name-only", "HEAD", "--", path, check=False):
-        _git(f, "restore", "--staged", "--worktree", "--source=HEAD", "--", *filter(None, (old, path)))
+    if _git(f, "--literal-pathspecs", "ls-files", "--", path, check=False) or _git(f, "--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", path, check=False):
+        _git(f, "--literal-pathspecs", "restore", "--staged", "--worktree", "--source=HEAD", "--", *filter(None, (old, path)))
     else:
-        target = (f / path).resolve()
-        if f.resolve() not in target.parents:
+        target = f / path
+        if not target.parent.resolve().is_relative_to(f.resolve()):
             raise SystemExit("That file is outside the folder.")
         target.unlink(missing_ok=True)
     return {"ok": True}
@@ -462,6 +462,106 @@ def commit(folder: str, message: str) -> dict:
     return {"commit": _git(f, "rev-parse", "--short", "HEAD")}
 
 
+def selected(folder: str, action: str, version: str, picks: dict, message: str = "") -> dict:
+    """Whole files or numbered hunks from the pending diff. Keep unrelated staging intact."""
+    import tempfile
+    from . import chat
+
+    f = Path(folder).expanduser()
+    seen = chat.changes(folder)
+    files = {x["path"]: x for x in seen["files"] if not x["committed"]}
+    if action not in ("commit", "undo") or not picks or _merging(f) or conflicts(f):
+        raise SystemExit("Select changes outside a merge first.")
+    if version != seen.get("version") or not picks.keys() <= files.keys():
+        raise SystemExit("The changes have moved. Choose the files or blocks again.")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        index = str(Path(tmp) / "index")
+        def run(*args, patch=None, temporary=False, check=True):
+            env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+            if temporary:
+                env["GIT_INDEX_FILE"] = index
+            p = subprocess.run(["git", *args], cwd=f, env=env, input=patch, capture_output=True, timeout=120)
+            if check and p.returncode:
+                raise SystemExit(p.stderr.decode(errors="replace").strip() or "Git could not apply the selection.")
+            return p
+
+        whole, patch, staged = [], b"", b""
+        for path, blocks in picks.items():
+            row = files[path]
+            if blocks is None:
+                if row.get("from"):
+                    whole.append(row["from"])
+                whole.append(path)
+                continue
+            if row["status"] != "M" or seen["cut"] or not blocks:
+                raise SystemExit("Select this file as a whole.")
+            raw = run("diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--", path).stdout
+            header, *parts = re.split(rb"(?m)(?=^@@ )", raw)
+            if b"old mode " in header or not set(blocks) <= set(range(len(parts))):
+                raise SystemExit("Select this file as a whole.")
+            patch += header + b"".join(parts[i] for i in sorted(set(blocks)))
+            # Only change the real index for blocks whose staging needs to change.
+            for i in sorted(set(blocks)):
+                block = header + parts[i]
+                reverse = action == "undo"
+                if run("apply", "--cached", "--check", *(["-R"] if reverse else []), patch=block, check=False).returncode == 0:
+                    staged += block
+                elif run("apply", "--cached", "--check", *([] if reverse else ["-R"]), patch=block, check=False).returncode:
+                    raise SystemExit("The staged version overlaps this block. Check it in Git first.")
+        if staged:
+            run("apply", "--cached", "--check", *(["-R"] if action == "undo" else []), patch=staged)
+        if action == "undo":
+            if patch:
+                run("apply", "-R", patch=patch)
+            if staged:
+                run("apply", "--cached", "-R", patch=staged)
+            for path, blocks in picks.items():
+                if blocks is None:
+                    undo(folder, path)
+            return {"ok": True}
+
+        if run("rev-parse", "--verify", "HEAD", check=False).returncode == 0:
+            run("read-tree", "HEAD", temporary=True)
+        if whole:
+            run("add", "-A", "--", *whole, temporary=True)
+        if patch:
+            run("apply", "--cached", patch=patch, temporary=True)
+        run("commit", "-m", message or "Changes from Gyoza", *_credited(f), temporary=True)
+        if whole:
+            run("reset", "-q", "HEAD", "--", *whole)
+        if staged:
+            run("apply", "--cached", patch=staged)
+        return {"commit": _git(f, "rev-parse", "--short", "HEAD")}
+
+
+def pull_status(folder: str) -> dict:
+    """Look up the current branch even after the thread has been reopened."""
+    from . import pulls
+
+    if not pulls._repo(folder) or not shutil.which("gh"):
+        return {}
+    branch = _git(folder, "branch", "--show-current")
+    if not branch:
+        return {}
+    fields = "number,url,state,title,comments,reviews,statusCheckRollup"
+    p = subprocess.run(["gh", "pr", "view", branch, "--json", fields], cwd=folder,
+                       capture_output=True, text=True, timeout=45)
+    if p.returncode:
+        if "no pull requests found" in p.stderr.lower():
+            return {}
+        raise SystemExit(p.stderr.strip() or "Could not read the pull request.")
+    pr = json.loads(p.stdout)
+    checks = [{"name": c.get("name") or c.get("context"), "state": c.get("conclusion") or c.get("status") or c.get("state"),
+               "url": c.get("detailsUrl") or c.get("targetUrl")} for c in pr["statusCheckRollup"]]
+    comments = [{"text": c["body"], "url": c["url"]} for c in pr["comments"] + pr["reviews"] if c["body"].strip()]
+    for page in pulls._api(folder, f"/{pr['number']}/comments?per_page=100", pages=True):
+        for c in page:
+            line = c.get("line") or c.get("original_line") or ""
+            comments.append({"text": f"{c['path']}:{line} {c['body']}", "url": c["html_url"]})
+    return {**{k: pr[k] for k in ("number", "url", "title", "state")}, "checks": checks, "comments": comments}
+
+
 def pull_request(folder: str, title: str = "") -> dict:
     """Push this branch and open a pull request with the GitHub CLI."""
     f = Path(folder).expanduser()
@@ -526,7 +626,8 @@ def checkpoint(folder: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         run = lambda *a: subprocess.run(["git", "-C", str(f), *a], env=env, capture_output=True, text=True, timeout=120)  # noqa: E731
-        run("add", "-A")
+        if run("add", "-A").returncode:
+            return {"id": ""}
         tree = run("write-tree").stdout.strip()
     return {"id": tree}
 

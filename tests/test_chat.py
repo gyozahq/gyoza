@@ -65,6 +65,10 @@ cat "{example}"
 """)
     exe.chmod(0o755)
     assert chat.models()[-1]["signed_in"] and chat.models()[-1]["tool"] == "grok"
+    ready = exe.read_text()
+    exe.write_text(ready.replace("echo grok-example;", "echo You are not authenticated.;"))
+    assert not chat.models()[-1]["signed_in"]
+    exe.write_text(ready)
     monkeypatch.setenv("PATH", f"{bins}:/bin:/usr/bin")
     monkeypatch.setenv("XAI_API_KEY", "example-secret")
     for access, profile in [("plan", "read-only"), ("edit", "workspace"), ("full", "off")]:

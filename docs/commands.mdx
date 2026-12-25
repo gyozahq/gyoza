@@ -34,6 +34,9 @@ gyoza git credit FOLDER [on|off]  # name Gyoza as co-author, in every project
 gyoza git update FOLDER          # bring in the latest
 gyoza git merge FOLDER
 gyoza git pr FOLDER [TITLE]
+gyoza git pr-status FOLDER
+gyoza git selected FOLDER commit|undo VERSION PICKS MESSAGE
+gyoza view review FOLDER claude|codex pending|branch
 ```
 
 ## Threads
@@ -115,6 +118,8 @@ kf import claude|codex    # --days --folder --person --project --send
 ```
 
 ## Views (JSON for the app)
+
+For `git selected`, use the version from `view changes` and a JSON object mapping paths to zero-based block numbers or `null` for a whole file. For example, `'{"a.txt":[0],"b.txt":null}'` selects the first block in a.txt and all of b.txt. Pass an empty message for undo.
 
 `gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
 `view files` lists the project's files and folders: tracked files and untracked files that `.gitignore` does not hide. `.git/` is left out. Outside a repo, hidden folders and `node_modules` are left out too.
