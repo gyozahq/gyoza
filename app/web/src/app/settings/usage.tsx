@@ -94,7 +94,7 @@ function Chart({ hours, days }: { hours: Usage["hours"]; days: number }) {
   return (
     <Section title={`By ${per}`} action={
       <Tabs value={view} onValueChange={setView}>
-        <TabsList><TabsTrigger value="tokens">Tokens</TabsTrigger><TabsTrigger value="cost">Cost</TabsTrigger></TabsList>
+        <TabsList className="h-8! flex-row!"><TabsTrigger value="tokens">Tokens</TabsTrigger><TabsTrigger value="cost">Cost</TabsTrigger></TabsList>
       </Tabs>
     }>
       <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
@@ -240,7 +240,7 @@ export function UsageSection() {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <Tabs value={days} onValueChange={setDays}>
-          <TabsList>{DAYS.map(([n, name]) => <TabsTrigger key={n} value={n}>{name}</TabsTrigger>)}</TabsList>
+          <TabsList className="h-8! flex-row!">{DAYS.map(([n, name]) => <TabsTrigger key={n} value={n}>{name}</TabsTrigger>)}</TabsList>
         </Tabs>
         <span className="flex-1" />
         <Pick label="Project" value={project} onChange={setProject} options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p, label: last(p) }))]} />
