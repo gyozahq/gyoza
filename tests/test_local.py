@@ -156,3 +156,49 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+    # Knowledge checks only synced projects that still exist outside temporary and thread folders.
+    from knowledge_factory import config, hub
+
+    from gyoza import knowledge
+
+    monkeypatch.setenv("KF_PERSON", "reader")
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(local, "TEMP", (archive.resolve(),))
+    monkeypatch.setattr(local, "COPIES", board)
+    monkeypatch.setattr(knowledge, "CACHE", tmp_path / "metrics.json")
+    monkeypatch.setattr(knowledge, "_setup", lambda: (config.Org(), hub.Store("test", object()), "reader", "me"))
+    folders = [added, board, archive, tmp_path / "gone"]
+    (tmp_path / "synced.json").write_text(json.dumps(list(map(str, folders))))
+    calls = []
+
+    def pull(self, version=None):
+        calls.append(self.repo)
+        if self.repo == "test-org":
+            return hub.Snapshot("1", {"goals.md": "Live" if version else "New"})
+        if self.repo == "test-memory-person-me":
+            return hub.Snapshot("2", {"memory.json": '{"profile":{"preferences":["Short answers"]}}'})
+        return hub.Snapshot(None, {})
+
+    monkeypatch.setattr(hub.Knowledge, "pull", pull)
+    rows = knowledge.levels([])
+    assert [r["scope"] for r in rows] == ["org", "person:me", "project:added"]
+    assert rows[0]["files"][0]["status"] == "untested"
+    assert len(calls) == 7
+    calls.clear()
+    assert knowledge.levels([]) == rows and not calls
+
+    # A stale view returns immediately. The worker checks memory-only levels, then rediscovers empty ones later.
+    now = knowledge.time.time()
+    monkeypatch.setattr(knowledge.time, "time", lambda: now + 90)
+    with monkeypatch.context() as patch:
+        workers = []
+        patch.setattr(knowledge.subprocess, "Popen", lambda args, **kw: workers.append(args))
+        assert knowledge.levels([]) == rows and len(workers) == 1 and not calls
+    assert knowledge.levels([], _worker=True) == rows
+    assert len(calls) == 5 and not any("project" in c for c in calls)
+    calls.clear()
+    monkeypatch.setattr(knowledge.time, "time", lambda: now + 7 * 3600)
+    assert knowledge.levels([], _worker=True) == rows and len(calls) == 7
+    added.rmdir()
+    assert knowledge.levels([], _worker=True) == rows[:2]

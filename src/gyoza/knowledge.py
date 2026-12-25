@@ -118,66 +118,142 @@ def _setup():
     return org, Store(org.hub_prefix, Client(auto_batch_tracing=False)), who, pseudonym(who)
 
 
-def levels(agent_names: list[str]) -> list[dict]:
-    """Each level: its files as they are in the hub (marked tested or new today), and its memory."""
+LEVEL_TTL = 60
+EMPTY_TTL = 6 * 3600
+
+
+def _folders() -> list[str]:
+    from knowledge_factory.config import HOME
+
+    from .local import COPIES, TEMP
+
+    try:
+        synced = json.loads((HOME / "synced.json").read_text())
+    except (OSError, ValueError):
+        return []
+    skip = (COPIES.resolve(), *TEMP, Path("/var/tmp"), Path("/private/var/tmp"))
+    folders = {Path(folder).expanduser().resolve() for folder in synced if folder}
+    return sorted(str(p) for p in folders if p.is_dir() and not any(p.is_relative_to(root) for root in skip))
+
+
+def _level(scope, latest, prod, mem):
+    from knowledge_factory.views import _about
+
+    label = _label(scope)
+    files = []
+    for path, content in sorted(latest.files.items()):
+        if path.startswith("proposals/"):
+            continue
+        tested = prod is None or prod.files.get(path) == content
+        files.append(_file(scope, {"path": path, "status": "production" if tested else "untested",
+                                   "about": "" if prod is None else _about(path, content), "content": content}))
+    mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
+    raw = json.dumps(mem, indent=1)
+    return {"scope": scope, "label": label, "files": files, "memory": mem, "memory_md": memory_md(label, mem),
+            "memory_file": {"path": "memory.json", "lines": _lines(raw), "loads": memory_loads(scope), "content": raw}}
+
+
+def _refresh_levels(store, scopes, cache):
     from concurrent.futures import ThreadPoolExecutor
 
-    from knowledge_factory import config
-    from knowledge_factory.hub import PRODUCTION, Snapshot
-    from knowledge_factory.views import lessons
+    from knowledge_factory.hub import PRODUCTION
+
+    def files(scope):
+        kb = store.kb(scope)
+        latest = kb.pull()
+        if scope.startswith("agent:"):
+            return latest, None
+        return latest, kb.pull(PRODUCTION) if latest.commit else latest
+
+    now = time.time()
+    rows = cache["rows"]
+    with ThreadPoolExecutor(16) as pool:
+        pending = {s: (pool.submit(files, s), pool.submit(store.mem(s).load))
+                   for s in scopes if cache["until"].get(s, 0) <= now}
+        for scope, (kb, memory) in pending.items():
+            cache["until"][scope] = now + LEVEL_TTL
+            try:
+                latest, prod = kb.result()
+            except Exception:
+                if scope not in rows:
+                    raise
+                continue
+            try:
+                mem = memory.result()
+            except Exception:  # A failed memory read never proves the level is empty.
+                if scope not in rows:
+                    rows[scope] = _level(scope, latest, prod, {})
+                continue
+            row = rows[scope] = _level(scope, latest, prod, mem)
+            mem = row["memory"]
+            if not (row["files"] or any(mem["profile"].values()) or mem["facts"] or mem["episodes"] or mem["notes"]):
+                cache["until"][scope] = now + EMPTY_TTL
+
+
+def _schedule_levels(path, agent_names):
+    import fcntl
+
+    try:
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The child inherits the lock until it has replaced the file.
+            subprocess.Popen([sys.executable, "-m", "gyoza.knowledge", "levels", *agent_names],
+                             pass_fds=(lock.fileno(),), start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:  # Another window is refreshing, or we cannot start a worker.
+        pass
+
+
+
+def levels(agent_names: list[str], *, _worker=False) -> list[dict]:
+    """Show saved levels immediately. One process refreshes due levels for all windows."""
+    import fcntl
+
+    from knowledge_factory.hub import project_of
 
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, who, me = _setup()
-    shared = org.scopes_of(me)
-    own = [org.scopes_of(me, name)[-1] for name in agent_names]  # an agent's own level sits under the person who made it
+    base = org.scopes_of(me) + [org.scopes_of(me, name)[-1] for name in agent_names]
+    key = hashlib.sha256(json.dumps([org.hub_prefix, who, base]).encode()).hexdigest()
+    path = CACHE.parent / "levels" / f"{key}.json"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folders = _folders()
 
-    def load(mem):
+    def read():
         try:
-            return mem.load()
-        except Exception:  # noqa: BLE001
-            return {}
+            data = json.loads(path.read_text())
+            if all(isinstance(data.get(k), dict) for k in ("projects", "rows", "until")):
+                return data
+        except (OSError, ValueError, AttributeError):
+            pass
+        return {"projects": {}, "rows": {}, "until": {}}
 
-    # Every level's reads start at once; `lessons` then picks up the answers instead of asking one by one.
-    with ThreadPoolExecutor(16) as pool:
-        mems = {}
+    def visible(data):
+        projects = {data["projects"].get(f) for f in folders}
+        return list(dict.fromkeys(base + sorted(f"project:{p}" for p in projects if p)))
 
-        def start(scope):
-            kb = store.kb(scope)
-            pull, latest = kb.pull, pool.submit(kb.pull)
-            mems[scope] = pool.submit(load, store.mem(scope))
-
-            def ready(version=None):
-                if version == PRODUCTION and latest.result().commit is None:
-                    return Snapshot(None, {})  # an empty level has no production version to ask for
-                return pull(version) if version else latest.result()
-            kb.pull = ready
-
-        for scope in dict.fromkeys([*shared, *own]):
-            start(scope)
-        for project in getattr(config, "synced_projects", list)():  # older knowledge factories have no projects
-            start(f"project:{project}")
-        scopes = {s["scope"]: s for s in lessons(org, store, who)}
-    for scope in own:
-        if scope not in scopes:
-            try:
-                latest = store.kb(scope).pull()
-                scopes[scope] = {"scope": scope, "lessons": [
-                    {"path": p, "status": "production", "about": "", "content": c}
-                    for p, c in sorted(latest.files.items()) if not p.startswith("proposals/")]}
-            except Exception:  # noqa: BLE001 - an agent with nothing learned yet has no level
-                continue
-    out = []
-    for scope, s in scopes.items():
-        mem = mems[scope].result() if scope in mems else load(store.mem(scope))
-        mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
-        raw = json.dumps(mem, indent=1)
-        out.append({"scope": scope, "label": _label(scope),
-                    "files": [_file(scope, f) for f in s["lessons"]], "memory": mem,
-                    "memory_md": memory_md(_label(scope), mem),
-                    "memory_file": {"path": "memory.json", "lines": _lines(raw), "loads": memory_loads(scope),
-                                    "content": raw}})
+    cache = read()
+    scopes = visible(cache)
+    stale = set(folders) != cache["projects"].keys() or any(cache["until"].get(s, 0) <= time.time() for s in scopes)
+    if stale and cache["rows"] and not _worker:
+        _schedule_levels(path, agent_names)
+    elif stale:
+        with path.with_suffix(".lock").open("a") as lock:
+            if not _worker:
+                # Other cold starts wait for the first window, then reuse its reads.
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                cache = read()
+            cache["projects"] = {f: project_of(f) for f in folders}
+            scopes = visible(cache)
+            _refresh_levels(store, scopes, cache)
+            for field in ("rows", "until"):
+                cache[field] = {s: cache[field][s] for s in scopes}
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache, default=str))
+            tmp.replace(path)
     order = {"Team": 0, "You": 2}
+    out = [cache["rows"][s] for s in scopes if s in cache["rows"]]
     return sorted(out, key=lambda x: (order.get(x["label"], 1 if x["label"].startswith("Team") else 3), x["label"]))
 
 
@@ -298,7 +374,10 @@ def activity() -> dict:
 
 
 if __name__ == "__main__":
-    refresh()
+    if sys.argv[1:2] == ["levels"]:
+        levels(sys.argv[2:], _worker=True)
+    else:
+        refresh()
 
 
 def waiting() -> list[dict]:
