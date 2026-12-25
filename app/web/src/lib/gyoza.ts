@@ -120,6 +120,10 @@ export type Changes = {
   conflicts: string[]
 }
 export type Script = { name: string; cmd: string }
+export type SetupFile = { name: string; folder: string; path: string; shown: string }
+export type SetupHook = SetupFile & { event: string; matcher: string; file: string }
+export type SetupSide = { instructions: SetupFile[]; skills: SetupFile[]; subagents: SetupFile[]; hooks: SetupHook[] }
+export type AgentFiles = { claude: SetupSide; codex: SetupSide }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 /** A thread's own copy of a repo. One that can't be read carries only its path and the error. */
 export type Copy = { path: string } & (
@@ -239,6 +243,7 @@ export const gyoza = {
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
   commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
+  agentSetup: (folder: string) => run<AgentFiles>("view", "setup", folder),
   /** A snapshot of the folder's files; the id is empty outside a repo. */
   checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
   rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),

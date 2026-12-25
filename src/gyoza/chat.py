@@ -301,7 +301,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--fork-session"] if resume and fork else []),
                 *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     if asked and tool == "claude":
-        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--no-chrome", *ask.flags(tool),
+        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-chrome", *ask.flags(tool),
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
@@ -323,8 +323,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
     if browser and claude_mode != "plan":
         claude_mode = "auto"  # also in place of full access, which would skip every check
-    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode,
-            "--chrome" if browser else "--no-chrome"]
+    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events",
+            "--permission-mode", claude_mode, "--chrome" if browser else "--no-chrome"]
     if report:
         head += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", ""]
     if "rules" in (without or []):
@@ -492,6 +492,23 @@ def _under(ev: dict, parent) -> dict:
     return ev
 
 
+def _hook_name(event: str, name: str = "", matcher: str = "") -> str:
+    """The hook as the thread should name it: its name, or the event and matcher."""
+    if name:
+        return name
+    return " ".join(x for x in (event, matcher) if x) or "hook"
+
+
+def _claude_hook_end(d: dict) -> dict | None:
+    """A thread error when a Claude hook blocked or failed. Hook output is left out."""
+    outcome, code = d.get("outcome"), d.get("exit_code")
+    failed = outcome in ("error", "cancelled") or (code not in (0, None) and outcome != "success")
+    if not failed:
+        return None
+    kind = "blocked" if code == 2 or outcome == "cancelled" else "failed"
+    return {"t": "error", "text": f"{_hook_name(str(d.get('hook_event') or ''), str(d.get('hook_name') or ''))} {kind}"}
+
+
 def _claude(d: dict, hooked: set[str]):
     """Events for one line of Claude's output. `hooked` holds session-start hook lines until the first reply."""
     t = d.get("type")
@@ -501,8 +518,11 @@ def _claude(d: dict, hooked: set[str]):
         return
     if t == "system" and d.get("subtype") == "init":
         yield {"t": "session", "id": d.get("session_id", "")}
-    elif t == "system" and d.get("subtype") == "hook_response" and d.get("hook_event") == "SessionStart":
-        hooked |= hook_lines(d.get("output") or "")
+    elif t == "system" and d.get("subtype") == "hook_response":
+        if d.get("hook_event") == "SessionStart":
+            hooked |= hook_lines(d.get("output") or "")
+        if ev := _claude_hook_end(d):
+            yield ev
     elif t in ("assistant", "user"):
         for b in (d.get("message") or {}).get("content") or []:
             if not isinstance(b, dict):
@@ -573,12 +593,29 @@ def _codex_spawn_out(it: dict) -> dict:
     return ev
 
 
+def _codex_hook_end(d: dict) -> dict | None:
+    """A thread error when a Codex hook blocked or failed. Hook output is left out."""
+    run = d.get("run") if isinstance(d.get("run"), dict) else d
+    status = str(run.get("status") or "").lower()
+    if status not in ("failed", "blocked", "stopped"):
+        return None
+    event = run.get("event_name") or run.get("eventName") or run.get("hook_event") or ""
+    matcher = run.get("matcher") or ""
+    kind = "blocked" if status in ("blocked", "stopped") else "failed"
+    return {"t": "error", "text": f"{_hook_name(str(event), matcher=str(matcher))} {kind}"}
+
+
 def _codex(d: dict, state: dict | None = None):
     state = state if state is not None else {}
-    t, it = d.get("type"), d.get("item") or {}
+    t, it = d.get("type") or d.get("method"), d.get("item") or {}
     kind = it.get("type")
     parent = _codex_parent(d, it, state)
-    if t == "thread.started":
+    if t in ("hook/started", "hook.started"):
+        return
+    elif t in ("hook/completed", "hook.completed"):
+        if ev := _codex_hook_end(d):
+            yield ev
+    elif t == "thread.started":
         state["session"] = d.get("thread_id", "")
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":

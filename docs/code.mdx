@@ -13,6 +13,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
 - `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to.
 - `commands.py`: the `/` list for one agent in one folder.
+- `setup.py`: instruction files, skills, subagents and hooks Claude Code and Codex load for one project. Names and paths only.
 - `images.py`: images in chats.
 - `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch.

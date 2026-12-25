@@ -20,6 +20,7 @@ gyoza scripts FOLDER                  # a project's commands
 gyoza exec FOLDER COMMAND
 gyoza attach-image                    # base64 PNG on stdin
 gyoza view commands FOLDER claude|codex  # `/` list: Gyoza actions, then that agent's skills and commands
+gyoza view setup FOLDER                  # instruction files, skills, subagents and hooks Claude and Codex load
 gyoza web                             # --port N --no-open
 ```
 
@@ -134,7 +135,8 @@ gyoza provider remove NAME
 
 `ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+`view setup` lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. It prints names, event and matcher names, and paths of files that exist. Settings values, environment variables and keys are left out.
 `view files` lists the project's files and folders: tracked files and untracked files that `.gitignore` does not hide. `.git/` is left out. Outside a repo, hidden folders and `node_modules` are left out too.
 
 No command prints tokens or cost; see [token use](/token-use). `view limits` is when a full plan resets. `view activity` is the weekly numbers.
