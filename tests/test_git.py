@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -73,6 +74,13 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
         git.commit(str(w), "Too early")
     (w / "a.txt").write_text("two and three\n")
     head = git.commit(str(w), "Resolve a")["commit"]
+    # An agent that has just finished leaves a freshly written chat file, which doesn't hold up a merge.
+    monkeypatch.setattr(local, "COPIES", git.ROOT)
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    thread = tmp_path / "claude" / "project" / "thread.jsonl"
+    thread.parent.mkdir(parents=True)
+    thread.write_text(json.dumps({"type": "user", "cwd": str(w), "message": {"content": "Resolve it"}}))
     assert cli.main(["git", "merge", str(w)]) == 0
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
@@ -87,10 +95,6 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     (repo / "keep.txt").write_text("main checkout only")
     (repo / "a.txt").write_text("main checkout edit")
     before = run("status", "--porcelain").stdout
-    monkeypatch.setattr(local, "COPIES", git.ROOT)
-    thread = tmp_path / "claude" / "project" / "thread.jsonl"
-    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
-    thread.parent.mkdir(parents=True)
     thread.write_text(json.dumps({"type": "user", "cwd": str(dirty), "message": {"content": "Edit the draft"}}))
     capsys.readouterr()
     assert cli.main(["git", "copies"]) == 0
@@ -122,22 +126,30 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     with pytest.raises(SystemExit, match="in progress"):
         git.remove(str(clean), seen="x")
     tickets.update(t["id"], status="review")
-    (repo / ".git" / "info" / "exclude").write_text(".venv/\n")  # installed packages are not work
-    (clean / ".venv").mkdir()
-    (clean / ".venv" / "lib.py").write_text("x\n")
+    (repo / ".git" / "info" / "exclude").write_text(".venv/\n*.pyc\n")  # packages and compiled files are not work
+    for made in (".venv/lib.py", "pkg/__pycache__/x.pyc"):
+        (clean / made).parent.mkdir(parents=True)
+        (clean / made).write_text("x\n")
     assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
+    capsys.readouterr()
+    assert cli.main(["exec", str(clean), "true"]) == 0 and "no such folder" in capsys.readouterr().out
+    assert cli.main(["chat", "codex", str(clean), "Still there?"]) == 1 and not clean.exists()
     assert not tickets.all_tickets()[0]["copy"]
     for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):
         args = ["git", "remove", str(path)]
         assert web.allowed(args)
         with pytest.raises(SystemExit, match=loss) as warned:
             cli.main(args)
-        seen = ["--confirm", str(warned.value)]
-        assert web.allowed([*args, *seen])
-        (path / "late.txt").write_text("made after the warning")
-        with pytest.raises(SystemExit, match="late.txt") as warned:
-            cli.main([*args, *seen])
-        assert path.exists() and cli.main([*args, "--confirm", str(warned.value)]) == 0 and not path.exists()
+        confirm = lambda e: ["--confirm", re.search(r"\[confirm (\w+)\]$", str(e.value))[1]]  # noqa: E731
+        assert web.allowed([*args, *confirm(warned)])
+        # Work added after a warning is named in a new one, even inside a new folder or a file already listed.
+        for name, text in (("new/late.txt", "one"), ("new/later.txt", "two"), ("new/later.txt", "three")):
+            (path / name).parent.mkdir(exist_ok=True)
+            (path / name).write_text(text)
+            with pytest.raises(SystemExit, match=name) as again:
+                cli.main([*args, *confirm(warned)])
+            warned = again
+        assert path.exists() and cli.main([*args, *confirm(warned)]) == 0 and not path.exists()
 
     def installing(path):
         with pytest.raises(SystemExit, match="in progress"):

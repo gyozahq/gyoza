@@ -41,6 +41,10 @@ def run(folder: str, cmd: str, out=sys.stdout) -> int:
     Stopping this process stops the command and anything it started."""
     t0 = time.time()
     emit = lambda e: (out.write(json.dumps(e) + "\n"), out.flush())  # noqa: E731
+    if not Path(folder).expanduser().is_dir():
+        emit({"t": "out", "text": f"no such folder: {folder}"})
+        emit({"t": "done", "code": 1, "ms": 0})
+        return 0
     p = subprocess.Popen([os.environ.get("SHELL", "/bin/zsh"), "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
                          env={**os.environ, "FORCE_COLOR": "0", "NO_COLOR": "1"})

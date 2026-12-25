@@ -6,7 +6,9 @@ commit, open a pull request, or merge the copy back and remove it.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,7 +18,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "worktrees"
-REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"}  # tools make these again
+REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "target", ".DS_Store"}  # tools make these again
 
 
 def _git(folder: str | Path, *args: str, check: bool = True) -> str:
@@ -57,10 +59,10 @@ def copy_lock(folder: str | Path, removing: bool = False):
     """Runs share the copy's git file. Removal needs it exclusively."""
     path = Path(folder).expanduser().resolve()
     parts = path.relative_to(ROOT.resolve()).parts if path.is_relative_to(ROOT.resolve()) else ()
-    if len(parts) < 2:
+    copy = ROOT.resolve().joinpath(*parts[:2])
+    if len(parts) < 2 or not (copy / ".git").is_file():  # not a copy, or one that was removed
         yield
         return
-    copy = ROOT.resolve().joinpath(*parts[:2])
     with (copy / ".git").open() as lock:
         try:
             fcntl.flock(lock, (fcntl.LOCK_EX if removing else fcntl.LOCK_SH) | fcntl.LOCK_NB)
@@ -80,8 +82,9 @@ def _owners(copy: Path, items: list, chats: list):
 
 
 @contextmanager
-def _idle_copy(copy: Path, repo: Path, manual: bool):
-    from . import agents, local, tickets
+def _idle_copy(copy: Path, repo: Path, manual: bool, chats: list | None = None):
+    """Holds a copy that no run is using. `chats` are ones being written, which also count as runs."""
+    from . import agents, tickets
 
     with copy_lock(copy, removing=True), tickets._change() as data:
         # The ticket reader defaults to an empty collection on a read error. Fail closed on removal.
@@ -90,7 +93,7 @@ def _idle_copy(copy: Path, repo: Path, manual: bool):
                 data.update(json.loads(tickets.FILE.read_text()))
             except (OSError, ValueError) as e:
                 raise SystemExit(f"Could not check the copy's tickets: {e}")
-        owners, _, busy = _owners(copy, data["items"], local.live() if manual else [])
+        owners, _, busy = _owners(copy, data["items"], chats or [])
         if busy:
             raise SystemExit("This copy has a run in progress.")
         # A project lead reviews tickets in-process while holding its turn lock.
@@ -103,9 +106,17 @@ def _idle_copy(copy: Path, repo: Path, manual: bool):
 
 
 def _loss(copy: Path, repo: Path, branch: str):
-    files = _git(copy, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching",
-                 "--ignore-submodules=none").splitlines()
-    files = [f for f in files if not (f.startswith("!! ") and Path(f[3:].strip('"')).name in REBUILT)]
+    status = subprocess.run(["git", "-C", str(copy), "status", "--porcelain", "-z", "--untracked-files=all",
+                             "--ignored=matching", "--ignore-submodules=none"],
+                            capture_output=True, text=True, errors="surrogateescape", timeout=120)
+    if status.returncode:
+        raise SystemExit(status.stderr.strip() or "git status failed")
+    entries, files = iter(status.stdout.split("\0")), []
+    for entry in filter(None, entries):
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries, None)  # the name it had before
+        if not (entry.startswith("!! ") and REBUILT & set(Path(entry[3:]).parts)):
+            files.append(entry)
     base = _git(copy, "config", f"branch.{branch}.gyoza-base", check=False) if branch else ""
     base_id = _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False) if base else ""
     merged = [_git(repo, "rev-parse", "HEAD")]
@@ -113,6 +124,23 @@ def _loss(copy: Path, repo: Path, branch: str):
         merged.append(base_id)
     commits = _git(copy, "log", "--format=%h %s", "HEAD", "--not", *merged).splitlines()
     return files, commits
+
+
+def _code(copy: Path, files: list[str], commits: list[str]) -> str:
+    """A short code for exactly this unsaved work: what is staged, the commits and every file's contents."""
+    seen = hashlib.sha256()
+    add = lambda text: seen.update(text.encode(errors="surrogateescape") + b"\0")  # noqa: E731
+    add(json.dumps([files, commits, _git(copy, "ls-files", "-s")]))
+    for entry in files:
+        top = copy / entry[3:]
+        for path in sorted(top.rglob("*")) if top.is_dir() and not top.is_symlink() else [top]:
+            add(str(path.relative_to(copy)))
+            if path.is_symlink():
+                add(os.readlink(path))
+            elif path.is_file():
+                with path.open("rb") as f:
+                    add(hashlib.file_digest(f, "sha256").hexdigest())
+    return seen.hexdigest()[:12]
 
 
 def copies() -> list[dict]:
@@ -153,11 +181,13 @@ def copies() -> list[dict]:
 
 
 def remove(folder: str, seen: str = "") -> dict:
-    """Removes a copy. One with unsaved work goes only when `seen` is the warning that names all of it."""
+    """Removes a copy. One with unsaved work goes only when `seen` is the code from the warning about it."""
+    from . import local
+
     copy = Path(folder).expanduser().resolve()
     repo = _copy_repo(copy)
     result = {"removed": str(copy)}
-    with _idle_copy(copy, repo, manual=True) as owners:
+    with _idle_copy(copy, repo, manual=True, chats=local.live()) as owners:
         branch = _git(copy, "branch", "--show-current")
         files, commits = _loss(copy, repo, branch)
         loss = []
@@ -165,10 +195,13 @@ def remove(folder: str, seen: str = "") -> dict:
             loss.append("Uncommitted files: " + ", ".join(files))
         if commits:
             loss.append("Unmerged commits: " + ", ".join(commits))
-        warning = "Removing this copy would discard: " + ". ".join(loss)
-        confirmed = bool(loss) and seen.strip() == warning.strip()
-        if loss and not confirmed:
-            raise SystemExit(warning)
+        confirmed = False
+        if loss:
+            code = _code(copy, files, commits)
+            confirmed = seen == code
+            if not confirmed:  # one line: the app shows only the last line of an error
+                text = ". ".join(loss).replace("\n", "\\n")
+                raise SystemExit(f"Removing this copy would discard: {text} [confirm {code}]")
         _git(repo, "worktree", "remove", *(["--force"] if confirmed else []), str(copy))
         if branch == f"gyoza/{copy.name}":
             try:

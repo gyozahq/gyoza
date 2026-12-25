@@ -164,9 +164,10 @@
             text.querySelector(".err")?.remove();
             const message = document.createElement("p");
             message.className = "snote err";
-            message.textContent = String(e);
+            const [, warning, code] = String(e).match(/^(.*) \[confirm (\w+)\]$/);
+            message.textContent = warning;
             text.append(message);
-            b.dataset.seen = String(e);
+            b.dataset.seen = code;
             b.textContent = "Discard and remove";
             const cancel = document.createElement("button");
             cancel.className = "sb";

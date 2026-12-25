@@ -47,7 +47,7 @@ No level asks for approval mid-run.
 ## Safety
 
 - **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch.
-- **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Installed packages and caches, such as `.venv` and `node_modules`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
+- **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Ignored packages, caches and build output, such as `.venv`, `node_modules`, `__pycache__`, `target` and `.DS_Store`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
 - **Rewind to here:** restores files to before that message and deletes files made since. Click twice. Git repos only; commits and ignored files stay.
 - **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.
 

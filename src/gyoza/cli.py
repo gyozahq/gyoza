@@ -468,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import git
 
         if len(argv) != 3 and not (len(argv) == 5 and argv[3] == "--confirm"):
-            raise SystemExit("usage: gyoza git remove FOLDER [--confirm WARNING]")
+            raise SystemExit("usage: gyoza git remove FOLDER [--confirm CODE]")
         print(json.dumps(git.remove(argv[2], seen=argv[4] if len(argv) == 5 else "")))
         return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
@@ -517,11 +517,12 @@ def main(argv: list[str] | None = None) -> int:
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         with copy_lock(folder):
-            try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
-                note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
-                print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
-            except Exception as e:  # noqa: BLE001
-                print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+            if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
+                try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
+                    note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
+                    print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
                              without=a.without.split(","), browser=a.browser)
     if argv[:1] == ["setup"]:
