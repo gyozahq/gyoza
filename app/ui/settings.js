@@ -57,11 +57,26 @@
       const planRow = (p) => row(`${PLANLOGO[p.tool]}${esc(p.name)}`, p.signed_in ? `${esc(cap(p.plan || "signed in"))} · ${p.models.map((m) => esc(m.name)).join(", ")}`
         : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`, `<span class="sst ${p.signed_in ? "on" : ""}">${p.signed_in ? "Connected" : "Not connected"}</span>`);
       const W = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]], ST = { on: "On", "sign-in": "Sign in", off: "Off" };
+      const custom = await json(["view", "providers"]).catch(() => []);
+      const customRows = custom.length ? custom.map((p) => row(esc(p.name),
+        `${esc(p.base_url)} · key from <code>${esc(p.env_key)}</code> · ${p.models.map((m) => esc(`Codex on ${p.id}/${m}`)).join(", ")}`,
+        btn("Remove", `data-provider="${esc(p.id)}"`))) : [row("No custom providers", "Add an OpenAI-compatible endpoint to run Codex on it.")];
       return head("You") + engineNote() + group("", [
         row("Name", "How teammates see you in the workspace.", `<input class="si" data-set="me" value="${esc(ws.me.name)}" ${wsLive ? "" : "disabled"}>`),
       ]) + group("Plans and models", [...ps.map(planRow),
         row(`${PLANLOGO.grok}Grok Bot`, grok.seen ? `Cloud agent · last here ${ago(grok.seen)}` : "In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.", btn("Copy connect link", `data-link="${esc(grok.name)}"`)),
       ]) + `<p class="hint">Gyoza runs each tool on your own login and never sees it.</p>`
+        + group("Custom providers", customRows)
+        + `<form class="sform" id="s-provider" hidden>
+            <input class="si" name="name" placeholder="Name" autocomplete="off" required>
+            <input class="si wide" name="base_url" placeholder="https://…/v1" autocomplete="off" required>
+            <input class="si" name="env_key" placeholder="PARTICLE_API_KEY" autocomplete="off" required>
+            <input class="si" name="model" placeholder="particle-1" autocomplete="off" required>
+            <button class="sb pri" type="submit">Add</button>
+            <button class="sb" type="button" id="s-provider-cancel">Cancel</button>
+            <p class="snote err" id="s-provider-err" hidden></p>
+          </form>
+          <p class="hint">The key is read from that environment variable and never stored by Gyoza. ${btn("Add provider", 'id="s-provider-open"')}</p>`
         + `<div class="shead sgt2"><div class="sgt">Connectors</div>${btn("Check again", 'id="s-recheck"')}</div>`
         + `<div class="sgc">${cs.map((c) => row(`${logo(c.name)}${esc(c.name)}`, "", W.filter(([x]) => c[x]).map(([x, n]) => `<span class="sst ${c[x]}">${n}${c[x] === "on" ? "" : ` · ${ST[c[x]]}`}</span>`).join(""))).join("")}</div>`
         + `<p class="hint">Each tool keeps its own connector logins. To sign in: in Claude Code type <code>/mcp</code>, in Codex run <code>codex mcp login &lt;name&gt;</code>.</p>`;
@@ -195,6 +210,36 @@
     if ($("s-credit")) $("s-credit").onchange = (e) => set(["git", "credit", ".", e.target.checked ? "on" : "off"]);
     if ($("s-upd")) $("s-upd").onclick = () => runUpdate();
     if ($("s-recheck")) $("s-recheck").onclick = () => render("you", true);
+    const form = $("s-provider"), open = $("s-provider-open"), cancel = $("s-provider-cancel"), perr = $("s-provider-err");
+    const closeForm = () => { if (form) { form.hidden = true; form.reset(); if (perr) { perr.hidden = true; perr.textContent = ""; } } };
+    if (open && form) open.onclick = () => { form.hidden = false; form.elements.name.focus(); };
+    if (cancel) cancel.onclick = closeForm;
+    if (form) {
+      form.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); closeForm(); } };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const { name, base_url, env_key, model } = form.elements;
+        try {
+          await kf(["provider", "add", name.value.trim(), base_url.value.trim(), env_key.value.trim(), model.value.trim()]);
+          window.reloadPlans?.();
+          await render(sec);
+        } catch (err) {
+          if (perr) { perr.hidden = false; perr.textContent = String(err).replace(/^Error: /, ""); }
+        }
+      };
+    }
+    main.querySelectorAll("[data-provider]").forEach((b) => (b.onclick = async () => {
+      try {
+        await kf(["provider", "remove", b.dataset.provider]);
+        window.reloadPlans?.();
+        await render(sec);
+      } catch (err) {
+        const note = document.createElement("p");
+        note.className = "snote err";
+        note.textContent = String(err).replace(/^Error: /, "");
+        b.closest(".sr")?.querySelector(".srt")?.append(note);
+      }
+    }));
     if ($("usage-box")) activity($("usage-box"));
   }
   const alertLine = (t) => main.querySelector(".page")?.insertAdjacentHTML("afterbegin", `<p class="snote err">${esc(t)}</p>`);
@@ -216,6 +261,15 @@
     if (!ws) await loadWs();
     await render(sec);
   };
+  document.addEventListener("keydown", (e) => {
+    const form = $("s-provider");
+    if (e.key !== "Escape" || !form || form.hidden) return;
+    e.preventDefault();
+    form.hidden = true;
+    form.reset();
+    const err = $("s-provider-err");
+    if (err) { err.hidden = true; err.textContent = ""; }
+  });
   // app.js routes before this file loads, so open the page here when the app starts on it.
   if (location.hash.startsWith("#/settings")) window.settingsPage(location.hash.split("/")[2] || "general");
 })();

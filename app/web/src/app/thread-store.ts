@@ -5,7 +5,7 @@ import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/
 import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; without: string[] }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[] }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -25,10 +25,11 @@ type State = {
   session: string // the agent's own id for the thread
   chat: string // the saved chat's id
   lastSent: string // the last message sent from this box, for Up in an empty box
+  forkFrom: string // the thread this one is copied from, until the first message starts the new session
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
-const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "" }
+const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "", forkFrom: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
 function entry(key: string) {
@@ -144,12 +145,16 @@ async function turn(e: Entry, message: Message) {
   try {
     if (!e.state.session && message.own && !isCopy(folder)) {
       try {
-        const copy = await gyoza.copy(folder, text.slice(0, 40))
+        const copy = await gyoza.copy(folder, text.slice(0, 40), message.from)
         folder = copy.path
         set(e, { folder })
         note(`Working in its own copy on ${copy.branch}, from ${copy.base}`)
+        if (copy.setup) note(copy.setup)
       } catch (x) {
-        note(`${String(x).replace(/^Error: /, "")} Working in the folder itself.`)
+        const why = String(x).replace(/^Error: /, "")
+        note(why)
+        set(e, { error: why, run: "", stopping: false })
+        return false
       }
     }
     if (isCopy(folder)) {
@@ -161,10 +166,11 @@ async function turn(e: Entry, message: Message) {
     if (snapshot.id) set(e, { marks: [...e.state.marks, { at: from, text, id: snapshot.id, folder }] })
 
     const resume = e.state.session
-    const without = resume ? [] : message.without
+    const fork = !!e.state.forkFrom && resume === sessionOf(e.state.forkFrom)
+    const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork }, (event) => {
         if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
           change((t) => ({ ...t, steps: place([...t.steps], event) }))
         }
