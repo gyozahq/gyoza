@@ -63,7 +63,7 @@ function useTarget(): Target | null | undefined {
   const project = state?.screen || state?.folder || own?.path || remembered || session.folder || saved.data?.turns[0]?.cwd || ""
   if (!state && projects.isPending) return undefined
   if (!project && saved.isFetching && !saved.data) return undefined
-  const start = state?.text !== undefined ? state as Start : undefined
+  const start = state && ("text" in state || "forkFrom" in state) ? state as Start : undefined
   return { name: project || pathname, project, path: pathname, nav, start }
 }
 

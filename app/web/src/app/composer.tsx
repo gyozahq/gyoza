@@ -112,7 +112,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     })
   }
 
-  const offered = plans.data?.filter((p) => p.signed_in && (!started || p.tool === started)) ?? []
+  const offered = plans.data?.filter((p) => (p.signed_in || p.models.some((m) => m.id.includes("/"))) && (!started || p.tool === started)) ?? []
   const last = kept("pick:last") as Tool | undefined
   const tool: Tool = started ?? state.settings.tool ?? offered.find((p) => p.tool === last)?.tool ?? offered[0]?.tool ?? "claude"
   const plan = offered.find((p) => p.tool === tool)
@@ -125,6 +125,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const access: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
   const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
+  const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
+  const from = (state.settings.fromFolder === folder && state.settings.from) || branches.data?.current || "" // a pick belongs to its project
   const without = state.settings.without ?? kept("pick:without")?.split(",").filter(Boolean) ?? []
   const [accessName, , AccessIcon] = ACCESS[access]
 
@@ -220,7 +222,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       if (taken) { update(key, { draft: "" }); return }
       const files = state.files
       update(key, { draft: "", files: [], lastSent: text })
-      onSend({ text, files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
+      onSend({ text, files, tool, model, effort, access, browser, own, from: own ? from : "", without: started || tool !== "claude" ? [] : without })
     })
   }
 
@@ -375,6 +377,17 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                     }}>
                       <span className="flex flex-col">Work in its own copy<span className="text-xs text-muted-foreground">A separate branch, so threads do not clash</span></span>
                     </DropdownMenuCheckboxItem>
+                  )}
+                  {!started && own && !!branches.data?.branches.length && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>Start the copy from</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={from} onValueChange={(branch) => choose({ from: branch, fromFolder: folder })}>
+                        {branches.data.branches.map((branch) => (
+                          <DropdownMenuRadioItem key={branch} value={branch}>{branch}</DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </>
                   )}
                   {!started && tool === "claude" && (
                     <>
