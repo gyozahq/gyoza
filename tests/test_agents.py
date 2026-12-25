@@ -138,6 +138,10 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     asked = []
     unrun = '{"ok": false, "ran": "pytest: 1 passed", "notes": "", "person": ["Open Settings"]}'
     again = '{"note": "go", "actions": [{"do": "review", "ticket": "APP-1"}]}'
+    lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: 'Looks right. {"ran": "pytest"}')
+    review = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
+    assert review["status"] == "failed" and "no verdict" in review["result"]
+    assert not (repo / "done.txt").exists()
     for _ in range(2):
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
     held = tickets.all_tickets()[0]
@@ -150,7 +154,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
     started, shown = [], []
     lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan, spawn=lambda *a: started.append(a),
-              reviewer=lambda *a: 'Looks right.\n{"ok": true, "ran": "pytest: 1 passed", "notes": ""}')
+              reviewer=lambda *a: 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```')
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart

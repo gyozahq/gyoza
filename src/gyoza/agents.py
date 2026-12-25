@@ -209,20 +209,28 @@ def seen(row: dict) -> str:
     return line
 
 
+def verdict(raw: str, *, final: bool = False) -> dict:
+    """Find the last verdict. Reviews must end with it, apart from a closing fence."""
+    decoder = json.JSONDecoder()
+    for m in reversed(list(re.finditer(r"\{", raw))):
+        try:
+            got, end = decoder.raw_decode(raw, m.start())
+        except ValueError:
+            continue
+        if "ok" in got and (not final or raw[end:].strip() in ("", "```")):
+            return got
+    return {}
+
+
 def outcome(text: str) -> tuple[str, str]:
     """How a worker says it went (done, failed or blocked) and the text to keep.
     A reply without that verdict counts as done; the lead reads the reply on its next turn."""
     raw = (text or "").strip()
     if not raw:
         return "failed", "The worker said nothing."
-    for m in reversed(list(re.finditer(r"\{", raw))):
-        try:
-            got = json.JSONDecoder().raw_decode(raw[m.start():])[0]
-        except ValueError:
-            continue
-        if "ok" in got:
-            status = "blocked" if got.get("blocked") is True else "done" if got["ok"] is True else "failed"
-            return status, str(got.get("result") or raw)
+    if got := verdict(raw):
+        status = "blocked" if got.get("blocked") is True else "done" if got["ok"] is True else "failed"
+        return status, str(got.get("result") or raw)
     return "done", raw
 
 
