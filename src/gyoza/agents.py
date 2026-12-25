@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -17,11 +18,13 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
+from . import tickets
 from .chat import _keep_limit, _own, limit_event, limits
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
 WORKERS = 3
+FILED = 3  # tickets one turn's workers can have filed
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch,Bash"
@@ -41,7 +44,9 @@ a one-off request you already handled."""
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
 agent that can read and write files in the workspace, run sandboxed commands there and search the
-web, and sees only your prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
+web, and sees only your prompt, so write each prompt complete. A worker cannot run gyoza or open apps
+itself, but it can ask for tickets to be filed or the Gyoza app to be opened, done when it finishes. It cannot
+see or click the app. When the goal is met or nothing is useful now, give no tasks.
 To ask one of the other agents listed below for something instead, add a task with "agent": its name
 and the message as "prompt"; it reads the message on its next turn and you see its answer in its notes.
 A task marked failed or blocked did not get done: read why, and do not treat it as finished.
@@ -53,6 +58,14 @@ Commands run in a sandbox: they cannot write outside this folder, and destructiv
 When you finish, end with JSON only:
 {"ok": true or false, "blocked": true or false, "result": "what you did, or why you could not"}
 Set ok to false if you could not do the task. Set blocked to true if something stopped you, such as a refused command."""
+# What the sandbox stops is asked for in the verdict and done by Gyoza, which is outside it.
+HAND_OFF = """
+You cannot file tickets or open apps from here. If the task needs either, add it to that JSON and Gyoza does it
+when you finish; asking this way is not a failure.
+"tickets": [{"project": "a folder listed below", "title": "...", "body": "..."}], at most %d in a turn.
+"open_app": true opens the Gyoza app. You will not be able to see or click it.
+Project folders:
+%s"""
 
 
 def root() -> Path:
@@ -164,7 +177,7 @@ def _settle(name: str, rows: list[dict]) -> list[dict]:
         return rows
     if not cfg.get("project") or not any(r.get("status") == "running" for r in rows):
         return rows
-    from . import lead, tickets
+    from . import lead
 
     try:
         by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
@@ -339,10 +352,10 @@ def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> st
 def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
     """One worker on the person's plan, able to change files and run commands only inside the workspace."""
     if plan == "codex":
-        return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")[-4000:]
+        return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")
     return _claude(prompt, cwd, model, "worker", 1200,
                    ["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--disallowedTools", WORKER_DENY,
-                    "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])[-4000:]
+                    "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])
 
 
 def _plan_json(text: str) -> dict:
@@ -351,6 +364,46 @@ def _plan_json(text: str) -> dict:
         return json.loads(m.group(0)) if m else {}
     except json.JSONDecodeError:
         return {}
+
+
+def _projects() -> list[str]:
+    """The folders a worker can have tickets filed in: ones the person added, ticketed or gave a lead."""
+    from . import local
+
+    found = {t["project"] for t in tickets.all_tickets()} | local._added() | {c.get("project") for c in _all()}
+    return sorted(p for p in found if p and Path(p).is_dir())
+
+
+def _hand_off(name: str, asked: dict, filed: list[str]) -> tuple[list[str], list[str]]:
+    """Files the tickets and opens the app a worker asked for. Gives what was done and what was refused."""
+    done, refused = [], []
+    wanted = asked.get("tickets")
+    for w in wanted if isinstance(wanted, list) else []:
+        w = w if isinstance(w, dict) else {}
+        project, title = str(w.get("project", "")), " ".join(str(w.get("title", "")).split())[:120]
+        try:
+            if not title or project not in _projects():
+                refused.append(f"ticket {title!r}: needs a title and a listed project folder")
+            elif same := next((t for t in tickets.all_tickets(project) if t["status"] != "done"
+                               and t["title"].casefold() == title.casefold()), None):
+                done.append(f"{same['id']} already covers {title!r}")
+            elif len(filed) >= FILED:
+                refused.append(f"ticket {title!r}: this turn already filed {FILED}")
+            else:
+                body = f"{str(w.get('body', ''))[:2000]}\n\nFiled by the agent {name}."
+                filed.append(tickets.add(project, title, body)["id"])
+                done.append(f"filed {filed[-1]}")
+        except (OSError, SystemExit) as e:
+            refused.append(f"ticket {title!r}: {e}")
+    if asked.get("open_app") is True:
+        try:  # this one app and nothing else
+            if sys.platform != "darwin":
+                raise OSError("only works on a Mac")
+            subprocess.run(["open", "-a", "Gyoza"], check=True, capture_output=True, timeout=30)
+            done.append("opened the Gyoza app")
+        except (OSError, subprocess.SubprocessError) as e:
+            refused.append(f"could not open the Gyoza app: {e}")
+    return done, refused
 
 
 def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
@@ -404,7 +457,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
         return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
     _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
-    limited = ""
+    limited, filed = "", []
     for t in tasks:
         if t.get("agent"):  # a message to another agent, read on its next turn
             ok = t["agent"] != name and (root() / t["agent"] / "agent.json").exists()
@@ -415,9 +468,15 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             continue
         start = time.time()
         try:
-            out = worker(cfg["plan"], t["prompt"] + WORKER_END, ws, model(cfg))
-            status, out = outcome(out)
-        except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
+            hand_off = HAND_OFF % (FILED, "\n".join(_projects()) or "(none)")
+            raw = worker(cfg["plan"], t["prompt"] + WORKER_END + hand_off, ws, model(cfg))
+            status, out = outcome(raw)
+            done, refused = _hand_off(name, verdict(raw), filed)
+            status = "blocked" if refused else status
+            notes = [f"Gyoza: {', '.join(done)}."] if done else []
+            notes += [f"Refused: {'; '.join(refused)}."] if refused else []
+            out = " ".join([*notes, out[-4000:]])  # first, so the next lead turn sees it
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed worker does not stop the others
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""
         _write(name, {"kind": "worker", "title": t.get("title", ""), "prompt": t["prompt"], "status": status,
