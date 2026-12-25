@@ -8,7 +8,7 @@ title: Persistent agents
 2. A **lead** reads the goal, last 30 log entries, file list, other agents and new messages.
 3. It writes a note and at most 3 tasks.
 4. A fresh **worker** does each, in order. A task can instead message another agent.
-5. All of it is logged.
+5. All of it is logged. A worker that crashes, reports it could not do the task, or says it was blocked is logged as failed or blocked, not done. The next turn sees that status and the worker's result.
 
 ## State
 
@@ -42,7 +42,7 @@ A turn reads the queue and your messages. The model then picks:
 
 1. **Review** one finished ticket. The lead commits it and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes.
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
-3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
+3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files. A started run is logged as running until the ticket run ends, then as done or failed.
 
 It never pushes unless you allow it with `--push on` or on the project page. `gyoza agent pause NAME` and `resume` stop and start its schedule.
 

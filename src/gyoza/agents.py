@@ -29,7 +29,18 @@ agent that can read and write files in the workspace and search the web, and see
 prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
 To ask one of the other agents listed below for something instead, add a task with "agent": its name
 and the message as "prompt"; it reads the message on its next turn and you see its answer in its notes.
+A task marked failed or blocked did not get done: read why, and do not treat it as finished.
 Reply with JSON only: {{"note": "one line on where things stand", "tasks": [{{"title": "...", "prompt": "...", "agent": ""}}]}}"""
+# Workers end with this so a reply that says the work did not happen is not logged as done.
+WORKER_END = """
+
+When you finish, end with JSON only:
+{"ok": true or false, "blocked": true or false, "result": "what you did, or why you could not"}
+Set ok to false if you could not do the task. Set blocked to true if something stopped you."""
+FAILED = re.compile(
+    r"did not work|didn't work|could not|couldn't|cannot\b|can't |unable to|failed to|"
+    r"did not finish|didn't finish|opened no|not able to|could not be",
+    re.I)
 
 
 def root() -> Path:
@@ -109,15 +120,99 @@ def _why(e: Exception) -> str:
     return "took too long and was stopped" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:300]
 
 
-def log(name: str, limit: int | None = None) -> list[dict]:
+@contextmanager
+def _log_lock(name: str):
+    """One writer at a time for this agent's log, so a settle and an append do not clash."""
+    path = root() / name / "log.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _rows(name: str) -> list[dict]:
     p = root() / name / "log.jsonl"
-    rows = [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+    return [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+
+
+def _rewrite(name: str, rows: list[dict]) -> None:
+    path = root() / name / "log.jsonl"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp.replace(path)
+
+
+def _settle(name: str, rows: list[dict]) -> list[dict]:
+    """A lead's Started line stays running until that ticket's run ends, then takes the real outcome."""
+    try:
+        cfg = load(name)
+    except (OSError, ValueError):
+        return rows
+    if not cfg.get("project") or not any(r.get("status") == "running" for r in rows):
+        return rows
+    from . import lead, tickets
+
+    by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
+    changed = False
+    for r in rows:
+        if r.get("kind") != "worker" or r.get("status") != "running":
+            continue
+        t = by_id.get(r.get("ticket", ""))
+        if not t or (t["status"] == "doing" and lead.alive(t)):
+            continue
+        if t["status"] in ("review", "done"):
+            r["status"] = "done"
+            if not (r.get("result") or "").strip():
+                r["result"] = "The run finished."
+        else:
+            r["status"] = "failed"
+            r["result"] = t.get("note") or r.get("result") or "The run did not finish."
+        changed = True
+    if changed:
+        _rewrite(name, rows)
+    return rows
+
+
+def log(name: str, limit: int | None = None) -> list[dict]:
+    with _log_lock(name):
+        rows = _settle(name, _rows(name))
     return rows[-limit:] if limit else rows
 
 
 def _write(name: str, row: dict) -> None:
-    with (root() / name / "log.jsonl").open("a") as f:
-        f.write(json.dumps({"at": time.time(), **row}) + "\n")
+    with _log_lock(name):
+        with (root() / name / "log.jsonl").open("a") as f:
+            f.write(json.dumps({"at": time.time(), **row}) + "\n")
+
+
+def seen(row: dict) -> str:
+    """One log line for the next lead turn: kind, title, status, and a worker's result."""
+    title = row.get("title") or row.get("note", "")
+    line = f"- {row['kind']}: {title} [{row.get('status', '')}]"
+    if row["kind"] == "worker" and (result := (row.get("result") or "").strip()):
+        line += f" {result[:240]}"
+    return line
+
+
+def outcome(text: str) -> tuple[str, str]:
+    """How a worker's reply ended: done, failed or blocked, and the text to keep.
+    A crash is handled by the caller. Returning without a verdict is not enough to count as done
+    when the reply itself says the work did not happen."""
+    raw = (text or "").strip()
+    if not raw:
+        return "failed", "The worker said nothing."
+    got = _plan_json(raw[raw.rfind("{"):] if "{" in raw else "")
+    if "ok" in got or got.get("blocked") is True:
+        said = str(got.get("result") or raw).strip() or raw
+        if got.get("blocked") is True:
+            return "blocked", said
+        return ("done" if got.get("ok") is True else "failed"), said
+    tail = raw[-500:]
+    if re.search(r"\bblocked\b", tail, re.I):
+        return "blocked", raw
+    if FAILED.search(tail):
+        return "failed", raw
+    return "done", raw
 
 
 def _instructions(cfg: dict) -> str:
@@ -186,8 +281,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
     rows = log(name, 30)
-    past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
-                     for r in rows if r["kind"] != "person") or "(nothing yet)"
+    past = "\n".join(seen(r) for r in rows if r["kind"] != "person") or "(nothing yet)"
     last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"), default=-1)
     said = [(f"{r['from']} (agent): " if r.get("from") else "") + r["text"]
             for r in rows[last_lead + 1:] if r["kind"] == "person"]
@@ -219,7 +313,8 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             continue
         start = time.time()
         try:
-            out, status = worker(cfg["plan"], t["prompt"], ws, model(cfg)), "done"
+            out = worker(cfg["plan"], t["prompt"] + WORKER_END, ws, model(cfg))
+            status, out = outcome(out)
         except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""
