@@ -70,6 +70,30 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert agents._worker("claude-code", "print them", tmp_path) == "[]\n"
     assert os.environ["PYTHONPATH"] == "/gyoza/src"
 
+    # Each turn and worker records its tokens, also one the plan's limit stopped.
+    monkeypatch.undo()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    claude = {"is_error": False, "result": "ok", "usage": {"input_tokens": 3, "output_tokens": 4},
+              "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 4}}}
+    codex = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
+             {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
+    (tmp_path / "bin").mkdir()
+    for name, events in (("claude", [claude]), ("codex", codex)):
+        fake = tmp_path / "bin" / name
+        fake.write_text("#!/bin/sh\n" + "".join(f"echo '{json.dumps(e)}'\n" for e in events))
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    ws = agents.root() / "scout" / "workspace"
+    agents._lead("claude-code", "system", "plan", ws)
+    agents._worker("codex", "work", ws, "gpt-6.1-sol")
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(fake.read_text().replace('"is_error": false', '"is_error": true'))
+    with pytest.raises(agents.subscription.SubscriptionError):
+        agents._worker("claude-code", "work", ws)
+    used = [json.loads(ln) for ln in (ws.parent / "usage.jsonl").read_text().splitlines()]
+    assert [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"]) for u in used] == [
+        ("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2), ("worker", "claude", "claude-sonnet-5-6", 4)]
+
 
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)

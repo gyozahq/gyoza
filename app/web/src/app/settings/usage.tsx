@@ -274,6 +274,12 @@ export function UsageSection() {
               NAMES[g.tool], g.sessions, count(g.sum.total), `${Math.round((100 * g.sum.total) / u.all.total)}%`, money(g.sum.cost),
             ])} />
           </Section>
+          {!!Object.keys(u.byAgent).length && (
+            <Section title="By agent">
+              <Table head={["Agent", "Turns and workers", "Tokens", "Cost"]} rows={Object.entries(u.byAgent).sort((x, y) => y[1].total - x[1].total)
+                .map(([name, s]) => [name, s.calls, count(s.total), money(s.cost)])} />
+            </Section>
+          )}
           {!project && <ByProject projects={u.projects} days={days} tool={tool} />}
           <Section title="Largest threads">
             <Table head={["Thread", "Tokens", "Cost"]} rows={u.top.map((t) => [

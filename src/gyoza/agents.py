@@ -10,8 +10,10 @@ import os
 import re
 import subprocess
 import time
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from knowledge_factory import subscription
 
@@ -227,20 +229,70 @@ def _instructions(cfg: dict) -> str:
     return "\n\n".join(parts)
 
 
+def _used(plan: str, output: str, model: str) -> dict | None:
+    """The model and token counts in what one headless CLI call printed. None if it reported none."""
+    events = []
+    for line in output.splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    events = [e for e in events if isinstance(e, dict)]
+    if plan == "codex":
+        turns = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
+        if not turns:
+            return None
+        if not model:  # Codex does not print the model, so take the person's configured one
+            config = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+            model = tomllib.loads(config.read_text()).get("model", "") if config.exists() else ""
+        return {"tool": "codex", "model": model or "Codex default model",
+                "usage": {k: sum(u.get(k, 0) for u in turns) for k in turns[0] if isinstance(turns[0][k], int)}}
+    out = next((e for e in reversed(events) if e.get("usage")), None)
+    if not out:
+        return None
+    models = out.get("modelUsage") or {}  # small side calls are listed too; the one that wrote most did the work
+    model = max(models, key=lambda m: models[m].get("outputTokens", 0), default=model)
+    return {"tool": "claude", "model": model, "usage": out["usage"]}
+
+
+@contextmanager
+def _counted(plan: str, cwd: Path, model: str, step: str):
+    """Saves the tokens of the CLI calls made inside, also failed ones, next to the agent whose
+    workspace is `cwd`. These calls keep no chat file, so the Usage page reads this instead."""
+    real, printed = subscription.subprocess, []
+
+    def run(*args, **kw):
+        done = real.run(*args, **kw)
+        printed.append(done.stdout)
+        return done
+
+    subscription.subprocess = SimpleNamespace(run=run, DEVNULL=real.DEVNULL)
+    try:
+        yield
+    finally:
+        subscription.subprocess = real
+        for output in printed:
+            if used := _used(plan, output, model):
+                with (cwd.parent / "usage.jsonl").open("a") as f:
+                    f.write(json.dumps({"at": time.time(), "step": step, **used}) + "\n")
+
+
 @without_own_env()
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> str:
-    return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
+    with _counted(plan, cwd, model, "lead"):
+        return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
 
 
 @without_own_env()
 def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
     """One worker on the person's plan, able to change files and run commands only inside the workspace."""
-    if plan == "codex":
-        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
-    out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
-                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS,
-                                     "--disallowedTools", WORKER_DENY, "--permission-mode", "acceptEdits",
-                                     "--settings", json.dumps(WORKER_SETTINGS)])
+    with _counted(plan, cwd, model, "worker"):
+        if plan == "codex":
+            return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
+        out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
+                                  extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS,
+                                         "--disallowedTools", WORKER_DENY, "--permission-mode", "acceptEdits",
+                                         "--settings", json.dumps(WORKER_SETTINGS)])
     return str(out.get("result", ""))[-4000:]
 
 
