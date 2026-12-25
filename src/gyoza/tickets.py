@@ -79,7 +79,7 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
     return t
 
 
@@ -101,9 +101,12 @@ def model_for(t: dict, tool: str) -> str:
 
 def begin(tid: str) -> dict:
     """Gives the ticket its own copy of the repo (once) and marks it doing."""
-    from . import git
+    from . import git, pulls
 
     t = _find(_load(), tid)
+    for pr in pulls.list_open(t["project"], clashes=False):
+        if pr["ticket"] == t["id"]:
+            raise SystemExit(f"{tid} is covered by open pull request #{pr['number']}.")
     if not t["copy"] or not Path(t["copy"]).exists():
         c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])

@@ -6,6 +6,7 @@ import { useNavigate } from "react-router"
 import { threadPath, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
+import { usePeople } from "@/app/tickets/sharing"
 import { STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -38,6 +39,8 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
   const thread = useTicketThread()(ticket)
   const threads = ticketThreads(ticket)
   const plans = usePlans()
+  const people = usePeople(ticket.project).data
+  const names = Object.fromEntries([...new Set([...(people?.people ?? []), ...(ticket.who ? [ticket.who] : [])])].map((n) => [n, n === people?.me ? `${n} (you)` : n]))
   const [title, setTitle] = useState(ticket.title)
   const [body, setBody] = useState(ticket.body)
 
@@ -49,7 +52,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
       queue.current = next
       return next
     },
-    onSuccess: () => queries.invalidateQueries({ queryKey: ["tickets"] }),
+    onSuccess: () => Promise.all([queries.invalidateQueries({ queryKey: ["tickets"] }), queries.invalidateQueries({ queryKey: ["sync", ticket.project] })]),
   })
   const saveText = () => {
     const fields: Partial<Ticket> = {}
@@ -76,7 +79,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Ticket</DialogTitle>
-          <DialogDescription>Added {new Date(ticket.created * 1000).toLocaleDateString()}. Changes are saved as you make them.</DialogDescription>
+          <DialogDescription>Added {new Date(ticket.created * 1000).toLocaleDateString()}. {ticket.from ? `From ${ticket.from}. Read it before you start an agent on it.` : "Changes are saved as you make them."}</DialogDescription>
         </DialogHeader>
         <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveText} />
         <Textarea aria-label="Details" placeholder="Details for the agent (optional)" className="max-h-72 min-h-32"
@@ -84,10 +87,11 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
         <div className="flex flex-wrap gap-2">
           <Pick label="Status" value={ticket.status} onChange={(status) => save.mutate({ status: status as Ticket["status"] })}
             options={Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v[0]]))} />
+          <Pick label="Given to" value={ticket.who ?? ""} options={{ "": "Nobody yet", ...names }} onChange={(who) => save.mutate({ who })} />
           <Pick label="Agent" value={tool} options={{ claude: "Claude Code", codex: "Codex" }} onChange={(agent) => save.mutate({ agent, model: "" })} />
           <Pick label="Model" value={model} options={models} onChange={(m) => save.mutate({ model: m })} />
         </div>
-        {ticket.note && <p className="text-sm text-wait">{ticket.note}</p>}
+        {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
         {threads.length > 0 && (
           <Rows>
             {[...threads].reverse().map((item, n) => (

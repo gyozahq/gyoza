@@ -47,7 +47,7 @@ def _day(at: float) -> str:
 def server():
     from mcp.server.mcpserver import MCPServer
 
-    from . import agents, knowledge, local, tickets
+    from . import agents, knowledge, local, shared, tickets
 
     s = MCPServer(NAME, instructions="Look things up in the Gyoza app and act on them.")
 
@@ -90,6 +90,23 @@ def server():
             return "Status is todo, review or done. Use run_ticket to start work."
         new = {k: v for k, v in (("title", title), ("body", details), ("status", status)) if v}
         return row(tickets.update(id, **new)) if new else "Nothing to change."
+
+    @tool("Gives a ticket to a person, by name, or to nobody with an empty name. It answers with who there is if the "
+          "name is not known.")
+    def give_ticket(id: str, person: str) -> str:
+        t = next((t for t in tickets.all_tickets() if t["id"] == id), None)
+        if not t:
+            return f"No ticket {id}."
+        there = shared.view(t["project"])
+        name = next((p for p in there["people"] if person and person.lower() in p.lower()), "")
+        if person.lower() in ("me", "myself"):
+            name = there["me"]
+        if person and not name:
+            return f"Nobody called {person} here. People: {', '.join(there['people'])}"
+        tickets.update(id, who=name)
+        if there["on"]:
+            shared.sync(t["project"])
+        return f"{id} is with {name or 'nobody'}." + ("" if there["on"] or not name else " This project's tickets are not shared, so only this Mac shows it.")
 
     @tool("Starts an agent on a ticket, in its own copy of the project. `agent` is claude or codex. "
             "`note` is passed to it.")

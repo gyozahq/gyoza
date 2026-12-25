@@ -48,6 +48,8 @@ A turn reads the queue and your [conversation](#messages). The model then picks:
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
 3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
 
+The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) and their conflicts. It skips covered tickets. With push enabled it can spend its review on a group of pull requests to the same branch. Drafts, forks and pull requests matched to another person's tickets need manual intake.
+
 It never pushes unless you allow it with `--push on` or on the project page. `gyoza agent pause NAME` and `resume` stop and start its schedule.
 
 ## Use
