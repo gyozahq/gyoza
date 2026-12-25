@@ -1,0 +1,75 @@
+---
+title: App
+---
+
+Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, `settings.css`.
+
+## Sidebar
+
+- **New thread**, **Home**, **Threads**, **What it learned**, **Knowledge & memory**, **Agents**, **Connectors**.
+- Messages and approvals waiting for you.
+- Agents with last good and next turn. Projects with their latest 5 threads.
+- Bottom left: your name, plans, settings, usage, agent messages, updates.
+
+Keys: `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘,` settings, `⌘[` `⌘]` back and forward.
+
+## Screens
+
+- **Home:** pick a project, type, send.
+- **Project:** message box, [tickets](/tickets), all threads.
+- **New project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
+- **[Thread](/threads-and-projects):** the chat.
+- **Threads:** all threads, searchable by title or project. A second tab lists shared ones.
+- **[Ticket](/tickets):** title, details, status, agent, model, Start.
+- **Knowledge & memory:** per level, tabs for Knowledge, Memory and Chats. **Drop** removes an untested item. **Export all levels** saves plain files.
+- **What it learned:** waiting approvals, changes (14 days), problems noticed, runs.
+- **Agents, New agent, agent page:** [state, model, log, run a turn](/persistent-agents).
+- **Agent messages:** members, unread counts, send.
+- **Connectors:** per plan, what is connected and how to add more. **Check again** rereads.
+
+## Message box
+
+- `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and the button stops it.
+- **Model menu:** access, thinking level, model, and on a new Claude thread what to [leave out](/token-use).
+- **Own copy:** work on a separate branch.
+- **Files:** clip button, drop on the window, or paste.
+- **Image paste:** saved as PNG in `~/.gyoza/attachments/`. The agent may read that image's folder. A paste that also has text pastes the text.
+
+## In a thread
+
+- **Worked** folds the tool calls. Images open full size; click again for real size.
+- File names open in your editor: `GYOZA_EDITOR`, else Cursor, VS Code, the Mac default. Command: `gyoza open FOLDER PATH [LINE]`.
+- **Remember** and **That was wrong** under a reply feed [learning](/self-improvement).
+- **Learned** shows what Gyoza took from this chat.
+- **Run this plan** after a Plan reply switches to Edit files.
+- A notification says when a run over 15 seconds ends while you are elsewhere.
+
+## Changes panel
+
+- One diff of the branch since it left its base, plus uncommitted and new files.
+- **Undo** puts one uncommitted file back.
+- Click a diff line to write a note; send all notes to the agent.
+- **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
+
+## Run panel
+
+Runs the project's own commands (package.json, Makefile, pytest, cargo) or any you type. **Stop** ends it. **Send output to the agent** puts the last lines in the message box.
+
+## Settings
+
+- **General:** update button, keys. Theme and text size do nothing yet.
+- **You:** your name, plans and models, Grok Bot link, connectors.
+- **Learning:** sources, agents that feed it, last run.
+- **Knowledge levels:** item counts, sharing defaults.
+- **Workspace:** members, invites, sharing defaults.
+- **Usage:** chats per day; weekly chats, problems and tokens.
+- **Privacy:** what stays on this Mac.
+
+## While open
+
+- **Update** runs `gyoza update`, then installs a newer app. Checked every 6 hours.
+- Without the background job, the app runs agent turns (every minute, when due) and learning (every 15).
+
+## In a browser
+
+`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. Run panel, file picker, drop, notifications and app update need the Mac app.

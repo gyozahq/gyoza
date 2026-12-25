@@ -1,0 +1,47 @@
+---
+title: Code map
+---
+
+The app (`app/ui/`) calls Rust. Rust does tickets and chat reading itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+
+## Python, `src/gyoza/`
+
+- `cli.py`: routes commands, background job, update.
+- `chat.py`: runs Claude Code and Codex, models, limits, changes, connectors.
+- `local.py`: finds and reads chats, search.
+- `images.py`: images in chats.
+- `git.py`: copies, rewind, merge, pull request.
+- `tickets.py`: tickets and resuming.
+- `agents.py`: persistent agents.
+- `team.py`: agent messages and server.
+- `workspace.py`: members and sharing.
+- `knowledge.py`: levels, approvals, export, usage.
+- `run.py`: project commands.
+- `web.py`: the app in a browser; allows only listed commands.
+- `__init__.py`: empty package file.
+
+## Rust, `app/src-tauri/src/`
+
+- `main.rs`: window, commands below, background loop.
+- `threads.rs`: projects and chats. Twin of `local.py`.
+- `images.rs`: twin of `images.py`.
+- `tickets.rs`: twin of `tickets.py`, same file and lock.
+
+Change twins together.
+
+## App commands (`main.rs`)
+
+- `gyoza`: run any `gyoza` command.
+- `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
+- `threads_projects`, `threads_live`, `threads_read`.
+- `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
+- `stop`: end one.
+- `app_update`: check for or install a new app.
+
+## Check it
+
+```bash
+uv run pytest -q tests
+cd app/src-tauri && cargo test
+node --check app/ui/app.js
+```

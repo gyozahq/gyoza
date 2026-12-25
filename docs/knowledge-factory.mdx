@@ -1,66 +1,51 @@
 ---
 title: Knowledge factory
-description: The curator proposes, tests check, people approve.
 ---
-
-The knowledge factory turns the moments your agents fell short into knowledge they load next time.
 
 ## Levels
 
-| In the app | Stored as | Who reads it | Who approves |
+| In the app | Stored as | Read by | Approved by |
 | --- | --- | --- | --- |
-| Me | `person:...`, `agent:...` | You and your agents | You |
-| Project | `project:...` (the repo's name) | Anyone working in that repo | Listed owners, else anyone |
-| Workspace | `org`, `team:...` | Everyone, or one team | Listed owners (a team without any: its members) |
+| Me | `person:`, `agent:` | you and your agents | you |
+| Project | `project:` (repo name) | anyone in that repo | listed owners, else anyone |
+| Workspace | `org`, `team:` | everyone, or a team | listed owners (a team: else its members) |
 
-People appear as anonymous labels. Each level is its own repo in LangSmith Context Hub, and every write is a new version. Agents load the `production` version. A tested change waits in `staging`.
+Each level is a Context Hub repo; each write is a version. Agents load `production`. Tested changes wait in `staging`. People are anonymous labels.
 
 ## What gets written
 
-- **Workflows:** steps for one kind of work, as skills.
-- **Domain notes:** terms, rules and facts for one area.
-- **Standard work:** short rules for every task.
-- **Goals.**
-- Facts and preferences go to [memory](/memory) instead.
+Workflows (as skills), domain notes, standard work (rules for every task) and goals. Facts and preferences go to [memory](/memory).
 
-## The curator proposes
+## Rules for writing
 
-A reader notes corrections, frustration, repeated asks, preferences and routines in each chat. The curator groups them and writes. Code checks every write:
+A reader notes corrections, frustration, repeats, preferences and routines. The curator writes; code checks:
 
-- It must cite evidence the curator was shown.
-- Everyone who can read the level must be allowed to see that evidence.
+- Cites evidence it was shown, which every reader may see.
 - No duplicated lines.
-- Shared levels need two kinds of support (different people, a flag, a source). With less, it is saved as a proposal no agent reads, dropped after 14 days without new support.
-- Per level: at most 8 workflows, 6 domains and 10 standard work rules.
+- Shared levels need two kinds of support, else it waits unread and is dropped after 14 days.
+- Per level: 8 workflows, 6 domains, 10 rules.
 
-## Tests
+## Tests and approval
 
-The nightly run replays past cases with the old and the new knowledge. A change that clearly helps and breaks nothing goes to `staging`. If old and new score the same, a person decides. Otherwise it is rolled back.
+The nightly run replays past cases with old and new knowledge. Better goes to `staging`, worse is rolled back, a tie is your call. A test over 300,000 tokens needs your yes; on a plan one case is about 312,000, so tests wait.
 
-A test estimated over 300,000 tokens waits for your yes first. On a Claude or Codex plan one case is estimated at about 312,000, so in practice tests wait.
+Approve in **What it learned**, with `gyoza approve test|live SCOPE`, or ask your agent. Approving an untested change skips its test. `KF_APPROVAL=auto` skips approval.
 
-## People approve
+## Loading
 
-- In the app: **What it learned**.
-- In a terminal: `gyoza approve test SCOPE` or `gyoza approve live SCOPE`.
-- By asking your agent, which has tools to list and approve.
+Live knowledge is written into `CLAUDE.md` or `AGENTS.md` (in git: `CLAUDE.local.md` or `AGENTS.override.md`) and the skills folder. Your own text stays. With `KF_UNTESTED=1`, your level loads new lessons the same day, marked untested.
 
-Approving a change that has not been tested yet makes it live without the test. Setting `KF_APPROVAL=auto` skips the approval step.
+## Code
 
-## How agents get it
+knowledge-factory `loop.py`, `reader.py`, `curator.py`, `checks.py`, `replay.py`, `hub.py`, `people.py`, `sync.py`; here `src/gyoza/knowledge.py`.
 
-The live version is written into a block in `CLAUDE.md` or `AGENTS.md` (in a git repo: `CLAUDE.local.md` or `AGENTS.override.md`, which git ignores) and into the skills folder. Your own text and skills are left alone.
+<Note>
+These pages describe knowledge-factory `7e097df` (a new install). This repo's `uv.lock` pins the older `700ce3f`, without the Project level or the waiting list.
+</Note>
 
-New, untested lessons are **not** loaded by default. With `KF_UNTESTED=1`, your own level (Me) loads its newest version the same day, marked untested.
-
-## Where it lives
-
-In the knowledge-factory package, `src/knowledge_factory/`: `loop.py` (nightly and daytime runs), `reader.py`, `curator.py`, `checks.py`, `replay.py`, `hub.py`, `people.py`, `sync.py`. In this repo, `src/gyoza/knowledge.py` is what the app reads.
-
-## How to check it
+## Check it
 
 ```bash
-uv run gyoza status          # every level and its versions
-uv run gyoza view lessons    # each lesson, tested or untested
-uv run gyoza sync claude     # write your knowledge into this folder
+uv run gyoza status         # levels and versions
+uv run gyoza view lessons   # tested or untested
 ```
