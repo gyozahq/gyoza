@@ -79,12 +79,16 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review")}, updated=time.time())
     return t
 
 
+def _review(t: dict) -> str:
+    return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
+
+
 def prompt(t: dict) -> str:
-    return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+    return "\n\n".join(x for x in (f"{t['id']}: {t['title']}\n\n{t['body']}".strip(), _review(t)) if x)
 
 
 def model_for(t: dict, tool: str) -> str:
@@ -300,7 +304,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         resume = ""
     t = begin(tid)
     worked = bool(threads)
-    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
+    first = _handover(t, tool) if takes_over or (worked and not resume) else _review(t) if resume else t["prompt"]
     with _change() as d:
         found = _find(d, tid)
         found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(), **({"model": model} if model else {}))
