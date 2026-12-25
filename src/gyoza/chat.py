@@ -137,9 +137,11 @@ def loads() -> dict:
 
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
-            access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None) -> list[str]:
+            access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
+            browser: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
-    Attached files are named in the message so the agent reads them; Codex also gets images directly."""
+    Attached files are named in the message so the agent reads them; Codex also gets images directly.
+    `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     if attach:
@@ -149,8 +151,11 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
-    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode]
     settings = dict(CLAUDE_EDIT_SETTINGS) if claude_mode == "acceptEdits" else {}
+    if browser and claude_mode != "plan":
+        claude_mode = "auto"  # also in place of full access, which would skip every check
+    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--permission-mode", claude_mode,
+            "--chrome" if browser else "--no-chrome"]
     if "rules" in (without or []):
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude" / "rules" / "**")]
     if settings:
@@ -382,7 +387,8 @@ def _note(folder: str, tool: str, session: str, run: dict | None = None) -> None
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None) -> int:
+         access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
+         browser: bool = False) -> int:
     """Run one message and print its events as they happen."""
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -396,7 +402,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

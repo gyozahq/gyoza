@@ -461,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+        c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         a = c.parse_args(argv[1:])
         folder = Path(a.folder).expanduser()
         try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -469,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
         return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                         without=a.without.split(","))
+                         without=a.without.split(","), browser=a.browser)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

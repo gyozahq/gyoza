@@ -287,6 +287,7 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .ppick select { position: absolute; inset: 0; opacity: 0; }
 .mpick .mark { width: 12px; height: 12px; }
 .mpick .me { color: var(--dim); }
+.mpick .me.on { color: var(--yuzu); }
 .send { margin-left: auto; height: 32px; min-width: 32px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--yuzu); color: #0a0a0a; flex: none; }
 .send svg { width: 15px; height: 15px; }
 .send:hover { background: #e6ff70; }
