@@ -155,3 +155,22 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+
+def test_resumed_replies_show_their_own_list_price_cost():
+    """A resumed Claude result restates the session total; each reply should show only its own cost."""
+    sonnet = "claude-sonnet-5"
+
+    def done(usage, total):
+        event, = chat._claude({"type": "result", "subtype": "success", "duration_ms": 8, "total_cost_usd": total,
+                               "usage": usage, "modelUsage": {sonnet: {}}}, set())
+        return event
+
+    first = done({"input_tokens": 500_000, "output_tokens": 50_000, "cache_read_input_tokens": 0,
+                  "cache_creation_input_tokens": 0}, 4.0)
+    second = done({"input_tokens": 100_000, "output_tokens": 10_000, "cache_read_input_tokens": 400_000,
+                   "cache_creation_input_tokens": 0}, 9.0)
+    # Sonnet 5: $2/M input, $10/M output, $0.20/M cache read. Same rates a reopened thread uses.
+    assert first["value_usd"] == 1.5
+    assert second["value_usd"] == 0.38
+    assert first["value_usd"] != 4.0 and second["value_usd"] != 9.0
