@@ -177,6 +177,8 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert "--strict-mcp-config" not in asked and "claudeMdExcludes" not in asked  # a ticket thread loads the whole setup
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
+    assert [x["session"] for x in t["history"] if x["agent"] == "claude"] == ["cl", "new"]  # the earlier thread is kept
+    assert t["threads"]["claude"]["session"] == "new"  # resume still uses the newest
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "failed": False, "limit": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
 
     capsys.readouterr()

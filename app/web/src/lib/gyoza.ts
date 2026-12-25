@@ -27,9 +27,12 @@ export type Agent = {
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
 export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[]; efforts: string[] }
+export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
+  threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
+  history?: TicketThread[]
 }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
 export type KnowledgeFile = {

@@ -16,7 +16,7 @@ stateDiagram-v2
 - Ids come from the folder name, like `APP-3`. You can set any state by hand.
 - Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock.
 - A failed run leaves a note, such as a plan limit.
-- The page saves as you edit. A ticket with a thread opens the thread.
+- The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.
 - A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run.
 
@@ -45,7 +45,7 @@ Turn it off in **Settings, General**, or for one repo: `git config gyoza.coautho
 - Codex: always.
 - Claude: last reply under an hour old, or session up to 80,000 tokens.
 
-Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply.
+Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply. The ticket keeps the earlier thread, and a later resume still uses the newest one for that agent.
 
 This command does not write fresh knowledge into the copy. The app does.
 
