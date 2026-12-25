@@ -4,29 +4,40 @@
   "version": "0.1.0",
   "identifier": "dev.gyoza.app",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../web/dist",
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../web"
+    }
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
         "title": "Gyoza",
-        "width": 1180,
-        "height": 760,
+        "width": 1280,
+        "height": 820,
         "minWidth": 900,
         "minHeight": 580,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "backgroundColor": "#0A0A0A",
         "trafficLightPosition": {
-          "x": 24,
-          "y": 40
+          "x": 18,
+          "y": 24
+        },
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "sidebar"
+          ],
+          "state": "active"
         }
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
-    }
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:"
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,

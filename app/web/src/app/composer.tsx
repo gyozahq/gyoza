@@ -246,7 +246,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             onIndex={setIndex} onPick={insert} />
       )}
       {slash.open && <SlashList rows={slash.rows} pick={slash.pick} up={!!thread} onPick={pickSlash} />}
-      <InputGroup className="rounded-2xl bg-card shadow-sm has-[[data-slot=input-group-control]:focus-visible]:border-foreground/25 has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-card">
+      <InputGroup className="glass-thick rounded-3xl has-[[data-slot=input-group-control]:focus-visible]:ring-0!">
         {!!state.files.length && (
           <InputGroupAddon align="block-start" className="px-4 pt-3.5">
             <Attachments files={state.files} onRemove={(path) => update(key, { files: state.files.filter((f) => f !== path) })} />
@@ -399,7 +399,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               </InputGroupButton>
             )}
             {(!state.run || ready) && (
-              <InputGroupButton size="icon-sm" variant="default" className="rounded-full transition-opacity aria-disabled:opacity-30" aria-disabled={!ready} onClick={send}
+              <InputGroupButton size="icon-sm" variant="default" className="rounded-full bg-yuzu text-black hover:bg-yuzu/85 transition-opacity aria-disabled:opacity-30" aria-disabled={!ready} onClick={send}
                 aria-label={state.run ? "Send when it finishes" : "Send"}>
                 <ArrowUpIcon />
               </InputGroupButton>
@@ -408,7 +408,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         </InputGroupAddon>
       </InputGroup>
       </div>
-      {(note || slash.error || attach.problem || pickProblem) && <p className="px-2 text-xs text-destructive">{note || slash.error || attach.problem || pickProblem}</p>}
+      {(note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem) && <p className="px-2 text-xs text-destructive">{note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem}</p>}
     </div>
   )
 }

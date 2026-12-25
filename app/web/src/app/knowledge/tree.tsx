@@ -1,5 +1,4 @@
 import { loadLine, type TreeFile, type TreeGroup } from "@/app/knowledge/data"
-import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 /** Files grouped by where they apply. The open file is marked. */
@@ -18,7 +17,7 @@ export function Tree({ groups, open, onOpen }: { groups: TreeGroup[]; open?: Tre
                     className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted",
                       on && "bg-muted font-medium")}>
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span>
-                    {f.status === "untested" && <Badge variant="outline" className="text-muted-foreground">Being tried</Badge>}
+                    {f.status === "untested" && <span className="size-1.5 shrink-0 rounded-full bg-wait" role="img" aria-label="Still being tried" title="Still being tried" />}
                   </button>
                 </li>
               )

@@ -15,12 +15,12 @@ export function Add() {
     onSuccess: () => { setText(""); void queries.invalidateQueries({ queryKey: ["knowledge"] }) },
   })
   return (
-    <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !add.isPending) add.mutate(text.trim()) }}>
-      <InputGroup className="h-10 bg-card">
-        <InputGroupInput aria-label="Something to remember" placeholder="Tell Gyoza something to remember, in one sentence"
+    <form className="flex w-full max-w-md flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !add.isPending) add.mutate(text.trim()) }}>
+      <InputGroup className="h-9 rounded-xl">
+        <InputGroupInput aria-label="Something to remember" placeholder="Something to remember"
           value={text} onChange={(e) => { setText(e.target.value); add.reset() }} />
         <InputGroupAddon align="inline-end">
-          <InputGroupButton type="submit" variant="default" size="sm" disabled={!text.trim() || add.isPending}>
+          <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!text.trim() || add.isPending}>
             {add.isPending && <Spinner />} Remember
           </InputGroupButton>
         </InputGroupAddon>

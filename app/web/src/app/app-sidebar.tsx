@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, BotIcon, ChevronRightIcon, FolderIcon, HouseIcon, MessagesSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon } from "lucide-react"
+import { BookOpenIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -21,7 +21,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ago, chatTitle, gyoza, isLive } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "Home", HouseIcon], ["/threads", "Threads", MessagesSquareIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/agents", "Agents", BotIcon]] as const
+const PAGES = [["/", "New thread", SquarePenIcon], ["/knowledge", "Knowledge", BookOpenIcon]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -29,9 +29,10 @@ function toggleTheme() {
 }
 
 /** A sidebar group that folds, and stays folded after a restart. */
-function Group({ name, action, children }: { name: string; action?: React.ReactNode; children: React.ReactNode }) {
+function Group({ name, to, action, children }: { name: string; to?: string; action?: React.ReactNode; children: React.ReactNode }) {
   const key = `folded:${name}`
   const [open, setOpen] = useState(() => !localStorage.getItem(key))
+  const here = useLocation().pathname === to
   const fold = (next: boolean) => {
     if (next) localStorage.removeItem(key)
     else localStorage.setItem(key, "1")
@@ -40,8 +41,12 @@ function Group({ name, action, children }: { name: string; action?: React.ReactN
   return (
     <Collapsible open={open} onOpenChange={fold}>
       <SidebarGroup className="py-1">
-        <SidebarGroupLabel render={<CollapsibleTrigger className="group/fold gap-1 hover:text-sidebar-foreground" />}>
-          {name} <ChevronRightIcon className="size-3! group-data-panel-open/fold:rotate-90" />
+        <SidebarGroupLabel className="group/label gap-1">
+          {to ? <Link to={to} className={cn("hover:text-sidebar-foreground", here && "text-sidebar-foreground")}>{name}</Link> : name}
+          <CollapsibleTrigger aria-label={`${open ? "Fold" : "Unfold"} ${name}`}
+            className={cn("group/fold rounded p-0.5 hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/label:opacity-100", open && "opacity-0")}>
+            <ChevronRightIcon className="size-3 group-data-panel-open/fold:rotate-90" />
+          </CollapsibleTrigger>
         </SidebarGroupLabel>
         {action}
         <CollapsibleContent>
@@ -93,12 +98,6 @@ export function AppSidebar() {
           <Mark className="text-foreground dark:text-live" />
           gyoza
         </Link>
-        <Button variant="outline" className="justify-start bg-card" onClick={() => navigate("/")}>
-          <PlusIcon /> New thread
-        </Button>
-        <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setSearching(true)}>
-          <SearchIcon /> Search <Kbd className="ml-auto">{format(searchKeys)}</Kbd>
-        </Button>
       </SidebarHeader>
       <SidebarContent className="gap-0 scrollbar-thin">
         <SidebarGroup className="py-1">
@@ -110,37 +109,22 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
+            <SidebarMenuItem>
+              <SidebarMenuButton onClick={() => setSearching(true)}>
+                <SearchIcon /> Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
 
-        <Group name="Agents">
-          {agents.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
-          {agents.isError && <p className="px-2 text-xs text-destructive">Could not read your agents.</p>}
-          {agents.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Make one on the Agents page.</p>}
-          {agents.data?.map((a) => {
-            const state = agentState(a)
-            return (
-              <SidebarMenuItem key={a.name}>
-                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} className="h-auto gap-2.5 py-1.5" title={a.error || state.text}>
-                  <AgentMark className="w-6! h-auto!" name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
-                  <span className="flex min-w-0 flex-col leading-tight">
-                    <span className="truncate font-medium">{a.name}</span>
-                    <span className={cn("truncate text-xs text-muted-foreground", state.tone === "wait" && "text-wait")}>{state.text}</span>
-                  </span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )
-          })}
-        </Group>
-
-        <Group name="Recent threads">
+        <Group name="Threads" to="/threads">
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.data && !listed.length && <p className="px-2 text-xs text-muted-foreground">Start one from Home.</p>}
           {listed.map((c) => {
             const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
             return (
             <SidebarMenuItem key={c.id}>
-              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className="pr-10" render={<Link to={threadPath(c)} />}>
+              <SidebarMenuButton isActive={at === `/thread/${c.id}`} className={need ? "pr-20!" : "pr-10"} render={<Link to={threadPath(c)} />}>
                 {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
                 <span>{chatTitle(c.title)}</span>
               </SidebarMenuButton>
@@ -149,6 +133,24 @@ export function AppSidebar() {
               </SidebarMenuBadge>
               <ThreadMenu chat={c} trigger={<SidebarMenuAction showOnHover />} />
             </SidebarMenuItem>
+            )
+          })}
+        </Group>
+
+        <Group name="Agents" to="/agents">
+          {agents.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
+          {agents.isError && <p className="px-2 text-xs text-destructive">Could not read your agents.</p>}
+          {agents.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Make one on the Agents page.</p>}
+          {agents.data?.map((a) => {
+            const state = agentState(a)
+            return (
+              <SidebarMenuItem key={a.name}>
+                <SidebarMenuButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />} title={a.error || state.text}>
+                  <AgentMark name={a.name} busy={state.tone === "busy"} off={state.tone === "wait" || a.paused} />
+                  <span>{a.name}</span>
+                </SidebarMenuButton>
+                {state.tone === "busy" && <SidebarMenuBadge><Spinner className="text-live" /></SidebarMenuBadge>}
+              </SidebarMenuItem>
             )
           })}
         </Group>
