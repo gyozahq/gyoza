@@ -17,6 +17,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const DAYS: f64 = 60.0; // how far back the thread list goes
 const LIVE: f64 = 30.0; // seconds after its last write that a chat still counts as running
+const STUCK: f64 = 3600.0; // the same, while a tool call has no result yet; after this it counts as stopped
+const ASKS: [&str; 3] = ["AskUserQuestion", "ask_user_question", "ExitPlanMode"]; // tools that wait for the person
 const MESSAGE: usize = 4000; // characters kept of one message
 const OUT: usize = 4000; // characters kept of one tool's input text or output
 const TEMP: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/var/folders"];
@@ -249,7 +251,7 @@ impl Threads {
 
     /// The chats being written right now, whoever started them.
     pub fn live(&self) -> Vec<Thread> {
-        self.chats(now() - LIVE).into_iter().filter(|c| c.state == "live").collect()
+        self.chats(now() - STUCK).into_iter().filter(|c| c.state == "live").collect()
     }
 
     /// One chat in full. A file that has not changed after `since` is not read again.
@@ -445,23 +447,23 @@ fn claude_said(d: &Value) -> String {
 
 /// How a Claude chat's latest turn ended, and whether the file holds that end.
 fn claude_end(records: &[Value]) -> (&'static str, bool) {
-    let mut pending: HashSet<String> = HashSet::new();
+    let mut pending: HashMap<String, bool> = HashMap::new();
     let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
     for d in records {
         let kind = d["type"].as_str().unwrap_or("");
         if kind == "assistant" && !yes(&d["isSidechain"]) {
-            if !d["error"].is_null() && d.get("error").is_some() {
-                (ended, closed) = ("failed", true);
-            }
             for b in list(&d["message"]["content"]) {
-                if b["type"] == "tool_use" && matches!(b["name"].as_str(), Some("AskUserQuestion" | "ask_user_question")) {
-                    pending.insert(text(&b["id"]));
+                if b["type"] == "tool_use" {
+                    pending.insert(text(&b["id"]), b["name"].as_str().is_some_and(|n| ASKS.contains(&n)));
                 } else if b["type"] == "text" {
                     let x = text(&b["text"]);
                     if !x.trim().is_empty() {
                         (last_text, ended, closed) = (x.trim().into(), "", false);
                     }
                 }
+            }
+            if !d["error"].is_null() {
+                (ended, closed) = ("failed", true); // after the text, which is the error message itself
             }
         } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
             let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
@@ -473,13 +475,20 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
                 last_user = claude_said(d);
                 plan = d["permissionMode"] == "plan";
                 (last_text, ended, closed) = (String::new(), "", false);
+                pending.clear();
             }
         } else if kind == "result" {
             let failed = yes(&d["is_error"]) || !matches!(d["subtype"].as_str(), None | Some("success"));
             (ended, closed) = (if failed { "failed" } else { "done" }, true);
         }
     }
-    if !pending.is_empty() || (ended != "failed" && (asked(&last_text) || (plan && ended == "done"))) {
+    if pending.values().any(|asks| *asks) {
+        return ("waiting", true);
+    }
+    if !pending.is_empty() && !closed {
+        return ("running", false);
+    }
+    if ended != "failed" && (asked(&last_text) || (plan && ended == "done")) {
         return ("waiting", true);
     }
     if !ended.is_empty() {
@@ -494,6 +503,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
 /// How a Codex chat's latest turn ended, and whether the file holds that end.
 fn codex_end(records: &[Value]) -> (&'static str, bool) {
     let (mut last_text, mut last_user, mut ended, mut closed) = (String::new(), String::new(), "", false);
+    let mut pending: HashSet<String> = HashSet::new();
     for d in records {
         let p = &d["payload"];
         let kind = p["type"].as_str().unwrap_or("");
@@ -502,14 +512,22 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
             let said = said.trim();
             if p["role"] == "user" && !said.is_empty() && !said.starts_with("<environment_context>") && !said.starts_with("<user_instructions>") && !said.starts_with("# AGENTS.md") {
                 (last_user, last_text, ended, closed) = (said.into(), String::new(), "", false);
+                pending.clear();
             } else if p["role"] == "assistant" && !said.is_empty() {
                 (last_text, ended, closed) = (said.into(), "", false);
             }
+        } else if d["type"] == "response_item" && matches!(kind, "function_call" | "custom_tool_call") {
+            pending.insert(text(&p["call_id"]));
+        } else if d["type"] == "response_item" && matches!(kind, "function_call_output" | "custom_tool_call_output") {
+            pending.remove(&text(&p["call_id"]));
         } else if d["type"] == "event_msg" && kind == "task_complete" {
             (ended, closed) = (if p["error"].is_object() || p["error"].is_string() { "failed" } else { "done" }, true);
         } else if matches!(d["type"].as_str(), Some("turn.failed" | "error")) || matches!(kind, "turn.failed" | "error") {
             (ended, closed) = ("failed", true);
         }
+    }
+    if !pending.is_empty() && !closed {
+        return ("running", false);
     }
     if ended != "failed" && asked(&last_text) {
         return ("waiting", true);
@@ -529,6 +547,9 @@ fn state(path: &Path, tool: &str, at: f64) -> &'static str {
     let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
     if ended == "waiting" || closed {
         return ended;
+    }
+    if ended == "running" {
+        return if now() - at < STUCK { "live" } else { "failed" };
     }
     if now() - at < LIVE {
         return "live";

@@ -178,11 +178,13 @@ def remember_project(folder: Path) -> None:
 
 
 LIVE = 30  # seconds after its last write that a chat still counts as running
+STUCK = 3600  # the same, while a tool call has no result yet; after this it counts as stopped
+ASKS = ("AskUserQuestion", "ask_user_question", "ExitPlanMode")  # tools that wait for the person
 
 
 def live() -> list[dict]:
     """The chats being written right now, whoever started them."""
-    return [c for c in chats(1, time.time() - LIVE) if c.get("state") == "live"]
+    return [c for c in chats(1, time.time() - STUCK) if c.get("state") == "live"]
 
 
 def _tail(path: Path) -> list[dict]:
@@ -225,15 +227,15 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
     for d in records:
         kind = d.get("type")
         if kind == "assistant" and not d.get("isSidechain"):
-            if d.get("error"):
-                ended, closed = "failed", True
             for b in (d.get("message") or {}).get("content") or []:
                 if not isinstance(b, dict):
                     continue
-                if b.get("type") == "tool_use" and b.get("name") in ("AskUserQuestion", "ask_user_question"):
-                    pending[str(b.get("id") or "")] = True
+                if b.get("type") == "tool_use":
+                    pending[str(b.get("id") or "")] = b.get("name") in ASKS
                 elif b.get("type") == "text" and (x := str(b.get("text") or "").strip()):
                     last_text, ended, closed = x, "", False
+            if d.get("error"):  # after the text, which is the error message itself
+                ended, closed = "failed", True
         elif kind == "user" and not d.get("isMeta") and not d.get("isSidechain"):
             content = (d.get("message") or {}).get("content")
             results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
@@ -244,10 +246,15 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
                 last_user = _claude_said(d)
                 plan = d.get("permissionMode") == "plan"
                 last_text, ended, closed = "", "", False
+                pending.clear()
         elif kind == "result":
             ended = "failed" if d.get("is_error") or d.get("subtype") not in (None, "success") else "done"
             closed = True
-    if pending or (ended != "failed" and (_asked(last_text) or (plan and ended == "done"))):
+    if any(pending.values()):
+        return "waiting", True
+    if pending and not closed:
+        return "running", False
+    if ended != "failed" and (_asked(last_text) or (plan and ended == "done")):
         return "waiting", True
     if ended:
         return ended, closed
@@ -259,6 +266,7 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
 def _codex_end(records: list[dict]) -> tuple[str, bool]:
     """How a Codex chat's latest turn ended, and whether the file holds that end."""
     last_text, last_user, ended, closed = "", "", "", False
+    pending: set[str] = set()
     for d in records:
         p = d.get("payload") or {}
         kind = p.get("type")
@@ -266,12 +274,19 @@ def _codex_end(records: list[dict]) -> tuple[str, bool]:
             text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)).strip()
             if p["role"] == "user" and text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
                 last_user, last_text, ended, closed = text, "", "", False
+                pending.clear()
             elif p["role"] == "assistant" and text:
                 last_text, ended, closed = text, "", False
+        elif d.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
+            pending.add(str(p.get("call_id") or ""))
+        elif d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
+            pending.discard(str(p.get("call_id") or ""))
         elif d.get("type") == "event_msg" and kind == "task_complete":
             ended, closed = ("failed" if p.get("error") else "done"), True
         elif d.get("type") in ("turn.failed", "error") or kind in ("turn.failed", "error"):
             ended, closed = "failed", True
+    if pending and not closed:
+        return "running", False
     if ended != "failed" and _asked(last_text):
         return "waiting", True
     if ended:
@@ -286,6 +301,8 @@ def state(path: Path, tool: str, at: float) -> str:
     ended, closed = _codex_end(_tail(path)) if tool == "codex" else _claude_end(_tail(path))
     if ended == "waiting" or closed:
         return ended
+    if ended == "running":
+        return "live" if time.time() - at < STUCK else "failed"
     if time.time() - at < LIVE:
         return "live"
     return ended

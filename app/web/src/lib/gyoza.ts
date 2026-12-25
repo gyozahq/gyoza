@@ -109,6 +109,7 @@ export type Changes = {
   diff: string; pending: string
   files: FileChange[]
   commits: Commit[]
+  history?: Commit[]
   ahead: number; behind: number
   conflicts: string[]
 }

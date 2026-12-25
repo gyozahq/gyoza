@@ -33,7 +33,13 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
     say = lambda text: {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}  # noqa: E731
     ended = {"type": "result", "subtype": "success", "is_error": False}
     question = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {}}]}}
+    tool = lambda name: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": name, "input": {}}]}}  # noqa: E731
     for want, age, records in [
+        ("live", 120, [ask, say("Running the build."), tool("Bash")]),
+        ("live", 120, [ask, tool("Bash")]),
+        ("failed", 7200, [ask, tool("Bash")]),
+        ("waiting", 60, [{**ask, "permissionMode": "plan"}, tool("ExitPlanMode")]),
+        ("failed", 60, [ask, {**say("API Error: overloaded"), "error": "server_error"}]),
         ("done", 60, [ask, say("Done."), ended]),
         ("failed", 60, [ask, {"type": "result", "subtype": "error", "is_error": True}]),
         ("waiting", 60, [ask, say("The top one or the side one?"), ended]),
@@ -43,5 +49,8 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
     ]:
         path = _write(folder / "chat.jsonl", *records, age=age)
         assert local.state(path, "claude", path.stat().st_mtime) == want
+    call = {"type": "response_item", "payload": {"type": "function_call", "call_id": "1", "name": "shell", "arguments": "{}"}}
+    running = _write(tmp_path / "running.jsonl", call, age=120)
+    assert local.state(running, "codex", running.stat().st_mtime) == "live"
     codex = _write(tmp_path / "codex.jsonl", {"type": "event_msg", "payload": {"type": "task_complete", "error": {"message": "limit reached"}}})
     assert local.state(codex, "codex", codex.stat().st_mtime) == "failed"

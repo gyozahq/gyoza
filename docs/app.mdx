@@ -49,16 +49,17 @@ Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, p
 - [Tokens and cost](/token-use) show under each reply and for the whole thread. Thread and ticket rows show them too.
 - **Run this plan** after a Plan reply switches to Edit files.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked in Home, the sidebar and the thread lists. Opening it clears the mark.
+- A thread stays running while a tool call has no result yet. After an hour with nothing written it counts as failed.
 - A notification says when a thread finishes, fails, or needs an answer while you are elsewhere. Clicking it opens that thread. Settings can silence each of those notices.
 
 ## Changes panel
 
-- Uncommitted files first, with the commit box above them. Below, the branch history: each commit's short hash, message, author and time. Opening a commit shows only that commit's files and diff.
+- Uncommitted files first, with the commit box above them. Below, the history: the branch's own commits, or the folder's earlier ones when it has none, each with short hash, message, author and time. Opening a commit shows only that commit's files and diff.
 - Each file shows its Git letter (`M`, `A`, `D`, `R`) and, for a rename, the old and new names. Many files show as a folder tree.
 - The top bar names the branch, its base, and how many commits it is ahead and behind.
 - The diff has old and new line numbers, hunk headers, `+` and `-`, code colours, and changed words inside a line. Unchanged stretches can be opened. Unified or side-by-side is remembered.
 - The panel can open to full width, with next and previous file.
-- **Undo** puts one uncommitted file back.
+- **Undo** puts one uncommitted file back, including a removed file, and a renamed one under its old name.
 - Click a diff line to write a note; send all notes to the agent.
 - **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
 - In the thread, files a turn edited show as one list with `+` and `-` counts. A file still in the folder opens in this panel.

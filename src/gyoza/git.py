@@ -185,8 +185,13 @@ def work(folder: str | Path) -> str:
 def undo(folder: str, path: str) -> dict:
     """Put one file back the way it is in the last commit (a new file is deleted)."""
     f = Path(folder).expanduser()
-    if _git(f, "ls-files", "--error-unmatch", "--", path, check=False):
-        _git(f, "restore", "--staged", "--worktree", "--source=HEAD", "--", path)
+    # A renamed file goes back under its old name; a removed one is only known to the last commit.
+    moved = _git(f, "diff", "--cached", "-M", "--diff-filter=R", "--name-status", "-z", check=False).split("\0")
+    old = next((a for a, b in zip(moved[1::3], moved[2::3]) if b == path), "")
+    if old and _git(f, "ls-files", "--others", "--", old, check=False):
+        raise SystemExit(f"A new file is now at {old}. Move it first.")
+    if _git(f, "ls-files", "--", path, check=False) or _git(f, "ls-tree", "--name-only", "HEAD", "--", path, check=False):
+        _git(f, "restore", "--staged", "--worktree", "--source=HEAD", "--", *filter(None, (old, path)))
     else:
         target = (f / path).resolve()
         if f.resolve() not in target.parents:

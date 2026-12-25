@@ -33,6 +33,8 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     w = tmp_path / "copies" / "app" / "app-1-fix-the-title"
     assert t["id"] == "APP-1" and copy["copy"] == str(w) and copy["branch"] == "gyoza/app-1-fix-the-title" and copy["status"] == "doing"
 
+    assert chat.changes(str(w))["commits"] == []  # a new copy has no work of its own yet
+
     snap = git.checkpoint(str(w))["id"]
     (w / "a.txt").write_text("bad\n")
     (w / "stray.txt").write_text("x\n")
@@ -43,6 +45,14 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     (w / "junk.txt").write_text("x\n")
     git.undo(str(w), "junk.txt")
     assert not (w / "junk.txt").exists()
+
+    run("mv", "a.txt", "b.txt", cwd=w)
+    git.undo(str(w), "b.txt")
+    assert (w / "a.txt").exists() and not (w / "b.txt").exists()
+    run("rm", "-qf", "a.txt", cwd=w)
+    git.undo(str(w), "a.txt")
+    assert (w / "a.txt").read_text() == "one\n"
+    (w / "a.txt").write_text("two\n")
 
     monkeypatch.setenv("GYOZA_EDITOR", "true")
     assert cli.main(["open", str(w), "a.txt", "2"]) == 0
@@ -121,6 +131,10 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path):
     run("checkout", "-q", "work")
     seen = chat.changes(str(repo))
     assert seen["ahead"] == 1 and seen["behind"] == 1 and seen["base"] == "main"
+    run("stash", "-u", "-m", "test")
+    run("checkout", "-q", "main")
+    seen = chat.changes(str(repo))
+    assert seen["commits"] == [] and [c["title"] for c in seen["history"]] == ["On main", "init"]
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):

@@ -48,6 +48,8 @@ type Row = Line | Gap
 
 /** Diff lines with a gap wherever Git left unchanged lines out. */
 function withGaps(lines: Line[], total: number): Row[] {
+  // A deleted or emptied file has no new side, so nothing is left out.
+  if (lines.some((l) => l.kind === "hunk" && /\+0,0 /.test(l.text))) return lines
   const rows: Row[] = []
   let old = 0
   let at = 0
