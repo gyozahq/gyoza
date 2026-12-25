@@ -36,6 +36,8 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
 }
 
 function currentThread(pathname: string) {
+  const active = document.querySelector<HTMLElement>("[data-pane][data-current]")
+  if (active) pathname = active.dataset.path ?? ""
   const hit = pathname.match(/^\/thread\/(.+)$/)
   return hit ? threadKey(decodeURIComponent(hit[1])) : ""
 }
@@ -54,7 +56,7 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
       const list = threads()
       if (!list.length) return
       const here = currentThread(pathname)
-      const at = list.findIndex((c) => threadKey(c.id) === here || c.id === decodeURIComponent(pathname.replace(/^\/thread\//, "")))
+      const at = list.findIndex((c) => threadKey(c.id) === here)
       const next = list[(at < 0 ? (dir > 0 ? -1 : 0) : at) + dir] ?? list[dir > 0 ? 0 : list.length - 1]
       if (next) navigate(threadPath(next))
     }
@@ -65,6 +67,7 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || recordingNow()) return
+      if (e.target instanceof Element && e.target.closest(".xterm") && !e.metaKey && !(e.ctrlKey && e.altKey)) return
       const open = overlayOpen()
 
       if (matches(e, binding("escape"))) {
@@ -95,7 +98,10 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
         modelMenu: () => fire("modelMenu"),
         accessMenu: () => fire("accessMenu"),
       }
-      run[hit.id]?.()
+      if (hit.id.startsWith("pane")) e.stopPropagation()
+      const handler = run[hit.id]
+      if (handler) handler()
+      else fire(hit.id)
     }
 
     addEventListener("keydown", onKey, true)

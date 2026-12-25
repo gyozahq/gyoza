@@ -1,19 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { BellIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useLocation, useNavigate, useParams } from "react-router"
+import { useNavigate } from "react-router"
 
 import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
 import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from "@/app/data"
-import { PageHeader } from "@/app/page-header"
+import { usePaneFocus } from "@/app/pane-focus"
 import { ThreadFind } from "@/app/thread-find"
 import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
-import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
-import { useShortcut } from "@/app/shortcuts"
+import { ChangesButton } from "@/app/thread-panel"
 import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/find"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -25,7 +24,6 @@ import { Message, MessageContent } from "@/components/ui/message"
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { chatTitle, gyoza, isLive, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
@@ -132,17 +130,19 @@ function TurnView({ turn, first, title, newest, running, rewind, folder, tool, o
   )
 }
 
-export function ThreadPage() {
-  const id = decodeURIComponent(useParams().id!)
-  return <ThreadView key={id} id={id} />
-}
+export type Start = Sent & { folder: string }
 
-type Start = Sent & { folder: string }
-
-let panelWasOpen = false // stays as the person left it from thread to thread
-
-function ThreadView({ id }: { id: string }) {
-  const [start] = useState(useLocation().state as Start | null)
+export function ThreadView({ id, start, top, openPath, panel, review, savedAs, fallback }: {
+  id: string
+  start?: Start
+  top: React.ReactNode
+  openPath: (path: string) => void
+  panel: boolean
+  review: (toggle: boolean) => void
+  savedAs: (path: string) => void
+  fallback: string
+}) {
+  const active = usePaneFocus()
   const saved = id.startsWith("new:") ? "" : id
   const key = threadKey(id)
   const state = useThreadState(key)
@@ -153,10 +153,6 @@ function ThreadView({ id }: { id: string }) {
   const plans = usePlans()
   const limits = useLimits()
   const began = useRef(false)
-  const [panel, setPanel] = useState(panelWasOpen)
-  const [wide, setWide] = useState(false)
-  const [focus, setFocus] = useState("")
-  const [panelTab, setPanelTab] = useState<"changes" | "run">("changes")
   const [find, setFind] = useState(false)
   const [query, setQuery] = useState("")
   const [at, setAt] = useState(0)
@@ -165,7 +161,7 @@ function ThreadView({ id }: { id: string }) {
   const board = useRef<HTMLDivElement>(null)
 
   const chat = recent(projects.data).find((c) => c.id === saved)
-  const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || ""
+  const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || fallback
   const tool: Tool | undefined = state.tool ?? start?.tool ?? thread.data?.tool ?? chat?.tool
 
   const submit = (m: Sent) => {
@@ -174,7 +170,7 @@ function ThreadView({ id }: { id: string }) {
   }
 
   useEffect(() => {
-    if (!start || began.current) return
+    if (!start || saved || began.current || state.turns.length) return
     began.current = true
     history.replaceState({ ...history.state, usr: null }, "") // a reload must not send it twice
     const { folder: where, ...message } = start
@@ -184,14 +180,14 @@ function ThreadView({ id }: { id: string }) {
 
   // Once a new thread is saved, its address becomes the saved chat's.
   useEffect(() => {
-    if (!saved && state.chat && !state.run) navigate(threadPath({ id: state.chat }), { replace: true })
-  }, [saved, state.chat, state.run, navigate])
+    if (!saved && state.chat && !state.run) savedAs(threadPath({ id: state.chat }))
+  }, [saved, state.chat, state.run, savedAs])
 
   const running = !!state.run
   const busy = running || (!state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
   useEffect(() => {
-    if (saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
-  }, [saved, thread.data?.time, chat?.time])
+    if (active && saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
+  }, [active, saved, thread.data?.time, chat?.time])
   const turns = merge(thread.data?.turns ?? [], state)
   const hits = find ? matches(turns, query) : []
   const hit = hits[at]
@@ -200,7 +196,7 @@ function ThreadView({ id }: { id: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
+      if (active && (e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -208,6 +204,7 @@ function ThreadView({ id }: { id: string }) {
 
   useEffect(() => {
     const root = board.current
+    if (!active) return
     clearHits()
     if (!root) return
     if (!find || !query.trim() || !hit) return
@@ -217,7 +214,7 @@ function ThreadView({ id }: { id: string }) {
     const paint = () => markHits(root, query, turnEl, hits.slice(0, at).filter((h) => h.turn === hit.turn).length)?.scrollIntoView({ block: "center" })
     const t = window.setTimeout(paint, 40)
     return () => { window.clearTimeout(t); clearHits() }
-  }, [find, query, at, hit?.turn, hit?.step, hit?.where, turns.length])
+  }, [active, find, query, at, hit?.turn, hit?.step, hit?.where, turns.length])
 
   const save = async () => {
     if (!saved) return
@@ -255,82 +252,56 @@ function ThreadView({ id }: { id: string }) {
     navigate(threadPath({ id: next }))
   }
 
-  const toggle = () => setPanel((panelWasOpen = !panel))
-  const openFile = (path: string) => { setFocus(path); setPanelTab("changes"); setPanel((panelWasOpen = true)) }
-  const showPanel = (tab: "changes" | "run") => {
-    setPanelTab(tab)
-    setPanel((panelWasOpen = true))
-    if (tab === "run") requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-run-command]")?.focus())
-  }
-  useShortcut("changes", () => { setPanelTab("changes"); toggle() })
-  useShortcut("run", () => showPanel("run"))
-  // What the panel sends is an ordinary reply, allowed to edit because it asks for a change.
-  const ask = (text: string) => submit({
-    text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
-  })
+  const toggle = () => review(true)
   const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread")
   const composer = (
     <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
-      onReview={() => { setStage(null); if (!panel) toggle() }} />
+      onReview={() => { setStage(null); review(false) }} />
   )
   if (stage && turns[stage.turn] && !find)
-    return <Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} />
+    return <>{top}<Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} /></>
   return (
-    <ResizablePanelGroup className="min-h-0">
-      {!(panel && wide) && <ResizablePanel id="thread" minSize={360}>
-        <div className="flex h-full flex-col">
-          <div className="flex items-center pr-3">
-            <div className="min-w-0 flex-1">
-              <PageHeader folder={folder} />
-            </div>
-            {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
-            {saved && <Button variant="ghost" size="sm" onClick={() => void save()}>Save</Button>}
-            {saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
-            {folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
-          </div>
-          <MessageScrollerProvider defaultScrollPosition="last-anchor" autoScroll>
-            <MessageScroller className="flex-1">
-              <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
-                <div ref={board}>
-                <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
-                  {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
-                  {turns.map((t, n) => (
-                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
-                      <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openFile} hit={hit?.turn === n ? hit : undefined} />
-                    </MessageScrollerItem>
-                  ))}
-                  {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
-                  {limit && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
-                      <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
-                      {other && <Button size="sm" onClick={() => moveTo(other.tool)}>Try with {other.name} in a new thread</Button>}
-                    </div>
-                  )}
-                  {plan && !running && (
-                    <Button size="sm" className="self-start" onClick={() => {
-                      update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })
-                      submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
-                    }}>Run this plan</Button>
-                  )}
-                </MessageScrollerContent>
+    <div className="@container/thread flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1">
+        {top}
+        {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
+        {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
+        {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
+      </div>
+      {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
+      <MessageScrollerProvider defaultScrollPosition="last-anchor" autoScroll>
+        <MessageScroller className="flex-1">
+          <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
+            <div ref={board}>
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
+              {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
+              {turns.map((t, n) => (
+                <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
+                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : undefined} />
+                </MessageScrollerItem>
+              ))}
+              {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
+              {limit && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
+                  <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
+                  {other && <Button size="sm" onClick={() => moveTo(other.tool)}>Try with {other.name} in a new thread</Button>}
                 </div>
-              </MessageScrollerViewport>
-              <MessageScrollerButton />
-            </MessageScroller>
-          </MessageScrollerProvider>
-          <div className="mx-auto w-full max-w-[51rem] px-6 pb-5">
-            {composer}
-          </div>
-        </div>
-      </ResizablePanel>}
-      {panel && folder && (
-        <>
-          {!wide && <ResizableHandle />}
-          <ResizablePanel id="changes" defaultSize={wide ? "100%" : "42%"} minSize={320}>
-            <ThreadPanel folder={folder} busy={busy} onAsk={ask} wide={wide} onWide={setWide} focus={focus} tab={panelTab} onTab={setPanelTab} />
-          </ResizablePanel>
-        </>
-      )}
-    </ResizablePanelGroup>
+              )}
+              {plan && !running && (
+                <Button size="sm" className="self-start" onClick={() => {
+                  update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })
+                  submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
+                }}>Run this plan</Button>
+              )}
+            </MessageScrollerContent>
+            </div>
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
+      <div className="mx-auto w-full max-w-[51rem] px-6 pb-5">
+        {composer}
+      </div>
+    </div>
   )
 }
