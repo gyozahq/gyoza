@@ -1,7 +1,8 @@
 """A project's lead: a persistent agent whose turn works the project's ticket queue.
 
 A model decides what to do from the queue; this code carries it out and holds the limits: how many
-ticket runs go at once, the model, commits, no merge without a passing review, and no push unless allowed.
+ticket runs go at once, the model, commits, no merge without a passing review, no push unless allowed,
+and no push that carries private details.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import agents, chat, git, recurring, shared, tickets
+from . import agents, chat, git, private, recurring, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 REVIEWS = 2  # reviews at once, only for tickets that changed different files
@@ -202,6 +203,16 @@ def _ready(t: dict) -> tuple[str, tuple[str, str, str] | None]:
     return head, None
 
 
+def _held(ids: list[str], kept: str, found: list[str]) -> str:
+    """Puts tickets under Needs you because a push was stopped. Returns what the person is told."""
+    more = f" and {len(found) - 3} more" if len(found) > 3 else ""
+    why = (f"Not pushed. Private details in {'; '.join(found[:3])}{more}. {kept} "
+           "Rewrite those commits before you push: a later commit that removes a line still sends it.")
+    for tid in ids:
+        tickets.update(tid, status="review", copy="", note=(HELD + why)[:600])
+    return why
+
+
 def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, reviewer) -> tuple[str, str, str]:
     """Merges a reviewed copy if it passed, testing it again first while the base has moved.
     Returns how it went, the text for the log, and the notes to send back to the ticket's agent."""
@@ -223,6 +234,8 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
         notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve the conflicts and run the tests."
         return "sent back", notes, notes
     unmarked = tickets.merged(copy)
+    if push and (found := private.found(result["repo"])):
+        return "waiting", _held([t["id"]], f"Merged into {result['into']} on this computer only.", found), ""
     if push:
         git._git(result["repo"], "push")
     return "done", f"Merged into {result['into']}{' and pushed' if push else ''}.\n\nRan: {ran}" + (f"\n\n{unmarked}" if unmarked else ""), ""
