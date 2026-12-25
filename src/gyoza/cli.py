@@ -645,6 +645,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+        c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         a = c.parse_args(argv[1:])
@@ -663,8 +664,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
                 except Exception as e:  # noqa: BLE001
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+            off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser, fork=a.fork)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -143,6 +144,8 @@ SKIPS = ("rules", "connectors")
 OWN_SERVERS = ("knowledge-factory", "gyoza-team")
 OWN_MCP = Path.home() / ".gyoza" / "own-mcp.json"
 SKIPPED = Path.home() / ".gyoza" / "skipped.json"  # by session, so a resume starts the same way
+OFF = Path.home() / ".gyoza" / "off.json"  # connectors left off, by session
+MCP_TOOL = re.compile(r"^mcp__(.+?)__(.+)$")
 
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 PASTED = Path.home() / ".gyoza" / "attachments"
@@ -159,17 +162,109 @@ def save_image(data: str) -> Path:
     return path
 
 
+def _plain(name: str) -> str:
+    """A connector name as `view connectors` shows it."""
+    return re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", name).strip().lower().replace(" ", "-")
+
+
+def mcp_connector(name: str = "", server: str = "") -> str:
+    """The connector that ran an MCP tool: Claude's `mcp__name__tool`, or Codex's server field."""
+    if server:
+        return str(server)
+    hit = MCP_TOOL.match(name or "")
+    return hit.group(1) if hit else ""
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _mcp_map(data: dict) -> dict:
+    servers = data.get("mcpServers")
+    return servers if isinstance(servers, dict) else {}
+
+
+def _claude_mcp(folder: str) -> dict:
+    """Claude MCP server configs for this folder: user, then project, then local. Values can hold keys."""
+    home = _read_json(Path.home() / ".claude.json")
+    servers = dict(_mcp_map(home))
+    servers.update(_mcp_map(_read_json(Path(folder) / ".mcp.json")))
+    projects = home.get("projects") if isinstance(home.get("projects"), dict) else {}
+    for key in (folder, str(Path(folder).expanduser()), str(Path(folder).expanduser().resolve())):
+        local = projects.get(key) if isinstance(projects.get(key), dict) else {}
+        servers.update(_mcp_map(local))
+    return servers
+
+
+def _write_mcp(servers: dict) -> str:
+    """A private MCP config file for one run. It can hold keys, so only the owner can read it."""
+    folder = Path.home() / ".gyoza"
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix="mcp-", suffix=".json", dir=folder)
+    os.close(fd)
+    out = Path(path)
+    out.chmod(0o600)
+    out.write_text(json.dumps({"mcpServers": servers}))
+    return str(out)
+
+
 def _own_servers() -> str:
     """A connector file with only Gyoza's own two, copied from the person's Claude setup. It can hold keys,
     so only they can read it."""
-    try:
-        servers = json.loads((Path.home() / ".claude.json").read_text()).get("mcpServers", {})
-    except (OSError, ValueError):
-        servers = {}
+    servers = _mcp_map(_read_json(Path.home() / ".claude.json"))
     OWN_MCP.parent.mkdir(parents=True, exist_ok=True)
     OWN_MCP.touch(mode=0o600)
     OWN_MCP.write_text(json.dumps({"mcpServers": {k: v for k, v in servers.items() if k in OWN_SERVERS}}))
     return str(OWN_MCP)
+
+
+def _kept(servers: dict, off: list[str]) -> dict:
+    drop = {_plain(x) for x in off if x}
+    return {k: v for k, v in servers.items() if _plain(k) not in drop}
+
+
+def _codex_servers(folder: str) -> list[str]:
+    """Codex MCP server names from the person's config and this project's, if those files exist."""
+    names: list[str] = []
+    for path in (Path.home() / ".codex" / "config.toml", Path(folder) / ".codex" / "config.toml"):
+        try:
+            data = tomllib.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        found = data.get("mcp_servers")
+        if isinstance(found, dict):
+            names += [str(k) for k in found]
+    return names
+
+
+def _codex_key(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
+
+
+def _codex_off(folder: str, off: list[str]) -> list[str]:
+    """`-c mcp_servers.NAME.enabled=false` for each connector this thread leaves off."""
+    drop = {_plain(x) for x in off if x}
+    names = [n for n in _codex_servers(folder) if _plain(n) in drop] or [x for x in off if x]
+    flags: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            continue
+        seen.add(name)
+        flags += ["-c", f"mcp_servers.{_codex_key(name)}.enabled=false"]
+    return flags
+
+
+def _off_saved() -> dict:
+    try:
+        data = json.loads(OFF.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _skipped() -> dict:
@@ -187,7 +282,8 @@ def loads() -> dict:
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-            browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False) -> list[str]:
+            browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
+            off: list[str] | None = None) -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
@@ -213,6 +309,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool) if asked else []), "-s", codex_box, "-C", folder]
         if report:
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
+        if off and not asked and not report:
+            head += _codex_off(folder, off)
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         custom = providers.resolve(model) if model else None
         if custom:
@@ -235,7 +333,13 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += ["--settings", json.dumps(settings)]
     if claude_mode == "acceptEdits" and not report:
         head += ["--append-system-prompt", EDIT_NOTE]
-    if not report and "connectors" in (without or []):
+    if not report and off:
+        if "connectors" in (without or []):
+            servers = {k: v for k, v in _mcp_map(_read_json(Path.home() / ".claude.json")).items() if k in OWN_SERVERS}
+        else:
+            servers = _claude_mcp(folder)
+        head += ["--strict-mcp-config", "--mcp-config", _write_mcp(_kept(servers, off))]
+    elif not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
@@ -411,7 +515,11 @@ def _claude(d: dict, hooked: set[str]):
                 if text:
                     yield _under({"t": "text", "text": text}, parent)
             elif b.get("type") == "tool_use":
-                yield _under({"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}, parent)
+                name = b.get("name", "")
+                ev = {"t": "tool", "id": b.get("id"), "name": name, "input": trim(b.get("input") or {})}
+                if connector := mcp_connector(name):
+                    ev["connector"] = connector
+                yield _under(ev, parent)
             elif b.get("type") == "tool_result":
                 c = b.get("content")
                 yield _under({"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
@@ -494,7 +602,14 @@ def _codex(d: dict, state: dict | None = None):
         child = it.get("agent_thread_id")
         if call := state.get("kids", {}).get(child):
             yield {"t": "output", "id": call, "text": "", "error": it.get("kind") == "interrupted"}
-    elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
+    elif t == "item.completed" and kind == "mcp_tool_call":
+        server = str(it.get("server") or it.get("server_name") or "")
+        ev = {"t": "tool", "id": it.get("id"), "name": it.get("tool") or "mcp tool call",
+              "input": trim(it.get("arguments") or {}), "result": it.get("result")}
+        if connector := mcp_connector(server=server):
+            ev["connector"] = connector
+        yield _under(ev, parent)
+    elif t == "item.completed" and kind in ("file_change", "web_search"):
         yield _under({"t": "tool", "id": it.get("id"), "name": kind.replace("_", " "),
                       "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
                       "result": it.get("result")}, parent)
@@ -593,7 +708,7 @@ def on_stop() -> None:
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
-         fork: bool = False) -> int:
+         fork: bool = False, off: list[str] | None = None) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
@@ -609,6 +724,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     started = 0  # tokens a new thread's first call read, before any work
     without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
     without = without if tool == "claude" else []
+    if off is None:
+        off = list(_off_saved().get(resume, []) if resume else [])
+    else:
+        off = [x for x in off if x]
+    if tool == "grok" or asked or report:
+        off = []
     env = _env()
     if tool == "codex":
         env = providers.with_key(env, model)
@@ -618,7 +739,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     reply = ""
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork, off)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -651,6 +772,15 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 if without and session:
                     SKIPPED.parent.mkdir(parents=True, exist_ok=True)
                     SKIPPED.write_text(json.dumps({**_skipped(), session: without}))
+                if session:
+                    kept_off = _off_saved()
+                    if off:
+                        kept_off[session] = off
+                    else:
+                        kept_off.pop(session, None)
+                    if off or resume:
+                        OFF.parent.mkdir(parents=True, exist_ok=True)
+                        OFF.write_text(json.dumps(kept_off))
             if ev["t"] == "done":
                 done = _add_done(done, ev)
                 continue
@@ -774,20 +904,19 @@ def connectors() -> list[dict]:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    plain = lambda n: re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", n).strip().lower().replace(" ", "-")
     rows: dict[str, dict] = {}
     for ln in run("claude", "mcp", "list").splitlines():
         m = re.match(r"^(.+?): .* - (.)\s*(.+)$", ln)
         if m:
             st = "on" if "Connected" in m[3] else "sign-in" if "auth" in m[3].lower() else "off"
-            rows.setdefault(plain(m[1]), {"name": plain(m[1])})["claude"] = st
+            rows.setdefault(_plain(m[1]), {"name": _plain(m[1])})["claude"] = st
     try:
         cx = json.loads(run("codex", "mcp", "list", "--json") or "[]")
     except json.JSONDecodeError:
         cx = []
     for s in cx:
         st = "off" if not s.get("enabled") else "sign-in" if s.get("auth_status") == "not_logged_in" else "on"
-        rows.setdefault(plain(s["name"]), {"name": plain(s["name"])})["codex"] = st
+        rows.setdefault(_plain(s["name"]), {"name": _plain(s["name"])})["codex"] = st
     if "gyoza-team" in rows:
         rows["gyoza-team"]["cloud"] = "on"  # cloud agents reach the team through this one
     return sorted(rows.values(), key=lambda r: (-sum(v == "on" for k, v in r.items() if k != "name"), r["name"]))
