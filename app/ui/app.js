@@ -564,10 +564,8 @@ async function connections() {
 }
 
 // ---------- Connectors: one section per plan, what it has and how to add more ----------
-const HOW = {
-  claude: [["Add", "claude mcp add <name> <command or url>"], ["Sign in", "type /mcp in Claude Code"]],
-  codex: [["Add", "codex mcp add <name> --url <url>"], ["Sign in", "codex mcp login <name>"]],
-};
+const safeFail = (e) => { const t = String(e).replace(/^Error: /, ""); return /authorization|bearer |api[_-]?key|token|secret|password/i.test(t) ? "That did not work." : t.slice(0, 160); };
+const cliName = (c, tool) => c[`${tool}_name`] || c.name;
 async function connectorsPage(fresh = false) {
   crumb("Connectors");
   page(BUN);
@@ -575,18 +573,68 @@ async function connectorsPage(fresh = false) {
   if (!location.hash.startsWith("#/connectors")) return;
   const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
   const P = [...ps.filter((p) => p.tool !== "grok").map((p) => ({ k: p.tool, logo: p.tool, name: p.name, ok: p.signed_in, plan: p.plan })), { k: "cloud", logo: "grok", name: "Grok Bot", ok: !!grok.seen }];
+  const card = (c, tool) => {
+    const st = c[tool], id = esc(cliName(c, tool));
+    return `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>
+      ${st === "sign-in" ? `<button class="btn" data-login="${tool}" data-name="${id}">Sign in</button>` : ""}
+      <button class="btn" data-toggle="${tool}" data-name="${id}" data-on="${st === "off" ? "1" : ""}">${st === "off" ? "Turn on" : "Turn off"}</button>
+      <button class="btn" data-remove="${tool}" data-name="${id}">Remove</button>
+      <span class="cs ${st}">${STATE[st]}</span><span class="err" hidden></span></div>`;
+  };
   const sec = (p) => {
-    const mine = cs.filter((c) => c[p.k] && c[p.k] !== "off");
+    const mine = cs.filter((c) => c[p.k]);
     const how = p.k === "cloud"
       ? `<div class="hs"><span>Connect</span>In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.</div><div class="hs"><span></span><button class="btn" data-link="${esc(grok.name)}">Copy connect link</button></div>`
-      : (p.ok ? "" : `<div class="hs"><span>Log in</span><code>${p.k === "codex" ? "codex login" : "claude"}</code></div>`) + HOW[p.k].map(([t, c]) => `<div class="hs"><span>${t}</span><code>${esc(c)}</code></div>`).join("");
-    return `<section class="csec"><div class="ch">${PLANLOGO[p.logo]}<div class="grow"><b>${esc(p.name)}</b><span class="about">${p.ok ? `${plural(mine.length, "connector")}${p.plan ? ` · ${esc(cap(p.plan))}` : ""}` : "Not connected yet"}</span></div>
+      : `${p.ok ? "" : `<div class="hs"><span>Log in</span><code>${p.k === "codex" ? "codex login" : "claude"}</code></div>`}
+         <div class="hs"><span>Add</span><button class="btn" data-add="${p.k}">Add a connector</button></div>`;
+    return `<section class="csec"><div class="ch">${PLANLOGO[p.logo]}<div class="grow"><b>${esc(p.name)}</b><span class="about">${p.ok ? `${plural(mine.filter((c) => c[p.k] !== "off").length, "connector")}${p.plan ? ` · ${esc(cap(p.plan))}` : ""}` : "Not connected yet"}</span></div>
       <span class="cs ${p.ok ? "on" : ""}">${p.ok ? "Connected" : "Not connected"}</span></div>
-      ${mine.length ? `<div class="cgrid">${mine.map((c) => `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>${c[p.k] === "sign-in" ? `<span class="cs sign-in">Sign in</span>` : ""}</div>`).join("")}</div>` : ""}
+      ${mine.length ? `<div class="cgrid">${mine.map((c) => p.k === "cloud" ? `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b></div>` : card(c, p.k)).join("")}</div>` : ""}
       <div class="how">${how}</div>${p.k === "cloud" ? `<p class="hint">Grok Bot keeps its other connectors in its own cloud, so only Gyoza shows here.</p>` : ""}</section>`;
   };
-  page(ptop("connectors", "Connectors", "Each plan keeps its own connectors and logins. Gyoza reads only their names.", `<button class="btn" id="recheck">Check again</button>`) + P.map(sec).join(""));
+  page(ptop("connectors", "Connectors", "Each plan keeps its own connectors and logins. Gyoza reads only their names.", `<button class="btn" id="recheck">Check again</button><button class="btn y" id="addc">Add</button>`)
+    + `<form class="new" id="cadd" hidden><label>Name<input name="name" required autocomplete="off"></label>
+        <label>Address or command<input name="target" required autocomplete="off" placeholder="https://… or a command"></label>
+        <div class="two"><label>Claude Code<select name="claude"><option value="1">Add</option><option value="">Leave out</option></select></label>
+        <label>Codex<select name="codex"><option value="1">Add</option><option value="">Leave out</option></select></label></div>
+        <div class="hs"><button class="btn y" type="submit">Add</button><button class="btn" type="button" id="cadd-x">Cancel</button><span class="err" id="cadd-err" hidden></span></div></form>`
+    + P.map(sec).join(""));
+  const refresh = () => { try { localStorage.removeItem("view:connectors"); } catch {} connP = null; return connectorsPage(true); };
+  const fail = (el, e) => { if (!el) return; el.hidden = false; el.textContent = safeFail(e); };
   $("recheck").onclick = () => connectorsPage(true);
+  const form = $("cadd");
+  const closeAdd = () => { form.hidden = true; $("cadd-err").hidden = true; };
+  $("addc").onclick = () => { form.hidden = false; form.name.focus(); };
+  $("cadd-x").onclick = closeAdd;
+  form.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); closeAdd(); } };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const tools = form.claude.value && form.codex.value ? "both" : form.claude.value ? "claude" : form.codex.value ? "codex" : "";
+    if (!tools) return fail($("cadd-err"), "Pick Claude Code, Codex, or both.");
+    try { await json(["connectors", "add", form.name.value.trim(), form.target.value.trim(), tools]); await refresh(); }
+    catch (err) { fail($("cadd-err"), err); }
+  };
+  main.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => {
+    form.hidden = false; form.claude.value = b.dataset.add === "claude" ? "1" : ""; form.codex.value = b.dataset.add === "codex" ? "1" : ""; form.name.focus();
+  }));
+  const act = (sel, run) => main.querySelectorAll(sel).forEach((b) => (b.onclick = async () => {
+    const err = b.parentElement.querySelector(".err");
+    if (err) err.hidden = true;
+    b.disabled = true;
+    try { await run(b); await refresh(); } catch (e) { b.disabled = false; fail(err, e); }
+  }));
+  act("[data-login]", (b) => json(["connectors", "login", b.dataset.login, b.dataset.name]));
+  act("[data-toggle]", (b) => json(["connectors", b.dataset.on ? "on" : "off", b.dataset.name, b.dataset.toggle]));
+  main.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = async () => {
+    const err = b.parentElement.querySelector(".err");
+    if (b.dataset.sure) {
+      b.disabled = true;
+      try { await json(["connectors", "remove", b.dataset.name, b.dataset.remove]); await refresh(); }
+      catch (e) { b.disabled = false; fail(err, e); }
+      return;
+    }
+    b.dataset.sure = "1"; b.textContent = "Remove?";
+  }));
   main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
     const url = String(await kf(["team", "link", b.dataset.link])).trim();
     await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";

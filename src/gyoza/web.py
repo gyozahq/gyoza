@@ -73,7 +73,10 @@ def allowed(args: list) -> bool:
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
             or args == ["git", "copies"]
             or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
-            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind")))
+            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind"))
+            or (args[:1] == ["connectors"] and (
+                (args[1:2] == ["add"] and len(args) == 5) or (args[1:2] in (["remove"], ["on"], ["off"]) and len(args) == 4)
+                or (args[1:2] == ["login"] and len(args) == 4))))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:

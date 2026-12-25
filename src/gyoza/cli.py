@@ -364,6 +364,24 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.connectors()))
         return 0
+    if argv[:1] == ["connectors"] and len(argv) >= 2:
+        from . import chat
+
+        try:
+            if argv[1] == "add" and len(argv) == 5:
+                print(json.dumps(chat.manage_connectors("add", argv[2], argv[4], argv[3])))
+            elif argv[1] in ("remove", "on", "off") and len(argv) == 4:
+                print(json.dumps(chat.manage_connectors(argv[1], argv[2], argv[3])))
+            elif argv[1] == "login" and len(argv) == 4:
+                print(json.dumps(chat.login_connector(argv[2], argv[3])))
+            else:
+                print("usage: gyoza connectors add NAME TARGET claude|codex|both;"
+                      " remove|on|off NAME claude|codex|both; login claude|codex NAME", file=sys.stderr)
+                return 2
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        return 0
     if argv[:2] == ["view", "loads"]:
         from . import chat
 

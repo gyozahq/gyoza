@@ -537,9 +537,11 @@ form.new .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .cs.on::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; background: var(--yuzu); vertical-align: 1px; }
 .cs.sign-in { color: var(--text-2); }
 .cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); border-top: 1px solid var(--line); }
-.ccard { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; font-size: 13px; }
+.ccard { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; font-size: 13px; }
 .ccard b { font-weight: 500; }
 .ccard .cs { margin-left: auto; }
+.ccard .err { flex-basis: 100%; }
+#cadd { margin: 18px 0 0; }
 .csec .how { display: grid; gap: 8px; margin: 0; padding: 14px 18px; border: 0; border-top: 1px solid var(--line); }
 .hs { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
 .hs span { color: var(--dim); }

@@ -76,7 +76,7 @@ export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
 export type Member = { name: string; where: string; seen?: number; unread?: number }
 export type ConnectorState = "on" | "sign-in" | "off"
-export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState }
+export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
   name: string; local_only: boolean; me: { name: string }
   members: { name: string; role: string; joined: number; you: boolean }[]
@@ -207,6 +207,10 @@ export const gyoza = {
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
   connectors: () => run<Connector[]>("view", "connectors"),
+  addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
+  removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
+  setConnector: (name: string, tools: "claude" | "codex" | "both", on: boolean) => run<{ ok: boolean }>("connectors", on ? "on" : "off", name, tools),
+  loginConnector: (tool: "claude" | "codex", name: string) => run<{ ok: boolean }>("connectors", "login", tool, name),
   workspace: () => run<Workspace>("view", "workspace"),
   changeWorkspace: (...args: string[]) => run<unknown>("workspace", ...args),
   credit: (to?: "on" | "off") => run<{ on: boolean }>("git", "credit", ".", ...(to ? [to] : [])),
