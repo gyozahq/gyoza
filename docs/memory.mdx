@@ -1,0 +1,37 @@
+---
+title: Memory
+description: Facts, preferences and past sessions, per level.
+---
+
+## How it works
+
+Knowledge says how to do work. Memory says what someone likes and what happened. Memory is not tested.
+
+Each level has one `memory.json` in its own Context Hub repo, with a profile (preferences, context), facts, past sessions and new notes.
+
+**Writing notes:**
+
+- Your agent's `remember` tool (your own level).
+- The **Remember** button under a reply in the app.
+- The curator, from your chats. Shared levels need two kinds of support.
+- `gyoza import`, from an exported folder.
+
+**Folding:** the nightly run merges new notes into facts and past sessions (called dreaming). A level keeps at most 60 facts and past sessions, and a fold that would drop more than half is refused.
+
+**Reading:**
+
+- Preferences are written into your agent's instructions.
+- The `recall` tool returns the last 80 memory lines across your levels. It does not search by the question.
+
+## Where it lives
+
+- knowledge-factory `src/knowledge_factory/memory.py` and `mcp_server.py`.
+- `src/gyoza/knowledge.py`: the app's view, export, import and Remember.
+
+## How to check it
+
+```bash
+uv run gyoza view knowledge            # each level with its memory
+uv run gyoza export --out /tmp/gyoza-export
+uv run gyoza import /tmp/gyoza-export --dry-run
+```

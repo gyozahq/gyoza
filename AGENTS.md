@@ -12,6 +12,7 @@ Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step)
 
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
+- A change to how the harness behaves updates its page in `docs/` in the same commit. Preview: `npx mint dev` from `docs/` (Node 22.20+, not 25); check links: `npx mint broken-links`.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
 - Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
 - Rust test: `cargo test` in `app/src-tauri` (needs `python3`, and `uv sync` run once in the repo).

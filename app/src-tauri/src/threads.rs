@@ -153,10 +153,11 @@ impl Threads {
     }
 
     /// Project folders with their chats, most recently used first, then added folders without any.
-    pub fn projects(&self) -> Vec<Project> {
+    pub fn projects(&self, older: bool) -> Vec<Project> {
         let mut found: Vec<(String, Vec<Thread>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
-        for c in self.chats(now() - DAYS * 86400.0) {
+        let since = if older { 0.0 } else { now() - DAYS * 86400.0 };
+        for c in self.chats(since) {
             let path = self.home_of(&c.cwd);
             let i = *at.entry(path.clone()).or_insert_with(|| {
                 found.push((path, vec![]));
@@ -851,10 +852,14 @@ mod tests {
             serde_json::from_str(&printed).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
         };
         let threads = Threads::at(home.clone(), home.join(".codex"));
-        let projects = serde_json::to_value(threads.projects()).unwrap();
+        File::options().write(true).open(&old).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+        let projects = serde_json::to_value(threads.projects(false)).unwrap();
         assert_eq!(projects, python(&["projects"]));
         assert_eq!(projects.as_array().unwrap().iter().map(|p| (text(&p["name"]), list(&p["chats"]).len())).collect::<Vec<_>>(),
-            [("site".into(), 3), ("added".into(), 0), ("board".into(), 0)]);
+            [("site".into(), 2), ("added".into(), 0), ("board".into(), 0)]);
+        let all = serde_json::to_value(threads.projects(true)).unwrap();
+        assert_eq!(all, python(&["projects", "--all"]));
+        assert_eq!(list(&all[0]["chats"]).len(), 3);
         assert_eq!(serde_json::to_value(threads.live()).unwrap(), python(&["live"]));
         // The price of a turn is worked out by the app alone.
         let read = |id: &str, since: f64| {

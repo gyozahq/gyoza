@@ -1,0 +1,66 @@
+---
+title: Knowledge factory
+description: The curator proposes, tests check, people approve.
+---
+
+The knowledge factory turns the moments your agents fell short into knowledge they load next time.
+
+## Levels
+
+| In the app | Stored as | Who reads it | Who approves |
+| --- | --- | --- | --- |
+| Me | `person:...`, `agent:...` | You and your agents | You |
+| Project | `project:...` (the repo's name) | Anyone working in that repo | Listed owners, else anyone |
+| Workspace | `org`, `team:...` | Everyone, or one team | Listed owners (a team without any: its members) |
+
+People appear as anonymous labels. Each level is its own repo in LangSmith Context Hub, and every write is a new version. Agents load the `production` version. A tested change waits in `staging`.
+
+## What gets written
+
+- **Workflows:** steps for one kind of work, as skills.
+- **Domain notes:** terms, rules and facts for one area.
+- **Standard work:** short rules for every task.
+- **Goals.**
+- Facts and preferences go to [memory](/memory) instead.
+
+## The curator proposes
+
+A reader notes corrections, frustration, repeated asks, preferences and routines in each chat. The curator groups them and writes. Code checks every write:
+
+- It must cite evidence the curator was shown.
+- Everyone who can read the level must be allowed to see that evidence.
+- No duplicated lines.
+- Shared levels need two kinds of support (different people, a flag, a source). With less, it is saved as a proposal no agent reads, dropped after 14 days without new support.
+- Per level: at most 8 workflows, 6 domains and 10 standard work rules.
+
+## Tests
+
+The nightly run replays past cases with the old and the new knowledge. A change that clearly helps and breaks nothing goes to `staging`. If old and new score the same, a person decides. Otherwise it is rolled back.
+
+A test estimated over 300,000 tokens waits for your yes first. On a Claude or Codex plan one case is estimated at about 312,000, so in practice tests wait.
+
+## People approve
+
+- In the app: **What it learned**.
+- In a terminal: `gyoza approve test SCOPE` or `gyoza approve live SCOPE`.
+- By asking your agent, which has tools to list and approve.
+
+Approving a change that has not been tested yet makes it live without the test. Setting `KF_APPROVAL=auto` skips the approval step.
+
+## How agents get it
+
+The live version is written into a block in `CLAUDE.md` or `AGENTS.md` (in a git repo: `CLAUDE.local.md` or `AGENTS.override.md`, which git ignores) and into the skills folder. Your own text and skills are left alone.
+
+New, untested lessons are **not** loaded by default. With `KF_UNTESTED=1`, your own level (Me) loads its newest version the same day, marked untested.
+
+## Where it lives
+
+In the knowledge-factory package, `src/knowledge_factory/`: `loop.py` (nightly and daytime runs), `reader.py`, `curator.py`, `checks.py`, `replay.py`, `hub.py`, `people.py`, `sync.py`. In this repo, `src/gyoza/knowledge.py` is what the app reads.
+
+## How to check it
+
+```bash
+uv run gyoza status          # every level and its versions
+uv run gyoza view lessons    # each lesson, tested or untested
+uv run gyoza sync claude     # write your knowledge into this folder
+```

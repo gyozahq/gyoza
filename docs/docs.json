@@ -1,0 +1,15 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Gyoza",
+  "colors": { "primary": "#D9FF3D", "light": "#D9FF3D", "dark": "#D9FF3D" },
+  "appearance": { "default": "dark", "strict": true },
+  "navigation": {
+    "groups": [
+      { "group": "Start", "pages": ["index"] },
+      { "group": "Work", "pages": ["threads-and-projects", "tickets", "persistent-agents"] },
+      { "group": "Learning", "pages": ["knowledge-factory", "memory", "self-improvement"] },
+      { "group": "Running it", "pages": ["model-routing", "token-use", "teams-and-sharing", "connectors"] }
+    ]
+  }
+}

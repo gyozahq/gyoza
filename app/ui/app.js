@@ -203,7 +203,7 @@ function currentProject() {
 }
 
 // Every thread across projects, newest first, with its project.
-const threadList = () => (data.projects || []).flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
+const threadList = (projects = data.projects || []) => projects.flatMap((p, i) => p.chats.map((c) => ({ ...c, project: p.name, pi: i }))).sort((x, y) => y.time - x.time);
 const CHEVI = `<svg viewBox="0 0 10 10"><path d="M3.5 2.5L6 5 3.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const shut = new Set(); // projects closed by hand in this window
 
@@ -1135,7 +1135,7 @@ async function chat(id) {
   const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
-  const folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
+  let folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
   page(BUN);
   pics.clear();
@@ -1144,7 +1144,12 @@ async function chat(id) {
   if (location.hash !== `#/chat/${encodeURIComponent(id)}`) return;
   if (!c.turns.length && fresh(c.time)) return setTimeout(() => location.hash === `#/chat/${encodeURIComponent(id)}` && chat(id), 2000); // just started
   if (!c.turns.length) return empty("This chat is empty", "Nothing was said in it yet.");
-  if (!folder && c.turns[0].cwd) acts(c.turns[0].cwd); // a thread that is not in the project list
+  const tool = c.tool === "codex" ? "codex" : "claude";
+  if (!meta) {
+    folder = c.turns[0].cwd;
+    if (folder) acts(folder);
+    crumb("Chat", esc(chatTitle(c.turns[0].request).slice(0, 80)));
+  }
   // Problems the factory noted, placed on the turn whose message holds the person's quote.
   const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
   const at = {}, loose = [];
@@ -1160,12 +1165,12 @@ async function chat(id) {
       ${taught.map((t) => `<div class="lt"><span class="k">${KIND[t.kind] || esc(t.kind)}</span><span>${esc(t.kind === "remembered" ? t.item : title(t.item))}${t.reason ? `<span class="about">${esc(t.reason)}</span>` : ""}</span></div>`).join("")}
       ${(c.moments || []).length ? `<div class="lt"><span class="k">Noticed</span><span>${c.moments.length} moment${c.moments.length === 1 ? "" : "s"} where the agent fell short${loose.length ? `, ${c.moments.length - loose.length} marked below` : ", marked below"}</span></div>` : ""}
     </details>` : "";
-  page(`<div id="turns"></div><div class="more" id="more"></div>${p ? composer(false, meta?.tool === "codex" ? "codex" : "claude") : ""}`);
+  page(`<div id="turns"></div><div class="more" id="more"></div>${folder ? composer(false, tool) : ""}`);
   if (summary) {
     $("acts").insertAdjacentHTML("afterbegin", `<button class="copybtn sm ghost" id="learned">Learned</button>`);
     $("learned").onclick = () => { main.classList.toggle("show-learned"); if (!$("lt-box")) $("turns").insertAdjacentHTML("beforebegin", `<div id="lt-box">${summary}</div>`); $("lt-box").querySelector("details").open = main.classList.contains("show-learned"); };
   }
-  const box = $("turns"), sentinel = $("more"), who = meta?.tool === "codex" ? "Codex" : "Claude";
+  const box = $("turns"), sentinel = $("more"), who = tool === "codex" ? "Codex" : "Claude";
   let n = 0, live = fresh(c.time), settled = 0; // settled: writes up to this time are from a run this page already showed
   const liveAt = (i) => live && i === c.turns.length - 1;
   // A turn's work and its closing text. While it runs, a text followed by more work counts as work.
@@ -1236,9 +1241,9 @@ async function chat(id) {
     setTimeout(watch, live ? 2000 : 10000);
   };
   setTimeout(watch, 2000);
-  if (p) wire(async (text) => {
+  if (folder) wire(async (text) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
-    await runTurn(meta?.tool || "claude", folder, text, sessionOf(id), box);
+    await runTurn(tool, folder, text, sessionOf(id), box);
     // The message just streamed is in the file too, so take it as shown.
     settled = Date.now() / 1000 + 5; live = false;
     c = await th("read", { id, since: 0 }).catch(() => c);
@@ -1865,9 +1870,11 @@ async function threadsPage(tab = "") {
   if (pf >= 0) tab = "";
   let shared = null;
   if (tab === "shared") shared = await json(["view", "shared"]).then((x) => x.chats || []).catch(() => null);
-  const list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
+  const project = data.projects?.[pf];
+  let list = tab === "shared" ? (shared || []).map((c) => ({ ...c, project: c.by || "", time: c.at })) : threadList().filter((c) => pf < 0 || c.pi === pf);
   page(ptop("threads", pf >= 0 ? esc(data.projects[pf]?.name || "Threads") : "Threads", `${plural(list.length, "thread")}. Only you see them until you share one.`) + `<div class="tabs"><a href="#/threads" class="${tab ? "" : "on"}">My threads</a><a href="#/threads/shared" class="${tab === "shared" ? "on" : ""}">Shared with the workspace</a></div>
     <input class="search" id="q" placeholder="Search threads" autocomplete="off">
+    ${tab === "shared" ? "" : '<p class="sub" id="thread-range">Last 60 days · <button class="sm ghost" id="older">Show older</button></p>'}
     <div id="tl"></div>`);
   const day = (t) => { const d = Math.floor((new Date().setHours(24, 0, 0, 0) - (t < 1e12 ? t * 1000 : t)) / 864e5);
     return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "This week" : d < 30 ? "This month" : "Earlier"; };
@@ -1880,6 +1887,22 @@ async function threadsPage(tab = "") {
   draw();
   showUsed();
   $("q").oninput = (e) => draw(e.target.value.trim().toLowerCase());
+  const older = $("older");
+  if (older) older.onclick = async () => {
+    older.disabled = true;
+    older.textContent = "Loading…";
+    try {
+      const projects = await th("projects", { older: true });
+      if (!older.isConnected) return;
+      list = threadList(pf < 0 ? projects : projects.filter((p) => p.path === project?.path));
+      $("thread-range").textContent = "All dates";
+      draw($("q").value.trim().toLowerCase());
+    } catch (e) {
+      if (!older.isConnected) return;
+      older.textContent = "Retry loading older threads";
+      older.disabled = false;
+    }
+  };
   if (!tab) $("q").focus();
 }
 const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
@@ -1964,12 +1987,12 @@ const PAGES = [["New thread", "#/new", "⌘N"], ["Threads", "#/threads"], ["What
   ["Agents", "#/agents"], ["Connectors", "#/connectors"], ["Agent messages", "#/team"], ["Settings", "#/settings", "⌘,"], ["Usage", "#/settings/usage"]];
 function switcher() {
   if ($("sw")) return $("sw").querySelector("input").focus();
-  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search inside chats" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div class="sw-bg" id="sw"><div class="sw"><input placeholder="Go to a thread, project or page. Type to search all chat history" autocomplete="off" spellcheck="false"><div class="sw-list"></div></div></div>`);
   const bg = $("sw"), inp = bg.querySelector("input"), list = bg.querySelector(".sw-list");
   const projects = data.projects || [];
   const threads = projects.flatMap((p) => (p.chats || []).map((c) => ({ ...c, project: p.name }))).sort((a, b) => b.time - a.time);
   let rows = [], at = 0, found = [], timer = 0, asked = "";
-  const close = () => bg.remove();
+  const close = () => { clearTimeout(timer); bg.remove(); };
   const draw = () => {
     const q = inp.value.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
     rows = [
