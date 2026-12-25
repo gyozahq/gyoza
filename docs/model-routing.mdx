@@ -21,6 +21,13 @@ Grok Build appears when `grok` is on PATH. Gyoza checks availability with `grok 
 
 Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels.
 
-Code: `src/gyoza/tickets.py` (`model_for`), `chat.py` (`models`).
+Custom OpenAI-compatible providers are listed in Settings and as `Codex on <provider>/<model>`. Gyoza stores the provider name, base URL, model ids and the environment variable that holds the key. It never stores the key. A Codex run on that model passes `model_providers`, `model_provider` and `-m` to the CLI. A plain model id, with no provider in front, always runs on your own plan. The endpoint must speak the OpenAI Responses API.
+
+```bash
+gyoza provider add Particle https://api.particle.example/v1 PARTICLE_API_KEY particle-1
+gyoza chat codex . "Hi" --model particle/particle-1
+```
+
+Code: `src/gyoza/tickets.py` (`model_for`), `chat.py` (`models`, `command`), `providers.py`.
 
 Check: `uv run gyoza view models`.

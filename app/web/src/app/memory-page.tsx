@@ -5,6 +5,7 @@ import { has, MEMORIES, memoriesIn, useLevels, whereName, type Memory } from "@/
 import { Chips, Find } from "@/app/knowledge/filter"
 import { levelOf, Levels, type LevelId } from "@/app/knowledge/levels"
 import { From, Loaded, Nothing, Wrong } from "@/app/knowledge/parts"
+import { LearningOff } from "@/app/learning-setup"
 import { Page, Section } from "@/app/page"
 
 /** The words that were searched for, marked in the text. */
@@ -17,7 +18,7 @@ function Marked({ text, query }: { text: string; query: string }) {
 function Card({ memory: m, query, place }: { memory: Memory; query: string; place: boolean }) {
   return (
     <li className="group/memory relative mb-3 flex break-inside-avoid flex-col gap-2 rounded-2xl p-4 glass-card">
-      <p className="text-[15px] leading-relaxed break-words"><Marked text={m.text} query={query} /></p>
+      <p className="text-[0.9375rem] leading-relaxed break-words"><Marked text={m.text} query={query} /></p>
       {m.more && <p className="text-sm leading-relaxed whitespace-pre-line text-muted-foreground"><Marked text={m.more} query={query} /></p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {(place || m.at) && <span>{[place && whereName(m.scope), m.at].filter(Boolean).join(" · ")}</span>}
@@ -41,6 +42,7 @@ export function MemoryPage() {
 
   return (
     <Page wide title="Memory" about="What your agents remember about you and past work.">
+      <LearningOff />
       <Loaded view={levels} what="your memory">
         <Levels value={where} onChange={setWhere} counts={(id) => all.filter((m) => levelOf(m.scope) === id).length} />
         <div className="flex flex-col gap-3">

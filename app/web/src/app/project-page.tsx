@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, Navigate, useParams } from "react-router"
 
@@ -17,6 +17,33 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { gyoza, isCopy } from "@/lib/gyoza"
+
+/** The command that runs in each new copy of this project. */
+function CopySetup({ folder }: { folder: string }) {
+  const queries = useQueryClient()
+  const saved = useQuery({ queryKey: ["setup", folder], queryFn: () => gyoza.setup(folder) })
+  const [command, setCommand] = useState<string>()
+  const value = command ?? saved.data?.setup ?? ""
+  const save = useMutation({
+    mutationFn: () => gyoza.setup(folder, value),
+    onSuccess: (data) => {
+      setCommand(undefined)
+      queries.setQueryData(["setup", folder], data)
+    },
+  })
+  if (saved.isPending) return <Skeleton className="h-16" />
+  if (saved.isError) return <p className="text-sm text-destructive">Could not read the copy setup command.</p>
+  return (
+    <Section title="Copy setup">
+      <p className="text-sm text-muted-foreground">Runs in each new copy of this project. Leave it empty for none.</p>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+        <Input aria-label="Copy setup command" placeholder="npm install" className="bg-card" value={value} onChange={(e) => setCommand(e.target.value)} />
+        <Button type="submit" variant="outline" disabled={save.isPending || value === (saved.data?.setup ?? "")}>Save</Button>
+      </form>
+      {save.isError && <p role="alert" className="text-sm text-destructive">{String(save.error).replace(/^Error: /, "")}</p>}
+    </Section>
+  )
+}
 
 /** The agent that works this project's tickets, with its controls. */
 function Lead({ folder, name }: { folder: string; name: string }) {
@@ -110,6 +137,7 @@ export function ProjectPage() {
             )}
           </div>
           <Tickets key={path} folder={path} />
+          <CopySetup key={`setup:${path}`} folder={path} />
           <Lead key={`lead:${path}`} folder={path} name={name} />
           <Section title="Threads">
             {projects.isPending ? <Skeleton className="h-24" /> : projects.isError ? (

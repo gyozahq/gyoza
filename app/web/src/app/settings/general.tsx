@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useSyncExternalStore } from "react"
 
 import { setPref, usePrefs } from "@/app/attention"
+import { LearningSettings } from "@/app/learning-setup"
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
 import { BackdropRows } from "@/app/settings/backdrop-rows"
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { gyoza } from "@/lib/gyoza"
+import { setTextSize, TEXT_SIZES, textSize, watchTextSize } from "@/lib/text-size"
 
 const THEMES = [{ value: "system", label: "Same as this Mac" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]
 
@@ -35,6 +37,7 @@ function watchTheme(changed: () => void) {
 export function General() {
   const chosen = () => localStorage.getItem("theme") ?? "system"
   const theme = useSyncExternalStore(watchTheme, chosen, chosen)
+  const size = String(useSyncExternalStore(watchTextSize, textSize, textSize))
   const prefs = usePrefs()
   const [awakeNote, setAwakeNote] = useState("")
   const queries = useQueryClient()
@@ -57,6 +60,7 @@ export function General() {
       <Section title="Appearance">
         <Rows>
           <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={setTheme} /></Row>
+          <Row title="Text size"><Pick label="Text size" value={size} options={TEXT_SIZES} onChange={(v) => setTextSize(Number(v))} /></Row>
           <BackdropRows />
         </Rows>
       </Section>
@@ -81,6 +85,7 @@ export function General() {
         </Rows>
         {awakeNote && <p className="text-sm text-muted-foreground">{awakeNote}</p>}
       </Section>
+      <LearningSettings />
       <ShortcutsSettings />
       <Section title="Git">
         <Rows>

@@ -32,13 +32,15 @@ stateDiagram-v2
 
 ## Copy
 
-**Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
+**Start** makes a worktree from the current commit, once. Ignored files listed in the repo's `.worktreeinclude` are copied in, and the project's copy setup command runs if one is set. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
 
 ## Merge
 
 1. Gyoza asks the agent to leave edits in the ticket copy. After a successful editing run, Gyoza commits pending changes on the ticket branch before review. A clean copy needs no commit. A commit error stops the run and leaves a note. Use **Commit** in the Changes panel for later edits.
 2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
 3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
+
+A merge also stops if the copy started from commits the project's current branch doesn't have, such as an unfinished release branch, because they would come along. Merge that branch first, or check it out in the project and merge there. If the branch it started from is the current one and was rewritten (amended, rebased or reset), the message gives the `git rebase --onto` command to run in the copy. The lead holds such a ticket for you without reviewing it.
 
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
 
@@ -90,7 +92,7 @@ This command does not write fresh knowledge into the copy. The app does.
 
 ## Model
 
-A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`. Codex and Grok Build use their CLI defaults.
+A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`. Codex and Grok Build use their CLI defaults. A custom provider model is stored as `provider/model` and runs as Codex on that endpoint.
 
 ## Code
 

@@ -434,3 +434,50 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         asked = (tmp_path / "claude.args").read_text()
         assert done["without"] == ["rules", "connectors"] and done["start"] == start
         assert "claudeMdExcludes" in asked and "--strict-mcp-config" in asked
+
+
+def test_copy_starts_from_a_branch_and_brings_listed_ignored_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (repo / "a.txt").write_text("main\n")
+    (repo / ".gitignore").write_text(".env\nsecret.cfg\nleak\n")
+    (repo / ".worktreeinclude").write_text(".env\nleak\n")
+    run("add", "a.txt", ".gitignore", ".worktreeinclude")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "feature")
+    (repo / "a.txt").write_text("feature\n")
+    run("commit", "-qam", "On feature")
+    run("checkout", "-q", "main")
+    (repo / ".env").write_text("TOKEN=1\n")
+    (repo / "secret.cfg").write_text("no\n")
+    (repo / "leak").symlink_to("/etc/passwd")
+    git.setup_command(str(repo), "printf 'ready\\n' > setup.out && cat setup.out")
+    assert git.branches(str(repo)) == {"branches": ["feature", "main"], "current": "main"}
+
+    made = git.isolate(str(repo), "from-feature", "feature")
+    copy = Path(made["path"])
+    assert made["base"] == "feature" and (copy / "a.txt").read_text() == "feature\n"
+    assert (copy / ".env").read_text() == "TOKEN=1\n" and not (copy / "secret.cfg").exists()
+    assert not (copy / "leak").exists() and (copy / "setup.out").read_text() == "ready\n"
+    assert made["setup"] == "ready"
+    with pytest.raises(SystemExit, match="started from feature.*main does not"):  # it would bring feature's commit along
+        cli.main(["git", "merge", str(copy)])
+    again = git.isolate(str(repo), "rewritten")["path"]
+    run("commit", "--amend", "-qm", "init again")
+    with pytest.raises(SystemExit, match="main was rewritten.*git rebase --onto main"):
+        cli.main(["git", "merge", again])
+
+    git.setup_command(str(repo), "echo boom && exit 2")
+    with pytest.raises(SystemExit, match="boom"):
+        git.isolate(str(repo), "fails")
+    assert not (tmp_path / "copies" / "app" / "fails").exists()
+    with pytest.raises(SystemExit, match="boom"):
+        cli.main(["git", "copy", str(repo), "cli", "--from", "feature"])
+    assert not (tmp_path / "copies" / "app" / "cli").exists()
+    assert web.allowed(["git", "copy", str(repo), "n", "--from", "feature"])
+    assert web.allowed(["git", "setup", str(repo), "true"]) and web.allowed(["git", "branches", str(repo)])

@@ -112,10 +112,31 @@ def _setup():
 
     who = os.environ.get("KF_PERSON", "")
     if not who:
-        raise SystemExit("No person set (KF_PERSON). Run `gyoza setup` first.")
+        raise SystemExit("Learning is off. Turn it on in Settings.")
     org = load_org()
     # one client for every level, so they share connections; these commands only use the hub, never tracing
     return org, Store(org.hub_prefix, Client(auto_batch_tracing=False)), who, pseudonym(who)
+
+
+def turn_on(email: str, key: str, endpoint: str = "") -> list[str]:
+    """Turns learning on, as `gyoza setup --nightly` does. Returns each step that did not work, with its command."""
+    from knowledge_factory.setup import setup
+    from langsmith import Client
+
+    from .cli import daytime, setup_link
+
+    email, key, endpoint = email.strip(), key.strip(), endpoint.strip() or "https://api.smith.langchain.com"
+    if "@" not in email or not key:
+        raise SystemExit("Give your email and a LangSmith key.")
+    try:
+        next(iter(Client(api_url=endpoint, api_key=key, auto_batch_tracing=False).list_projects(limit=1)), None)
+    except Exception as e:  # noqa: BLE001 - a wrong key, a wrong address or no network
+        raise SystemExit("LangSmith did not accept that key. Check the key, the address and your connection.") from e
+    setup_link()
+    log = setup(email, key, endpoint, run_nightly=True)
+    daytime(dry=False)
+    # A failure line follows the "$ command" it belongs to.
+    return [f"{command.removeprefix('$ ')} {line.strip()}" for command, line in zip(log, log[1:]) if "(failed:" in line]
 
 
 LEVEL_TTL = 60

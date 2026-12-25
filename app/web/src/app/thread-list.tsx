@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
 import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
-import { threadPath } from "@/app/data"
+import { threadPath, useForkThread } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
-import { ago, chatTitle, gyoza, isLive, usedText, type Chat } from "@/lib/gyoza"
+import { ago, chatTitle, gyoza, isCopy, isLive, usedText, type Chat } from "@/lib/gyoza"
 
 /** A list as it is shown: archived threads left out, pinned ones first, then the newest. */
 export const inOrder = (chats: Chat[]) =>
@@ -24,7 +24,9 @@ export const useUsed = () => useQuery({ queryKey: ["used"], queryFn: gyoza.used,
 /** Rename, pin and archive one thread. `trigger` is the button that opens the menu. */
 export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.ReactElement }) {
   const queries = useQueryClient()
+  const fork = useForkThread()
   const [name, setName] = useState<string>()
+  const [forkNote, setForkNote] = useState("")
   const mark = useMutation({
     mutationFn: (change: Parameters<typeof gyoza.markThread>[1]) => gyoza.markThread(chat.id, change),
     onSuccess: async () => {
@@ -36,14 +38,27 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
     setName(undefined)
     mark.reset()
   }
+  const startFork = async (own: boolean) => {
+    setForkNote("")
+    let folder = chat.cwd
+    if (own) {
+      try {
+        folder = (await gyoza.copy(folder, "fork")).path
+      } catch (x) {
+        setForkNote(String(x).replace(/^Error: /, "") || "Could not make a copy")
+        return
+      }
+    }
+    fork(chat, folder)
+  }
 
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={trigger} aria-label="Rename, pin or archive">
+        <DropdownMenuTrigger render={trigger} aria-label="Rename, pin, archive or fork">
           <EllipsisIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
+        <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuItem onClick={() => { mark.reset(); setName(chatTitle(chat.title)) }}><PencilIcon /> Rename</DropdownMenuItem>
           <DropdownMenuItem onClick={() => mark.mutate({ pinned: !chat.pinned })}>
             {chat.pinned ? <PinOffIcon /> : <PinIcon />} {chat.pinned ? "Unpin" : "Pin to top"}
@@ -51,8 +66,11 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
           <DropdownMenuItem onClick={() => mark.mutate({ archived: !chat.archived })}>
             {chat.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />} {chat.archived ? "Bring back" : "Archive"}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void startFork(false)}><GitForkIcon /> Fork</DropdownMenuItem>
+          {!isCopy(chat.cwd) && <DropdownMenuItem onClick={() => void startFork(true)}>Fork in a new copy</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
+      {forkNote && <span className="absolute right-8 max-w-40 truncate text-xs text-muted-foreground">{forkNote}</span>}
       <Dialog open={name !== undefined || mark.isError} onOpenChange={(open) => { if (!open) close() }}>
         <DialogContent>
           <form className="contents" onSubmit={(e) => { e.preventDefault(); mark.mutate({ title: name?.trim() }) }}>

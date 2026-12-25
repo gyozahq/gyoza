@@ -118,7 +118,7 @@ function Answer({ asked, running, send }: { asked: Asked; running: boolean; send
   return (
     <li className="flex flex-col gap-3">
       <p className="max-w-[85%] self-end rounded-2xl bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap">{asked.text}</p>
-      {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
+      {reply && <Streamdown className="text-[0.9375rem] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
       {uses.filter((u) => u.tool === "show").map((u, n) => <Shown key={n} input={u.input} send={send} />)}
       {running && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -187,7 +187,7 @@ export function Ask() {
       <form className="flex items-end gap-2 p-2.5 pl-4" onSubmit={(e) => { e.preventDefault(); submit(text) }}>
         <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} aria-label="Ask Gyoza" placeholder="Ask, or say what to do"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(text) } }}
-          className="field-sizing-content max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[15px] outline-none placeholder:text-muted-foreground" />
+          className="field-sizing-content max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[0.9375rem] outline-none placeholder:text-muted-foreground" />
         {run ? <Button type="button" size="icon-sm" variant="secondary" className="rounded-full" onClick={stopAsk} aria-label="Stop"><SquareIcon className="fill-current" /></Button>
           : <Button type="submit" size="icon-sm" className="rounded-full" disabled={!text.trim()} aria-label="Send"><ArrowUpIcon /></Button>}
       </form>

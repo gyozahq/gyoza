@@ -10,6 +10,7 @@ import notion from "@/app/settings/logos/notion.svg"
 import slack from "@/app/settings/logos/slack.svg"
 import vercel from "@/app/settings/logos/vercel.svg"
 import { PlanRow, TOOLS } from "@/app/settings/plan-row"
+import { CustomProviders } from "@/app/settings/providers"
 import { Command, Failed, Loading, past, Row } from "@/app/settings/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,7 +31,7 @@ function Logo({ name }: { name: string }) {
     const mask = `url("${LOGOS[name]}") center / contain no-repeat`
     return <span aria-hidden className="size-4 shrink-0 bg-current" style={{ mask, WebkitMask: mask }} />
   }
-  return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[10px] font-medium uppercase">{name[0]}</span>
+  return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[0.625rem] font-medium uppercase">{name[0]}</span>
 }
 
 /** Grok Bot runs in the cloud and joins through one link that holds its key. */
@@ -121,6 +122,7 @@ export function Connections() {
         )}
         <p className="text-sm text-muted-foreground">You sign in with each company on its own page. Gyoza never sees your login.</p>
       </Section>
+      <CustomProviders />
       <Section title="Connectors" action={<CheckAgain busy={connectors.isFetching} onClick={() => connectors.refetch()} />}>
         {connectors.isPending && <><p className="text-sm text-muted-foreground">Asking Claude Code and Codex. This can take a minute.</p><Loading rows={4} /></>}
         {connectors.isError && <Failed text="Could not list your connectors." retry={() => connectors.refetch()} />}
