@@ -155,9 +155,14 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
-    started, shown = [], []
-    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan, spawn=lambda *a: started.append(a),
-              reviewer=lambda *a: 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```')
+    started, shown, running = [], [], threading.Event()
+
+    def slow(*a):  # the review only answers once a run has started
+        assert running.wait(5), "the run waited for the review"
+        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```'
+
+    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
+              spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
@@ -294,6 +299,23 @@ def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_p
     agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
     assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
     assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
+
+    # What the sandbox stops, Gyoza does from the worker's verdict: only in a listed project, never twice.
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    opened = []
+    monkeypatch.setattr(agents.subprocess, "run", lambda cmd, **kw: opened.append(cmd))
+    tickets.add(str(tmp_path), "Old")
+    want = [{"project": str(tmp_path), "title": "Broken page", "body": "It does not load."},
+            {"project": "/elsewhere", "title": "Stray"}]
+    reply = json.dumps({"ok": True, "result": "found one", "tickets": want, "open_app": True})
+    for _ in range(2):
+        agents.turn("scout", lead, lambda *a: reply)
+    first, again = [r for r in agents.log("scout") if r["kind"] == "worker"][-2:]
+    assert [t["title"] for t in tickets.all_tickets()] == ["Old", "Broken page"]
+    assert "filed" in first["result"] and "already covers" in again["result"]
+    assert first["status"] == "blocked" and "Stray" in first["result"]
+    assert opened == [["open", "-a", "Gyoza"]] * 2
 
 
 def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch, tmp_path):
