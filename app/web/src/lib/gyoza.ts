@@ -18,8 +18,25 @@ export type Agent = {
 export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[] }
 export type Ticket = { id: string; title: string; status: "todo" | "doing" | "review" | "done"; agent?: string }
 type Event = Step | { t: "done"; ok: boolean; chat?: string } | { t: "error"; text: string }
+export type Changes = {
+  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean; diff: string
+  files: { path: string; status: string; committed: boolean }[]
+  commits: { id: string; title: string }[]
+  conflicts: string[]
+}
+export type Script = { name: string; cmd: string }
+type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 
 const run = async <T>(...args: string[]) => JSON.parse(String(await bridge().invoke("gyoza", { args }))) as T
+
+/** A command that prints one event per line while it runs. */
+function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e: E) => void) {
+  const channel = new (bridge().Channel)()
+  channel.onmessage = (line) => {
+    try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
+  }
+  return bridge().invoke(command, { args, id, onEvent: channel })
+}
 
 export const gyoza = {
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
@@ -30,13 +47,18 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   stop: (id: string) => bridge().invoke("stop", { id }),
   send(o: { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }, on: (e: Event) => void) {
-    const channel = new (bridge().Channel)()
-    channel.onmessage = (line) => {
-      try { on(JSON.parse(line)) } catch { /* a line that is not an event */ }
-    }
     const args = [o.tool, o.folder, o.text, "--access", o.access, ...(o.resume ? ["--resume", o.resume] : []), ...(o.model ? ["--model", o.model] : [])]
-    return bridge().invoke("chat", { args, id: o.run, onEvent: channel })
+    return stream("chat", o.run, args, on)
   },
+  changes: (folder: string) => run<Changes>("view", "changes", folder),
+  undo: (folder: string, path: string) => run("git", "undo", folder, path),
+  commit: (folder: string, message: string) => run("git", "commit", folder, message),
+  pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
+  merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
+  update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
+  openFile: (folder: string, path: string) => bridge().invoke("gyoza", { args: ["open", folder, path] }),
+  scripts: (folder: string) => run<Script[]>("scripts", folder),
+  exec: (id: string, folder: string, cmd: string, on: (e: Output) => void) => stream("exec", id, [folder, cmd], on),
 }
 
 export function ago(seconds: number) {
