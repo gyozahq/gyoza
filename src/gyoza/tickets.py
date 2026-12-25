@@ -23,10 +23,13 @@ SMALL = 80_000  # tokens: a colder session up to this size reloads for about wha
 
 
 def _load() -> dict:
+    """No file means no tickets. A file that can't be read is an error, so it is never saved over."""
     try:
         return json.loads(FILE.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {"counts": {}, "items": []}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Could not read the tickets file: {e}")
 
 
 @contextmanager
@@ -76,12 +79,16 @@ def update(tid: str, **fields) -> dict:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review")}, updated=time.time())
     return t
 
 
+def _review(t: dict) -> str:
+    return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
+
+
 def prompt(t: dict) -> str:
-    return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+    return "\n\n".join(x for x in (f"{t['id']}: {t['title']}\n\n{t['body']}".strip(), _review(t)) if x)
 
 
 def model_for(t: dict, tool: str) -> str:
@@ -248,12 +255,17 @@ def _cheap_to_resume(tool: str, session: str) -> bool:
     return time.time() - at < WARM or size <= SMALL
 
 
-def merged(copy: str) -> None:
-    """Called after a copy is merged back: its tickets are done."""
-    with _change() as d:
-        for t in d["items"]:
-            if t["copy"] == copy:
-                t.update(status="done", updated=time.time())
+def merged(copy: str) -> str:
+    """Called after a copy is merged back: its tickets are done. The merge has already happened, so a
+    failure here is returned as a note, not raised."""
+    try:
+        with _change() as d:
+            for t in d["items"]:
+                if t["copy"] == copy:
+                    t.update(status="done", updated=time.time())
+    except (OSError, SystemExit) as e:
+        return f"The ticket was not marked done. {e}"
+    return ""
 
 
 def _old_session(chat_id: str) -> str:
@@ -292,7 +304,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         resume = ""
     t = begin(tid)
     worked = bool(threads)
-    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
+    first = _handover(t, tool) if takes_over or (worked and not resume) else _review(t) if resume else t["prompt"]
     with _change() as d:
         found = _find(d, tid)
         found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(), **({"model": model} if model else {}))
