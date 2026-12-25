@@ -1040,8 +1040,8 @@ async function ticketPage(id) {
 }
 
 // Sends one message. In a ticket's copy the ticket follows the run: doing, then how the run ended.
-async function runTurn(tool, folder, text, resume, box) {
-  const turn = stream(tool, folder, text, resume, box);
+async function runTurn(tool, folder, text, resume, box, f) {
+  const turn = stream(tool, folder, text, resume, box, f);
   if (!isCopy(folder)) return turn;
   const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
   liveCopies.add(folder);
@@ -1300,7 +1300,7 @@ async function chat(id) {
     main.scrollTop = atEnd ? main.scrollHeight : y;
   };
   // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
-  const busy = () => $("composer")?.dataset.busy;
+  const busy = () => box === $("composer")?.thread?.run?.box;
   const watch = async () => {
     if (!box.isConnected) return;
     if (!document.hidden && !busy()) {
@@ -1311,9 +1311,9 @@ async function chat(id) {
   };
   setTimeout(watch, 2000);
   if (folder) setBrowser($("composer"), localStorage.getItem(`browser:${sessionOf(id)}`) || "", sessionOf(id));
-  if (folder) wire(async (text) => {
+  if (folder) wire(async (text, _, f) => {
     while (n < c.turns.length) more(); // the new message goes after every earlier one
-    await runTurn(tool, folder, text, sessionOf(id), box);
+    await runTurn(tool, folder, text, sessionOf(id), box, f);
     // The message just streamed is in the file too, so take it as shown.
     settled = Date.now() / 1000 + 5; live = false;
     c = await th("read", { id, since: 0 }).catch(() => c);
@@ -1394,6 +1394,8 @@ const FOLDER = `<svg viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5
 // ---------- Talking to Claude Code or Codex ----------
 // A chat file's session id: Claude names the file after it, Codex ends the file name with it.
 const sessionOf = (id) => { const stem = id.split("/").pop().replace(/\.jsonl$/, ""); return id.startsWith("codex:") ? stem.slice(-36) : stem; };
+// An unstarted chat gets its own state. Its first session event makes it findable on return.
+const threadStates = new Map();
 const kilo = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n || 0)}`);
 const footer = (e) => [e.plan, e.model, e.ms && dur(e.ms), e.tokens?.in != null && `${kilo(e.tokens.in - (e.tokens.cached || 0))} in`, e.tokens?.cached != null && `${kilo(e.tokens.cached)} cached`, e.tokens?.out != null && `${kilo(e.tokens.out)} out`,
   e.start && `${kilo(e.start)} before any work`, e.without?.length && `without ${e.without.join(" and ")}`,
@@ -1440,19 +1442,28 @@ async function fillModels(f, folder = "") {
       ${g.models.map((x) => `<button type="button" class="mo ${g.tool === tool && x.id === model ? "on" : ""}" data-tool="${g.tool}" data-model="${esc(x.id)}">${esc(x.name)}</button>`).join("")}`).join("")
 ;
   };
-  const set = (tool, model, effort) => {
+  const set = (tool, model, effort, remember = true) => {
     const ms = list.find((x) => x.tool === tool)?.models || [];
     if (!ticket && !ms.some((x) => x.id === model)) model = ms[0]?.id || "";
     Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
     // A ticket's model is not the person's usual pick, so that one is left as it was.
-    localStorage.setItem(`pick:${tool}`, JSON.stringify({ model: ticket ? kept(tool).model : model, effort: f.elements.effort.value }));
-    if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
+    f.thread.pick = { model, effort: f.elements.effort.value, access: f.elements.access.value };
+    if (remember) {
+      localStorage.setItem(`pick:${tool}`, JSON.stringify({ model: ticket ? kept(tool).model : model, effort: f.elements.effort.value }));
+      if (!f.dataset.tool) localStorage.setItem("pick:last", tool);
+    }
     draw();
   };
-  f.elements.access.value = localStorage.getItem("pick:access") || "edit";
+  const pick = f.thread.pick;
+  f.setAccess = (access) => {
+    f.thread.pick.access = f.elements.access.value = access;
+    localStorage.setItem("pick:access", access);
+    draw();
+  };
+  f.elements.access.value = pick?.access || localStorage.getItem("pick:access") || "edit";
   const start = f.dataset.tool || localStorage.getItem("pick:last") || "claude", k = kept(start);
-  const first = list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude";
-  set(first, ticket ? ticketModel(ticket, first) : k.model || "", k.effort || "");
+  const first = f.dataset.tool || (list.some((x) => x.tool === start) ? start : list[0]?.tool || "claude");
+  set(first, ticket ? ticketModel(ticket, first) : pick?.model ?? k.model ?? "", pick?.effort ?? k.effort ?? "", false);
   f.lock = (tool) => { f.dataset.tool = tool; draw(); };
   f.redrawPick = draw;
   f.pickTool = (tool) => { const k = kept(tool); set(tool, ticket ? ticketModel(ticket, tool) : k.model || "", k.effort || ""); };
@@ -1463,7 +1474,7 @@ async function fillModels(f, folder = "") {
     if (!b) return;
     if (b.dataset.load) { const k = b.dataset.load, off = skips(); localStorage.setItem("pick:without", (off.includes(k) ? off.filter((x) => x !== k) : [...off, k]).join(",")); draw(); return; }
     if ("browser" in b.dataset) { setBrowser(f, b.dataset.browser); draw(); return; }
-    if (b.dataset.access) { f.elements.access.value = b.dataset.access; localStorage.setItem("pick:access", b.dataset.access); draw(); return; }
+    if (b.dataset.access) { f.setAccess(b.dataset.access); return; }
     if (b.dataset.tool) {
       set(b.dataset.tool, b.dataset.model, f.elements.effort.value);
       pop.hidden = true;
@@ -1540,15 +1551,17 @@ async function doneNotice(title, body) {
   } catch {}
 }
 // Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
-function stream(tool, folder, text, resume, box) {
-  const who = tool === "codex" ? "Codex" : "Claude", planned = $("composer")?.elements.access?.value === "plan";
-  const sending = $("composer")?.sending || [], files = sending.filter((p) => !isPic(p));
+function stream(tool, folder, text, resume, box, f) {
+  const { thread } = f, { run, pick } = thread;
+  run.box = box;
+  const who = tool === "codex" ? "Codex" : "Claude", planned = pick.access === "plan";
+  const sending = f.sending, files = sending.filter((p) => !isPic(p));
   box.insertAdjacentHTML("beforeend", `<section><div class="msg"><div>${esc(text)}${thumbs(sending.filter(isPic))}${files.length ? `<div class="atts sent">${files.map((p) => `<span class="att">${esc(p.split("/").pop())}</span>`).join("")}</div>` : ""}</div></div>
     <div class="reply">
     <details class="worked live" open><summary>${CHEV}<span class="wl">Working</span></summary><div class="calls"></div></details>
     <div class="out"></div><div class="foot"></div></div></section>`);
   const s = box.lastElementChild, fold = s.querySelector(".worked"), calls = s.querySelector(".calls"), out = s.querySelector(".out"), wl = s.querySelector(".wl");
-  const follow = () => { if (main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
+  const follow = () => { if (box.isConnected && main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
   const steps = [], t0 = Date.now();
   let said = "";
   // Tool calls join the current list; a text followed by more work moves into the fold.
@@ -1556,7 +1569,8 @@ function stream(tool, folder, text, resume, box) {
     : calls.appendChild(Object.assign(document.createElement("div"), { className: "tools" })));
   const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
   follow();
-  return new Promise((done) => {
+  return (async () => {
+    let result;
     const ch = new window.__TAURI__.core.Channel();
     ch.onmessage = (line) => {
       let e;
@@ -1567,8 +1581,14 @@ function stream(tool, folder, text, resume, box) {
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
       } else if (e.t === "session") {
-        const f = $("composer");
-        if (f?.dataset.run === run) setBrowser(f, f.elements.browser.value, e.id);
+        if (e.id && !resume) {
+          threadStates.set(e.id, thread);
+          setBrowser(f, f.elements.browser.value, e.id);
+          th("projects").then((projects) => {
+            const chat = projects.flatMap((p) => p.chats).find((c) => sessionOf(c.id) === e.id);
+            if (chat && box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(chat.id)}`);
+          }).catch(() => {});
+        }
       } else if (e.t === "setup") {
         const step = { t: "setup", text: e.text };
         steps.push(step);
@@ -1597,15 +1617,14 @@ function stream(tool, folder, text, resume, box) {
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
-        s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || $("composer")?.querySelector(".mn")?.textContent || "" })) + TEACH;
+        s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || pick.model || "" })) + TEACH;
         if (box.isConnected && !$("changes").hidden) showChanges(folder);
         // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
-        if (planned && e.ok !== false && $("say")) {
+        if (planned && e.ok !== false) {
           s.querySelector(".foot").insertAdjacentHTML("beforebegin", `<button type="button" class="act runplan">Run this plan</button>`);
           s.querySelector(".runplan").onclick = (x) => {
-            const f = $("composer");
-            if (!f || f.dataset.busy) return;
-            f.elements.access.value = "edit"; localStorage.setItem("pick:access", "edit"); f.redrawPick?.();
+            if (thread.run) return;
+            f.setAccess("edit");
             x.target.remove();
             $("say").value = "Go ahead and carry out the plan.";
             f.requestSubmit();
@@ -1614,51 +1633,61 @@ function stream(tool, folder, text, resume, box) {
         // Long runs only, and only when the person isn't looking at this thread.
         if (ms > 15000 && (!document.hasFocus() || !box.isConnected))
           doneNotice(`${who} ${e.ok === false ? "stopped" : "finished"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`);
-        done(e);
+        result = e;
       }
       follow();
     };
-    const run = crypto.randomUUID();
-    if ($("composer")) $("composer").dataset.run = run;
-    const fe = $("composer")?.elements, model = fe?.model.value, effort = fe?.effort.value, access = fe?.access?.value || "edit";
+    const { model, effort, access } = pick;
     const without = resume ? "" : skips().join(",");
     // Snapshot the folder first, so this turn can be undone with "Rewind to here".
-    json(["git", "checkpoint", folder]).catch(() => ({})).then((cp) => {
+    const cp = await json(["git", "checkpoint", folder]).catch(() => ({}));
+
+    try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && fe?.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run, onEvent: ch })
-      .catch((err) => { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); done({ ok: false }); });
-    });
-  });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+    } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
+    if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
+    return result;
+  })();
 }
 
 // Wires the message box: Enter sends, Shift+Enter adds a line. `go(text, tool)` does the sending.
 function wire(go, folder = "") {
   const f = $("composer"), t = $("say"), b = $("send");
+  const session = f.dataset.session;
+  const thread = f.thread = threadStates.get(session) || { draft: "", queue: [], attached: [], run: null };
+  if (session) threadStates.set(session, thread);
   f.ready = fillModels(f, folder);
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
-  t.oninput = grow;
+  t.value = thread.draft; grow();
+  t.oninput = () => { thread.draft = t.value; grow(); };
   // Messages written while the agent works wait in a queue and go out in order when it finishes.
-  const queue = [];
+  const { queue } = thread;
   f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
   const qbox = f.querySelector(".queue");
-  const drawQueue = () => {
+  const drawQueue = f.drawRun = () => {
+    b.classList.toggle("stop", !!thread.run);
+    b.innerHTML = thread.run ? STOPI : ARROW;
+    b.title = b.ariaLabel = thread.run ? "Stop" : "Send";
+    b.disabled = !!thread.run?.stopping;
     qbox.hidden = !queue.length;
-    qbox.innerHTML = queue.map((q, i) => `<div class="qi"><span class="ql">Next</span><span class="qt">${esc(q)}</span><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+    qbox.innerHTML = queue.map((q, i) => `<div class="qi"><span class="ql">Next</span><span class="qt">${esc(q.text)}</span><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
   };
+  drawQueue();
   qbox.onclick = (e) => { const x = e.target.closest("button"); if (x) { queue.splice(+x.dataset.i, 1); drawQueue(); } };
   t.onkeydown = (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    if (!f.dataset.busy) return f.requestSubmit();
-    if (t.value.trim()) { queue.push(t.value.trim()); t.value = ""; grow(); drawQueue(); }
+    send();
   };
   // Files to send with the next message: picked with the clip, dropped on the window, or pasted.
-  f.attached = [];
+  f.attached = thread.attached;
   const abox = f.querySelector(".atts");
   const drawAtts = () => {
     abox.hidden = !f.attached.length;
     abox.innerHTML = f.attached.map((p, i) => `<span class="att">${esc(p.split("/").pop())}<button type="button" data-i="${i}" aria-label="Remove">×</button></span>`).join("");
   };
+  drawAtts();
   f.addFiles = (paths) => { for (const p of paths || []) if (!f.attached.includes(p)) f.attached.push(p); drawAtts(); t.focus(); };
   abox.onclick = (e) => { const x = e.target.closest("button"); if (x) { f.attached.splice(+x.dataset.i, 1); drawAtts(); } };
   // A pasted image is saved as a PNG and attached; pasted text is left to the browser.
@@ -1686,24 +1715,40 @@ function wire(go, folder = "") {
   if (clip) clip.onclick = async () => {
     try { const got = await window.__TAURI__.core.invoke("plugin:dialog|open", { options: { multiple: true } }); f.addFiles(Array.isArray(got) ? got : got ? [got] : []); } catch {}
   };
-  const run = async (text) => {
-    const tool = new FormData(f).get("tool");
-    f.sending = f.attached.splice(0); drawAtts();
-    b.classList.add("stop"); b.innerHTML = STOPI; b.title = "Stop";
-    f.dataset.busy = "1";
-    try { await go(text, tool); } finally { delete f.dataset.busy; b.classList.remove("stop"); b.innerHTML = ARROW; b.title = ""; b.disabled = false; }
-    if (queue.length && f.isConnected) { const next = queue.shift(); drawQueue(); return run(next); }
-    t.focus();
-  };
-  f.onsubmit = async (e) => {
-    e.preventDefault();
-    if (f.dataset.busy) { b.disabled = true; window.__TAURI__.core.invoke("stop", { id: f.dataset.run }); return; }
-    if (f.saving && !(await f.saving)) return; // a pasted image goes with this message, or the message waits
-    if (isCopy(folder)) await f.ready; // so the ticket's model is set before the message goes
+  const redraw = () => { const shown = $("composer"); if (shown?.thread === thread) shown.drawRun(); };
+  const send = async () => {
+    if (f.saving && !(await f.saving)) return;
     const text = t.value.trim();
     if (!text) return;
-    t.value = ""; grow();
-    await run(text);
+    const message = { text, files: f.attached.splice(0) };
+    thread.draft = t.value = ""; grow(); drawAtts();
+    if (thread.run) { queue.push(message); redraw(); return; }
+    let next = message;
+    while (next) {
+      const run = thread.run = { id: crypto.randomUUID() };
+      redraw();
+      try {
+        await f.ready;
+        f.sending = next.files;
+        if (!run.stopping && (folder || f.isConnected)) await go(next.text, f.elements.tool.value, f);
+      } finally { thread.run = null; redraw(); }
+      next = folder || f.isConnected ? queue.shift() : null;
+    }
+    if (f.isConnected) t.focus();
+  };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const run = thread.run;
+    if (!run || e.submitter !== b) return send();
+    if (run.stopping) return;
+    run.stopping = true; redraw();
+    // A click can arrive before the backend has registered the process.
+    const stop = async () => {
+      if (thread.run !== run) return;
+      try { await window.__TAURI__.core.invoke("stop", { id: run.id }); setTimeout(stop, 500); }
+      catch { run.stopping = false; redraw(); }
+    };
+    stop();
   };
   t.focus();
 }
@@ -1721,21 +1766,23 @@ function startChat(folder, name) {
     sw.outerHTML = `<button type="button" class="owncopy ${own ? "on" : ""}" id="owncopy" title="Work in a separate copy of the repo on its own branch">${BRANCH}<span>Own copy</span></button>`;
     $("owncopy").onclick = () => { own = !own; localStorage.setItem("ownCopy", own ? "1" : "0"); $("owncopy").classList.toggle("on", own); };
   }
-  wire(async (text, picked) => {
+  const box = $("turns");
+  wire(async (text, picked, f) => {
     tool = tool || picked || "claude";
-    const box = $("turns");
-    $("tickets")?.remove();
+    if (box.isConnected) $("tickets")?.remove();
+    resume ||= f.dataset.session;
     if (!resume && own) {
       try {
         const c = await json(["git", "copy", folder, text.slice(0, 40)]);
-        folder = c.path; acts(folder);
-        $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${BRANCH} Working in its own copy on <b>${esc(c.branch)}</b>, from ${esc(c.base)}</div>`);
-      } catch (err) { $("turns").insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
+        folder = c.path; if (box.isConnected) acts(folder);
+        box.insertAdjacentHTML("beforeend", `<div class="sysnote">${BRANCH} Working in its own copy on <b>${esc(c.branch)}</b>, from ${esc(c.base)}</div>`);
+      } catch (err) { box.insertAdjacentHTML("beforeend", `<div class="sysnote">${esc(String(err).replace(/^Error: /, ""))} Working in the folder itself.</div>`); }
     }
-    if (!resume) { $("composer").lock?.(tool); $("say").placeholder = "Reply"; $("owncopy")?.setAttribute("disabled", ""); }
-    const e = await runTurn(tool, folder, text, resume, box);
+    if (!resume) { f.lock?.(tool); f.querySelector("textarea").placeholder = "Reply"; f.querySelector(".owncopy")?.setAttribute("disabled", ""); }
+    const e = await runTurn(tool, folder, text, resume, box, f);
     if (e.chat) {
       resume = sessionOf(e.chat);
+      threadStates.set(resume, f.thread);
       if (box.isConnected) history.replaceState(null, "", `#/chat/${encodeURIComponent(e.chat)}`);
       loadSide();
     }
