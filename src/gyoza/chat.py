@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -580,6 +581,15 @@ def _records(lines):
             continue
 
 
+RUNNING: set = set()  # agent processes started here, ended with this one
+
+
+def on_stop() -> None:
+    """Stop from the window ends this process; take its agents down with it. Only the main thread can ask."""
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_: ([p.terminate() for p in list(RUNNING)], sys.exit(143)))
+
+
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
@@ -616,8 +626,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     except FileNotFoundError:
         print(json.dumps({"t": "error", "text": f"{tool} is not installed on this Mac"}), file=out, flush=True)
         return 1
-    # Stop from the window ends this process; take the agent down with it.
-    signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
+    RUNNING.add(p)
+    on_stop()
     hooked: set[str] = set()
     kids: dict = {}
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
@@ -656,6 +666,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
+    RUNNING.discard(p)
     if tool == "grok" and (code or error or not done):
         code = code or 1
         if done:

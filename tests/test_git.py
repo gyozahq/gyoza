@@ -139,7 +139,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
             cli.main(["git", "merge", str(clean)])
         with pytest.raises(SystemExit, match="in progress"):
             git.remove(str(clean), seen="x")
-        assert lead._review({"copy": str(clean)}, "codex", "", False, None)[0] == "waiting"  # no review is paid for
+        assert lead._ready({"copy": str(clean)})[1][0] == "waiting"  # no review is paid for
         return 0
 
     with monkeypatch.context() as m:

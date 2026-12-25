@@ -160,9 +160,14 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
-    started, shown = [], []
-    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan, spawn=lambda *a: started.append(a),
-              reviewer=lambda *a: 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```')
+    started, shown, running = [], [], threading.Event()
+
+    def slow(*a):  # the review only answers once a run has started
+        assert running.wait(5), "the run waited for the review"
+        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```'
+
+    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
+              spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
