@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import ask, grok, images
+from . import ask, grok, images, providers
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -211,6 +211,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         if report:
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
+        custom = providers.resolve(model) if model else None
+        if custom:
+            head += providers.flags(custom[0])
+            model = custom[1]
         head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
         return head + (["resume", resume, text] if resume else [text])
     settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
@@ -265,10 +269,13 @@ def models() -> list[dict]:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
     except json.JSONDecodeError:
         ms = []
-    out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": "Logged in" in status,
-                "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if "Logged in" in status else ""),
-                "models": [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
-                            "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms],
+    extra = providers.codex_models() if here("codex") else []
+    signed = "Logged in" in status
+    listed = [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
+               "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms]
+    out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": signed,
+                "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if signed else ""),
+                "models": (listed if signed else []) + extra,
                 "efforts": []})
     return out + grok.plans(env)
 
@@ -586,6 +593,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
     without = without if tool == "claude" else []
     env = _env()
+    if tool == "codex":
+        env = providers.with_key(env, model)
     if access == "edit":
         env |= _project_env(folder)
     owner = tickets.active(folder) if ticket and git.is_copy(folder) else None

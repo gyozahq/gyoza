@@ -49,7 +49,7 @@ Drag the right edge of the sidebar to resize it. **Arrange sidebar** beside Sett
 ## Message box
 
 - `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and the button stops it. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
-- **Model menu:** models grouped by plan. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
+- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
 - Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
 - **Browser:** a switch in the model menu lets a Claude thread [use Chrome](/browser-use).
 - **Own copy:** work on a separate branch.
@@ -102,7 +102,7 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 ## Settings
 
 - **General:** theme, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
-- **You:** your name, plans and models, Grok Bot link, connectors.
+- **You:** your name, plans and models, custom Codex providers, Grok Bot link, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. Gyoza never stores the key.
 - **Learning:** sources, agents that feed it, last run.
 - **Knowledge levels:** item counts, sharing defaults.
 - **Workspace:** members, invites, sharing defaults.

@@ -112,7 +112,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     })
   }
 
-  const offered = plans.data?.filter((p) => p.signed_in && (!started || p.tool === started)) ?? []
+  const offered = plans.data?.filter((p) => (p.signed_in || p.models.some((m) => m.id.includes("/"))) && (!started || p.tool === started)) ?? []
   const last = kept("pick:last") as Tool | undefined
   const tool: Tool = started ?? state.settings.tool ?? offered.find((p) => p.tool === last)?.tool ?? offered[0]?.tool ?? "claude"
   const plan = offered.find((p) => p.tool === tool)

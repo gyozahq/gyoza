@@ -93,7 +93,7 @@ export function HomePage() {
     ...(stopped.length > 1 ? [<Waiting key="stopped" to="/agents" text={`${stopped.length} agents stopped: ${stopped.map((a) => a.name).join(", ")}`} />] : []),
   ]
 
-  if (plans.data && !plans.data.some((p) => p.signed_in)) return (
+  if (plans.data && !plans.data.some((p) => p.signed_in || p.models.some((m) => m.id.includes("/")))) return (
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
       <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-6 pb-12">
