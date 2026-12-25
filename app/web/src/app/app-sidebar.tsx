@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { Search } from "@/app/search"
@@ -91,7 +92,9 @@ export function AppSidebar() {
 
   // Every pinned thread, then the newest few.
   const chats = inOrder(recent(projects.data))
-  const listed = [...chats.filter((c) => c.pinned), ...chats.filter((c) => !c.pinned).slice(0, 6)]
+  const needs = useNeeds()
+  const marked = chats.filter((c) => needs[c.id])
+  const listed = [...marked, ...chats.filter((c) => c.pinned && !needs[c.id]), ...chats.filter((c) => !c.pinned && !needs[c.id]).slice(0, 6)]
 
   return (
     <Sidebar>
@@ -143,18 +146,21 @@ export function AppSidebar() {
         <Group name="Recent threads">
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.data && !listed.length && <p className="px-2 text-xs text-muted-foreground">Start one from Home.</p>}
-          {listed.map((c) => (
+          {listed.map((c) => {
+            const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
+            return (
             <SidebarMenuItem key={c.id}>
               <SidebarMenuButton isActive={at === `/thread/${c.id}`} className="pr-10" render={<Link to={threadPath(c)} />}>
                 {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
                 <span>{chatTitle(c.title)}</span>
               </SidebarMenuButton>
-              <SidebarMenuBadge className="font-normal text-muted-foreground group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0">
-                {ago(c.time)}
+              <SidebarMenuBadge className={cn("font-normal group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0", need ? needClass(need) : "text-muted-foreground")}>
+                {need ? needWords(need) : ago(c.time)}
               </SidebarMenuBadge>
               <ThreadMenu chat={c} trigger={<SidebarMenuAction showOnHover />} />
             </SidebarMenuItem>
-          ))}
+            )
+          })}
         </Group>
 
         <Group name="Projects" action={

@@ -53,6 +53,7 @@ pub struct Thread {
     cwd: String,
     title: String,
     time: f64,
+    state: &'static str,
     #[serde(skip_serializing_if = "is_false")]
     pinned: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -244,7 +245,7 @@ impl Threads {
 
     /// The chats being written right now, whoever started them.
     pub fn live(&self) -> Vec<Thread> {
-        self.chats(now() - LIVE)
+        self.chats(now() - LIVE).into_iter().filter(|c| c.state == "live").collect()
     }
 
     /// One chat in full. A file that has not changed after `since` is not read again.
@@ -409,7 +410,124 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         return None;
     }
     let title = if title.is_empty() { "(no message)" } else { cut(split_lines(&title).next().unwrap_or_default(), 120) };
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, pinned: false, archived: false })
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title: title.into(), cwd, time, state: state(path, tool, time), pinned: false, archived: false })
+}
+
+/// The last records of a chat file, enough to see how the latest turn ended.
+fn tail(path: &Path) -> Vec<Value> {
+    let Ok(data) = fs::read(path) else { return vec![] };
+    let chunk = if data.len() > 65536 { &data[data.len() - 65536..] } else { &data };
+    let text = String::from_utf8_lossy(chunk);
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if data.len() > 65536 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines.into_iter().rev().take(120).collect::<Vec<_>>().into_iter().rev().filter_map(record).collect()
+}
+
+fn asked(text: &str) -> bool {
+    text.trim().ends_with('?')
+}
+
+fn claude_said(d: &Value) -> String {
+    let content = &d["message"]["content"];
+    if let Some(s) = content.as_str() {
+        return s.into();
+    }
+    list(content).iter().filter(|b| b["type"] == "text").map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n")
+}
+
+/// How a Claude chat's latest turn ended, and whether the file holds that end.
+fn claude_end(records: &[Value]) -> (&'static str, bool) {
+    let mut pending: HashSet<String> = HashSet::new();
+    let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
+    for d in records {
+        let kind = d["type"].as_str().unwrap_or("");
+        if kind == "assistant" && !yes(&d["isSidechain"]) {
+            if !d["error"].is_null() && d.get("error").is_some() {
+                (ended, closed) = ("failed", true);
+            }
+            for b in list(&d["message"]["content"]) {
+                if b["type"] == "tool_use" && matches!(b["name"].as_str(), Some("AskUserQuestion" | "ask_user_question")) {
+                    pending.insert(text(&b["id"]));
+                } else if b["type"] == "text" {
+                    let x = text(&b["text"]);
+                    if !x.trim().is_empty() {
+                        (last_text, ended, closed) = (x.trim().into(), "", false);
+                    }
+                }
+            }
+        } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
+            let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
+            if !results.is_empty() {
+                for b in results {
+                    pending.remove(&text(&b["tool_use_id"]));
+                }
+            } else {
+                last_user = claude_said(d);
+                plan = d["permissionMode"] == "plan";
+                (last_text, ended, closed) = (String::new(), "", false);
+            }
+        } else if kind == "result" {
+            let failed = yes(&d["is_error"]) || !matches!(d["subtype"].as_str(), None | Some("success"));
+            (ended, closed) = (if failed { "failed" } else { "done" }, true);
+        }
+    }
+    if !pending.is_empty() || (ended != "failed" && (asked(&last_text) || (plan && ended == "done"))) {
+        return ("waiting", true);
+    }
+    if !ended.is_empty() {
+        return (ended, closed);
+    }
+    if !last_text.is_empty() {
+        return ("done", false);
+    }
+    (if last_user.is_empty() { "done" } else { "failed" }, false)
+}
+
+/// How a Codex chat's latest turn ended, and whether the file holds that end.
+fn codex_end(records: &[Value]) -> (&'static str, bool) {
+    let (mut last_text, mut last_user, mut ended, mut closed) = (String::new(), String::new(), "", false);
+    for d in records {
+        let p = &d["payload"];
+        let kind = p["type"].as_str().unwrap_or("");
+        if d["type"] == "response_item" && kind == "message" && matches!(p["role"].as_str(), Some("user" | "assistant")) {
+            let said = list(&p["content"]).iter().map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n");
+            let said = said.trim();
+            if p["role"] == "user" && !said.is_empty() && !said.starts_with("<environment_context>") && !said.starts_with("<user_instructions>") && !said.starts_with("# AGENTS.md") {
+                (last_user, last_text, ended, closed) = (said.into(), String::new(), "", false);
+            } else if p["role"] == "assistant" && !said.is_empty() {
+                (last_text, ended, closed) = (said.into(), "", false);
+            }
+        } else if d["type"] == "event_msg" && kind == "task_complete" {
+            (ended, closed) = (if p["error"].is_object() || p["error"].is_string() { "failed" } else { "done" }, true);
+        } else if matches!(d["type"].as_str(), Some("turn.failed" | "error")) || matches!(kind, "turn.failed" | "error") {
+            (ended, closed) = ("failed", true);
+        }
+    }
+    if ended != "failed" && asked(&last_text) {
+        return ("waiting", true);
+    }
+    if !ended.is_empty() {
+        return (ended, closed);
+    }
+    if !last_text.is_empty() {
+        return ("done", false);
+    }
+    (if last_user.is_empty() { "done" } else { "failed" }, false)
+}
+
+/// Whether a thread is running, finished, failed, or waiting for an answer.
+fn state(path: &Path, tool: &str, at: f64) -> &'static str {
+    let records = tail(path);
+    let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
+    if ended == "waiting" || closed {
+        return ended;
+    }
+    if now() - at < LIVE {
+        return "live";
+    }
+    ended
 }
 
 /// A chat's first request, for lists.

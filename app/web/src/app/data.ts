@@ -4,7 +4,7 @@ import { useNavigate } from "react-router"
 import type { Message } from "@/app/thread-store"
 import { gyoza, type Agent, type Chat, type Project } from "@/lib/gyoza"
 
-export const useProjects = () => useQuery({ queryKey: ["projects"], queryFn: gyoza.projects, refetchInterval: 15_000 })
+export const useProjects = () => useQuery({ queryKey: ["projects"], queryFn: gyoza.projects, refetchInterval: 4_000 })
 export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: gyoza.agents, refetchInterval: 15_000 })
 export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000 })
 export const useLimits = () => useQuery({ queryKey: ["limits"], queryFn: gyoza.limits, refetchInterval: 60_000 })

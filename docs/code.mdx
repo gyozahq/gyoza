@@ -2,7 +2,7 @@
 title: Code map
 ---
 
-The app (`app/ui/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
 
 ## Python, `src/gyoza/`
 
@@ -40,6 +40,7 @@ Change twins together.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
 - `app_update`: check for or install a new app.
+- `keep_awake`: keep the Mac awake while agents work, or let it sleep.
 
 ## `app/web/`
 

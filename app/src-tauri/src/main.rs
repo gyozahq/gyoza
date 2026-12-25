@@ -8,16 +8,20 @@ mod usage;
 
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::ipc::Channel;
+use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 use threads::{Chat, Project, Thread, Threads};
 use tickets::{Begun, Fields, Ticket, Tickets};
 
 /// Chat messages running now, by the id the window gave each, so Stop ends the right one.
 static RUNNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+/// The process that keeps this Mac awake while agents work, if that setting is on.
+static AWAKE: Mutex<Option<Child>> = Mutex::new(None);
 use std::{thread, time::Duration};
 
 /// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
@@ -144,6 +148,36 @@ fn stop(id: String) {
     }
 }
 
+/// Keeps the Mac awake while agents work, or lets it sleep again. Returns whether that succeeded.
+#[tauri::command]
+fn keep_awake(on: bool) -> Result<bool, String> {
+    let mut slot = AWAKE.lock().map_err(|e| e.to_string())?;
+    if !on {
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        return Ok(true);
+    }
+    if slot.is_some() {
+        return Ok(true);
+    }
+    let started = if cfg!(target_os = "macos") {
+        Command::new("caffeinate").args(["-dims"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    } else {
+        Command::new("systemd-inhibit")
+            .args(["--what=idle:sleep", "--who=Gyoza", "--why=Agents working", "--mode=block", "sleep", "infinity"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    };
+    match started {
+        Ok(child) => {
+            *slot = Some(child);
+            Ok(true)
+        }
+        Err(_) => Ok(false),
+    }
+}
+
 /// A newer app release, if there is one. With `install`, downloads it, replaces this app and restarts.
 #[tauri::command]
 async fn app_update(app: tauri::AppHandle, install: bool) -> Result<Option<String>, String> {
@@ -203,7 +237,24 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, app_update])
+        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, keep_awake, app_update])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            // A click on a thread notification brings the window forward and opens that thread.
+            let _ = app.notification().on_action(move |action| {
+                let thread = action.notification().and_then(|n| n.extra().get("thread")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if thread.is_empty() {
+                    return;
+                }
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+                let _ = handle.emit("open-thread", thread);
+            });
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

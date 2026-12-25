@@ -2,14 +2,15 @@
 type Channel = { onmessage: (line: string) => void }
 type Bridge = {
   core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel }
-  event?: { listen: (name: string, on: (e: { payload?: { paths?: string[] } }) => void) => Promise<() => void> } // desktop only
+  event?: { listen: (name: string, on: (e: { payload?: unknown }) => void) => Promise<() => void> } // desktop only
 }
 
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; pinned?: boolean; archived?: boolean }
+export type ChatState = "live" | "done" | "failed" | "waiting"
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think"; text: string; parent_tool_use_id?: string }
@@ -208,17 +209,50 @@ export const gyoza = {
       : null,
   /** Files dropped on the desktop window. Returns how to stop listening. */
   onDrop(on: (paths: string[]) => void) {
-    const listening = tauri().event?.listen("tauri://drag-drop", (e) => on(e.payload?.paths ?? []))
+    const listening = tauri().event?.listen("tauri://drag-drop", (e) => {
+      const paths = e.payload && typeof e.payload === "object" && "paths" in e.payload ? (e.payload as { paths?: string[] }).paths : []
+      on(paths ?? [])
+    })
     return () => void listening?.then((off) => off())
   },
-  async notify(title: string, body: string) {
+  /** Desktop or browser notice. `thread` is opened when the notice is clicked. */
+  async notify(title: string, body: string, thread?: string) {
     try {
-      const allowed =
-        (await bridge().invoke("plugin:notification|is_permission_granted")) ||
-        (await bridge().invoke("plugin:notification|request_permission")) === "granted"
-      if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body } })
-    } catch { /* a browser has no notifications here */ }
+      if ("__TAURI_INTERNALS__" in window) {
+        const allowed =
+          (await bridge().invoke("plugin:notification|is_permission_granted")) ||
+          (await bridge().invoke("plugin:notification|request_permission")) === "granted"
+        if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body, extra: thread ? { thread } : {} } })
+        return
+      }
+      if (!("Notification" in window)) return
+      const allowed = Notification.permission === "granted" || (await Notification.requestPermission()) === "granted"
+      if (!allowed) return
+      const notice = new Notification(title, { body })
+      notice.onclick = () => {
+        window.focus()
+        if (thread) dispatchEvent(new CustomEvent("open-thread", { detail: thread }))
+      }
+    } catch { /* notifications are off, or this window cannot show them */ }
   },
+  /** Opens a thread when a desktop notification for it is clicked. */
+  onOpenThread(on: (id: string) => void) {
+    const listening = tauri().event?.listen("open-thread", (e) => {
+      if (typeof e.payload === "string" && e.payload) on(e.payload)
+    })
+    const fromBrowser = (e: globalThis.Event) => {
+      const id = (e as CustomEvent<string>).detail
+      if (id) on(id)
+    }
+    addEventListener("open-thread", fromBrowser)
+    return () => {
+      void listening?.then((off) => off())
+      removeEventListener("open-thread", fromBrowser)
+    }
+  },
+  /** Keeps the Mac awake while agents work. False when this window cannot do that. */
+  keepAwake: (on: boolean) =>
+    "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
     without: string[]; browser: boolean; files: string[]
@@ -247,7 +281,7 @@ export function ago(seconds: number) {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
 }
 
-export const isLive = (chat: { time: number }) => Date.now() / 1000 - chat.time < 30
+export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 /** A thread's first message as a name, without the tags tools add to it. */
 export const chatTitle = (title?: string) => (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "Pasted text"

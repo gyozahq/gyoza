@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router"
 import { AgentPage } from "@/app/agent-page"
 import { AgentsPage } from "@/app/agents-page"
 import { AppSidebar } from "@/app/app-sidebar"
+import { Attention } from "@/app/attention"
 import { HomePage } from "@/app/home-page"
 import { KnowledgePage } from "@/app/knowledge-page"
 import { ProjectPage } from "@/app/project-page"
@@ -14,6 +15,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 export default function App() {
   return (
     <SidebarProvider className="h-full min-h-0">
+      <Attention />
       <AppSidebar />
       <SidebarInset className="min-w-0 overflow-hidden">
         <Routes>

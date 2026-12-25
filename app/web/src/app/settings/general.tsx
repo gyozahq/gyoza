@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useSyncExternalStore } from "react"
+import { useState, useSyncExternalStore } from "react"
 
+import { setPref, usePrefs } from "@/app/attention"
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
@@ -32,6 +33,8 @@ function watchTheme(changed: () => void) {
 export function General() {
   const chosen = () => localStorage.getItem("theme") ?? "system"
   const theme = useSyncExternalStore(watchTheme, chosen, chosen)
+  const prefs = usePrefs()
+  const [awakeNote, setAwakeNote] = useState("")
   const queries = useQueryClient()
   const credit = useQuery({ queryKey: ["credit"], queryFn: () => gyoza.credit() })
   const setCredit = useMutation({
@@ -53,6 +56,27 @@ export function General() {
         <Rows>
           <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={setTheme} /></Row>
         </Rows>
+      </Section>
+      <Section title="Threads">
+        <Rows>
+          <Row title="Notify when a thread finishes" about="A notice when a run ends and you have not opened that thread.">
+            <Switch aria-label="Notify when a thread finishes" checked={prefs.finished} onCheckedChange={(on) => setPref("finished", on)} />
+          </Row>
+          <Row title="Notify when a thread fails" about="A notice when a run stops with an error.">
+            <Switch aria-label="Notify when a thread fails" checked={prefs.failed} onCheckedChange={(on) => setPref("failed", on)} />
+          </Row>
+          <Row title="Notify when a thread needs an answer" about="A notice when a thread is waiting for you to reply or to run a plan.">
+            <Switch aria-label="Notify when a thread needs an answer" checked={prefs.waiting} onCheckedChange={(on) => setPref("waiting", on)} />
+          </Row>
+          <Row title="Keep this Mac awake while agents work" about="The Mac stays awake until every running thread has stopped.">
+            <Switch aria-label="Keep this Mac awake while agents work" checked={prefs.awake} onCheckedChange={(on) => {
+              setPref("awake", on)
+              setAwakeNote("")
+              if (on) void gyoza.keepAwake(true).then((ok) => { if (!ok) setAwakeNote("This window cannot keep the Mac awake. The setting is saved for the Mac app.") })
+            }} />
+          </Row>
+        </Rows>
+        {awakeNote && <p className="text-sm text-muted-foreground">{awakeNote}</p>}
       </Section>
       <Section title="Git">
         <Rows>
