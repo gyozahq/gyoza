@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "worktrees"
+COAUTHOR = "Co-authored-by: Gyoza <373429774+gyoza-cook[bot]@users.noreply.github.com>"
 
 
 def _git(folder: str | Path, *args: str, check: bool = True) -> str:
@@ -126,6 +127,20 @@ def conflicts(folder: str | Path) -> list[str]:
     return [p for p in _git(folder, "diff", "--name-only", "--diff-filter=U", "-z", check=False).split("\0") if p]
 
 
+def credit(folder: str | Path = ".", to: str = "") -> bool:
+    """Whether commits Gyoza writes name it as co-author; `to` turns it on or off for every project.
+    Kept in git's own settings, so one repo can differ."""
+    if to not in ("", "on", "off"):
+        raise SystemExit("Use on or off.")
+    if to:
+        _git(folder, "config", "--global", "gyoza.coauthor", "true" if to == "on" else "false")
+    return _git(folder, "config", "--type=bool", "gyoza.coauthor", check=False) != "false"
+
+
+def _credited(folder: str | Path) -> list[str]:
+    return ["--trailer", COAUTHOR] if credit(folder) else []
+
+
 def _merging(folder: str | Path) -> bool:
     return bool(_git(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False))
 
@@ -135,8 +150,13 @@ def _merge(folder: Path, ref: str, keep: bool = False) -> list[str]:
     undone, unless `keep` leaves its conflicts in place to be resolved."""
     if _merging(folder):
         raise SystemExit(f"{folder.name} has an unfinished merge; finish it first.")
+    before = _git(folder, "rev-parse", "HEAD")
     p = subprocess.run(["git", "-C", str(folder), "merge", "--no-edit", ref], capture_output=True, text=True, timeout=120)
     if not p.returncode:
+        # Only a merge commit made just now is Gyoza's own; a fast-forward brings in other people's.
+        if _git(folder, "rev-parse", "--verify", "-q", "HEAD^2", check=False) and _git(folder, "rev-parse", "HEAD^1") == before:
+            if trailer := _credited(folder):
+                _git(folder, "commit", "--amend", "--no-edit", *trailer)
         return []
     files = conflicts(folder)
     if _merging(folder) and not (files and keep):
@@ -161,7 +181,7 @@ def commit(folder: str, message: str) -> dict:
     _git(f, "add", "-A")
     if not _git(f, "diff", "--cached", "--name-only") and not _merging(f):
         raise SystemExit("Nothing to commit.")
-    _git(f, "commit", "-m", message or "Changes from Gyoza")
+    _git(f, "commit", "-m", message or "Changes from Gyoza", *_credited(f))
     return {"commit": _git(f, "rev-parse", "--short", "HEAD")}
 
 

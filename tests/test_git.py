@@ -51,6 +51,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     # Committed work shows since the branch the copy was made from, beside files that are not committed.
     git.commit(str(w), "Change a")
+    assert git._git(w, "log", "-1", "--format=%an%n%B").splitlines() == ["t", "Change a", "", git.COAUTHOR]
     (w / "new file.txt").write_text("x\n")
     seen = chat.changes(str(w))
     assert seen["branch"] == copy["branch"] and seen["base"] == "work" and [c["title"] for c in seen["commits"]] == ["Change a"]
@@ -71,7 +72,9 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     with pytest.raises(SystemExit, match="Still in conflict: a.txt"):
         git.commit(str(w), "Too early")
     (w / "a.txt").write_text("two and three\n")
+    run("config", "gyoza.coauthor", "false")
     head = git.commit(str(w), "Resolve a")["commit"]
+    assert git.COAUTHOR not in git._git(w, "log", "-1", "--format=%B")
     assert cli.main(["git", "merge", str(w)]) == 0
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"

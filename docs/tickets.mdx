@@ -31,6 +31,12 @@ stateDiagram-v2
 
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
 
+## Co-author
+
+Commits and merges Gyoza makes end with one line that shows it as co-author on GitHub. You stay the author. Commits an agent makes itself are not touched.
+
+Turn it off in **Settings, General**, or for one repo: `git config gyoza.coauthor false`.
+
 ## Run without the app
 
 `gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
