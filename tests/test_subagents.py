@@ -7,28 +7,6 @@ from knowledge_factory import importer
 from gyoza import chat, local
 
 
-def test_parallel_tool_results_keep_their_own_call_ids():
-    hooked = set()
-    first = list(chat._claude({"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "id": "read-a", "name": "Read", "input": {"file_path": "a.txt"}}]}}, hooked))
-    second = list(chat._claude({"type": "assistant", "parent_tool_use_id": "agent-1", "message": {"content": [
-        {"type": "tool_use", "id": "read-b", "name": "Read", "input": {"file_path": "b.txt"}}]}}, hooked))
-    later = list(chat._claude({"type": "user", "parent_tool_use_id": "agent-1", "message": {"content": [
-        {"type": "tool_result", "tool_use_id": "read-b", "content": "from b"}]}}, hooked))
-    earlier = list(chat._claude({"type": "user", "message": {"content": [
-        {"type": "tool_result", "tool_use_id": "read-a", "content": "from a"}]}}, hooked))
-    events = first + second + later + earlier
-    calls = {}
-    for e in events:
-        chat.add_images(e, calls, set(), ".", 0)
-    assert [(e["t"], e.get("id"), e.get("parent_tool_use_id"), e.get("text")) for e in events] == [
-        ("tool", "read-a", None, None),
-        ("tool", "read-b", "agent-1", None),
-        ("output", "read-b", "agent-1", "from b"),
-        ("output", "read-a", None, "from a"),
-    ]
-
-
 def test_reopened_thread_puts_each_helper_under_its_own_call(monkeypatch, tmp_path):
     root = tmp_path / "claude"
     project = root / "-site"

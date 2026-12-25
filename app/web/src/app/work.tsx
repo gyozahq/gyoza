@@ -12,8 +12,12 @@ const ICONS: Record<Kind, typeof WrenchIcon> = {
   read: FileTextIcon, edit: PencilIcon, run: TerminalIcon, search: SearchIcon, web: GlobeIcon, think: BrainIcon, note: MessageSquareIcon, other: WrenchIcon,
 }
 
-function StepLine({ step, running, open }: { step: Step; running?: boolean; open?: boolean }) {
-  if (isHelper(step) && step.t === "tool") return <Helper step={step} running={running} open={open} />
+type LineProps = { step: Step; running?: boolean; open?: boolean }
+
+const StepLine = (p: LineProps) =>
+  p.step.t === "tool" && isHelper(p.step) ? <Helper step={p.step} running={p.running} open={p.open} /> : <PlainStep {...p} />
+
+function PlainStep({ step, running, open }: LineProps) {
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
   const [shown, setShown] = useState(!!open)

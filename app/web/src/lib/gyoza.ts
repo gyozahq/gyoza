@@ -195,6 +195,7 @@ export const gyoza = {
   stop: (id: string) => bridge().invoke("stop", { id }),
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
+  commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
   /** A snapshot of the folder's files; the id is empty outside a repo. */
   checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
   rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),

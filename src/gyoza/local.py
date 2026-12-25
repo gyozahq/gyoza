@@ -25,6 +25,36 @@ TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("
 
 
 COPIES = Path.home() / ".gyoza" / "worktrees"  # threads that work in their own copy of a repo
+# Claude stores a slash command as tags; the person typed the name and any arguments.
+_COMMAND = re.compile(
+    r"<command-name>\s*(/?[^<]*?)\s*</command-name>"
+    r"(?:\s*<command-message>.*?</command-message>)?"
+    r"(?:\s*<command-args>(.*?)</command-args>)?",
+    re.S,
+)
+
+
+def command_said(text: str) -> str:
+    """A slash-command envelope as `/name` plus arguments, or empty if it is not one."""
+    if not (text or "").startswith("<command-"):
+        return ""
+    m = _COMMAND.search(text)
+    if not m:
+        return ""
+    name = (m.group(1) or "").strip()
+    if name and not name.startswith("/"):
+        name = "/" + name
+    args = (m.group(2) or "").strip()
+    return f"{name} {args}".strip()
+
+
+def person_said(text: str) -> str:
+    """The person's message. Command envelopes become `/name args`; tool notes are dropped."""
+    if text.startswith("<command-"):
+        return command_said(text)
+    if text.startswith(("<local-command", "Caveat:")):
+        return ""
+    return text
 
 
 def _project(cwd: str) -> bool:
@@ -71,8 +101,10 @@ def _head(path: Path, tool: str) -> dict | None:
                         title = text
             elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
                 cwd = cwd or d.get("cwd", "")
-                text = importer.clean(importer._text((d.get("message") or {}).get("content")))
-                if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+                raw = importer.clean(importer._text((d.get("message") or {}).get("content")))
+                text = person_said(raw)
+                # A bare command such as /clear says nothing about the thread, so it is not its title.
+                if text and (" " in text or not raw.startswith("<command-")):
                     title = text
     if not cwd:
         return None
@@ -342,6 +374,9 @@ def markdown(chat_id: str) -> dict:
     return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
 
 
+OUT = 4000  # characters of one tool's input text or output kept for the chat view
+
+
 def trim(v, n: int = OUT):
     """A tool input or output made safe and small enough to show: secrets removed, long text cut."""
     if isinstance(v, str):
@@ -434,10 +469,10 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
         msg, stamp = d.get("message") or {}, d.get("timestamp")
         content = msg.get("content")
         if d["type"] == "user":
-            text = importer.clean(importer._text(content))
+            text = person_said(importer.clean(importer._text(content)))
             blocks = content if isinstance(content, list) else []
             pics = images.inline([b for b in blocks if isinstance(b, dict) and b.get("type") == "image"])
-            if (text or pics) and not text.startswith(("<command-", "<local-command", "Caveat:")):
+            if text or pics:
                 out.append(_turn(stamp, text, d.get("cwd", ""), pics))
                 shown = images.known(out[-1]["images"])
                 continue

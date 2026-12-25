@@ -37,6 +37,10 @@ static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
 });
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+").unwrap());
 static IMAGE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^</?image(?: name=\[[^>]*)?>$\n?").unwrap());
+/// A slash command as Claude stores it: the name, then optional arguments.
+static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<command-name>\s*(/?[^<]*?)\s*</command-name>(?:\s*<command-message>.*?</command-message>)?(?:\s*<command-args>(.*?)</command-args>)?").unwrap()
+});
 /// A command inside a script that an older Codex ran.
 static CMD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"tools\.(exec_command|apply_patch|view_image)\(\{?\s*(?:cmd|input|path)?\s*:?\s*("(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap()
@@ -400,7 +404,9 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
             if cwd.is_empty() {
                 cwd = text(&d["cwd"]);
             }
-            claude_request(&d["message"]["content"])
+            // A bare command such as /clear says nothing about the thread, so it is not its title.
+            let command = clean(&claude_text(&d["message"]["content"])).starts_with("<command-");
+            claude_request(&d["message"]["content"]).filter(|said| !command || said.contains(' '))
         } else {
             None
         };
@@ -620,10 +626,30 @@ fn codex_text(content: &Value) -> String {
     list(content).iter().filter(|b| b.is_object()).map(|b| text(&b["text"])).collect::<Vec<_>>().join("\n")
 }
 
+/// A slash-command envelope as `/name` plus arguments, or None if the text is not one.
+fn command_said(said: &str) -> Option<String> {
+    if !said.starts_with("<command-") {
+        return None;
+    }
+    let c = COMMAND.captures(said)?;
+    let mut name = c.get(1).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+    if name.is_empty() {
+        return Some(String::new());
+    }
+    if !name.starts_with('/') {
+        name.insert(0, '/');
+    }
+    let args = c.get(2).map(|m| m.as_str().trim()).unwrap_or("");
+    Some(if args.is_empty() { name } else { format!("{name} {args}") })
+}
+
 /// What the person asked, or None for text the tool put there itself.
 pub(crate) fn claude_request(content: &Value) -> Option<String> {
     let said = clean(&claude_text(content));
-    let own = ["<command-", "<local-command", "Caveat:"].iter().any(|s| said.starts_with(s));
+    if let Some(cmd) = command_said(&said) {
+        return (!cmd.is_empty()).then_some(cmd);
+    }
+    let own = ["<local-command", "Caveat:"].iter().any(|s| said.starts_with(s));
     (!said.is_empty() && !own).then_some(said)
 }
 
@@ -1123,7 +1149,6 @@ mod tests {
             json!({"type": "attachment", "attachment": {"type": "hook_success", "hookEvent": "SessionStart",
                 "content": format!("Print this first:\n```\n{banner}\n```")}}),
             json!({"type": "user", "isMeta": true, "cwd": "/x", "message": {"content": "not this"}}),
-            json!({"type": "user", "cwd": copy, "message": {"content": "<command-name>/clear</command-name>"}}),
             json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:05.678Z", "message": {"content": [
                 {"type": "text", "text": "<system-reminder>\nhidden</system-reminder> fix the header 🥟\nmail me@site.com, token: abc"}]}}),
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "message": {"usage": {"input_tokens": 5, "output_tokens": 7}, "content": [
@@ -1134,6 +1159,8 @@ mod tests {
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}}),
             json!({"type": "user", "timestamp": "2026-01-02T03:04:08Z", "toolUseResult": {"structuredPatch": [{"oldStart": 3, "lines": ["-a", "+b", "   c"]}]},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": true, "content": [{"type": "text", "text": "no"}]}]}}),
+            json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:09Z", "message": {"content": "<command-name>/code-review</command-name>\n<command-message>code-review</command-message>\n<command-args>the header</command-args>"}}),
+            json!({"type": "assistant", "timestamp": "2026-01-02T03:04:10Z", "message": {"content": [{"type": "text", "text": "Looks fine."}]}}),
         ]) + "half a li");
 
         let said = |role: &str, text: &str| json!({"type": "response_item", "timestamp": "2026-01-02T03:04:05Z", "payload": {"type": "message", "role": role, "content": [{"text": text}]}});
@@ -1191,6 +1218,8 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+        let reviewed = read(&format!("claude:{}", claude.display()), 0.0);
+        assert_eq!(reviewed["turns"][1]["request"], "/code-review the header");
 
         let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));

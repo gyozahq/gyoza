@@ -163,7 +163,8 @@ fn keep_awake(on: bool) -> Result<bool, String> {
         return Ok(true);
     }
     let started = if cfg!(target_os = "macos") {
-        Command::new("caffeinate").args(["-dims"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        // It ends with this app, so a quit never leaves the Mac awake.
+        Command::new("caffeinate").args(["-is", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
     } else {
         Command::new("systemd-inhibit")
             .args(["--what=idle:sleep", "--who=Gyoza", "--why=Agents working", "--mode=block", "sleep", "infinity"])

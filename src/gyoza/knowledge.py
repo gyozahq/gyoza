@@ -93,37 +93,6 @@ def file_changes(store, scope: str, paths: list[str]) -> list[dict]:
             for p in paths if not p.startswith("proposals/")]
 
 
-def _changed(latest, prod) -> list[str]:
-    return sorted(p for p in set(latest.files) | set(prod.files)
-                  if not p.startswith("proposals/") and latest.files.get(p) != prod.files.get(p))
-
-
-def _waiting_here(org, store, who: str) -> list[dict]:
-    """What waits for this person's OK, when the factory has no waiting list of its own."""
-    from knowledge_factory.hub import PENDING, REVIEW, STAGING
-
-    scopes = ["org", *[f"team:{t}" for t in org.teams(who)], f"person:{who}", *[f"agent:{a}" for a in org.agents]]
-    out = []
-    for scope in scopes:
-        if who not in org.approvers(scope):
-            continue
-        latest, prod = store.kb(scope).pull(), _prod(store, scope)
-        if latest.commit is None or latest.commit == prod.commit:
-            continue
-        files = _changed(latest, prod)
-        test = json.loads(latest.files[PENDING]) if PENDING in latest.files else None
-        if test and not test.get("approved"):
-            out.append({"scope": scope, "kind": "test", "cases": len(test["fix"]) + len(test["rest"]),
-                        "tokens": test["estimate"], "files": files})
-        elif files:
-            why = json.loads(latest.files[REVIEW])["why"] if REVIEW in latest.files else ""
-            kb = store.kb(scope)
-            won = kb.version(STAGING) and kb.pull(STAGING).commit == latest.commit
-            out.append({"scope": scope, "kind": "live" if won or why else "untested",
-                        "files": files, "unjudged": why})
-    return out
-
-
 def memory_md(label: str, mem: dict) -> str:
     """One level's memory as a page a person can read."""
     p = mem.get("profile") or {}
@@ -340,7 +309,7 @@ def waiting() -> list[dict]:
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, _, me = _setup()
-    rows = people.waiting(org, store, me) if hasattr(people, "waiting") else _waiting_here(org, store, me)
+    rows = people.waiting(org, store, me)
     out = []
     for w in rows:
         try:
