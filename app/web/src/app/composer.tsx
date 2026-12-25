@@ -384,7 +384,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                   )}
                   {listed.map((c) => (
                     <DropdownMenuCheckboxItem key={c.name} checked={!off.includes(c.name)} onCheckedChange={(on) => toggleOff(c.name, on)}>
-                      <span className="flex flex-col">{c.name}<span className="text-xs text-muted-foreground">{c[tool === "codex" ? "codex" : "claude"] === "sign-in" ? "Needs sign-in" : c[tool === "codex" ? "codex" : "claude"] === "off" ? "Not connecting" : "On by default"}</span></span>
+                      <span className="flex flex-col">{c.name}<span className="text-xs text-muted-foreground">{c[tool === "codex" ? "codex" : "claude"] === "sign-in" ? "Needs sign-in" : c[tool === "codex" ? "codex" : "claude"] === "off" ? "Turned off in settings" : c[tool === "codex" ? "codex" : "claude"] === "failed" ? "Not connecting" : "On by default"}</span></span>
                     </DropdownMenuCheckboxItem>
                   ))}
                 </DropdownMenuGroup>

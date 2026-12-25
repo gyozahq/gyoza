@@ -56,7 +56,7 @@
       const grok = ms.find((m) => m.where === "cloud") || { name: "grok", seen: 0 };
       const planRow = (p) => row(`${PLANLOGO[p.tool]}${esc(p.name)}`, p.signed_in ? `${esc(cap(p.plan || "signed in"))} · ${p.models.map((m) => esc(m.name)).join(", ")}`
         : `Run <code>${p.tool === "codex" ? "codex login" : "claude"}</code> in a terminal to sign in.`, `<span class="sst ${p.signed_in ? "on" : ""}">${p.signed_in ? "Connected" : "Not connected"}</span>`);
-      const W = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]], ST = { on: "On", "sign-in": "Sign in", off: "Off" };
+      const W = [["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]], ST = { on: "On", "sign-in": "Sign in", off: "Off", failed: "Not connecting" };
       const custom = await json(["view", "providers"]).catch(() => []);
       const customRows = custom.length ? custom.map((p) => row(esc(p.name),
         `${esc(p.base_url)} · key from <code>${esc(p.env_key)}</code> · ${p.models.map((m) => esc(`Codex on ${p.id}/${m}`)).join(", ")}`,

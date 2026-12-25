@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -145,6 +146,7 @@ OWN_SERVERS = ("knowledge-factory", "gyoza-team")
 OWN_MCP = Path.home() / ".gyoza" / "own-mcp.json"
 SKIPPED = Path.home() / ".gyoza" / "skipped.json"  # by session, so a resume starts the same way
 OFF = Path.home() / ".gyoza" / "off.json"  # connectors left off, by session
+NAMES = Path.home() / ".gyoza" / "connector-names.json"  # Claude's own names, from the last listing
 MCP_TOOL = re.compile(r"^mcp__(.+?)__(.+)$")
 
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
@@ -200,18 +202,6 @@ def _claude_mcp(folder: str) -> dict:
     return servers
 
 
-def _write_mcp(servers: dict) -> str:
-    """A private MCP config file for one run. It can hold keys, so only the owner can read it."""
-    folder = Path.home() / ".gyoza"
-    folder.mkdir(parents=True, exist_ok=True)
-    fd, path = tempfile.mkstemp(prefix="mcp-", suffix=".json", dir=folder)
-    os.close(fd)
-    out = Path(path)
-    out.chmod(0o600)
-    out.write_text(json.dumps({"mcpServers": servers}))
-    return str(out)
-
-
 def _own_servers() -> str:
     """A connector file with only Gyoza's own two, copied from the person's Claude setup. It can hold keys,
     so only they can read it."""
@@ -222,9 +212,16 @@ def _own_servers() -> str:
     return str(OWN_MCP)
 
 
-def _kept(servers: dict, off: list[str]) -> dict:
+def _denied(folder: str, off: list[str]) -> str:
+    """Deny rules for every tool of the connectors left off. Claude loads everything else as usual."""
+    try:
+        listed = json.loads(NAMES.read_text())
+    except (OSError, ValueError):
+        listed = []
     drop = {_plain(x) for x in off if x}
-    return {k: v for k, v in servers.items() if _plain(k) not in drop}
+    names = [n for n in [*listed, *_claude_mcp(folder)] if _plain(n) in drop]
+    names += [x for x in off if x and _plain(x) not in {_plain(n) for n in names}]
+    return ",".join(dict.fromkeys(f"mcp__{re.sub(r'[^A-Za-z0-9_-]', '_', n)}__*" for n in names))
 
 
 def _codex_servers(folder: str) -> list[str]:
@@ -248,13 +245,9 @@ def _codex_key(name: str) -> str:
 def _codex_off(folder: str, off: list[str]) -> list[str]:
     """`-c mcp_servers.NAME.enabled=false` for each connector this thread leaves off."""
     drop = {_plain(x) for x in off if x}
-    names = [n for n in _codex_servers(folder) if _plain(n) in drop] or [x for x in off if x]
     flags: list[str] = []
-    seen: set[str] = set()
-    for name in names:
-        if name in seen:
-            continue
-        seen.add(name)
+    # Only servers Codex has: a flag for an unknown one makes it refuse its config.
+    for name in dict.fromkeys(n for n in _codex_servers(folder) if _plain(n) in drop):
         flags += ["-c", f"mcp_servers.{_codex_key(name)}.enabled=false"]
     return flags
 
@@ -333,14 +326,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += ["--settings", json.dumps(settings)]
     if claude_mode == "acceptEdits" and not report:
         head += ["--append-system-prompt", EDIT_NOTE]
-    if not report and off:
-        if "connectors" in (without or []):
-            servers = {k: v for k, v in _mcp_map(_read_json(Path.home() / ".claude.json")).items() if k in OWN_SERVERS}
-        else:
-            servers = _claude_mcp(folder)
-        head += ["--strict-mcp-config", "--mcp-config", _write_mcp(_kept(servers, off))]
-    elif not report and "connectors" in (without or []):
+    if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
+    if not report and off:
+        head += ["--disallowedTools", _denied(folder, off)]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
         if Path(a).parent.parent == PASTED:
@@ -937,7 +926,7 @@ def connectors() -> list[dict]:
 
     def run(*a: str) -> str:  # from home: Claude skips its check in folders it was not told to trust
         try:
-            return subprocess.run(a, capture_output=True, text=True, timeout=90, cwd=Path.home()).stdout
+            return subprocess.run(a, capture_output=True, text=True, timeout=90, cwd=Path.home(), env=_env()).stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
@@ -945,18 +934,190 @@ def connectors() -> list[dict]:
     for ln in run("claude", "mcp", "list").splitlines():
         m = re.match(r"^(.+?): .* - (.)\s*(.+)$", ln)
         if m:
-            st = "on" if "Connected" in m[3] else "sign-in" if "auth" in m[3].lower() else "off"
-            rows.setdefault(_plain(m[1]), {"name": _plain(m[1])})["claude"] = st
+            low = m[3].lower()
+            st = ("off" if "disabled" in low or "rejected" in low else "sign-in" if "auth" in low
+                  else "on" if "Connected" in m[3] else "failed")
+            row = rows.setdefault(_plain(m[1]), {"name": _plain(m[1])})
+            row["claude"] = st
+            row["claude_name"] = m[1].strip()  # the name the tool's own CLI uses
     try:
         cx = json.loads(run("codex", "mcp", "list", "--json") or "[]")
     except json.JSONDecodeError:
         cx = []
     for s in cx:
         st = "off" if not s.get("enabled") else "sign-in" if s.get("auth_status") == "not_logged_in" else "on"
-        rows.setdefault(_plain(s["name"]), {"name": _plain(s["name"])})["codex"] = st
+        row = rows.setdefault(_plain(s["name"]), {"name": _plain(s["name"])})
+        row["codex"] = st
+        row["codex_name"] = s["name"]
+    if claude_names := [r["claude_name"] for r in rows.values() if "claude_name" in r]:
+        NAMES.parent.mkdir(parents=True, exist_ok=True)
+        NAMES.write_text(json.dumps(claude_names))
     if "gyoza-team" in rows:
         rows["gyoza-team"]["cloud"] = "on"  # cloud agents reach the team through this one
     return sorted(rows.values(), key=lambda r: (-sum(v == "on" for k, v in r.items() if k != "name"), r["name"]))
+
+
+# Connector names the tools accept. Keys and headers never go on these commands.
+_CONNECTOR = re.compile(r"^[A-Za-z0-9][\w .:-]{0,78}$")
+_SECRET = re.compile(r"(?i)(authorization|bearer\s+\S+|api[_-]?key|token|secret|password)\s*[:=]?")
+_TOOLS = ("claude", "codex")
+
+
+def connector_argv(tool: str, action: str, name: str = "", target: str = "") -> list[str]:
+    """The `claude mcp` or `codex mcp` argv for one action. Never includes keys, headers or env values."""
+    if tool not in _TOOLS:
+        raise ValueError("claude or codex")
+    if action != "list" and not _CONNECTOR.match(name or ""):
+        raise ValueError("a connector name is letters, digits, dots, dashes or spaces")
+    if action == "add":
+        dest = (target or "").strip()
+        if not dest or "\n" in dest:
+            raise ValueError("an address or a command")
+        if dest.startswith(("http://", "https://")):
+            if tool == "claude":
+                return ["claude", "mcp", "add", "--scope", "user", "--transport", "http", name, dest]
+            return ["codex", "mcp", "add", name, "--url", dest]
+        cmd = shlex.split(dest)
+        if not cmd:
+            raise ValueError("an address or a command")
+        if tool == "claude":
+            return ["claude", "mcp", "add", "--scope", "user", name, "--", *cmd]
+        return ["codex", "mcp", "add", name, "--", *cmd]
+    if action == "remove":
+        return [tool, "mcp", "remove", name]
+    if action in ("on", "off"):
+        return [tool, "mcp", "enable" if action == "on" else "disable", name]
+    if action == "login":
+        return [tool, "mcp", "login", name]
+    raise ValueError("add, remove, on, off or login")
+
+
+def _safe_text(text: str) -> str:
+    """A short failure line with anything that looks like a key or token left out."""
+    line = next((ln.strip() for ln in reversed((text or "").splitlines()) if ln.strip()), "failed")
+    if _SECRET.search(line) or len(line) > 160:
+        return "The tool could not finish that."
+    return line
+
+
+def _mcp_run(argv: list[str], timeout: int = 90) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=Path.home(), env=_env())
+
+
+def _unsupported(tool: str, done: subprocess.CompletedProcess) -> bool:
+    """True when this CLI has no enable/disable subcommand, so a fallback is needed."""
+    out = f"{done.stdout}\n{done.stderr}"
+    if tool == "codex":
+        return done.returncode != 0 and "unrecognized subcommand" in out
+    low = out.lower()
+    return "unknown command" in low or ("usage: claude mcp" in low and "commands:" in low)
+
+
+def _rewrite(path: Path, text: str) -> None:
+    """Replaces a file in one step, readable only by its owner."""
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _claude_toggle(name: str, on: bool) -> None:
+    """Claude records on/off per folder. Write the same lists `/mcp` writes, without printing the file."""
+    path = Path.home() / ".claude.json"
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        data = {}  # any other read problem stops here, so the file is never replaced by a partial one
+    projects = data.setdefault("projects", {})
+    projects.setdefault(str(Path.home()), {})
+    for proj in projects.values():
+        if not isinstance(proj, dict):
+            continue
+        disabled = [x for x in (proj.get("disabledMcpServers") or []) if x != name]
+        if not on:
+            disabled.append(name)
+        proj["disabledMcpServers"] = disabled
+    _rewrite(path, json.dumps(data))
+
+
+def _codex_toggle(name: str, on: bool) -> None:
+    """Sets enabled on one Codex server. The file is not printed."""
+    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    path = folder / "config.toml"
+    text = path.read_text() if path.exists() else ""
+    header = f"[mcp_servers.{name}]"
+    flag = f"enabled = {'true' if on else 'false'}"
+    if header not in text:
+        raise ValueError("Codex does not have that connector.")
+    lines, out, in_sec, wrote = text.splitlines(), [], False, False
+    for ln in lines:
+        if ln.startswith("[") and in_sec:
+            if not wrote:
+                out.append(flag)
+                wrote = True
+            in_sec = False
+        if ln.strip() == header:
+            in_sec = True
+            out.append(ln)
+            continue
+        if in_sec and ln.split("=", 1)[0].strip() == "enabled":
+            if not wrote:
+                out.append(flag)
+                wrote = True
+            continue
+        out.append(ln)
+    if in_sec and not wrote:
+        out.append(flag)
+    _rewrite(path, "\n".join(out) + ("\n" if out else ""))
+
+
+def _cli_name(tool: str, name: str) -> str:
+    """The name that tool's CLI uses, which can differ from the short name on the Connectors page."""
+    key = re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", name).strip().lower().replace(" ", "-")
+    for row in connectors():
+        if name in (row["name"], row.get(f"{tool}_name")) or row["name"] == key:
+            return row.get(f"{tool}_name") or name
+    return name
+
+
+def manage_connectors(action: str, name: str, tools: str, target: str = "") -> dict:
+    """Add, remove, turn on or turn off a connector through each tool's own mcp command."""
+    chosen = list(_TOOLS) if tools == "both" else [tools]
+    if any(t not in _TOOLS for t in chosen) or not chosen:
+        raise ValueError("claude, codex or both")
+    errors = []
+    for tool in chosen:
+        argv = connector_argv(tool, action, name if action == "add" else _cli_name(tool, name), target)
+        try:
+            done = _mcp_run(argv)
+        except (OSError, subprocess.TimeoutExpired):
+            errors.append(f"{tool} could not finish that.")
+            continue
+        if action in ("on", "off") and _unsupported(tool, done):
+            try:
+                (_claude_toggle if tool == "claude" else _codex_toggle)(argv[-1], action == "on")
+            except (OSError, ValueError) as e:
+                errors.append(_safe_text(str(e)))
+            continue
+        if done.returncode:
+            errors.append(_safe_text(done.stderr or done.stdout))
+    if errors:
+        raise ValueError(errors[0] if len(errors) == 1 else "Could not update every plan.")
+    return {"ok": True}
+
+
+def login_connector(tool: str, name: str) -> dict:
+    """Runs the tool's own mcp login. The browser handles the sign-in. Keys and tokens are not copied out."""
+    argv = connector_argv(tool, "login", _cli_name(tool, name))
+    try:
+        done = _mcp_run(argv, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError("Sign-in did not finish.") from e
+    if done.returncode:
+        raise ValueError(_safe_text(done.stderr or done.stdout) or "Sign-in did not finish.")
+    return {"ok": True}
 
 
 def review(folder: str, tool: str, scope: str) -> dict:
