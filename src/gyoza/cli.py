@@ -294,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
             team.serve_http(int(argv[2]) if len(argv) > 2 else 8807)
         elif sub == ["mcp"]:
             team.serve_local()
+        elif sub == ["run"] and len(argv) == 3:  # started by a message to a local agent
+            team.work(argv[2])
         elif sub == ["add"] and len(argv) >= 3:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
@@ -417,16 +419,21 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
             p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
-            p.add_argument("--without", default="connectors", help='start a Claude thread without: rules,connectors ("" loads everything)')
+            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
             a = p.parse_args(rest)
             return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
+        if sub == "list" and "--short" in rest:  # one line per open ticket
+            for t in tk.all_tickets(next((x for x in rest if x != "--short"), "")):
+                if t["status"] != "done":
+                    print(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |"))
+            return 0
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

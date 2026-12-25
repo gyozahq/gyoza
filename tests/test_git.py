@@ -86,7 +86,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
 
 
-def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch):
+def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):
     repo, bins = tmp_path / "app", tmp_path / "bin"
     repo.mkdir()
     bins.mkdir()
@@ -171,10 +171,13 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
           {"type": "result", "subtype": "success", "usage": {"cache_creation_input_tokens": 7, "output_tokens": 2}},
           work=f"sleep 1; cp '{tickets.FILE}' '{seen}'")
     _, t, asked = run("claude")
-    assert "--strict-mcp-config" in asked  # a new ticket thread starts without outside connectors
+    assert "--strict-mcp-config" not in asked and "claudeMdExcludes" not in asked  # a ticket thread loads the whole setup
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "failed": False, "limit": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
+
+    capsys.readouterr()
+    assert cli.main(["tickets", "list", str(repo), "--short"]) == 0 and capsys.readouterr().out == "APP-1 | review | Fix the title\n"
 
     # A thread started without the person's rules and connectors says so, and a resume starts the same way.
     agent("claude", {"type": "system", "subtype": "init", "session_id": "lean"},

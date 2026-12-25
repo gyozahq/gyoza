@@ -41,6 +41,35 @@ Change twins together.
 - `stop`: end one.
 - `app_update`: check for or install a new app.
 
+## `app/ui/app.js`
+
+One file, split by `// ----------` comments. Search for a function name.
+
+| Section comment | Main functions |
+|---|---|
+| (top of file) | `kf`, `tk`, `th`, `json`, `redraw`, `agentState` |
+| Markdown | `md`, `fileLink` |
+| Sidebar | `loadSide`, `loadAgents`, `markLive`, `drawSide`, `drawMe`, `page`, `crumb` |
+| Knowledge factory | `levels`, `drawLevels`, `loadKnowledge`, `curatorPage` |
+| Team | `teamPage` |
+| Connections | `connections` |
+| Connectors | `connectorsPage`, `connectorList` |
+| Agents: every agent | `agentsPage` |
+| Usage | `usageReport`, `usedBy`, `usageHtml`, `usagePage`, `activity` |
+| Agents | `agent`, `newAgent` |
+| Projects and chats | `project`, `lead` |
+| Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
+| Reading a chat | `act`, `row`, `stepsHtml`, `chat` |
+| Home | `home` |
+| Talking to Claude Code or Codex | `fillModels` (model menu, Thread loads), `composer`, `stream`, `wire`, `startChat`, `newProject` |
+| Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
+| Run | `showRun` |
+| Empty state | `empty` |
+| Threads | `threadsPage` |
+| Router | `route` |
+| Updates | `checkApp`, `runUpdate`, `switcher` (Cmd+K) |
+| Gyoza agents react | pointer, poke and doze animations |
+
 ## Check it
 
 ```bash
