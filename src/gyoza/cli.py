@@ -397,6 +397,17 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
         return 0
+    if argv[:1] == ["thread"]:
+        from . import local
+
+        if len(argv) < 3 or not all("=" in a for a in argv[2:]):
+            print("usage: gyoza thread <id> title=<name> pinned=on archived=on (an empty value undoes it)", file=sys.stderr)
+            return 2
+        try:
+            print(json.dumps(local.mark(argv[1], **dict(a.split("=", 1) for a in argv[2:]))))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
+        return 0
     if argv[:1] == ["tickets"]:
         from . import tickets as tk
 

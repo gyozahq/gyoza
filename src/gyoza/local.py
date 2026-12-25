@@ -4,7 +4,9 @@ grouped by the project folder they ran in. Nothing leaves the machine.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -16,6 +18,7 @@ from knowledge_factory.sync import START
 from . import images, tickets
 
 ADDED = Path.home() / ".gyoza" / "projects.jsonl"
+MARKS = Path.home() / ".gyoza" / "threads.json"  # names, pins and archiving, by thread id
 FILES = ("CLAUDE.local.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.md")
 OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent workspaces, not the person's projects
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
@@ -77,6 +80,43 @@ def _head(path: Path, tool: str) -> dict | None:
             "time": path.stat().st_mtime}
 
 
+def marks() -> dict:
+    """What the person set on threads: {thread id: {"title", "pinned", "archived"}}. Unset ones are left out."""
+    try:
+        return json.loads(MARKS.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _file(chat_id: str) -> Path | None:
+    """The chat file a thread id names, only if it is one of the tools' chat files."""
+    p = Path(chat_id.partition(":")[2])
+    ours = any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT))
+    return p if ours and ".." not in p.parts and p.is_file() else None
+
+
+def mark(chat_id: str, **changes: str) -> dict:
+    """Renames (title), pins (pinned) or archives (archived) a thread; an empty value undoes it.
+    Only Gyoza's own file is written, never the chat."""
+    if not _file(chat_id):
+        raise ValueError(f"no such thread: {chat_id}")
+    if unknown := set(changes) - {"title", "pinned", "archived"}:
+        raise ValueError(f"a thread has a title, pinned and archived, not {', '.join(unknown)}")
+    MARKS.parent.mkdir(parents=True, exist_ok=True)
+    with MARKS.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        every = json.loads(MARKS.read_text()) if MARKS.exists() else {}  # a broken file is not written over
+        one = every.pop(chat_id, {})
+        for key, value in changes.items():
+            one[key] = " ".join(value.split())[:120] if key == "title" else value == "on"
+        if one := {k: v for k, v in one.items() if v}:
+            every[chat_id] = one
+        new = MARKS.with_suffix(".new")
+        new.write_text(json.dumps(every, indent=1))
+        os.replace(new, MARKS)
+    return one
+
+
 def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     """Every Claude Code and Codex chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
@@ -86,7 +126,8 @@ def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     else:
         found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
-    return sorted(out, key=lambda c: -c["time"])
+    marked = marks()
+    return sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
 
 
 def _added() -> set[str]:
@@ -114,7 +155,15 @@ def live() -> list[dict]:
 def projects(days: int | None = 60) -> list[dict]:
     """Project folders with their chats, most recently used first."""
     by: dict[str, list] = {}
-    for c in chats(days):
+    found = chats(days)
+    if days is not None:  # a pinned thread stays listed however old it is
+        seen = {c["id"] for c in found}
+        for chat_id, m in marks().items():
+            if m.get("pinned") and not m.get("archived") and chat_id not in seen and (p := _file(chat_id)):
+                if (h := _head(p, chat_id.partition(":")[0])) and _project(h["cwd"]):
+                    found.append({**h, **m})
+        found.sort(key=lambda c: -c["time"])
+    for c in found:
         by.setdefault(_home_of(c["cwd"]), []).append(c)
     folders = _added() | {t["project"] for t in tickets.all_tickets()}
     for folder in sorted(folders - by.keys()):
@@ -127,15 +176,15 @@ def projects(days: int | None = 60) -> list[dict]:
 def chat(chat_id: str, since: float = 0) -> dict:
     """One chat in full: each request with the agent's replies and the tools it used.
     A file that has not changed after `since` is not read again."""
-    tool, _, path = chat_id.partition(":")
-    p = Path(path)
-    if not p.exists() or not any(root in p.parents for root in (importer.ROOT, importer.CODEX_ROOT)):
+    tool = chat_id.partition(":")[0]
+    if not (p := _file(chat_id)):
         return {"id": chat_id, "turns": []}
     changed = p.stat().st_mtime  # taken before reading, so a write during the read is seen next time
     if changed <= since:
         return {"id": chat_id, "time": changed, "same": True}
     turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
-    return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
+    return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem),
+            **marks().get(chat_id, {})}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
