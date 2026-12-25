@@ -25,6 +25,36 @@ TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("
 
 
 COPIES = Path.home() / ".gyoza" / "worktrees"  # threads that work in their own copy of a repo
+# Claude stores a slash command as tags; the person typed the name and any arguments.
+_COMMAND = re.compile(
+    r"<command-name>\s*(/?[^<]*?)\s*</command-name>"
+    r"(?:\s*<command-message>.*?</command-message>)?"
+    r"(?:\s*<command-args>(.*?)</command-args>)?",
+    re.S,
+)
+
+
+def command_said(text: str) -> str:
+    """A slash-command envelope as `/name` plus arguments, or empty if it is not one."""
+    if not (text or "").startswith("<command-"):
+        return ""
+    m = _COMMAND.search(text)
+    if not m:
+        return ""
+    name = (m.group(1) or "").strip()
+    if name and not name.startswith("/"):
+        name = "/" + name
+    args = (m.group(2) or "").strip()
+    return f"{name} {args}".strip()
+
+
+def person_said(text: str) -> str:
+    """The person's message. Command envelopes become `/name args`; tool notes are dropped."""
+    if text.startswith("<command-"):
+        return command_said(text)
+    if text.startswith(("<local-command", "Caveat:")):
+        return ""
+    return text
 
 
 def _project(cwd: str) -> bool:
@@ -71,13 +101,16 @@ def _head(path: Path, tool: str) -> dict | None:
                         title = text
             elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
                 cwd = cwd or d.get("cwd", "")
-                text = importer.clean(importer._text((d.get("message") or {}).get("content")))
-                if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+                raw = importer.clean(importer._text((d.get("message") or {}).get("content")))
+                text = person_said(raw)
+                # A bare command such as /clear says nothing about the thread, so it is not its title.
+                if text and (" " in text or not raw.startswith("<command-")):
                     title = text
     if not cwd:
         return None
+    at = path.stat().st_mtime
     return {"id": f"{tool}:{path}", "tool": tool, "cwd": cwd, "title": title.splitlines()[0][:120] if title else "(no message)",
-            "time": path.stat().st_mtime}
+            "time": at, "state": state(path, tool, at)}
 
 
 def marks() -> dict:
@@ -145,11 +178,146 @@ def remember_project(folder: Path) -> None:
 
 
 LIVE = 30  # seconds after its last write that a chat still counts as running
+STUCK = 3600  # the same, while a tool call has no result yet; after this it counts as stopped
+# user records nothing replies to: an interrupt, and what a local command printed
+QUIET = ("[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>")
+ASKS = ("AskUserQuestion", "ask_user_question", "ExitPlanMode")  # tools that wait for the person
 
 
 def live() -> list[dict]:
     """The chats being written right now, whoever started them."""
-    return chats(1, time.time() - LIVE)
+    return [c for c in chats(1, time.time() - STUCK) if c.get("state") == "live"]
+
+
+def _tail(path: Path) -> list[dict]:
+    """The last records of a chat file, enough to see how the latest turn ended."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            if size > 65536:
+                f.seek(size - 65536)
+                f.readline()
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    out = []
+    for line in raw.splitlines()[-120:]:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def _asked(text: str) -> bool:
+    return text.strip().endswith("?")
+
+
+def _claude_said(d: dict) -> str:
+    content = (d.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def _claude_end(records: list[dict]) -> tuple[str, bool]:
+    """How a Claude chat's latest turn ended, and whether the file holds that end."""
+    pending: dict[str, bool] = {}
+    last_text, last_user, plan, ended, closed = "", "", False, "", False
+    unread = False  # a message or tool result the agent has not replied to yet
+    for d in records:
+        kind = d.get("type")
+        if kind == "assistant" and not d.get("isSidechain"):
+            for b in (d.get("message") or {}).get("content") or []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use":
+                    pending[str(b.get("id") or "")] = b.get("name") in ASKS
+                    unread = False
+                elif b.get("type") == "text" and (x := str(b.get("text") or "").strip()):
+                    last_text, ended, closed, unread = x, "", False, False
+            if d.get("error"):  # after the text, which is the error message itself
+                ended, closed = "failed", True
+        elif kind == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+            content = (d.get("message") or {}).get("content")
+            results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
+            if results:
+                unread = True
+                for b in results:
+                    pending.pop(str(b.get("tool_use_id") or ""), None)
+            else:
+                last_user = _claude_said(d)
+                plan = d.get("permissionMode") == "plan"
+                last_text, ended, closed, unread = "", "", False, not last_user.startswith(QUIET)
+                pending.clear()
+        elif kind == "result":
+            ended = "failed" if d.get("is_error") or d.get("subtype") not in (None, "success") else "done"
+            closed = True
+    if any(pending.values()):
+        return "waiting", True
+    if (pending or unread) and not closed:
+        return "running", False
+    if ended != "failed" and (_asked(last_text) or (plan and ended == "done")):
+        return "waiting", True
+    if ended:
+        return ended, closed
+    if last_text:
+        return "done", False
+    return ("failed" if last_user else "done"), False
+
+
+def _codex_end(records: list[dict]) -> tuple[str, bool]:
+    """How a Codex chat's latest turn ended, and whether the file holds that end."""
+    last_text, last_user, ended, closed = "", "", "", False
+    pending: set[str] = set()
+    unread = False
+    for d in records:
+        p = d.get("payload") or {}
+        kind = p.get("type")
+        if d.get("type") == "response_item" and kind == "message" and p.get("role") in ("user", "assistant"):
+            text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)).strip()
+            if p["role"] == "user" and text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                last_user, last_text, ended, closed = text, "", "", False
+                unread = not text.startswith(QUIET)
+                pending.clear()
+            elif p["role"] == "assistant" and text:
+                last_text, ended, closed, unread = text, "", False, False
+        elif d.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
+            pending.add(str(p.get("call_id") or ""))
+            unread = False
+        elif d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
+            pending.discard(str(p.get("call_id") or ""))
+            unread = True
+        elif d.get("type") == "event_msg" and kind == "turn_aborted":
+            pending.clear()
+            unread = False
+        elif d.get("type") == "event_msg" and kind == "task_complete":
+            ended, closed = ("failed" if p.get("error") else "done"), True
+        elif d.get("type") in ("turn.failed", "error") or kind in ("turn.failed", "error"):
+            ended, closed = "failed", True
+    if (pending or unread) and not closed:
+        return "running", False
+    if ended != "failed" and _asked(last_text):
+        return "waiting", True
+    if ended:
+        return ended, closed
+    if last_text:
+        return "done", False
+    return ("failed" if last_user else "done"), False
+
+
+def state(path: Path, tool: str, at: float) -> str:
+    """Whether a thread is running, finished, failed, or waiting for an answer."""
+    ended, closed = _codex_end(_tail(path)) if tool == "codex" else _claude_end(_tail(path))
+    if ended == "waiting" or closed:
+        return ended
+    if ended == "running":
+        return "live" if time.time() - at < STUCK else "failed"
+    if time.time() - at < LIVE:
+        return "live"
+    return ended
 
 
 def projects(days: int | None = 60) -> list[dict]:
@@ -187,8 +355,56 @@ def chat(chat_id: str, since: float = 0) -> dict:
     if changed <= since:
         return {"id": chat_id, "time": changed, "same": True}
     turns = _codex_turns(p) if tool == "codex" else _claude_turns(p)
+    (_attach_codex_helpers if tool == "codex" else _attach_claude_helpers)(p, turns)
     return {"id": chat_id, "tool": tool, "time": changed, "turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem),
             **marks().get(chat_id, {})}
+
+
+def _plain(v) -> str:
+    """One tool input as a short line of text."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for key in ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description"):
+            if v.get(key):
+                return _plain(v[key])
+        return " ".join(_plain(x) for x in v.values() if x not in (None, "", [], {}))
+    if isinstance(v, list):
+        return " ".join(_plain(x) for x in v)
+    return "" if v is None else str(v)
+
+
+def markdown(chat_id: str) -> dict:
+    """A thread as a Markdown file: each request, the tools that ran, and the reply as it was written."""
+    c = chat(chat_id)
+    turns = c.get("turns") or []
+    title = (c.get("title") or (turns[0]["request"] if turns else "") or "Thread").splitlines()[0][:80]
+    who = "Codex" if c.get("tool") == "codex" else "Claude"
+    lines = [f"# {title}", ""]
+    for t in turns:
+        lines += ["## You", "", t.get("request") or "", ""]
+        steps = t.get("steps") or []
+        last = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("t") == "text"), -1)
+        work = [s for i, s in enumerate(steps) if i != last]
+        reply = steps[last]["text"] if last >= 0 else ""
+        if work:
+            lines += [f"## {who}", "", "Work:", ""]
+            for s in work:
+                if s.get("t") == "tool":
+                    bit = _plain(s.get("input")).splitlines()[0][:160] if s.get("input") else ""
+                    lines.append(f"- {s.get('name') or 'tool'}{': ' + bit if bit else ''}")
+                    if s.get("out"):
+                        lines += ["", "```", str(s["out"]).rstrip(), "```", ""]
+                elif s.get("text"):
+                    lines += [s["text"], ""]
+            if lines[-1] != "":
+                lines.append("")
+        if reply:
+            if not work:
+                lines += [f"## {who}", ""]
+            lines += [reply, ""]
+    name = re.sub(r"[^\w.-]+", "-", title).strip("-") or "thread"
+    return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
@@ -264,9 +480,9 @@ def split_setup(text: str, hooked: set[str]) -> tuple[str, str]:
     return ("\n".join(copied), "\n".join(lines[end:]).strip()) if copied else ("", text)
 
 
-def _claude_turns(path: Path) -> list[dict]:
+def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
     """Each person message with what the agent did after it, in order: its text, thinking and tool calls
-    (input, output, and for edits the changed lines)."""
+    (input, output, and for edits the changed lines). A helper's own file is all sidechain records."""
     out: list[dict] = []
     calls: dict[str, dict] = {}
     hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
@@ -281,15 +497,15 @@ def _claude_turns(path: Path) -> list[dict]:
         if a.get("hookEvent") == "SessionStart":
             c = a.get("content") or ""
             hooked |= hook_lines("\n".join(map(str, c)) if isinstance(c, list) else c)
-        if d.get("isSidechain") or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
+        if (d.get("isSidechain") and not sidechain) or d.get("isMeta") or d.get("type") not in ("user", "assistant"):
             continue
         msg, stamp = d.get("message") or {}, d.get("timestamp")
         content = msg.get("content")
         if d["type"] == "user":
-            text = importer.clean(importer._text(content))
+            text = person_said(importer.clean(importer._text(content)))
             blocks = content if isinstance(content, list) else []
             pics = images.inline([b for b in blocks if isinstance(b, dict) and b.get("type") == "image"])
-            if (text or pics) and not text.startswith(("<command-", "<local-command", "Caveat:")):
+            if text or pics:
                 out.append(_turn(stamp, text, d.get("cwd", ""), pics))
                 shown = images.known(out[-1]["images"])
                 continue
@@ -304,6 +520,8 @@ def _claude_turns(path: Path) -> list[dict]:
                 r = d.get("toolUseResult")
                 if isinstance(r, dict) and r.get("structuredPatch"):
                     k["patch"] = trim([ln for h in r["structuredPatch"] for ln in [f"@@ {h.get('oldStart', '')}"] + h.get("lines", [])][:400], 400)
+                if isinstance(r, dict) and r.get("agentId"):
+                    k["agent"] = r["agentId"]
         elif out:
             t = out[-1]
             t["end"] = stamp or t["end"]
@@ -321,6 +539,8 @@ def _claude_turns(path: Path) -> list[dict]:
                     t["steps"].append({"t": "think", "text": x})
                 elif b.get("type") == "tool_use":
                     k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
+                    if b.get("id"):
+                        k["id"] = b["id"]
                     calls[b.get("id")] = k
                     t["steps"].append(k)
             if u := msg.get("usage"):
@@ -401,6 +621,15 @@ def _codex_turns(path: Path) -> list[dict]:
                               "error": it.get("status") == "failed"})
             elif k == "ImageView":
                 steps.append({"t": "tool", "name": "view image", "input": {"path": str(it.get("path", "")).removeprefix("file://")}})
+            elif k == "CollabAgentToolCall" and it.get("tool") == "spawn_agent":
+                prompt = it.get("prompt") or ""
+                kids = it.get("receiver_thread_ids") or []
+                spawn = {"t": "tool", "name": "spawn_agent", "input": trim({"description": prompt, "prompt": prompt} if prompt else {})}
+                if kids:
+                    spawn["child"] = kids[0]
+                steps.append(spawn)
+            if len(steps) > had and it.get("id"):
+                steps[-1]["id"] = it["id"]
             if len(steps) > had:
                 _add_images(steps[-1], t, it.get("result"), stamp, shown)
             if k == "ImageView":  # shown even if the file is older than this turn
@@ -427,6 +656,9 @@ def _codex_turns(path: Path) -> list[dict]:
                     args["command"] = args["command"][-1]
                 if p.get("name") not in ("wait",):
                     found = [{"t": "tool", "name": p.get("name", "?"), "input": trim(args if isinstance(args, dict) else {"input": raw})}]
+            if p.get("call_id"):
+                for one in found:
+                    one["id"] = p["call_id"]
             steps += found
             calls[p.get("call_id")] = found
         elif not items and d.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
@@ -435,7 +667,80 @@ def _codex_turns(path: Path) -> list[dict]:
             if found := calls.get(p.get("call_id")):
                 found[-1]["out"] = trim(text)
                 _add_images(found[-1], t, o, stamp, shown)
+                if found[-1].get("name") == "spawn_agent":
+                    try:
+                        got = json.loads(text) if isinstance(text, str) else o
+                    except json.JSONDecodeError:
+                        got = {}
+                    if isinstance(got, dict) and (got.get("agent_id") or got.get("thread_id")):
+                        found[-1]["child"] = got.get("agent_id") or got.get("thread_id")
     return _finish(out)
+
+
+def _tools(steps: list) -> list[dict]:
+    """Every tool step, including those nested under a helper."""
+    out = []
+    for s in steps:
+        if s.get("t") == "tool":
+            out.append(s)
+            out += _tools(s.get("steps") or [])
+    return out
+
+
+def _attach_claude_helpers(path: Path, turns: list[dict]) -> None:
+    """Puts each helper's own trace under the Agent call that started it."""
+    folder = path.with_suffix("") / "subagents"
+    if not folder.is_dir():
+        return
+    traces: dict[str, list] = {}
+    by_call: dict[str, list] = {}
+    for trace in sorted(folder.glob("agent-*.jsonl")):
+        agent = trace.stem.removeprefix("agent-")
+        steps = [s for t in _claude_turns(trace, sidechain=True) for s in t["steps"]]
+        traces[agent] = steps
+        meta = {}
+        side = trace.with_name(trace.stem + ".meta.json")
+        if side.is_file():
+            try:
+                meta = json.loads(side.read_text())
+            except (OSError, ValueError):
+                meta = {}
+        if call := meta.get("toolUseId"):
+            by_call[call] = steps
+    known = {id(s): s for t in turns for s in _tools(t["steps"])}
+    for steps in traces.values():
+        known.update({id(s): s for s in _tools(steps)})
+    for s in known.values():
+        kids = by_call.get(s.get("id")) or traces.get(s.get("agent") or "")
+        if kids is not None:
+            s["steps"] = kids
+        s.pop("agent", None)
+
+
+def _codex_file(thread: str) -> Path | None:
+    """The rollout whose name ends with this thread id."""
+    hits = list(importer.CODEX_ROOT.glob(f"*/*/*/*{thread}.jsonl"))
+    return hits[0] if hits else None
+
+
+def _attach_codex_helpers(path: Path, turns: list[dict], seen: set | None = None) -> None:
+    """Puts each spawned Codex thread's steps under the spawn_agent call."""
+    seen = seen if seen is not None else {path}
+    for s in [x for t in turns for x in _tools(t["steps"])]:
+        child = s.pop("child", None)
+        if s.get("name") != "spawn_agent" or not child:
+            continue
+        other = _codex_file(str(child))
+        if not other or other in seen:
+            continue
+        seen.add(other)
+        nested = _codex_turns(other)
+        _attach_codex_helpers(other, nested, seen)
+        s["steps"] = [step for t in nested for step in t["steps"]]
+        if not s.get("out"):
+            last = next((x.get("text") for t in reversed(nested) for x in reversed(t["steps"]) if x.get("t") == "text"), "")
+            if last:
+                s["out"] = last
 
 
 def noticed(session: str) -> dict:

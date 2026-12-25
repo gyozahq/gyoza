@@ -1,7 +1,9 @@
 import { ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
+import { Link } from "react-router"
 
-import { fileTitle, useLearning, useLevels, whereName } from "@/app/knowledge/data"
+import { findFile, useLearning, useLevels, whereName } from "@/app/knowledge/data"
+import { Lines } from "@/app/knowledge/diff"
 import { From, Loaded, Nothing, Remove, Wrong } from "@/app/knowledge/parts"
 import { Rows, Section } from "@/app/page"
 import { Badge } from "@/components/ui/badge"
@@ -10,68 +12,84 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import { ago, type Change, type Learning, type Level } from "@/lib/gyoza"
 
-type Lesson = {
-  key: string; at: number; text: string; state?: "In use" | "Still being tried" | "Removed" | "Noticed"
-  where?: string; chats: string[]; remove?: { scope: string; path: string; title: string }
+const VERB = { saved: "Updated", proposed: "Suggested a change to", deleted: "Removed", remembered: "Remembered" } as const
+
+function fileHref(scope: string, path: string) {
+  return `/knowledge?tab=everything&scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`
 }
 
-const VERB = { saved: "Updated", proposed: "Suggested a change to", deleted: "Removed" } as const
-
-function fromChange(c: Change, levels: Level[]): Lesson {
-  const base = { key: `${c.at}/${c.scope}/${c.item}`, at: c.at, where: whereName(c.scope), chats: c.evidence ?? [] }
-  if (c.kind === "remembered") return { ...base, text: c.item, state: "In use" }
-  const file = levels.find((l) => l.scope === c.scope)?.files.find((f) => f.path === c.item)
-  const title = fileTitle(c.item)
+function Entry({ change, levels }: { change: Change; levels: Level[] }) {
+  const file = change.kind === "remembered" ? undefined : findFile(levels, change.scope, change.item)
   const trying = file?.status === "untested"
-  return {
-    ...base,
-    text: c.reason || `${VERB[c.kind]} “${title}”.`,
-    state: c.kind === "deleted" ? "Removed" : c.kind === "proposed" || trying ? "Still being tried" : file ? "In use" : undefined,
-    remove: trying ? { scope: c.scope, path: c.item, title } : undefined,
-  }
+  const state = change.kind === "deleted" ? "Removed" : change.kind === "proposed" || trying ? "Still being tried" : file ? "In use" : undefined
+  return (
+    <Item size="sm" className="rounded-none">
+      <ItemContent className="min-w-0 gap-2">
+        <ItemTitle className="line-clamp-none w-full font-normal break-words">
+          {VERB[change.kind]}{" "}
+          {change.kind === "remembered" ? `“${change.item}”` : file
+            ? <Link to={fileHref(change.scope, change.item)} className="font-mono text-xs underline underline-offset-4">{change.item}</Link>
+            : <span className="font-mono text-xs">{change.item}</span>}
+        </ItemTitle>
+        {change.reason && <p className="text-sm text-muted-foreground">{change.reason}</p>}
+        {change.before != null && change.after != null
+          ? <Lines before={change.before} after={change.after} />
+          : change.kind !== "remembered" && (
+            <p className="text-xs text-muted-foreground">The earlier text of this change is not kept. The log keeps the file, the reason, and the chats it came from.</p>
+          )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {state && <Badge variant="outline" className={state === "In use" ? "text-good" : "text-muted-foreground"}>{state}</Badge>}
+          <span>{ago(change.at)} · {whereName(change.scope)}</span>
+          {(change.evidence ?? []).slice(0, 3).map((c) => <From key={c} chat={c} />)}
+          <span className="ml-auto" />
+          {trying && file && <Remove scope={change.scope} path={change.item} title={change.item} />}
+          <Wrong about={change.reason || change.item} where={whereName(change.scope)} />
+        </div>
+      </ItemContent>
+    </Item>
+  )
 }
 
-/** Lessons, then the things noticed in chats that are not a lesson yet, newest first. */
-function lessons({ changes, noticed }: Learning, levels: Level[]): Lesson[] {
+/** Lessons as a history of files changed, then chats that were noticed but not yet a lesson. */
+function history({ changes, noticed }: Learning) {
   const used = new Set(changes.flatMap((c) => c.evidence ?? []))
-  return [
-    ...changes.map((c) => fromChange(c, levels)),
-    ...noticed.filter((n) => n.first && !used.has(n.chat)).map((n) => ({
-      key: `noticed/${n.chat}`, at: n.at, text: n.first, state: "Noticed" as const, chats: [n.chat],
-    })),
-  ].sort((a, b) => b.at - a.at)
+  return { changes, noticed: noticed.filter((n) => n.first && !used.has(n.chat)) }
 }
 
 export function Learned() {
   const learning = useLearning()
   const levels = useLevels()
   const [shown, setShown] = useState(20)
-  const all = learning.data ? lessons(learning.data, levels.data ?? []) : []
+  const all = learning.data ? history(learning.data) : { changes: [], noticed: [] }
   const runs = [...(learning.data?.runs ?? [])].reverse()
+  const empty = !all.changes.length && !all.noticed.length
 
   return (
     <Loaded view={learning} what="what Gyoza learned">
-      {!all.length && <Nothing title="Nothing new in the last two weeks" about="Chat as usual. What Gyoza notices shows up here." />}
-      {!!all.length && (
+      {empty && <Nothing title="Nothing new in the last two weeks" about="Chat as usual. What Gyoza notices shows up here." />}
+      {!!all.changes.length && (
         <Rows>
-          {all.slice(0, shown).map((l) => (
-            <Item key={l.key} size="sm" className="rounded-none">
-              <ItemContent className="min-w-0 gap-1.5">
-                <ItemTitle className="line-clamp-none w-full font-normal break-words">{l.text}</ItemTitle>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  {l.state && <Badge variant="outline" className={l.state === "In use" ? "text-good" : "text-muted-foreground"}>{l.state}</Badge>}
-                  <span>{ago(l.at)}{l.where && ` · ${l.where}`}</span>
-                  {l.chats.slice(0, 3).map((c) => <From key={c} chat={c} />)}
-                  <span className="ml-auto" />
-                  {l.remove && <Remove {...l.remove} />}
-                  <Wrong about={l.text} where={l.where ?? "chat"} />
-                </div>
-              </ItemContent>
-            </Item>
-          ))}
+          {all.changes.slice(0, shown).map((c) => <Entry key={`${c.at}/${c.scope}/${c.item}`} change={c} levels={levels.data ?? []} />)}
         </Rows>
       )}
-      {all.length > shown && <Button variant="ghost" size="sm" className="self-center" onClick={() => setShown(shown + 20)}>Show older</Button>}
+      {all.changes.length > shown && <Button variant="ghost" size="sm" className="self-center" onClick={() => setShown(shown + 20)}>Show older</Button>}
+      {!!all.noticed.length && (
+        <Section title="Noticed, not yet a lesson">
+          <Rows>
+            {all.noticed.map((n) => (
+              <Item key={n.chat} size="sm" className="rounded-none">
+                <ItemContent className="min-w-0 gap-1.5">
+                  <ItemTitle className="line-clamp-none w-full font-normal break-words">{n.first}</ItemTitle>
+                  <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+                    <span>{ago(n.at)}</span>
+                    <From chat={n.chat} />
+                  </div>
+                </ItemContent>
+              </Item>
+            ))}
+          </Rows>
+        </Section>
+      )}
       {!!runs.length && (
         <Collapsible>
           <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="text-muted-foreground aria-expanded:[&>svg]:rotate-90" />}>

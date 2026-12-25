@@ -3,10 +3,12 @@
 Each message runs the real CLI, so the chat is saved where that tool always saves it, the knowledge
 factory reads it like any other chat, and the folder's instruction files give the agent what Gyoza knows.
 Prints one JSON event per line while the agent works:
-  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "name", "input"}  {"t": "output", "text"}
+  {"t": "session", "id"}  {"t": "setup", "text"}  {"t": "text", "text"}  {"t": "tool", "id", "name", "input"}  {"t": "output", "id", "text"}
   (text, tool and output also carry "images": paths of the pictures to show with them)
+  tool, output and a helper's own text also carry "parent_tool_use_id" when a subagent produced them
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
+  One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
 """
 
 from __future__ import annotations
@@ -32,6 +34,41 @@ from . import images
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
+
+# List prices in US dollars per million tokens: input, 5 minute cache write, 1 hour cache write,
+# cache read, output. Same Claude rates as app/src-tauri/src/usage.rs, so a live reply matches a reopened one.
+PRICES = {
+    "claude-fable-5-2": (8.0, 10.0, 16.0, 0.20, 40.0),
+    "claude-fable-5-1": (10.0, 12.5, 20.0, 0.25, 50.0),
+    "claude-fable-5": (10.0, 12.5, 20.0, 1.0, 50.0),
+    "claude-opus-5-6": (4.0, 5.0, 8.0, 0.20, 20.0),
+    "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
+    "claude-opus-5": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-opus-4-8": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-sonnet-5-6": (2.0, 2.5, 4.0, 0.10, 10.0),
+    "claude-sonnet-5-5": (2.0, 2.5, 4.0, 0.10, 10.0),
+    "claude-sonnet-5": (2.0, 2.5, 4.0, 0.20, 10.0),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
+    "claude-haiku-4-5": (1.0, 1.25, 2.0, 0.10, 5.0),
+}
+
+
+def reply_cost(model: str, usage: dict) -> float | None:
+    """This reply's cost at list price, from the tokens in its result usage. None for a model without a known price."""
+    name = (model or "").split("[", 1)[0]
+    if len(name) > 9 and name[-9] == "-" and name[-8:].isdigit():
+        name = name[:-9]
+    rates = PRICES.get(name)
+    if not rates:
+        return None
+    write = int(usage.get("cache_creation_input_tokens", 0) or 0)
+    hour = int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0) or 0)
+    tokens = (int(usage.get("input_tokens", 0) or 0), write - hour, hour,
+              int(usage.get("cache_read_input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0))
+    prompt = sum(tokens[:4])
+    if name == "claude-haiku-5-5" and prompt > 100_000:
+        rates = tuple(x * 5.0 for x in rates)
+    return round(sum(t * r for t, r in zip(tokens, rates)) / 1e6, 4)
 
 
 def _own(name: str) -> bool:
@@ -186,10 +223,11 @@ def models() -> list[dict]:
         st = json.loads(run("claude", "auth", "status") or "{}")
     except json.JSONDecodeError:
         st = {}
+    claude_efforts = ["low", "medium", "high", "xhigh", "max"]
     out.append({"tool": "claude", "name": "Claude", "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
-                "models": [{"id": m, "name": m.title()} for m in ("opus", "sonnet", "haiku", "fable")],
-                "efforts": ["low", "medium", "high", "xhigh", "max"]})
+                "models": [{"id": m, "name": m.title(), "efforts": claude_efforts} for m in ("opus", "sonnet", "haiku", "fable")],
+                "efforts": claude_efforts})
     status = run("codex", "login", "status")
     try:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
@@ -277,9 +315,17 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
         LIMITS.write_text(json.dumps(d))
 
 
+def _under(ev: dict, parent) -> dict:
+    """Marks an event that a helper produced, so the page can put it under that helper's call."""
+    if parent:
+        ev["parent_tool_use_id"] = parent
+    return ev
+
+
 def _claude(d: dict, hooked: set[str]):
     """Events for one line of Claude's output. `hooked` holds session-start hook lines until the first reply."""
     t = d.get("type")
+    parent = d.get("parent_tool_use_id")
     if t == "assistant" and d.get("error"):  # the CLI's own message about a failed request
         yield {"t": "error", "text": _short(importer._text((d.get("message") or {}).get("content")) or d["error"])}
         return
@@ -295,41 +341,97 @@ def _claude(d: dict, hooked: set[str]):
                 setup, text = split_setup(b["text"], hooked)
                 hooked.clear()
                 if setup:
-                    yield {"t": "setup", "text": setup}
+                    yield _under({"t": "setup", "text": setup}, parent)
                 if text:
-                    yield {"t": "text", "text": text}
+                    yield _under({"t": "text", "text": text}, parent)
             elif b.get("type") == "tool_use":
-                yield {"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}
+                yield _under({"t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": trim(b.get("input") or {})}, parent)
             elif b.get("type") == "tool_result":
                 c = b.get("content")
-                yield {"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
-                       "error": bool(b.get("is_error")), "result": c}
+                yield _under({"t": "output", "id": b.get("tool_use_id"), "text": trim(importer._text(c) if not isinstance(c, str) else c),
+                              "error": bool(b.get("is_error")), "result": c}, parent)
     elif t == "result":
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
             yield {"t": "error", "text": _short(d["result"])}
+        model = next(iter(d.get("modelUsage") or {}), "")
         yield {"t": "done", "ok": d.get("subtype") == "success" and not d.get("is_error"), "ms": d.get("duration_ms", 0),
                "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
                           "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0),
                           "cache_write": u.get("cache_creation_input_tokens", 0)},
-               "value_usd": round(d.get("total_cost_usd") or 0, 4), "model": next(iter(d.get("modelUsage") or {}), "")}
+               "value_usd": reply_cost(model, u), "model": model}
 
 
-def _codex(d: dict):
+def _codex_parent(d: dict, it: dict, state: dict):
+    """The spawn call a child thread belongs to, if this event is that child's."""
+    thread = d.get("thread_id") or it.get("thread_id") or ""
+    session = state.get("session") or ""
+    if thread and session and thread != session:
+        return state.get("kids", {}).get(thread)
+    return None
+
+
+def _codex_spawn(it: dict, state: dict):
+    """A Codex spawn_agent call: remember each child thread, and show the helper as a tool."""
+    kids = state.setdefault("kids", {})
+    for child in it.get("receiver_thread_ids") or []:
+        kids[child] = it.get("id")
+    prompt = it.get("prompt") or ""
+    return {"t": "tool", "id": it.get("id"), "name": "spawn_agent",
+            "input": trim({"description": prompt, "prompt": prompt} if prompt else {"tool": "spawn_agent"})}
+
+
+def _codex_spawn_out(it: dict) -> dict:
+    """The spawn's result: each child's last message, or that it is still running."""
+    bits, running = [], False
+    for child, st in (it.get("agents_states") or {}).items():
+        status, message = (st.get("status"), st.get("message")) if isinstance(st, dict) else (st, None)
+        if status in ("running", "pending_init", "in_progress"):
+            running = True
+        if message:
+            bits.append(str(message))
+        elif status:
+            bits.append(f"{child}: {status}")
+    text = "\n".join(bits) or (it.get("status") or "")
+    ev = {"t": "output", "id": it.get("id"), "text": trim(text), "error": it.get("status") in ("failed", "interrupted")}
+    if running or (not bits and it.get("status") in ("in_progress", "completed", None)):
+        ev["running"] = True  # spawn_agent often completes as soon as the child exists
+    return ev
+
+
+def _codex(d: dict, state: dict | None = None):
+    state = state if state is not None else {}
     t, it = d.get("type"), d.get("item") or {}
     kind = it.get("type")
+    parent = _codex_parent(d, it, state)
     if t == "thread.started":
+        state["session"] = d.get("thread_id", "")
         yield {"t": "session", "id": d.get("thread_id", "")}
     elif t == "item.started" and kind == "command_execution":
-        yield {"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}
+        yield _under({"t": "tool", "id": it.get("id"), "name": "shell", "input": {"command": trim(it.get("command", ""))}}, parent)
     elif t == "item.completed" and kind == "command_execution":
-        yield {"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
-               "error": it.get("exit_code") not in (0, None)}
+        yield _under({"t": "output", "id": it.get("id"), "text": trim(it.get("aggregated_output", "") or f"exit {it.get('exit_code', '')}"),
+                      "error": it.get("exit_code") not in (0, None)}, parent)
     elif t == "item.completed" and kind == "agent_message" and it.get("text", "").strip():
-        yield {"t": "text", "text": it["text"]}
+        yield _under({"t": "text", "text": it["text"]}, parent)
+    elif t == "item.started" and kind == "collab_tool_call" and it.get("tool") == "spawn_agent":
+        state.setdefault("spawned", set()).add(it.get("id"))
+        yield _codex_spawn(it, state)
+    elif t == "item.completed" and kind == "collab_tool_call" and it.get("tool") == "spawn_agent":
+        if it.get("id") not in state.setdefault("spawned", set()):
+            state["spawned"].add(it.get("id"))
+            yield _codex_spawn(it, state)
+        out = _codex_spawn_out(it)
+        if not out.pop("running", False):
+            yield out
+    elif t == "item.completed" and kind == "sub_agent_activity" and it.get("kind") in ("completed", "interrupted"):
+        child = it.get("agent_thread_id")
+        if call := state.get("kids", {}).get(child):
+            yield {"t": "output", "id": call, "text": "", "error": it.get("kind") == "interrupted"}
     elif t == "item.completed" and kind in ("file_change", "mcp_tool_call", "web_search"):
-        yield {"t": "tool", "name": kind.replace("_", " "), "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
-               "result": it.get("result")}
+        yield _under({"t": "tool", "id": it.get("id"), "name": kind.replace("_", " "),
+                      "input": trim({k: v for k, v in it.items() if k not in ("id", "type")}),
+                      "result": it.get("result")}, parent)
     elif t == "turn.completed":
         u = d.get("usage") or {}
         yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
@@ -348,9 +450,23 @@ def saved(tool: str, session: str) -> str:
     return f"{tool}:{hits[0]}" if hits else ""
 
 
+def _add_done(done: dict | None, ev: dict) -> dict:
+    """Adds one result to the run. Tokens, time and cost add up, and a failure stays."""
+    if done is None:
+        return ev
+    a, b = done.get("tokens") or {}, ev.get("tokens") or {}
+    keys = set(a) | set(b)
+    costs = [x["value_usd"] for x in (done, ev) if x.get("value_usd")]
+    out = {**ev, "ok": done["ok"] and ev["ok"], "tokens": {k: a.get(k, 0) + b.get(k, 0) for k in keys},
+           "value_usd": round(sum(costs), 4) if costs else None, "model": ev.get("model") or done.get("model", "")}
+    if "ms" in done or "ms" in ev:
+        out["ms"] = done.get("ms", 0) + ev.get("ms", 0)
+    return out
+
+
 def add_images(ev: dict, calls: dict, shown: set, folder: str, start: float) -> None:
     """Puts the images to show on one live event. `calls` keeps each tool call's input until its output comes."""
-    call, result = ev.pop("id", None), ev.pop("result", None)
+    call, result = ev.get("id"), ev.pop("result", None)
     if ev["t"] == "text":
         ev["images"] = images.written(ev["text"], folder, start, time.time())
     elif ev["t"] == "tool" and call:
@@ -413,7 +529,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     # Stop from the window ends this process; take the agent down with it.
     signal.signal(signal.SIGTERM, lambda *_: (p.terminate(), sys.exit(143)))
     hooked: set[str] = set()
-    parse = _codex if tool == "codex" else lambda d: _claude(d, hooked)
+    kids: dict = {}
+    parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
     for line in p.stdout:
@@ -436,7 +553,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                     SKIPPED.parent.mkdir(parents=True, exist_ok=True)
                     SKIPPED.write_text(json.dumps({**_skipped(), session: without}))
             if ev["t"] == "done":
-                done = ev
+                done = _add_done(done, ev)
                 continue
             if ev["t"] == "error":
                 if ev["text"] == error:
@@ -452,11 +569,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         err = (p.stderr.read() or "").strip().splitlines()
         print(json.dumps({"t": "error", "text": err[-1] if err else f"{tool} stopped (exit {code})"}), file=out, flush=True)
     done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
-    if done["ok"]:
-        _keep_limit(tool, None)
-    elif limit:
+    if limit:
+        done["ok"] = False
         done["limit"] = limit["text"]
         _keep_limit(tool, limit)
+    elif done["ok"]:
+        _keep_limit(tool, None)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     done["start"], done["without"] = started, without
@@ -469,40 +587,52 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     return 0 if code == 0 else 1
 
 
-def changes(folder: str, limit: int = 400_000) -> dict:
-    """What changed in a folder: the files and one diff, new files included. On a branch that is everything
-    since it left its base, committed or not, with its commits; elsewhere only what is not committed."""
+def changes(folder: str, limit: int = 400_000, commit: str = "") -> dict:
+    """What changed in a folder: uncommitted files and the branch's commits. On a branch that is everything
+    since it left its base; elsewhere only what is not committed. `commit` returns only that commit."""
     from . import git as repo_git
 
-    f =Path(folder).expanduser()
+    f = Path(folder).expanduser()
     git = lambda *a: subprocess.run(["git", "-C", str(f), "-c", "core.quotePath=false", *a], capture_output=True, text=True, timeout=20)  # noqa: E731
     if git("rev-parse", "--is-inside-work-tree").returncode:
         return {"git": False, "files": [], "diff": ""}
+    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
+    branch = repo_git.branch_start(f) if git("rev-parse", "HEAD").returncode == 0 else {}
+    commits = branch.get("commits") or []  # the branch's own work
+    history = commits or (repo_git.log(f) if git("rev-parse", "HEAD").returncode == 0 else [])
+    meta = {"git": True, "branch": git("branch", "--show-current").stdout.strip(),
+            "base": branch.get("base", ""), "commits": commits, "history": history, "ahead": branch.get("ahead", 0),
+            "behind": branch.get("behind", 0), "copy": copy, "conflicts": repo_git.conflicts(f),
+            "into": repo_git.base(f) if copy else "", "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
+            "remote": bool(git("remote").stdout.strip())}
+    if commit:
+        one = repo_git.commit_diff(f, commit, limit)
+        return {**meta, "files": [{**x, "committed": True} for x in one["files"]], "diff": one["diff"],
+                "pending": "", "cut": one["cut"]}
     files = []
     entries = iter(git("status", "--porcelain=v1", "-uall", "-z").stdout.split("\0"))
     for e in entries:
         if e:
-            files.append({"status": e[:2].strip(), "path": e[3:], "committed": False})
+            row = {"status": repo_git.letter(e[:2]), "path": e[3:], "committed": False}
             if e[0] in "RC":
-                next(entries, None)  # the old name of a renamed file
-    diff, branch = "", {}
+                row["from"] = next(entries, "")  # the old name of a renamed file
+            files.append(row)
+    diff, pending = "", ""
     if git("rev-parse", "HEAD").returncode == 0:
-        branch = repo_git.branch_start(f)
         since = branch.get("start") or "HEAD"
-        diff = git("diff", since, "--no-color", "--no-ext-diff").stdout
-        pending = {x["path"] for x in files}
-        files += [{"status": "", "path": p, "committed": True} for p in
-                  git("diff", since, "--name-only", "-z").stdout.split("\0") if p and p not in pending]
+        diff = git("diff", since, "--no-color", "--no-ext-diff", "-M").stdout
+        pending = git("diff", "HEAD", "--no-color", "--no-ext-diff", "-M").stdout
+        held = {x["path"] for x in files}
+        files += [{**x, "committed": True} for x in repo_git.names(f, since) if x["path"] not in held]
     for x in files:  # new files, shown without touching git's index
-        if x["status"] == "??" and len(diff) < limit:
-            diff += git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
-    copy = repo_git.is_copy(f)  # `base` is where the branch started, `into` is what a merge goes to
-    return {"git": True, "branch": git("branch", "--show-current").stdout.strip(), "files": files,
-            "base": branch.get("base", ""), "commits": branch.get("commits", []),
-            "diff": diff[:limit], "cut": len(diff) > limit, "copy": copy,
-            "conflicts": repo_git.conflicts(f), "into": repo_git.base(f) if copy else "",
-            "repo": str(repo_git.main_repo(f) or f) if copy else str(f),
-            "remote": bool(git("remote").stdout.strip())}
+        if x["status"] == "A" and not (f / x["path"]).is_dir() and git("ls-files", "--error-unmatch", "--", x["path"]).returncode:
+            extra = git("diff", "--no-index", "--no-color", "/dev/null", x["path"]).stdout
+            if len(diff) < limit:
+                diff += extra
+            if len(pending) < limit:
+                pending += extra
+    return {**meta, "files": files, "diff": diff[:limit], "pending": pending[:limit],
+            "cut": len(diff) > limit or len(pending) > limit}
 
 
 def connectors() -> list[dict]:

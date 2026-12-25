@@ -2,55 +2,70 @@
 type Channel = { onmessage: (line: string) => void }
 type Bridge = {
   core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel }
-  event?: { listen: (name: string, on: (e: { payload?: { paths?: string[] } }) => void) => Promise<() => void> } // desktop only
+  event?: { listen: (name: string, on: (e: { payload?: unknown }) => void) => Promise<() => void> } // desktop only
 }
 
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; pinned?: boolean; archived?: boolean }
+export type ChatState = "live" | "done" | "failed" | "waiting"
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
-  | { t: "text" | "think"; text: string }
-  | { t: "tool"; name: string; input: Record<string, unknown> }
+  | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
+  | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
+      out?: string; error?: boolean; steps?: Step[] }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
   | { kind: "lead"; status: "ok" | "failed"; note: string }
-  | { kind: "worker"; title: string; status: "done" | "failed" | "waiting" | "sent back"; result: string; prompt?: string; seconds: number }
+  | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
 )
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
-export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[]; efforts: string[] }
+export type PlanModel = { id: string; name: string; efforts?: string[] }
+export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
+export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
+  threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
+  history?: TicketThread[]
 }
-export type KnowledgeFile = { path: string; status: "production" | "untested"; content: string }
+export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
+export type KnowledgeFile = {
+  path: string; status: "production" | "untested"; content: string; about?: string
+  lines?: number; loads?: Loads
+}
+export type MemoryFile = { path: string; lines: number; content: string; loads: Loads }
 export type Level = {
   scope: string; label: string; files: KnowledgeFile[]
   memory: {
-    profile: { preferences?: string[] }
-    facts: { content: string }[]
-    episodes: { situation: string; tried: string; outcome: string }[]
-    notes: { text: string; evidence?: string[] }[]
+    profile: { preferences?: string[]; context?: string[] }
+    facts: { id?: string; content: string; evidence?: string[] }[]
+    episodes: { id?: string; situation: string; tried: string; outcome: string; evidence?: string[] }[]
+    notes: { id?: string; text: string; by?: string; at?: string; evidence?: string[] }[]
   }
+  memory_file?: MemoryFile
 }
 export type Change = {
   at: number; kind: "saved" | "proposed" | "deleted" | "remembered"; item: string; scope: string; reason?: string; evidence?: string[]
+  before?: string | null; after?: string | null; kept?: string[]
 }
 export type Learning = {
   changes: Change[]
   noticed: { chat: string; at: number; count: number; first: string }[]
   runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
 }
+export type TextChange = { path: string; before: string; after: string }
 export type Waiting = {
   scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
+  changes?: TextChange[]
 }
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
@@ -83,13 +98,19 @@ export type Week = { week: string; conversations: number; with_signals: number; 
 export type Event =
   | Step
   | { t: "session"; id: string }
-  | { t: "knowledge" | "setup" | "output" | "error"; text: string }
+  | { t: "knowledge" | "setup" | "error"; text: string }
+  | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
   | { t: "done"; ok: boolean; chat?: string; limit?: string }
+export type FileChange = { path: string; status: string; committed: boolean; from?: string }
+export type Commit = { id: string; title: string; author: string; time: number }
 export type Changes = {
-  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean; diff: string
-  files: { path: string; status: string; committed: boolean }[]
-  commits: { id: string; title: string }[]
+  git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean
+  diff: string; pending: string
+  files: FileChange[]
+  commits: Commit[]
+  history?: Commit[]
+  ahead: number; behind: number
   conflicts: string[]
 }
 export type Script = { name: string; cmd: string }
@@ -120,6 +141,7 @@ export const gyoza = {
   canPickFolder: () => "__TAURI_INTERNALS__" in window, // the folder picker is only in the desktop app
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string) => bridge().invoke("threads_read", { id, since: 0 }) as Promise<Thread>,
+  markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
   markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),
@@ -174,6 +196,7 @@ export const gyoza = {
   stop: (id: string) => bridge().invoke("stop", { id }),
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
+  commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
   /** A snapshot of the folder's files; the id is empty outside a repo. */
   checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
   rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),
@@ -190,17 +213,50 @@ export const gyoza = {
       : null,
   /** Files dropped on the desktop window. Returns how to stop listening. */
   onDrop(on: (paths: string[]) => void) {
-    const listening = tauri().event?.listen("tauri://drag-drop", (e) => on(e.payload?.paths ?? []))
+    const listening = tauri().event?.listen("tauri://drag-drop", (e) => {
+      const paths = e.payload && typeof e.payload === "object" && "paths" in e.payload ? (e.payload as { paths?: string[] }).paths : []
+      on(paths ?? [])
+    })
     return () => void listening?.then((off) => off())
   },
-  async notify(title: string, body: string) {
+  /** Desktop or browser notice. `thread` is opened when the notice is clicked. */
+  async notify(title: string, body: string, thread?: string) {
     try {
-      const allowed =
-        (await bridge().invoke("plugin:notification|is_permission_granted")) ||
-        (await bridge().invoke("plugin:notification|request_permission")) === "granted"
-      if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body } })
-    } catch { /* a browser has no notifications here */ }
+      if ("__TAURI_INTERNALS__" in window) {
+        const allowed =
+          (await bridge().invoke("plugin:notification|is_permission_granted")) ||
+          (await bridge().invoke("plugin:notification|request_permission")) === "granted"
+        if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body, extra: thread ? { thread } : {} } })
+        return
+      }
+      if (!("Notification" in window)) return
+      const allowed = Notification.permission === "granted" || (await Notification.requestPermission()) === "granted"
+      if (!allowed) return
+      const notice = new Notification(title, { body })
+      notice.onclick = () => {
+        window.focus()
+        if (thread) dispatchEvent(new CustomEvent("open-thread", { detail: thread }))
+      }
+    } catch { /* notifications are off, or this window cannot show them */ }
   },
+  /** Opens a thread when a desktop notification for it is clicked. */
+  onOpenThread(on: (id: string) => void) {
+    const listening = tauri().event?.listen("open-thread", (e) => {
+      if (typeof e.payload === "string" && e.payload) on(e.payload)
+    })
+    const fromBrowser = (e: globalThis.Event) => {
+      const id = (e as CustomEvent<string>).detail
+      if (id) on(id)
+    }
+    addEventListener("open-thread", fromBrowser)
+    return () => {
+      void listening?.then((off) => off())
+      removeEventListener("open-thread", fromBrowser)
+    }
+  },
+  /** Keeps the Mac awake while agents work. False when this window cannot do that. */
+  keepAwake: (on: boolean) =>
+    "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
     without: string[]; browser: boolean; files: string[]
@@ -213,7 +269,9 @@ export const gyoza = {
     ]
     return stream("chat", o.run, args, on)
   },
-  changes: (folder: string) => run<Changes>("view", "changes", folder),
+  files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
+  changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
+  file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
   pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
@@ -228,7 +286,7 @@ export function ago(seconds: number) {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
 }
 
-export const isLive = (chat: { time: number }) => Date.now() / 1000 - chat.time < 30
+export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 /** A thread's first message as a name, without the tags tools add to it. */
 export const chatTitle = (title?: string) => (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "Pasted text"

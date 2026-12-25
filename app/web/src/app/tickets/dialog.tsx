@@ -4,11 +4,14 @@ import { useRef, useState } from "react"
 import { useNavigate } from "react-router"
 
 import { threadPath, usePlans } from "@/app/data"
-import { STATUS, ticketModel, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
+import { ToolLogo } from "@/app/marks"
+import { Rows } from "@/app/page"
+import { STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Textarea } from "@/components/ui/textarea"
 import { gyoza, type Ticket, type Tool } from "@/lib/gyoza"
 
@@ -33,6 +36,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
   const navigate = useNavigate()
   const start = useStartTicket()
   const thread = useTicketThread()(ticket)
+  const threads = ticketThreads(ticket)
   const plans = usePlans()
   const [title, setTitle] = useState(ticket.title)
   const [body, setBody] = useState(ticket.body)
@@ -84,6 +88,20 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <Pick label="Model" value={model} options={models} onChange={(m) => save.mutate({ model: m })} />
         </div>
         {ticket.note && <p className="text-sm text-wait">{ticket.note}</p>}
+        {threads.length > 0 && (
+          <Rows>
+            {[...threads].reverse().map((item, n) => (
+              <Item key={item.chat} size="sm" className="flex-nowrap rounded-none text-left"
+                render={<button type="button" onClick={() => { saveText(); navigate(threadPath({ id: item.chat })) }} />}>
+                <ItemMedia variant="icon"><ToolLogo tool={item.agent === "codex" ? "codex" : "claude"} /></ItemMedia>
+                <ItemContent className="min-w-0">
+                  <ItemTitle className="font-normal">{item.agent === "codex" ? "Codex" : "Claude Code"}</ItemTitle>
+                  <ItemDescription>{n === 0 ? "Current thread" : "Earlier thread"}</ItemDescription>
+                </ItemContent>
+              </Item>
+            ))}
+          </Rows>
+        )}
         {(save.isError || run.isError) && (
           <p className="text-sm text-destructive">{run.isError ? "Gyoza could not start this ticket. Its project needs to be a git repo." : "Gyoza could not save that change."}</p>
         )}

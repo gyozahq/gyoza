@@ -1,12 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { BookOpenIcon, BotIcon, ChevronRightIcon, FolderIcon, HouseIcon, MessagesSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { Search } from "@/app/search"
+import { format, useChord, useShortcut } from "@/app/shortcuts"
 import { inOrder, ThreadMenu } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -75,23 +77,14 @@ export function AppSidebar() {
   const at = decodeURIComponent(pathname)
   const [searching, setSearching] = useState(false)
   const [adding, setAdding] = useState(false)
-
-  useEffect(() => {
-    const keys: Record<string, () => void> = {
-      k: () => setSearching(true), n: () => navigate("/"), ",": () => navigate("/settings"), "[": () => navigate(-1), "]": () => navigate(1),
-    }
-    const press = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !keys[e.key]) return
-      e.preventDefault()
-      keys[e.key]()
-    }
-    addEventListener("keydown", press)
-    return () => removeEventListener("keydown", press)
-  }, [navigate])
+  const searchKeys = useChord("search")
+  useShortcut("search", () => setSearching(true))
 
   // Every pinned thread, then the newest few.
   const chats = inOrder(recent(projects.data))
-  const listed = [...chats.filter((c) => c.pinned), ...chats.filter((c) => !c.pinned).slice(0, 6)]
+  const needs = useNeeds()
+  const marked = chats.filter((c) => needs[c.id])
+  const listed = [...marked, ...chats.filter((c) => c.pinned && !needs[c.id]), ...chats.filter((c) => !c.pinned && !needs[c.id]).slice(0, 6)]
 
   return (
     <Sidebar>
@@ -104,7 +97,7 @@ export function AppSidebar() {
           <PlusIcon /> New thread
         </Button>
         <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setSearching(true)}>
-          <SearchIcon /> Search <Kbd className="ml-auto">⌘K</Kbd>
+          <SearchIcon /> Search <Kbd className="ml-auto">{format(searchKeys)}</Kbd>
         </Button>
       </SidebarHeader>
       <SidebarContent className="gap-0 scrollbar-thin">
@@ -143,18 +136,21 @@ export function AppSidebar() {
         <Group name="Recent threads">
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.data && !listed.length && <p className="px-2 text-xs text-muted-foreground">Start one from Home.</p>}
-          {listed.map((c) => (
+          {listed.map((c) => {
+            const need = needOf(c, at.startsWith("/thread/") ? decodeURIComponent(at.slice("/thread/".length)) : "")
+            return (
             <SidebarMenuItem key={c.id}>
               <SidebarMenuButton isActive={at === `/thread/${c.id}`} className="pr-10" render={<Link to={threadPath(c)} />}>
                 {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
                 <span>{chatTitle(c.title)}</span>
               </SidebarMenuButton>
-              <SidebarMenuBadge className="font-normal text-muted-foreground group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0">
-                {ago(c.time)}
+              <SidebarMenuBadge className={cn("font-normal group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-aria-expanded/menu-item:opacity-0", need ? needClass(need) : "text-muted-foreground")}>
+                {need ? needWords(need) : ago(c.time)}
               </SidebarMenuBadge>
               <ThreadMenu chat={c} trigger={<SidebarMenuAction showOnHover />} />
             </SidebarMenuItem>
-          ))}
+            )
+          })}
         </Group>
 
         <Group name="Projects" action={

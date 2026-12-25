@@ -3,12 +3,14 @@ title: Threads and projects
 ---
 
 - A **thread** is one Claude Code or Codex chat, read from the files those tools write. Gyoza keeps no second copy.
+- A turn started with a slash command is shown as that command, for example `/code-review the header`.
 - A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
 - A chat in a ticket's copy counts under the original repo.
 - Temporary and Gyoza folders are left out, except ticket and thread copies.
 - **My threads** shows the last 60 days. **Show older** adds all dates, including projects with only older threads. In one project's list, it adds that project's older threads.
 - `⌘K` and 3 or more characters searches what was said, across all dates.
 - A chat written in the last 30 seconds shows **live**.
+- A thread that finished, failed, or is waiting for an answer since you last opened it is marked **Finished**, **Failed** or **Waiting**. Opening the thread clears the mark.
 
 ## Rename, pin, archive
 
@@ -19,6 +21,7 @@ Use **⋯** on a thread's row or in its header.
 - **Archive** takes it out of the thread lists and the `⌘K` names. Find it under **Threads → Archived** and choose **Bring back**. Searching what was said still finds it.
 - These are kept in `~/.gyoza/threads.json`. The Claude Code and Codex chat files are never changed, so those tools show their own names.
 - From a terminal: `gyoza thread <id> title="New name" pinned=on archived=on`. An empty value undoes one.
+- **Save** in the thread header writes the thread as Markdown: each request, the tools that ran, and the reply. From a terminal: `gyoza view markdown <id>`.
 
 ## A message, to merge
 

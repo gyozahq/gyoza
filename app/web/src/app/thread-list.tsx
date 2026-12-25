@@ -3,6 +3,7 @@ import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, PencilIcon, PinIcon, Pin
 import { useState } from "react"
 import { Link } from "react-router"
 
+import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { threadPath } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
@@ -76,6 +77,8 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
 
 function ThreadRow({ chat, project }: { chat: Chat; project?: string }) {
   const used = useUsed().data?.chats[chat.id]
+  const need = needOf(chat, "")
+  useNeeds()
   return (
     <div className="group/row relative flex items-center">
       <Item size="sm" className="flex-nowrap rounded-none pr-11" render={<Link to={threadPath(chat)} />}>
@@ -85,6 +88,7 @@ function ThreadRow({ chat, project }: { chat: Chat; project?: string }) {
           {chat.pinned && <PinIcon className="size-3" aria-label="Pinned" />}
           {used && <span title="Tokens used, and their cost at API prices">{usedText(used)}</span>}
           {project && <span className="max-w-32 truncate">{project}</span>}
+          {need && <span className={needClass(need)}>{needWords(need)}</span>}
           {isLive(chat) ? <Spinner /> : <span className="w-7 text-right">{ago(chat.time)}</span>}
         </ItemActions>
       </Item>

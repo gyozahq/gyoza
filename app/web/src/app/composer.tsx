@@ -1,16 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, BrainIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 
 import { Attachments, useAttach } from "@/app/attachments"
+import { Autocomplete, rankItems, triggerAt, type PickItem } from "@/app/autocomplete"
 import { useLimits, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
+import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
+import { SlashList, useSlash, type Slash } from "@/app/slash"
 import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
@@ -19,21 +24,25 @@ import { gyoza, isCopy, type Tool } from "@/lib/gyoza"
 export type { Message }
 
 const ACCESS = {
-  plan: ["Read only", "Reads and proposes; changes nothing", EyeIcon],
-  edit: ["Can edit files", "Changes files in this folder", PencilIcon],
+  plan: ["Plan", "Reads and proposes; changes nothing", EyeIcon],
+  edit: ["Edit files", "Changes files in this folder", PencilIcon],
   full: ["Full access", "Can run anything, inside or outside the folder", UnlockIcon],
 } as const
 const word = (effort: string) => (!effort ? "Default" : effort === "xhigh" ? "Extra high" : effort[0].toUpperCase() + effort.slice(1))
+const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: string[] } | undefined) =>
+  (model?.efforts?.length ? model.efforts : plan?.efforts) ?? []
 // The last picks, under the same names the previous screens used.
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
-export function Composer({ placeholder, thread, tool: started, folder = "", onSend, children }: {
+export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, children }: {
   placeholder: string
   thread?: string // which thread this box belongs to; other pages are told apart by their address
   tool?: Tool // a thread stays with the agent it started with
   folder?: string
+  chat?: string // saved chat id, for /rename
   onSend: (m: Message) => void
+  onReview?: () => void
   children?: React.ReactNode
 }) {
   const address = useLocation().pathname
@@ -46,6 +55,58 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
   const ticket = useQuery({ queryKey: ["tickets", "in", folder], queryFn: async () => (await ticketIn(folder)) ?? null, enabled: isCopy(folder) }).data
   const attach = useAttach((paths) => addFiles(key, paths))
+  const [modelOpen, setModelOpen] = useState(false)
+  const [accessOpen, setAccessOpen] = useState(false)
+  useShortcut("modelMenu", () => setModelOpen(true))
+  useShortcut("accessMenu", () => setAccessOpen(true))
+  const box = useRef<HTMLTextAreaElement>(null)
+  const wrap = useRef<HTMLDivElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [index, setIndex] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [above, setAbove] = useState(false)
+  const [room, setRoom] = useState(288)
+  const mention = triggerAt(state.draft, caret, "@")
+  const listing = useQuery({
+    queryKey: ["files", folder],
+    queryFn: () => gyoza.files(folder),
+    enabled: !!folder && !!mention,
+    staleTime: 5000,
+  })
+  const hits = mention && listing.data ? rankItems(listing.data.items, mention.query) : []
+  const open = !!mention && !dismissed
+  const pickAt = Math.min(index, Math.max(0, hits.length - 1))
+  useEffect(() => {
+    if (!open || !wrap.current) return
+    const fit = () => {
+      const r = wrap.current!.getBoundingClientRect()
+      const up = r.top > 280 && window.innerHeight - r.bottom < 280
+      setAbove(up)
+      setRoom(Math.max(96, Math.min(288, (up ? r.top : window.innerHeight - r.bottom) - 16)))
+    }
+    fit()
+    window.addEventListener("resize", fit)
+    return () => window.removeEventListener("resize", fit)
+  }, [open, state.draft])
+
+  const place = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length)
+  const insert = (item: PickItem) => {
+    if (!mention) return
+    const token = `@${item.path}${item.dir ? "/" : ""}`
+    const next = `${state.draft.slice(0, mention.start)}${token}${item.dir ? "" : " "}${state.draft.slice(caret)}`
+    const at = mention.start + token.length + (item.dir ? 0 : 1)
+    update(key, { draft: next })
+    if (!item.dir) addFiles(key, [`${folder.replace(/\/$/, "")}/${item.path}`])
+    setDismissed(false)
+    setIndex(0)
+    requestAnimationFrame(() => {
+      const el = box.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(at, at)
+      setCaret(at)
+    })
+  }
 
   const offered = plans.data?.filter((p) => p.signed_in && (!started || p.tool === started)) ?? []
   const last = kept("pick:last") as Tool | undefined
@@ -54,8 +115,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   const picked = !state.settings.tool || state.settings.tool === tool ? state.settings : {}
   const wanted = picked.model || (ticket ? ticketModel(ticket, tool) : keptPick(tool).model)
   const model = ticket ? (wanted ?? "") : (plan?.models.find((m) => m.id === wanted)?.id ?? plan?.models[0]?.id ?? "")
+  const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
-  const effort = plan?.efforts.includes(effortWanted) ? effortWanted : ""
+  const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
   const access: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
   const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
@@ -63,11 +125,22 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   const [accessName, , AccessIcon] = ACCESS[access]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
-  const pickModel = (to: Tool, id: string) => {
-    choose({ tool: to, model: id, effort: keptPick(to).effort ?? "" })
+  const [pickProblem, setPickProblem] = useState("")
+  const pickModel = (to: Tool, id: string, level?: string) => {
+    const next = offered.find((p) => p.tool === to)
+    const chosenModel = next?.models.find((m) => m.id === id)
+    const allowed = levelsOf(next, chosenModel)
+    const wanted = level ?? keptPick(to).effort ?? ""
+    const nextEffort = allowed.includes(wanted) ? wanted : ""
+    choose({ tool: to, model: id, effort: nextEffort })
     if (!started) localStorage.setItem("pick:last", to)
-    if (ticket) void gyoza.setTicket(ticket.id, { model: id }).then(() => queries.invalidateQueries({ queryKey: ["tickets"] }))
-    else localStorage.setItem(`pick:${to}`, JSON.stringify({ ...keptPick(to), model: id }))
+    localStorage.setItem(`pick:${to}`, JSON.stringify({ ...keptPick(to), ...(ticket ? {} : { model: id }), effort: nextEffort }))
+    if (ticket) {
+      setPickProblem("")
+      void gyoza.setTicket(ticket.id, { model: id }).then(() => queries.invalidateQueries({ queryKey: ["tickets"] })).catch((err: unknown) => {
+        setPickProblem(`The ticket was not updated: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
   }
   const toggleLoad = (name: string, on: boolean) => {
     const next = on ? without.filter((w) => w !== name) : [...without, name]
@@ -75,12 +148,76 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
     choose({ without: next })
   }
 
+  const slash = useSlash(folder, tool, state.draft)
+  useEscape(open, () => setDismissed(true))
+  useEscape(slash.open, slash.close)
+  const [note, setNote] = useState("")
+  const fail = (text: string) => { slash.setError(""); setNote(text) }
+
+  const takeSlash = async (text: string) => {
+    const m = text.match(/^\/(model|access|compact|rename)(?:\s+([\s\S]+))?$|^\/(review|fork)$/i)
+    if (!m) return false
+    const name = (m[1] ?? m[3]).toLowerCase(), arg = (m[2] || "").trim()
+    setNote("")
+    if (name === "compact") {
+      if (tool !== "claude") { fail("Compact works with Claude."); return "fail" as const }
+      return false
+    }
+    if (name === "model") {
+      if (!arg) { fail("Name a model, e.g. /model sonnet"); return "fail" as const }
+      const hit = plan?.models.find((x) => x.id === arg || x.name.toLowerCase() === arg.toLowerCase())
+      if (!hit) { fail(`No model named ${arg}`); return "fail" as const }
+      pickModel(tool, hit.id)
+      return true
+    }
+    if (name === "access") {
+      const level = ({ plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
+      if (!level) { fail("Access is plan, edit, or full."); return "fail" as const }
+      localStorage.setItem("pick:access", level)
+      choose({ access: level })
+      return true
+    }
+    if (name === "review") {
+      if (!onReview) { fail("Review works in a thread."); return "fail" as const }
+      onReview()
+      return true
+    }
+    if (name === "fork") {
+      if (started) { fail("This thread has already started."); return "fail" as const }
+      localStorage.setItem("ownCopy", "1")
+      choose({ own: true })
+      return true
+    }
+    if (!chat) { fail("Rename works in a thread."); return "fail" as const }
+    if (!arg) { fail("Give the thread a name."); return "fail" as const }
+    try {
+      await gyoza.markThread(chat, { title: arg })
+      await queries.invalidateQueries({ queryKey: ["projects"] })
+    } catch (e) { fail(String(e).replace(/^Error: /, "")); return "fail" as const }
+    return true
+  }
+
+  const pickSlash = (row: Slash) => {
+    slash.setPick(0)
+    if (row.kind === "gyoza" && (row.name === "review" || row.name === "fork")) {
+      update(key, { draft: "" })
+      void takeSlash(`/${row.name}`)
+      return
+    }
+    update(key, { draft: `${row.insert} ` })
+  }
+
   const ready = !!state.draft.trim() && !attach.saving
   const send = () => {
     if (!ready) return
-    const files = state.files
-    update(key, { draft: "", files: [] })
-    onSend({ text: state.draft.trim(), files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
+    const text = state.draft.trim()
+    void takeSlash(text).then((taken) => {
+      if (taken === "fail") return
+      if (taken) { update(key, { draft: "" }); return }
+      const files = state.files
+      update(key, { draft: "", files: [], lastSent: text })
+      onSend({ text, files, tool, model, effort, access, browser, own, without: started || tool !== "claude" ? [] : without })
+    })
   }
 
   return (
@@ -100,6 +237,15 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           ))}
         </Rows>
       )}
+      <div className="relative" ref={wrap}>
+      {open && (
+          <Autocomplete className={above ? "bottom-full mb-1" : "top-full mt-1"} maxHeight={room}
+            items={hits} index={pickAt} empty="No files match."
+            loading={!!folder && listing.isPending}
+            problem={!folder ? "Pick a project to point at a file." : listing.isError ? "Could not list files in this folder." : ""}
+            onIndex={setIndex} onPick={insert} />
+      )}
+      {slash.open && <SlashList rows={slash.rows} pick={slash.pick} up={!!thread} onPick={pickSlash} />}
       <InputGroup className="rounded-2xl bg-card shadow-sm has-[[data-slot=input-group-control]:focus-visible]:border-foreground/25 has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-card">
         {!!state.files.length && (
           <InputGroupAddon align="block-start" className="px-4 pt-3.5">
@@ -107,14 +253,43 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </InputGroupAddon>
         )}
         <InputGroupTextarea
+          ref={box}
           autoFocus
           className="max-h-56 min-h-12 px-4 pt-3.5 text-[15px]"
           placeholder={placeholder}
           value={state.draft}
-          onChange={(e) => update(key, { draft: e.target.value })}
+          onChange={(e) => { update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false) }}
+          onClick={(e) => place(e.currentTarget)}
+          onKeyUp={(e) => place(e.currentTarget)}
           onPaste={attach.paste}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
+            if (e.nativeEvent.isComposing) return
+            if (slash.open) {
+              if (e.key === "Escape") { e.preventDefault(); slash.close(); return }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault()
+                const n = slash.rows.length
+                slash.setPick((slash.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n)
+                return
+              }
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                e.preventDefault()
+                pickSlash(slash.rows[slash.pick])
+                return
+              }
+            }
+            if (open && hits.length) {
+              if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return }
+              if (e.key === "ArrowDown") { e.preventDefault(); setIndex((n) => (n + 1) % hits.length); return }
+              if (e.key === "ArrowUp") { e.preventDefault(); setIndex((n) => (n - 1 + hits.length) % hits.length); return }
+              if ((e.key === "Enter" || e.key === "Tab") && hits[pickAt]) { e.preventDefault(); insert(hits[pickAt]); return }
+            }
+            if (matches(e.nativeEvent, binding("recall")) && !state.draft && (state.lastSent || state.turns.at(-1)?.request)) {
+              e.preventDefault()
+              update(key, { draft: state.lastSent || state.turns.at(-1)!.request })
+              return
+            }
+            if (e.key !== "Enter" || e.shiftKey) return
             e.preventDefault()
             send()
           }}
@@ -125,42 +300,41 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           <InputGroupButton size="icon-sm" variant="ghost" onClick={attach.pick} aria-label="Attach files" title="Attach files, or drop or paste them">
             <PaperclipIcon />
           </InputGroupButton>
-          <DropdownMenu>
+          <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
-              <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")} <ChevronDownIcon className="opacity-50" />
+              <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-64">
               {offered.map((p, n) => (
-                <DropdownMenuRadioGroup key={p.tool} value={`${tool}:${model}`} onValueChange={(v: string) => pickModel(p.tool, v.slice(p.tool.length + 1))}>
+                <DropdownMenuGroup key={p.tool}>
                   {n > 0 && <DropdownMenuSeparator />}
                   <DropdownMenuLabel className="flex justify-between gap-4 font-normal">
                     {p.name}
                     {limits.data?.[p.tool] && <span className="text-wait">{limits.data[p.tool]!.text.replace(/^.*reached, /, "")}</span>}
                   </DropdownMenuLabel>
-                  {p.models.map((m) => (
-                    <DropdownMenuRadioItem closeOnClick key={m.id} value={`${p.tool}:${m.id}`}>
-                      <ToolLogo tool={p.tool} /> {m.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
+                  {p.models.map((m) => {
+                    const levels = levelsOf(p, m)
+                    const picked = p.tool === tool && m.id === model
+                    return (
+                      <DropdownMenuSub key={m.id}>
+                        <DropdownMenuSubTrigger onClick={() => { pickModel(p.tool, m.id); setModelOpen(false) }}>
+                          <ToolLogo tool={p.tool} /> {m.name}
+                          {picked && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="w-44">
+                          <DropdownMenuRadioGroup value={picked ? effort : "none"} onValueChange={(v: string) => { pickModel(p.tool, m.id, v); setModelOpen(false) }}>
+                            <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
+                            {["", ...levels].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    )
+                  })}
+                </DropdownMenuGroup>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" title="How long it thinks" />}>
-              <BrainIcon /> {word(effort)} <ChevronDownIcon className="opacity-50" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-44">
-              <DropdownMenuRadioGroup value={effort} onValueChange={(v: string) => {
-                choose({ tool, model, effort: v })
-                localStorage.setItem(`pick:${tool}`, JSON.stringify({ ...keptPick(tool), effort: v }))
-              }}>
-                <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
-                {["", ...(plan?.efforts ?? [])].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
+          <DropdownMenu open={accessOpen} onOpenChange={setAccessOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
               <AccessIcon /> {accessName}
             </DropdownMenuTrigger>
@@ -233,7 +407,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </span>
         </InputGroupAddon>
       </InputGroup>
-      {attach.problem && <p className="px-2 text-xs text-destructive">{attach.problem}</p>}
+      </div>
+      {(note || slash.error || attach.problem || pickProblem) && <p className="px-2 text-xs text-destructive">{note || slash.error || attach.problem || pickProblem}</p>}
     </div>
   )
 }

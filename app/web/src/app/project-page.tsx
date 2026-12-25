@@ -101,7 +101,7 @@ export function ProjectPage() {
       <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-8 pb-12">
           <div className="flex flex-col gap-2">
-            <Composer placeholder={`Ask about ${name}, or describe what you want done`} onSend={(m) => start(path, m)}>
+            <Composer placeholder={`Ask about ${name}, or describe what you want done`} folder={path} onSend={(m) => start(path, m)}>
             </Composer>
             {project && (
               <p className="px-1 text-xs text-muted-foreground">

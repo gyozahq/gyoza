@@ -1,16 +1,20 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { BellIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
 import { Streamdown } from "streamdown"
 
+import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
 import { recent, threadPath, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { PageHeader } from "@/app/page-header"
+import { ThreadFind } from "@/app/thread-find"
 import { markFor, merge, send, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { ChangesButton, ThreadPanel } from "@/app/thread-panel"
+import { useShortcut } from "@/app/shortcuts"
 import { Work } from "@/app/work"
+import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/find"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
@@ -24,11 +28,11 @@ import {
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { gyoza, isLive, type Tool } from "@/lib/gyoza"
-import { split } from "@/lib/steps"
+import { edited, split } from "@/lib/steps"
 
 /** What a turn was started by: a person's words, or the harness itself. */
 function Request({ text, files = [] }: { text: string; files?: string[] }) {
-  if (/^<(task-notification|system-reminder|command-)/.test(text.trim())) {
+  if (/^<(task-notification|system-reminder)/.test(text.trim())) {
     return (
       <Marker>
         <MarkerIcon><BellIcon /></MarkerIcon>
@@ -76,15 +80,63 @@ function Rewind({ folder, id }: { folder: string; id: string }) {
   )
 }
 
-function TurnView({ turn, running, rewind }: { turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string } }) {
+function CopyReply({ text }: { text: string }) {
+  const [note, setNote] = useState("")
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNote("Copied")
+      setTimeout(() => setNote(""), 1200)
+    } catch { setNote("Could not copy") }
+  }
+  return (
+    <p className="flex items-center gap-2 text-xs text-muted-foreground" data-copy-reply="">
+      <Button type="button" variant="ghost" size="xs" onClick={() => void copy()}>Copy</Button>
+      {note && <span>{note}</span>}
+    </p>
+  )
+}
+
+function TurnView({ turn, running, rewind, folder, onFile, hit }: {
+  turn: SentTurn; running?: boolean; rewind?: { folder: string; id: string }; folder: string; onFile: (path: string) => void; hit?: Hit
+}) {
   const { work, reply } = split(turn.steps)
+  const files = edited(work)
+  const changes = useQuery({ queryKey: ["changes", folder], queryFn: () => gyoza.changes(folder), enabled: !!folder && files.length > 0 })
+  const known = new Set((changes.data?.files ?? []).flatMap((f) => [f.path, f.from].filter(Boolean) as string[]))
+  const reveal = !!hit && (hit.where === "work" || hit.where === "tool")
   return (
     <div className="flex flex-col gap-4">
       {turn.request && <Request text={turn.request} files={turn.files} />}
       {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
       {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
-      <Work steps={work} running={running} ms={turn.ms} />
+      <Work steps={work} running={running} ms={turn.ms} reveal={reveal} revealStep={hit?.step} />
+      {files.length > 0 && (
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card text-sm">
+          {files.map((f) => {
+            const name = f.path.split("/").pop()
+            const rel = f.path.startsWith(`${folder}/`) ? f.path.slice(folder.length + 1) : f.path
+            const live = known.has(rel) || known.has(f.path)
+            return (
+              <li key={f.path}>
+                {live ? (
+                  <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted" onClick={() => onFile(rel)}>
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="shrink-0 text-xs tabular-nums"><span className="text-good">+{f.added}</span> <span className="text-destructive">−{f.removed}</span></span>
+                  </button>
+                ) : (
+                  <p className="flex items-center gap-2 px-3 py-1.5 text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="shrink-0 text-xs tabular-nums">+{f.added} −{f.removed}</span>
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
+      {reply && !running && <CopyReply text={replyMarkdown(turn) || reply} />}
     </div>
   )
 }
@@ -111,6 +163,14 @@ function ThreadView({ id }: { id: string }) {
   const limits = useLimits()
   const began = useRef(false)
   const [panel, setPanel] = useState(panelWasOpen)
+  const [wide, setWide] = useState(false)
+  const [focus, setFocus] = useState("")
+  const [panelTab, setPanelTab] = useState<"changes" | "run">("changes")
+  const [find, setFind] = useState(false)
+  const [query, setQuery] = useState("")
+  const [at, setAt] = useState(0)
+  const [saveNote, setSaveNote] = useState("")
+  const board = useRef<HTMLDivElement>(null)
 
   const chat = recent(projects.data).find((c) => c.id === saved)
   const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || ""
@@ -137,7 +197,50 @@ function ThreadView({ id }: { id: string }) {
 
   const running = !!state.run
   const busy = running || (!state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  useEffect(() => {
+    if (saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
+  }, [saved, thread.data?.time, chat?.time])
   const turns = merge(thread.data?.turns ?? [], state)
+  const hits = find ? matches(turns, query) : []
+  const hit = hits[at]
+  const closeFind = () => { setFind(false); setQuery(""); setAt(0) }
+  const stepFind = (dir: number) => { if (hits.length) setAt((n) => (n + dir + hits.length) % hits.length) }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  useEffect(() => {
+    const root = board.current
+    clearHits()
+    if (!root) return
+    if (!find || !query.trim() || !hit) return
+    const turnEl = root.querySelector(`[data-turn="${hit.turn}"]`) as HTMLElement | null
+    turnEl?.scrollIntoView({ block: "center" })
+    // Waits a moment, so a folded step that holds the match has opened.
+    const paint = () => markHits(root, query, turnEl, hits.slice(0, at).filter((h) => h.turn === hit.turn).length)?.scrollIntoView({ block: "center" })
+    const t = window.setTimeout(paint, 40)
+    return () => { window.clearTimeout(t); clearHits() }
+  }, [find, query, at, hit?.turn, hit?.step, hit?.where, turns.length])
+
+  const save = async () => {
+    if (!saved) return
+    setSaveNote("")
+    try {
+      const { markdown, name } = await gyoza.markdown(saved)
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }))
+      a.download = name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      setSaveNote("Saved")
+      setTimeout(() => setSaveNote(""), 1200)
+    } catch { setSaveNote("Could not save") }
+  }
   const { limit, plan } = state
   const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])
 
@@ -152,28 +255,40 @@ function ThreadView({ id }: { id: string }) {
   }
 
   const toggle = () => setPanel((panelWasOpen = !panel))
+  const openFile = (path: string) => { setFocus(path); setPanelTab("changes"); setPanel((panelWasOpen = true)) }
+  const showPanel = (tab: "changes" | "run") => {
+    setPanelTab(tab)
+    setPanel((panelWasOpen = true))
+    if (tab === "run") requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-run-command]")?.focus())
+  }
+  useShortcut("changes", () => { setPanelTab("changes"); toggle() })
+  useShortcut("run", () => showPanel("run"))
   // What the panel sends is an ordinary reply, allowed to edit because it asks for a change.
   const ask = (text: string) => submit({
     text, tool: tool ?? "claude", model: state.settings.model ?? "", effort: state.settings.effort ?? "", access: "edit", browser: false, own: false, without: [], files: [],
   })
   return (
     <ResizablePanelGroup className="min-h-0">
-      <ResizablePanel id="thread" minSize={360}>
+      {!(panel && wide) && <ResizablePanel id="thread" minSize={360}>
         <div className="flex h-full flex-col">
           <div className="flex items-center pr-3">
             <div className="min-w-0 flex-1">
               <PageHeader folder={folder} title={chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || start?.text || "Thread"} />
             </div>
+            {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
+            {saved && <Button variant="ghost" size="sm" onClick={() => void save()}>Save</Button>}
+            {saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
             {folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
           </div>
           <MessageScrollerProvider defaultScrollPosition="end" autoScroll>
             <MessageScroller className="flex-1">
               <MessageScrollerViewport className="px-6">
+                <div ref={board}>
                 <MessageScrollerContent className="mx-auto w-full max-w-2xl gap-8 pt-4 pb-10">
                   {saved && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
                   {turns.map((t, n) => (
-                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`}>
-                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} />
+                    <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} data-turn={n}>
+                      <TurnView turn={t} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openFile} hit={hit?.turn === n ? hit : undefined} />
                     </MessageScrollerItem>
                   ))}
                   {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
@@ -190,20 +305,22 @@ function ThreadView({ id }: { id: string }) {
                     }}>Run this plan</Button>
                   )}
                 </MessageScrollerContent>
+                </div>
               </MessageScrollerViewport>
               <MessageScrollerButton />
             </MessageScroller>
           </MessageScrollerProvider>
           <div className="mx-auto w-full max-w-[45rem] px-6 pb-5">
-            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} onSend={submit} />
+            <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+              onReview={() => { if (!panel) toggle() }} />
           </div>
         </div>
-      </ResizablePanel>
+      </ResizablePanel>}
       {panel && folder && (
         <>
-          <ResizableHandle />
-          <ResizablePanel id="changes" defaultSize="42%" minSize={320}>
-            <ThreadPanel folder={folder} busy={busy} onAsk={ask} />
+          {!wide && <ResizableHandle />}
+          <ResizablePanel id="changes" defaultSize={wide ? "100%" : "42%"} minSize={320}>
+            <ThreadPanel folder={folder} busy={busy} onAsk={ask} wide={wide} onWide={setWide} focus={focus} tab={panelTab} onTab={setPanelTab} />
           </ResizablePanel>
         </>
       )}

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Link } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { needClass, needWords, useNeeds } from "@/app/attention"
 import { Composer } from "@/app/composer"
 import { agentState, projectPath, recent, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
@@ -15,7 +16,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { gyoza, isLive, type Agent, type Ticket } from "@/lib/gyoza"
+import { chatTitle, gyoza, isLive, type Agent, type Ticket } from "@/lib/gyoza"
 
 function TicketLine({ ticket }: { ticket: Ticket }) {
   const [label, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
@@ -74,13 +75,15 @@ export function HomePage() {
   const live = chats.filter((c) => isLive(c) && !ticketCopies.has(c.cwd))
   const latest = chats.filter((c) => !isLive(c)).slice(0, 5)
   const names = new Map((projects.data ?? []).flatMap((p) => p.chats.map((c) => [c.id, p.name] as const)))
+  const needs = useNeeds()
+  const marked = chats.filter((c) => needs[c.id])
 
   return (
     <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin" data-tauri-drag-region>
       <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-2xl font-semibold tracking-tight">What should we work on?</h1>
-          <Composer placeholder="Ask, or describe what you want done" onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
+          <Composer placeholder="Ask, or describe what you want done" folder={project?.path ?? ""} onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
                 <FolderIcon /> {project?.name ?? "Project"} <ChevronDownIcon className="opacity-50" />
@@ -99,13 +102,20 @@ export function HomePage() {
           <AddProject open={adding} onOpenChange={setAdding} onAdded={pick} />
         </div>
 
-        {(review.length > 0 || stopped.length > 0 || approvals.length > 0 || unread > 0) && (
+        {(review.length > 0 || stopped.length > 0 || approvals.length > 0 || unread > 0 || marked.length > 0) && (
           <Section title="Needs you" action={review.length > 4 && (
             <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${review.length - 4} more to review`}</Button>
           )}>
             <Rows>
               {unread > 0 && <Waiting to="/agents" text={`${unread} unread from your agents`} />}
               {approvals.map((w, n) => <Waiting key={n} to="/knowledge" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />)}
+              {marked.map((c) => (
+                <Item key={c.id} size="sm" className="flex-nowrap rounded-none" render={<Link to={`/thread/${encodeURIComponent(c.id)}`} />}>
+                  <ItemMedia variant="icon"><span className={`size-2 rounded-full ${needs[c.id] === "failed" ? "bg-destructive" : needs[c.id] === "waiting" ? "bg-wait" : "bg-good"}`} /></ItemMedia>
+                  <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(c.title)}</ItemTitle></ItemContent>
+                  <ItemActions className={`shrink-0 text-xs ${needClass(needs[c.id])}`}>{needWords(needs[c.id])}</ItemActions>
+                </Item>
+              ))}
               {(all ? review : review.slice(0, 4)).map((t) => <TicketLine key={t.id} ticket={t} />)}
               {stopped.map((a) => <AgentLine key={a.name} agent={a} />)}
             </Rows>

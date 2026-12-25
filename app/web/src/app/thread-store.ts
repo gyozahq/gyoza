@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
 import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
 export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; without: string[] }
@@ -23,10 +24,11 @@ type State = {
   folder: string
   session: string // the agent's own id for the thread
   chat: string // the saved chat's id
+  lastSent: string // the last message sent from this box, for Up in an empty box
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
-const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "" }
+const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
 function entry(key: string) {
@@ -167,7 +169,9 @@ async function turn(e: Entry, message: Message) {
     keepBrowser(resume)
     if (!e.state.stopping) {
       await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser }, (event) => {
-        if (event.t === "text" || event.t === "think" || event.t === "tool") change((t) => ({ ...t, steps: [...t.steps, event] }))
+        if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
+          change((t) => ({ ...t, steps: place([...t.steps], event) }))
+        }
         else if (event.t === "setup") note(event.text)
         else if (event.t === "knowledge") {
           if (event.text.startsWith("Updated")) note("Started with what Gyoza knows")
@@ -192,9 +196,12 @@ async function turn(e: Entry, message: Message) {
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
   set(e, { run: "", stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   for (const name of ["projects", "limits", "thread", "tickets"]) void e.queries?.invalidateQueries({ queryKey: [name] })
-  // Long runs only, and only when the person is not looking at this thread.
-  if (ms > 15_000 && (!document.hasFocus() || !e.listeners.size)) {
-    void gyoza.notify(`${tool === "codex" ? "Codex" : "Claude"} ${ok ? "finished" : "stopped"}`, `${folder.split("/").filter(Boolean).pop()}: ${text.slice(0, 90)}`)
-  }
   return limited
+}
+
+/** How many messages this window is running now. */
+export function runningHere() {
+  let n = 0
+  for (const e of entries.values()) if (e.state.run) n += 1
+  return n
 }
