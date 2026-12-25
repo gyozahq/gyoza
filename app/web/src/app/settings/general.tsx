@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react"
 import { setPref, usePrefs } from "@/app/attention"
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
+import { BackdropRows } from "@/app/settings/backdrop-rows"
 import { ShortcutsSettings } from "@/app/settings/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -56,6 +57,7 @@ export function General() {
       <Section title="Appearance">
         <Rows>
           <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={setTheme} /></Row>
+          <BackdropRows />
         </Rows>
       </Section>
       <Section title="Threads">

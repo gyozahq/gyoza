@@ -59,7 +59,7 @@
     --live: oklch(0.72 0.17 118);
     --wait: oklch(0.6 0.13 62);
     --good: oklch(0.58 0.12 155);
-    --background: #f6f6f8;
+    --background: color-mix(in srgb, var(--tint, #f6f6f8) 6%, #f6f6f8);
     --foreground: #1d1d1f;
     --card: rgb(255 255 255 / 0.75);
     --card-foreground: #1d1d1f;
@@ -69,12 +69,12 @@
     --primary-foreground: oklch(0.985 0 0);
     --secondary: rgb(0 0 0 / 0.055);
     --secondary-foreground: oklch(0.205 0 0);
-    --muted: rgb(0 0 0 / 0.045);
+    --muted: color-mix(in srgb, var(--tint, rgb(0 0 0 / 0.045)) 14%, rgb(0 0 0 / 0.045));
     --muted-foreground: rgb(60 60 67 / 0.72);
-    --accent: rgb(0 0 0 / 0.055);
+    --accent: color-mix(in srgb, var(--tint, rgb(0 0 0 / 0.055)) 22%, rgb(0 0 0 / 0.055));
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: rgb(0 0 0 / 0.085);
+    --border: color-mix(in srgb, var(--tint, rgb(0 0 0 / 0.085)) 14%, rgb(0 0 0 / 0.085));
     --input: rgb(0 0 0 / 0.1);
     --ring: oklch(0.708 0 0);
     --chart-1: oklch(0.87 0 0);
@@ -83,11 +83,11 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --radius: 0.8rem;
-    --sidebar: #ececef;
+    --sidebar: color-mix(in srgb, var(--tint, #ececef) 8%, #ececef);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: rgb(0 0 0 / 0.065);
+    --sidebar-accent: color-mix(in srgb, var(--tint, rgb(0 0 0 / 0.065)) 22%, rgb(0 0 0 / 0.065));
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: rgb(0 0 0 / 0.07);
     --sidebar-ring: oklch(0.708 0 0);
@@ -97,7 +97,7 @@
     --live: oklch(0.93 0.21 118);
     --wait: oklch(0.8 0.13 72);
     --good: oklch(0.76 0.13 155);
-    --background: #1c1c1e;
+    --background: color-mix(in srgb, var(--tint, #1c1c1e) 6%, #1c1c1e);
     --foreground: #f5f5f7;
     --card: rgb(255 255 255 / 0.065);
     --card-foreground: #f5f5f7;
@@ -107,12 +107,12 @@
     --primary-foreground: oklch(0.205 0 0);
     --secondary: rgb(255 255 255 / 0.1);
     --secondary-foreground: oklch(0.985 0 0);
-    --muted: rgb(255 255 255 / 0.07);
+    --muted: color-mix(in srgb, var(--tint, rgb(255 255 255 / 0.07)) 14%, rgb(255 255 255 / 0.07));
     --muted-foreground: rgb(235 235 245 / 0.62);
-    --accent: rgb(255 255 255 / 0.09);
+    --accent: color-mix(in srgb, var(--tint, rgb(255 255 255 / 0.09)) 22%, rgb(255 255 255 / 0.09));
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: rgb(255 255 255 / 0.09);
+    --border: color-mix(in srgb, var(--tint, rgb(255 255 255 / 0.09)) 14%, rgb(255 255 255 / 0.09));
     --input: rgb(255 255 255 / 0.12);
     --ring: oklch(0.556 0 0);
     --chart-1: oklch(0.87 0 0);
@@ -120,11 +120,11 @@
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
-    --sidebar: #161618;
+    --sidebar: color-mix(in srgb, var(--tint, #161618) 8%, #161618);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: rgb(255 255 255 / 0.1);
+    --sidebar-accent: color-mix(in srgb, var(--tint, rgb(255 255 255 / 0.1)) 22%, rgb(255 255 255 / 0.1));
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: rgb(255 255 255 / 0.07);
     --sidebar-ring: oklch(0.556 0 0);
@@ -160,10 +160,11 @@
 
 /* Glass. In the Mac app the desktop shows through the whole window: clear behind the sidebar,
    thicker behind the work so text stays easy to read. Elsewhere the same surfaces sit on a solid colour. */
-:root { --sheet: rgb(255 255 255 / 0.66); --lit: rgb(255 255 255 / 0.9); --lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 28px rgb(0 0 0 / 0.07); }
-.dark { --sheet: rgb(30 30 32 / 0.62); --lit: rgb(255 255 255 / 0.13); --lift: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 32px rgb(0 0 0 / 0.22); }
+:root { --sheet: color-mix(in srgb, var(--tint, #fff) 7%, rgb(255 255 255 / 0.66)); --lit: rgb(255 255 255 / 0.9); --lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 28px rgb(0 0 0 / 0.07); }
+.dark { --sheet: color-mix(in srgb, var(--tint, #1e1e20) 11%, rgb(30 30 32 / 0.62)); --lit: rgb(255 255 255 / 0.13); --lift: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 32px rgb(0 0 0 / 0.22); }
 html.mac, html.mac body, html.mac [data-slot="sidebar-wrapper"], html.mac [data-slot="sidebar-inner"] { background: transparent; }
 html.mac [data-slot="sidebar-container"] { border: 0; }
+html.mac [data-slot="sidebar-wrapper"] { background: color-mix(in srgb, var(--tint, transparent) 12%, transparent); }
 html.mac [data-slot="sidebar-inset"] {
   margin: 8px 8px 8px 0;
   border-radius: 16px;
@@ -175,12 +176,13 @@ html.mac [data-slot="sidebar-inset"] {
 @utility glass-card {
   border: 0;
   background: var(--card);
+  backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: inset 0 0.5px 0 var(--lit), 0 0 0 0.5px var(--border), var(--lift);
 }
 
 /* Menus and dialogs float as frosted glass. */
 [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"] {
-  background: color-mix(in srgb, var(--popover) 74%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--tint, var(--popover)) 12%, var(--popover)) 74%, transparent);
   backdrop-filter: blur(30px) saturate(1.8);
   box-shadow: inset 0 0.5px 0 var(--lit), 0 0 0 0.5px var(--border), 0 16px 48px rgb(0 0 0 / 0.22);
 }
@@ -199,3 +201,22 @@ html.mac [data-slot="sidebar-inset"] {
 /* Code sits on one quiet surface, not a box inside a box. */
 [data-streamdown="code-block"] { border: 0; background: var(--muted); gap: 0; padding: 0.25rem; }
 [data-streamdown="code-block-body"] { border: 0; background: transparent; }
+
+/* The picture behind Home thins out where the text sits. */
+.backdrop { mask-image: radial-gradient(ellipse 50% 75% at 58% 45%, rgb(0 0 0 / 0.15), #000 100%); }
+
+::selection { background: color-mix(in srgb, var(--tint, var(--color-yuzu)) 40%, transparent); }
+
+/* On Home the picture is one scene across the window, with the sidebar as frosted glass over it. */
+[data-slot="sidebar-wrapper"][data-scene] { background: var(--background); }
+html.mac [data-slot="sidebar-wrapper"][data-scene] { background: var(--sheet); }
+[data-scene] [data-slot="sidebar-inset"], html.mac [data-scene] [data-slot="sidebar-inset"] { background: transparent; box-shadow: none; }
+[data-scene] [data-slot="sidebar-inner"], html.mac [data-scene] [data-slot="sidebar-inner"] {
+  background: color-mix(in srgb, var(--sidebar) 45%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+
+/* With the sidebar hidden, the top of a page makes room for the window controls and the button that brings it back. */
+[data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] header { padding-left: 3.25rem; }
+html.mac [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] { margin-left: 8px; }
+html.mac [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] header { padding-left: 7rem; }
