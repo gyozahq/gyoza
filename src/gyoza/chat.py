@@ -314,6 +314,19 @@ def limit_event(tool: str, error: str, resets: float = 0) -> dict | None:
     return {"t": "limit", "tool": tool, "resets": resets, "text": f"{tool.title()}: limit reached{when}"}
 
 
+def _account(tool: str) -> str:
+    """Which login a tool uses now, as a fingerprint. Only Claude Code can say."""
+    if tool != "claude":
+        return ""
+    env = _env()
+    try:
+        st = json.loads(subprocess.run([shutil.which("claude", path=env["PATH"]) or "claude", "auth", "status"], env=env,
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10).stdout)
+        return hashlib.sha256(f"{st['orgId']} {st['email']}".encode()).hexdigest()[:12]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return ""
+
+
 def _saved_limits() -> dict:
     try:
         return json.loads(LIMITS.read_text())
@@ -322,8 +335,16 @@ def _saved_limits() -> dict:
 
 
 def limits() -> dict:
-    """The plans at their limit now, by tool. One without a known reset time stays until a run works again."""
-    return {k: v for k, v in _saved_limits().items() if not v["resets"] or v["resets"] > time.time()}
+    """The plans at their limit now, by tool. One without a known reset time stays until a run works again.
+    A limit belongs to the account that hit it, so signing in with another one ends it."""
+    out = {}
+    for tool, v in _saved_limits().items():
+        if v["resets"] and v["resets"] <= time.time():
+            continue
+        if (hit := v.pop("account", "")) and (now := _account(tool)) and now != hit:
+            continue
+        out[tool] = v
+    return out
 
 
 def _keep_limit(tool: str, ev: dict | None) -> None:
@@ -332,7 +353,7 @@ def _keep_limit(tool: str, ev: dict | None) -> None:
     if ev or tool in d:
         d.pop(tool, None)
         if ev:
-            d[tool] = {"resets": ev["resets"], "text": ev["text"]}
+            d[tool] = {"resets": ev["resets"], "text": ev["text"], "account": _account(tool)}
         LIMITS.parent.mkdir(parents=True, exist_ok=True)
         LIMITS.write_text(json.dumps(d))
 
