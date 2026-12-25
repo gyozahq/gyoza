@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, BrainIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 
@@ -13,7 +13,8 @@ import { addFiles, drain, stop, ticketIn, ticketModel, update, useThreadState, t
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
@@ -22,11 +23,13 @@ import { gyoza, isCopy, type Tool } from "@/lib/gyoza"
 export type { Message }
 
 const ACCESS = {
-  plan: ["Read only", "Reads and proposes; changes nothing", EyeIcon],
-  edit: ["Can edit files", "Changes files in this folder", PencilIcon],
+  plan: ["Plan", "Reads and proposes; changes nothing", EyeIcon],
+  edit: ["Edit files", "Changes files in this folder", PencilIcon],
   full: ["Full access", "Can run anything, inside or outside the folder", UnlockIcon],
 } as const
 const word = (effort: string) => (!effort ? "Default" : effort === "xhigh" ? "Extra high" : effort[0].toUpperCase() + effort.slice(1))
+const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: string[] } | undefined) =>
+  (model?.efforts?.length ? model.efforts : plan?.efforts) ?? []
 // The last picks, under the same names the previous screens used.
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
@@ -109,8 +112,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   const picked = !state.settings.tool || state.settings.tool === tool ? state.settings : {}
   const wanted = picked.model || (ticket ? ticketModel(ticket, tool) : keptPick(tool).model)
   const model = ticket ? (wanted ?? "") : (plan?.models.find((m) => m.id === wanted)?.id ?? plan?.models[0]?.id ?? "")
+  const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
-  const effort = plan?.efforts.includes(effortWanted) ? effortWanted : ""
+  const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
   const access: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
   const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
@@ -118,11 +122,22 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
   const [accessName, , AccessIcon] = ACCESS[access]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
-  const pickModel = (to: Tool, id: string) => {
-    choose({ tool: to, model: id, effort: keptPick(to).effort ?? "" })
+  const [pickProblem, setPickProblem] = useState("")
+  const pickModel = (to: Tool, id: string, level?: string) => {
+    const next = offered.find((p) => p.tool === to)
+    const chosenModel = next?.models.find((m) => m.id === id)
+    const allowed = levelsOf(next, chosenModel)
+    const wanted = level ?? keptPick(to).effort ?? ""
+    const nextEffort = allowed.includes(wanted) ? wanted : ""
+    choose({ tool: to, model: id, effort: nextEffort })
     if (!started) localStorage.setItem("pick:last", to)
-    if (ticket) void gyoza.setTicket(ticket.id, { model: id }).then(() => queries.invalidateQueries({ queryKey: ["tickets"] }))
-    else localStorage.setItem(`pick:${to}`, JSON.stringify({ ...keptPick(to), model: id }))
+    localStorage.setItem(`pick:${to}`, JSON.stringify({ ...keptPick(to), ...(ticket ? {} : { model: id }), effort: nextEffort }))
+    if (ticket) {
+      setPickProblem("")
+      void gyoza.setTicket(ticket.id, { model: id }).then(() => queries.invalidateQueries({ queryKey: ["tickets"] })).catch((err: unknown) => {
+        setPickProblem(`The ticket was not updated: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
   }
   const toggleLoad = (name: string, on: boolean) => {
     const next = on ? without.filter((w) => w !== name) : [...without, name]
@@ -205,37 +220,36 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
           </InputGroupButton>
           <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
-              <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")} <ChevronDownIcon className="opacity-50" />
+              <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-64">
               {offered.map((p, n) => (
-                <DropdownMenuRadioGroup key={p.tool} value={`${tool}:${model}`} onValueChange={(v: string) => pickModel(p.tool, v.slice(p.tool.length + 1))}>
+                <DropdownMenuGroup key={p.tool}>
                   {n > 0 && <DropdownMenuSeparator />}
                   <DropdownMenuLabel className="flex justify-between gap-4 font-normal">
                     {p.name}
                     {limits.data?.[p.tool] && <span className="text-wait">{limits.data[p.tool]!.text.replace(/^.*reached, /, "")}</span>}
                   </DropdownMenuLabel>
-                  {p.models.map((m) => (
-                    <DropdownMenuRadioItem closeOnClick key={m.id} value={`${p.tool}:${m.id}`}>
-                      <ToolLogo tool={p.tool} /> {m.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
+                  {p.models.map((m) => {
+                    const levels = levelsOf(p, m)
+                    const picked = p.tool === tool && m.id === model
+                    return (
+                      <DropdownMenuSub key={m.id}>
+                        <DropdownMenuSubTrigger onClick={() => { pickModel(p.tool, m.id); setModelOpen(false) }}>
+                          <ToolLogo tool={p.tool} /> {m.name}
+                          {picked && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="w-44">
+                          <DropdownMenuRadioGroup value={picked ? effort : "none"} onValueChange={(v: string) => { pickModel(p.tool, m.id, v); setModelOpen(false) }}>
+                            <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
+                            {["", ...levels].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    )
+                  })}
+                </DropdownMenuGroup>
               ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" title="How long it thinks" />}>
-              <BrainIcon /> {word(effort)} <ChevronDownIcon className="opacity-50" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-44">
-              <DropdownMenuRadioGroup value={effort} onValueChange={(v: string) => {
-                choose({ tool, model, effort: v })
-                localStorage.setItem(`pick:${tool}`, JSON.stringify({ ...keptPick(tool), effort: v }))
-              }}>
-                <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
-                {["", ...(plan?.efforts ?? [])].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu open={accessOpen} onOpenChange={setAccessOpen}>
@@ -313,6 +327,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", onSe
       </InputGroup>
       </div>
       {attach.problem && <p className="px-2 text-xs text-destructive">{attach.problem}</p>}
+      {pickProblem && <p className="px-2 text-xs text-destructive">{pickProblem}</p>}
     </div>
   )
 }

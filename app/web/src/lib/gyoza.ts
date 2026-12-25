@@ -28,7 +28,8 @@ export type Agent = {
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
-export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[]; efforts: string[] }
+export type PlanModel = { id: string; name: string; efforts?: string[] }
+export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
