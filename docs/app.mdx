@@ -11,7 +11,7 @@ Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, 
 - Agents with last good and next turn. Projects with their latest 5 threads.
 - Bottom left: your name, plans, settings, usage, agent messages, updates.
 
-Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu. `Esc` closes an open menu, dialog or list first, and otherwise stops a running turn. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
+Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu. `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
 
 ## Screens
 
@@ -49,7 +49,7 @@ Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, p
 - [Tokens and cost](/token-use) show under each reply and for the whole thread. Thread and ticket rows show them too.
 - **Run this plan** after a Plan reply switches to Edit files.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked in Home, the sidebar and the thread lists. Opening it clears the mark.
-- A thread stays running while a tool call has no result, or (Claude Code) a result has no reply yet. After an hour with nothing written it counts as failed.
+- A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed.
 - A notification says when a thread finishes, fails, or needs an answer while you are elsewhere. Clicking it opens that thread. Settings can silence each of those notices.
 
 ## Changes panel

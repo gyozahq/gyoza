@@ -114,7 +114,7 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     # A chat is live while its file is being written, and is read again only once the file has changed.
     first, second = site["chats"]
     path = first["id"].split(":", 1)[1]
-    os.utime(path, (first["time"] - 60,) * 2)
+    os.utime(path, (first["time"] - 7200,) * 2)  # past the hour a message with no reply stays running
     assert [c["id"] for c in local.live()] == [second["id"]]
     seen = local.chat(first["id"])["time"]
     assert local.chat(first["id"], seen)["same"]
