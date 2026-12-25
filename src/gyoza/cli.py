@@ -61,7 +61,6 @@ def agent(argv: list[str]) -> int:
         if settings:
             agents.update(a.name, **settings)
         return 0
-        return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
         print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
