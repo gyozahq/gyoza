@@ -1,4 +1,5 @@
 import { BrainIcon, CheckIcon, FileTextIcon, GlobeIcon, MessageSquareIcon, PencilIcon, SearchIcon, TerminalIcon, UsersIcon, WrenchIcon } from "lucide-react"
+import { useEffect, useState } from "react"
 
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
@@ -11,10 +12,12 @@ const ICONS: Record<Kind, typeof WrenchIcon> = {
   read: FileTextIcon, edit: PencilIcon, run: TerminalIcon, search: SearchIcon, web: GlobeIcon, think: BrainIcon, note: MessageSquareIcon, other: WrenchIcon,
 }
 
-function StepLine({ step, running }: { step: Step; running?: boolean }) {
-  if (isHelper(step) && step.t === "tool") return <Helper step={step} running={running} />
+function StepLine({ step, running, open }: { step: Step; running?: boolean; open?: boolean }) {
+  if (isHelper(step) && step.t === "tool") return <Helper step={step} running={running} open={open} />
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
+  const [shown, setShown] = useState(!!open)
+  useEffect(() => { if (open) setShown(true) }, [open])
   const line = (
     <TraceLine status={running ? "running" : step.t === "tool" && step.error ? "error" : undefined}>
       <TraceIcon><Icon /></TraceIcon>
@@ -24,7 +27,7 @@ function StepLine({ step, running }: { step: Step; running?: boolean }) {
   const body = step.t === "tool" && step.out && !detail ? step.out : detail
   if (!body || body === title) return line
   return (
-    <TraceCollapsible>
+    <TraceCollapsible open={shown} onOpenChange={setShown}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         {kind === "run" || kind === "edit" ? (
@@ -42,13 +45,15 @@ function StepLine({ step, running }: { step: Step; running?: boolean }) {
 }
 
 /** One helper: its task, the steps it took, its result, and whether it is still running. */
-function Helper({ step, running }: { step: Extract<Step, { t: "tool" }>; running?: boolean }) {
+function Helper({ step, running, open }: { step: Extract<Step, { t: "tool" }>; running?: boolean; open?: boolean }) {
   const { title, detail } = describe(step)
   const live = !!running && step.out == null
   const kids = step.steps ?? []
   const said = [...kids].reverse().find((s) => s.t === "text")
+  const [shown, setShown] = useState(live || !!open)
+  useEffect(() => { if (open) setShown(true) }, [open])
   return (
-    <TraceCollapsible defaultOpen={live}>
+    <TraceCollapsible open={shown} onOpenChange={setShown}>
       <TraceCollapsibleTrigger>
         <TraceLine status={live ? "running" : step.error ? "error" : undefined}>
           <TraceIcon>{live ? <Spinner /> : <UsersIcon />}</TraceIcon>
@@ -74,7 +79,9 @@ function toolCount(steps: Step[]): number {
 }
 
 /** An agent's work: what it is doing now while it runs, folded into one line once it is done. */
-export function Work({ steps, running, ms }: { steps: Step[]; running?: boolean; ms?: number }) {
+export function Work({ steps, running, ms, reveal, revealStep }: { steps: Step[]; running?: boolean; ms?: number; reveal?: boolean; revealStep?: number }) {
+  const [open, setOpen] = useState(!!running)
+  useEffect(() => { if (running || reveal) setOpen(true) }, [running, reveal])
   if (!steps.length && !running) return null
   const tools = steps.filter((s) => s.t === "tool")
   const now = steps.findLast((s) => s.t === "tool")
@@ -82,7 +89,7 @@ export function Work({ steps, running, ms }: { steps: Step[]; running?: boolean;
   const n = toolCount(steps)
   return (
     <Trace>
-      <TraceCollapsible>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
           <TraceLine status={running ? "running" : undefined}>
             <TraceIcon>{running ? <Spinner /> : <CheckIcon className="text-good" />}</TraceIcon>
@@ -95,7 +102,7 @@ export function Work({ steps, running, ms }: { steps: Step[]; running?: boolean;
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <Trace>{steps.map((s, i) => <StepLine key={i} step={s} running={running && i === steps.length - 1} />)}</Trace>
+          <Trace>{steps.map((s, i) => <StepLine key={i} step={s} running={running && i === steps.length - 1} open={reveal && i === revealStep} />)}</Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>

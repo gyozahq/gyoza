@@ -13,8 +13,8 @@ export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
-  | { t: "text" | "think"; text: string; parent_tool_use_id?: string }
-  | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string; id?: string; parent_tool_use_id?: string
+  | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
+  | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[] }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[] }
@@ -139,6 +139,7 @@ export const gyoza = {
   canPickFolder: () => "__TAURI_INTERNALS__" in window, // the folder picker is only in the desktop app
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string) => bridge().invoke("threads_read", { id, since: 0 }) as Promise<Thread>,
+  markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
   markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),

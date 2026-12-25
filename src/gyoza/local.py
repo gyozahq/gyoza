@@ -295,7 +295,51 @@ def chat(chat_id: str, since: float = 0) -> dict:
             **marks().get(chat_id, {})}
 
 
-OUT = 4000  # characters of one tool's input text or output kept for the chat view
+def _plain(v) -> str:
+    """One tool input as a short line of text."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for key in ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description"):
+            if v.get(key):
+                return _plain(v[key])
+        return " ".join(_plain(x) for x in v.values() if x not in (None, "", [], {}))
+    if isinstance(v, list):
+        return " ".join(_plain(x) for x in v)
+    return "" if v is None else str(v)
+
+
+def markdown(chat_id: str) -> dict:
+    """A thread as a Markdown file: each request, the tools that ran, and the reply as it was written."""
+    c = chat(chat_id)
+    turns = c.get("turns") or []
+    title = (c.get("title") or (turns[0]["request"] if turns else "") or "Thread").splitlines()[0][:80]
+    who = "Codex" if c.get("tool") == "codex" else "Claude"
+    lines = [f"# {title}", ""]
+    for t in turns:
+        lines += ["## You", "", t.get("request") or "", ""]
+        steps = t.get("steps") or []
+        last = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("t") == "text"), -1)
+        work = [s for i, s in enumerate(steps) if i != last]
+        reply = steps[last]["text"] if last >= 0 else ""
+        if work:
+            lines += [f"## {who}", "", "Work:", ""]
+            for s in work:
+                if s.get("t") == "tool":
+                    bit = _plain(s.get("input")).splitlines()[0][:160] if s.get("input") else ""
+                    lines.append(f"- {s.get('name') or 'tool'}{': ' + bit if bit else ''}")
+                    if s.get("out"):
+                        lines += ["", "```", str(s["out"]).rstrip(), "```", ""]
+                elif s.get("text"):
+                    lines += [s["text"], ""]
+            if lines[-1] != "":
+                lines.append("")
+        if reply:
+            if not work:
+                lines += [f"## {who}", ""]
+            lines += [reply, ""]
+    name = re.sub(r"[^\w.-]+", "-", title).strip("-") or "thread"
+    return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
 
 
 def trim(v, n: int = OUT):

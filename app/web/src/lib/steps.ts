@@ -7,6 +7,11 @@ const file = (path: unknown) => String(path ?? "").split("/").pop() ?? ""
 
 /** One step of an agent's work as a short line a person can read. */
 export function describe(step: Step): Line {
+  const line = lineOf(step)
+  return step.t === "tool" && step.out ? { ...line, detail: [line.detail, step.out].filter(Boolean).join("\n") } : line
+}
+
+function lineOf(step: Step): Line {
   if (step.t !== "tool") return { kind: step.t === "think" ? "think" : "note", title: step.text.trim().split("\n")[0], detail: step.text.trim() }
   const { name, input } = step
   const command = [input.command ?? input.cmd ?? ""].flat().join(" ")
@@ -28,44 +33,35 @@ export function describe(step: Step): Line {
 
 const lines = (text: unknown) => String(text ?? "").split("\n").filter((l, n, all) => l || n < all.length - 1).length
 
-function addEdit(into: Map<string, { added: number; removed: number }>, path: string, added: number, removed: number) {
-  if (!path) return
-  const now = into.get(path) ?? { added: 0, removed: 0 }
-  into.set(path, { added: now.added + added, removed: now.removed + removed })
-}
-
-function fromPatch(into: Map<string, { added: number; removed: number }>, patch: string) {
-  let path = ""
-  for (const line of patch.split("\n")) {
-    const named = line.match(/^\+\+\+ [ab]\/(.+)$/) ?? line.match(/^@@ (.+)$/)
-    if (named) { path = named[1]; continue }
-    if (!path || line.startsWith("+++") || line.startsWith("---")) continue
-    if (line.startsWith("+")) addEdit(into, path, 1, 0)
-    if (line.startsWith("-")) addEdit(into, path, 0, 1)
-  }
-}
-
 /** Every step in order, with a helper's own steps right after it. */
 const flat = (steps: Step[]): Step[] => steps.flatMap((s) => (s.t === "tool" && s.steps ? [s, ...flat(s.steps)] : [s]))
 
 /** Files a turn and its helpers edited, with how many lines were added and removed. */
 export function edited(steps: Step[]) {
   const files = new Map<string, { added: number; removed: number }>()
+  const add = (path: string, added: number, removed: number) => {
+    const now = files.get(path) ?? { added: 0, removed: 0 }
+    files.set(path, { added: now.added + added, removed: now.removed + removed })
+  }
   for (const step of flat(steps)) {
-    if (step.t !== "tool") continue
-    const { name, input } = step
-    if (step.patch) fromPatch(files, step.patch)
-    if (Array.isArray(input.files)) for (const path of input.files) addEdit(files, String(path), 0, 0)
-    if (!/^(edit|write|multiedit|notebookedit|apply_patch|file_change|patch)/i.test(name) && !step.patch) continue
-    const path = String(input.file_path ?? input.path ?? "")
-    if (Array.isArray(input.edits)) {
-      for (const edit of input.edits as { old_string?: string; new_string?: string }[]) {
-        addEdit(files, path, lines(edit.new_string), lines(edit.old_string))
+    if (step.t !== "tool" || !/^(edit|write|multiedit|notebookedit|apply_patch|file_change|patch)/i.test(step.name)) continue
+    const { input } = step
+    const paths = (Array.isArray(input.files) ? input.files : [input.file_path ?? input.path]).filter(Boolean).map(String)
+    paths.forEach((path) => add(path, 0, 0))
+    if (step.patch || typeof input.patch === "string") {
+      // A patch over several files names each one on its own line, before that file's lines.
+      let path = paths[0]
+      for (const line of step.patch ?? String(input.patch).split("\n")) {
+        const named = line.match(/^(?:@@|\*\*\* (?:Add|Update|Delete) File:) (.+)$/)?.[1]
+        if (named) path = paths.find((p) => p === named || p.endsWith(`/${named}`)) ?? (line.startsWith("***") ? named : path)
+        else if (path && line.startsWith("+")) add(path, 1, 0)
+        else if (path && line.startsWith("-")) add(path, 0, 1)
       }
-    } else if (input.contents ?? input.content ?? input.new_string ?? input.old_string) {
-      addEdit(files, path, lines(input.contents ?? input.content ?? input.new_string), lines(input.old_string))
-    } else if (typeof input.patch === "string") fromPatch(files, input.patch)
-    else if (path) addEdit(files, path, 0, 0)
+      continue
+    }
+    if (!paths[0]) continue
+    const edits = Array.isArray(input.edits) ? input.edits as Record<string, unknown>[] : [input]
+    for (const e of edits) add(paths[0], lines(e.new_string ?? e.content), lines(e.old_string))
   }
   return [...files].map(([path, n]) => ({ path, ...n }))
 }

@@ -145,11 +145,11 @@ document.addEventListener("click", (e) => {
 // Copy buttons on code blocks, and "show all" on long tool output.
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.(".copy, .showall");
-  if (!b) return;
-  if (b.classList.contains("copy")) {
+  if (!b || b.classList.contains("reply-copy")) return;
+  if (b.classList.contains("copy") && b.closest(".code")) {
     navigator.clipboard?.writeText(b.closest(".code").querySelector("code").innerText);
     b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200);
-  } else { b.previousElementSibling.classList.remove("capped"); b.remove(); }
+  } else if (b.classList.contains("showall")) { b.previousElementSibling.classList.remove("capped"); b.remove(); }
 });
 
 // ---------- Sidebar ----------
@@ -1215,9 +1215,82 @@ const workLabel = (steps, ms, live) => {
   return `${live ? "Working" : ms ? `Worked for ${dur(ms)}` : "Worked"}${n ? ` · ${plural(n, "step")}` : ""}${shots ? ` · ${plural(shots, "image")}` : ""}`;
 };
 
+// Find, copy and save in the open thread. Search uses the loaded turns, not only what is drawn.
+let threadFind = null;
+const replyMarkdown = (t) => {
+  const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
+  return last >= 0 ? steps[last].text : "";
+};
+function turnBits(t) {
+  const steps = t.steps || [], last = steps.findLastIndex((x) => x.t === "text");
+  const bits = [{ where: "request", text: t.request || "", step: -1 }];
+  steps.forEach((s, i) => {
+    if (s.t === "text" && i === last) bits.push({ where: "reply", text: s.text || "", step: i });
+    else if (s.t === "text" || s.t === "think" || s.t === "setup") bits.push({ where: "work", text: s.text || "", step: i });
+    else if (s.t === "tool") {
+      const input = typeof s.input === "string" ? s.input : JSON.stringify(s.input || {});
+      bits.push({ where: "tool", text: [s.name, input, s.out, (s.patch || []).join("\n")].filter(Boolean).join("\n"), step: i });
+    }
+  });
+  return bits;
+}
+function threadMatches(turns, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const found = [];
+  turns.forEach((t, n) => {
+    for (const bit of turnBits(t)) {
+      const hay = String(bit.text).toLowerCase();
+      for (let i = 0, at; (at = hay.indexOf(q, i)) >= 0; i = at + q.length)
+        found.push({ turn: n, where: bit.where, step: bit.step, at });
+    }
+  });
+  return found;
+}
+async function copyReply(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "Copied";
+    setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy"; }, 1200);
+  } catch { btn.textContent = "Could not copy"; }
+}
+function downloadMarkdown(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function clearHits(root) {
+  root.querySelectorAll("mark.hit").forEach((m) => m.replaceWith(...m.childNodes));
+  root.normalize();
+}
+function markHits(root, q) {
+  if (!q) return [];
+  const hits = [], low = q.toLowerCase();
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.parentElement?.closest("mark.hit, button, .foot, .reply-act") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue, hay = text.toLowerCase();
+    let start = 0, last = 0, frag = null, i;
+    while ((i = hay.indexOf(low, start)) >= 0) {
+      frag ||= document.createDocumentFragment();
+      if (i > last) frag.append(text.slice(last, i));
+      const mark = document.createElement("mark");
+      mark.className = "hit"; mark.textContent = text.slice(i, i + q.length);
+      frag.append(mark); hits.push(mark);
+      last = start = i + q.length;
+    }
+    if (frag) { if (last < text.length) frag.append(text.slice(last)); node.replaceWith(frag); }
+  }
+  return hits;
+}
+
 async function chat(id) {
-  const pi = data.projects.findIndex((p) => p.chats.some((c) => c.id === id));
-  const p = data.projects[pi], meta = p?.chats.find((c) => c.id === id);
+  const pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
+  const p = data.projects?.[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", esc(chatTitle(meta?.title).slice(0, 80)));
   let folder = meta?.cwd || p?.path; // a thread in its own copy continues in that copy
   folder ? acts(folder) : noActs();
@@ -1261,6 +1334,16 @@ async function chat(id) {
     $("acts").insertAdjacentHTML("afterbegin", `<span id="thread-head">${["pinned", "archived"].map((k) => (mine[k] ? `<span class="chip">${k}</span>` : "")).join("")}${moreBtn(mine)}</span>`);
   };
   header();
+  $("acts").insertAdjacentHTML("afterbegin", `<button type="button" class="copybtn sm ghost" id="save-thread">Save</button><span class="tmsg" id="save-note" hidden></span>`);
+  $("save-thread").onclick = async () => {
+    const b = $("save-thread"), note = $("save-note");
+    note.hidden = true;
+    try {
+      const { markdown, name } = JSON.parse(await kf(["view", "markdown", id]));
+      downloadMarkdown(name, markdown);
+      b.textContent = "Saved"; setTimeout(() => { if (b.isConnected) b.textContent = "Save"; }, 1200);
+    } catch (e) { note.hidden = false; note.textContent = "Could not save"; }
+  };
   listChanged = (change) => {
     const i = data.projects.findIndex((x) => x.chats.some((t) => t.id === id)), found = data.projects[i]?.chats.find((t) => t.id === id);
     Object.assign(mine, change);
@@ -1283,7 +1366,7 @@ async function chat(id) {
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
-      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) : ""}
+      ${said ? md(said.text, t.cwd || p?.path) + thumbs(said.images) + `<div class="reply-act"><button type="button" class="copy reply-copy">Copy</button></div>` : ""}
       <div class="foot">${on ? "" : foot + TEACH}</div></div>` : ""}`;
   };
   const more = () => {
@@ -1298,8 +1381,70 @@ async function chat(id) {
     if (!list.innerHTML && t) list.innerHTML = stepsHtml(split(t, liveAt(i))[0], t.cwd || p?.path);
   };
   box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest?.(".reply-copy");
+    if (!b) return;
+    const i = +b.closest("section")?.dataset.i;
+    copyReply(replyMarkdown(c.turns[i] || { steps: [] }), b);
+  });
   const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more(), { root: main, rootMargin: "800px" });
   more(); io.observe(sentinel);
+  const loadAll = () => { while (n < c.turns.length) more(); };
+  const reveal = (m) => {
+    loadAll();
+    const sec = box.querySelector(`section[data-i="${m.turn}"]`);
+    if (!sec) return null;
+    if (m.where === "work" || m.where === "tool") {
+      const fold = sec.querySelector(".worked");
+      if (fold) { fold.open = true; fill(fold); }
+      if (m.where === "tool")
+        sec.querySelectorAll(".calls .tool").forEach((el) => { if (el.matches("details") && el.textContent.toLowerCase().includes(threadFind.q)) el.open = true; });
+    }
+    return sec;
+  };
+  const paintFind = () => {
+    const bar = $("findbar");
+    if (!threadFind || !bar) return;
+    clearHits(box);
+    const q = threadFind.q;
+    threadFind.matches = threadMatches(c.turns, q);
+    if (threadFind.at >= threadFind.matches.length) threadFind.at = 0;
+    bar.querySelector(".find-n").textContent = q ? (threadFind.matches.length ? `${threadFind.at + 1} of ${threadFind.matches.length}` : "No matches") : "";
+    if (!threadFind.matches.length) return;
+    const m = threadFind.matches[threadFind.at];
+    const sec = reveal(m);
+    const hits = markHits(box, q);
+    const before = threadFind.matches.slice(0, threadFind.at).filter((x) => x.turn === m.turn).length;
+    const inTurn = [...(sec?.querySelectorAll("mark.hit") || [])];
+    const on = inTurn[before] || inTurn[0] || hits[0];
+    hits.forEach((h) => h.classList.remove("on"));
+    if (on) { on.classList.add("on"); on.scrollIntoView({ block: "center" }); }
+  };
+  const closeFind = () => {
+    $("findbar")?.remove();
+    clearHits(box);
+    if (threadFind) { threadFind.q = ""; threadFind.matches = []; threadFind.at = 0; }
+  };
+  const openFind = () => {
+    if ($("findbar")) return $("findbar").querySelector("input").focus();
+    $("acts").insertAdjacentHTML("beforeend", `<span class="findbar" id="findbar"><input placeholder="Find in thread" autocomplete="off" spellcheck="false" aria-label="Find in thread"><span class="find-n"></span><button type="button" class="copybtn sm ghost" data-find="-1" aria-label="Previous match">↑</button><button type="button" class="copybtn sm ghost" data-find="1" aria-label="Next match">↓</button><button type="button" class="copybtn sm ghost" data-find="0" aria-label="Close find">Esc</button></span>`);
+    const bar = $("findbar"), inp = bar.querySelector("input");
+    threadFind = { q: "", matches: [], at: 0, paint: paintFind, close: closeFind, open: openFind };
+    inp.oninput = () => { threadFind.q = inp.value; threadFind.at = 0; paintFind(); };
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); threadFind.at = (threadFind.at + (e.shiftKey ? -1 : 1) + threadFind.matches.length) % (threadFind.matches.length || 1); paintFind(); }
+      if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+    };
+    bar.onclick = (e) => {
+      const d = e.target.closest("[data-find]")?.dataset.find;
+      if (d === "0") return closeFind();
+      if (!threadFind.matches.length) return;
+      threadFind.at = (threadFind.at + +d + threadFind.matches.length) % threadFind.matches.length;
+      paintFind();
+    };
+    inp.focus();
+  };
+  threadFind = { q: "", matches: [], at: 0, paint: paintFind, close: closeFind, open: openFind };
   // The whole thread so far, helper agents included.
   usedBy().then((u) => { const s = u?.chats[id]; if (s && box.isConnected) box.insertAdjacentHTML("beforebegin", `<div class="foot">This thread: ${tokensLine(s)} at API prices</div>`); });
   // Shows a newer copy of the chat: redraws the turn that was last and adds the ones after it.
@@ -1327,6 +1472,7 @@ async function chat(id) {
     }
     if (all) while (n < c.turns.length) more();
     main.scrollTop = atEnd ? main.scrollHeight : y;
+    if (threadFind?.q) threadFind.paint();
   };
   // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
   const busy = () => box === $("composer")?.thread?.run?.box;
@@ -1651,6 +1797,10 @@ function stream(tool, folder, text, resume, box, f) {
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
         s.querySelector(".foot").innerHTML = esc(footer({ ...e, ms, model: e.model || pick.model || "" })) + TEACH;
+        if (said) {
+          out.insertAdjacentHTML("afterend", `<div class="reply-act"><button type="button" class="copy reply-copy">Copy</button></div>`);
+          s.querySelector(".reply-copy").onclick = (x) => copyReply(said, x.currentTarget);
+        }
         if (box.isConnected && !$("changes").hidden) showChanges(folder);
         // A plan made in Plan mode can be carried out with one click: the thread switches to Edit files.
         if (planned && e.ok !== false) {
@@ -2124,6 +2274,8 @@ const LOCK = `<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5
 function route() {
   clearEmpty();
   listChanged = () => {};
+  threadFind?.close();
+  threadFind = null;
   $("tmenu")?.remove();
   main.parentElement.classList.remove("home");
   if (!/^#\/(projects\/\d|chat|folder)/.test(location.hash)) noActs();
@@ -2195,6 +2347,8 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "k") { e.preventDefault(); switcher(); }
   if (e.metaKey && e.key === "[") { e.preventDefault(); history.back(); }
   if (e.metaKey && e.key === "]") { e.preventDefault(); history.forward(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === "f" && threadFind) { e.preventDefault(); threadFind.open(); }
+  if (e.key === "Escape" && threadFind && $("findbar")) { e.preventDefault(); threadFind.close(); }
 });
 
 // Cmd+K: jump to any page, project or thread by name, or find a chat by what was said in it.

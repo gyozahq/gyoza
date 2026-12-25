@@ -174,3 +174,37 @@ def test_resumed_replies_show_their_own_list_price_cost():
     assert first["value_usd"] == 1.5
     assert second["value_usd"] == 0.38
     assert first["value_usd"] != 4.0 and second["value_usd"] != 9.0
+
+
+def _chat_file(folder, path, turns):
+    path.write_text("\n".join(json.dumps(d) for t in turns for d in t) + "\n")
+    return f"claude:{path}"
+
+
+def test_markdown_export_keeps_each_turn_of_a_thread(monkeypatch, tmp_path, capsys):
+    claude = tmp_path / "claude"
+    (claude / "-site").mkdir(parents=True)
+    (tmp_path / "site").mkdir()
+    monkeypatch.setattr(local, "TEMP", ())
+    monkeypatch.setattr(importer, "ROOT", claude)
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    monkeypatch.setattr(local, "ADDED", tmp_path / ".gyoza" / "projects.jsonl")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / ".gyoza" / "tickets.json")
+    chat_id = _chat_file(tmp_path / "site", claude / "-site/export.jsonl", [
+        [{"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "Name the files"}},
+         {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Read", "input": {"file_path": "README.md"}}]}},
+         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "Gyoza notes"}]}},
+         {"type": "assistant", "message": {"content": [{"type": "text", "text": "The first file is **README**."}]}}],
+        [{"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "And the tests?"}},
+         {"type": "assistant", "message": {"content": [{"type": "text", "text": "They live in `tests/`."}]}}],
+    ])
+    out = local.markdown(chat_id)
+    text = out["markdown"]
+    assert text.startswith("# Name the files\n")
+    assert "## You\n\nName the files" in text and "The first file is **README**." in text
+    assert "- Read: README.md" in text and "Gyoza notes" in text
+    assert "## You\n\nAnd the tests?" in text and "They live in `tests/`." in text
+    assert "Worked" not in text and "Remember" not in text
+    capsys.readouterr()
+    assert cli.main(["view", "markdown", chat_id]) == 0
+    assert json.loads(capsys.readouterr().out)["markdown"] == text
