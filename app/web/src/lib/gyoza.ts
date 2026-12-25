@@ -1,8 +1,12 @@
 // The one place the screens talk to the engine: the desktop app and `gyoza web` both provide this bridge.
 type Channel = { onmessage: (line: string) => void }
-type Bridge = { core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel } }
+type Bridge = {
+  core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel }
+  event?: { listen: (name: string, on: (e: { payload?: { paths?: string[] } }) => void) => Promise<() => void> } // desktop only
+}
 
-const bridge = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__.core
+const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
+const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; pinned?: boolean; archived?: boolean }
@@ -22,7 +26,7 @@ export type Agent = {
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
 }
-export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[] }
+export type Plan = { tool: Tool; name: string; signed_in: boolean; plan: string; models: { id: string; name: string }[]; efforts: string[] }
 export type Ticket = {
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
@@ -76,8 +80,12 @@ export type Usage = {
   unpriced: string[]
 }
 export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
-type Event = Step | { t: "done"; ok: boolean; chat?: string; limit?: string } | { t: "error"; text: string }
-type Send = { run: string; tool: Tool; folder: string; text: string; resume?: string; model: string; access: string }
+export type Event =
+  | Step
+  | { t: "session"; id: string }
+  | { t: "knowledge" | "setup" | "output" | "error"; text: string }
+  | { t: "limit"; tool: Tool; text: string }
+  | { t: "done"; ok: boolean; chat?: string; limit?: string }
 export type Changes = {
   git: boolean; branch: string; base: string; into: string; copy: boolean; remote: boolean; cut: boolean; diff: string
   files: { path: string; status: string; committed: boolean }[]
@@ -105,29 +113,6 @@ function stream<E>(command: "chat" | "exec", id: string, args: string[], on: (e:
   return bridge().invoke(command, { args, id, onEvent: channel })
 }
 
-function chat(o: Send, on: (e: Event) => void) {
-  const args = [o.tool, o.folder, o.text, "--access", o.access, ...(o.resume ? ["--resume", o.resume] : []), ...(o.model ? ["--model", o.model] : [])]
-  return stream("chat", o.run, args, on)
-}
-
-/** Sends one message. In a ticket's copy of the repo the ticket follows the run: doing, then how it ended. */
-async function send(o: Send, on: (e: Event) => void) {
-  const ticket = isCopy(o.folder)
-    ? await tickets("").then((all) => all.find((t) => t.copy === o.folder && t.status !== "done")).catch(() => undefined)
-    : undefined
-  if (!ticket) return chat(o, on)
-  await setTicket(ticket.id, { status: "doing", agent: o.tool, note: "" }).catch(() => {})
-  let done = { ok: false, chat: "", limit: "" }
-  try {
-    await chat(o, (e) => {
-      if (e.t === "done") done = { ok: e.ok !== false, chat: e.chat ?? "", limit: e.limit ?? "" }
-      on(e)
-    })
-  } finally {
-    await text("tickets", "end", ticket.id, `ok=${done.ok ? 1 : ""}`, `agent=${o.tool}`, `chat=${done.chat}`, `limit=${done.limit}`).catch(() => {})
-  }
-}
-
 export const gyoza = {
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
   allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
@@ -144,7 +129,7 @@ export const gyoza = {
     return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
       Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
   },
-  ownCopy: (folder: string, name: string) => run<{ path: string }>("git", "copy", folder, name),
+  copy: (folder: string, name: string) => run<{ path: string; branch: string; base: string }>("git", "copy", folder, name),
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
@@ -187,7 +172,47 @@ export const gyoza = {
     bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
   stop: (id: string) => bridge().invoke("stop", { id }),
-  send,
+  /** What a new Claude thread loads that it can start without. */
+  loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
+  /** A snapshot of the folder's files; the id is empty outside a repo. */
+  checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
+  rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),
+  endTicket: (id: string, o: { ok: boolean; tool: Tool; chat: string; limit: string }) =>
+    run("tickets", "end", id, `ok=${o.ok ? 1 : ""}`, `agent=${o.tool}`, `chat=${o.chat}`, `limit=${o.limit}`),
+  image: (path: string) => run<{ src: string }>("view", "image", path),
+  /** Saves a PNG given as base64 and returns where it is. */
+  saveImage: async (data: string) =>
+    (JSON.parse(String(await bridge().invoke("gyoza", { args: ["attach-image"], input: data }))) as { path: string }).path,
+  /** The system's file picker, or null in a browser, which cannot name files on the Mac. */
+  pickFiles: () =>
+    tauri().event
+      ? (bridge().invoke("plugin:dialog|open", { options: { multiple: true } }) as Promise<string[] | string | null>).then((f) => [f ?? []].flat())
+      : null,
+  /** Files dropped on the desktop window. Returns how to stop listening. */
+  onDrop(on: (paths: string[]) => void) {
+    const listening = tauri().event?.listen("tauri://drag-drop", (e) => on(e.payload?.paths ?? []))
+    return () => void listening?.then((off) => off())
+  },
+  async notify(title: string, body: string) {
+    try {
+      const allowed =
+        (await bridge().invoke("plugin:notification|is_permission_granted")) ||
+        (await bridge().invoke("plugin:notification|request_permission")) === "granted"
+      if (allowed) await bridge().invoke("plugin:notification|notify", { options: { title, body } })
+    } catch { /* a browser has no notifications here */ }
+  },
+  send(o: {
+    run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
+    without: string[]; browser: boolean; files: string[]
+  }, on: (e: Event) => void) {
+    const flag = (name: string, value: string) => (value ? [name, value] : [])
+    const args = [
+      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...flag("--model", o.model),
+      ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), ...(o.browser ? ["--browser"] : []),
+      ...o.files.flatMap((f) => ["--attach", f]),
+    ]
+    return stream("chat", o.run, args, on)
+  },
   changes: (folder: string) => run<Changes>("view", "changes", folder),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),

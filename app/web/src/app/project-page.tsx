@@ -3,9 +3,8 @@ import { useState } from "react"
 import { Link, Navigate, useParams } from "react-router"
 
 import { Composer } from "@/app/composer"
-import { agentState, projectPath, useAgents, useProjects } from "@/app/data"
+import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
-import { useNewThread } from "@/app/new-thread"
 import { Section } from "@/app/page"
 import { PageHeader } from "@/app/page-header"
 import { inOrder, ThreadList } from "@/app/thread-list"
@@ -89,7 +88,7 @@ export function ProjectPage() {
   const projects = useProjects()
   const project = projects.data?.find((p) => p.path === path)
   const name = project?.name ?? path.split("/").pop()!
-  const thread = useNewThread()
+  const start = useNewThread()
   const every = useTicketList("")
   // A thread's own copy of a repo is not a project; show the one its ticket belongs to.
   const owner = isCopy(path) && every.data?.find((t) => t.copy === path)?.project
@@ -102,10 +101,8 @@ export function ProjectPage() {
       <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-8 pb-12">
           <div className="flex flex-col gap-2">
-            <Composer placeholder={`Ask about ${name}, or describe what you want done`} onSend={(m) => thread.start(path, m)}>
-              {thread.toggle}
+            <Composer placeholder={`Ask about ${name}, or describe what you want done`} onSend={(m) => start(path, m)}>
             </Composer>
-            {thread.error}
             {project && (
               <p className="px-1 text-xs text-muted-foreground">
                 {project.synced ? "This folder gets what Gyoza knows about you." : "Gyoza adds what it knows about you when the first message starts."}

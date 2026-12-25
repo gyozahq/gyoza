@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
+import { useNavigate } from "react-router"
 
+import type { Message } from "@/app/thread-store"
 import { gyoza, type Agent, type Chat, type Project } from "@/lib/gyoza"
 
 export const useProjects = () => useQuery({ queryKey: ["projects"], queryFn: gyoza.projects, refetchInterval: 15_000 })
@@ -21,4 +23,10 @@ export function agentState(a: Agent): { text: string; tone: "busy" | "wait" | "q
   if (a.paused) return { text: "Paused", tone: "quiet" }
   if (a.error) return { text: "Last turn failed", tone: "wait" }
   return { text: a.next * 1000 > Date.now() ? `Next turn at ${at(a.next)}` : "Turn is due", tone: "quiet" }
+}
+
+/** Opens a new thread in a folder with its first message. */
+export function useNewThread() {
+  const navigate = useNavigate()
+  return (folder: string, message: Message) => navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), { state: { ...message, folder } })
 }

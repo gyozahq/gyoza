@@ -5,9 +5,8 @@ import { Link } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { Composer } from "@/app/composer"
-import { agentState, projectPath, recent, useAgents, useProjects } from "@/app/data"
+import { agentState, projectPath, recent, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
-import { useNewThread } from "@/app/new-thread"
 import { Rows, Section } from "@/app/page"
 import { inOrder, ThreadList } from "@/app/thread-list"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
@@ -57,7 +56,7 @@ export function HomePage() {
   const tickets = useTicketList("")
   const waiting = useQuery({ queryKey: ["waiting"], queryFn: gyoza.waiting, retry: false })
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false })
-  const thread = useNewThread()
+  const start = useNewThread()
   const [picked, setPicked] = useState(() => localStorage.getItem("lastProject") ?? "")
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -81,7 +80,7 @@ export function HomePage() {
       <div className="mx-auto mt-[14vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-2xl font-semibold tracking-tight">What should we work on?</h1>
-          <Composer placeholder="Ask, or describe what you want done" onSend={(m) => (project ? thread.start(project.path, m) : setAdding(true))}>
+          <Composer placeholder="Ask, or describe what you want done" onSend={(m) => (project ? start(project.path, m) : setAdding(true))}>
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
                 <FolderIcon /> {project?.name ?? "Project"} <ChevronDownIcon className="opacity-50" />
@@ -94,9 +93,7 @@ export function HomePage() {
                 <DropdownMenuItem onClick={() => setAdding(true)}><FolderPlusIcon /> Add a folder</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {thread.toggle}
           </Composer>
-          {thread.error}
           {projects.data?.length === 0 && <p className="text-sm text-muted-foreground">Add a folder to start your first thread.</p>}
           {projects.isError && <p className="text-sm text-destructive">Gyoza could not read your projects.</p>}
           <AddProject open={adding} onOpenChange={setAdding} onAdded={pick} />
