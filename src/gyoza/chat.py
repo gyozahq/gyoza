@@ -52,14 +52,14 @@ PRICES = {
 }
 
 
-def reply_cost(model: str, usage: dict) -> float:
-    """This reply's cost at list price, from the tokens in its result usage."""
+def reply_cost(model: str, usage: dict) -> float | None:
+    """This reply's cost at list price, from the tokens in its result usage. None for a model without a known price."""
     name = (model or "").split("[", 1)[0]
     if len(name) > 9 and name[-9] == "-" and name[-8:].isdigit():
         name = name[:-9]
     rates = PRICES.get(name)
     if not rates:
-        return 0.0
+        return None
     write = int(usage.get("cache_creation_input_tokens", 0) or 0)
     hour = int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0) or 0)
     tokens = (int(usage.get("input_tokens", 0) or 0), write - hour, hour,
@@ -386,16 +386,14 @@ def saved(tool: str, session: str) -> str:
 
 
 def _add_done(done: dict | None, ev: dict) -> dict:
-    """Adds one result to the run. Tokens and time add up, cost keeps the latest total, a failure stays."""
+    """Adds one result to the run. Tokens, time and cost add up, and a failure stays."""
     if done is None:
         return ev
     a, b = done.get("tokens") or {}, ev.get("tokens") or {}
     keys = set(a) | set(b)
-    cost = ev.get("value_usd") or done.get("value_usd")
-    if done.get("value_usd") and ev.get("value_usd"):
-        cost = max(done["value_usd"], ev["value_usd"])
+    costs = [x["value_usd"] for x in (done, ev) if x.get("value_usd")]
     out = {**ev, "ok": done["ok"] and ev["ok"], "tokens": {k: a.get(k, 0) + b.get(k, 0) for k in keys},
-           "value_usd": cost, "model": ev.get("model") or done.get("model", "")}
+           "value_usd": round(sum(costs), 4) if costs else None, "model": ev.get("model") or done.get("model", "")}
     if "ms" in done or "ms" in ev:
         out["ms"] = done.get("ms", 0) + ev.get("ms", 0)
     return out

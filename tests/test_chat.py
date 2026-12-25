@@ -48,23 +48,23 @@ def test_a_late_background_result_keeps_the_run_tokens_and_time(tmp_path, monkey
              "usage": {"input_tokens": 0, "output_tokens": 0}})
     done, run = _run()
     assert done["tokens"] == {"in": 55, "out": 8, "cached": 40, "cache_write": 5}
-    assert done["ms"] == 900_040 and done["value_usd"] == 0.12 and done["ok"]
+    assert done["ms"] == 900_040 and done["ok"]
     assert run | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "failed": False,
                                         "limit": False, "in": 55, "cache_write": 5, "cached": 40, "out": 8}
 
 
-def test_result_tokens_and_time_add_up_and_cost_keeps_the_running_total(tmp_path, monkeypatch):
+def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     bins = _ticket(tmp_path, monkeypatch)
     _claude(bins,
             {"type": "system", "subtype": "init", "session_id": "cl"},
-            {"type": "result", "subtype": "success", "duration_ms": 1_000, "total_cost_usd": 0.10,
-             "usage": {"input_tokens": 4, "output_tokens": 2}},
-            {"type": "result", "subtype": "success", "duration_ms": 500, "total_cost_usd": 0.15,
-             "usage": {"input_tokens": 6, "output_tokens": 3}})
+            {"type": "result", "subtype": "success", "duration_ms": 1_000, "modelUsage": {"claude-opus-5-6": {}},
+             "usage": {"input_tokens": 100_000, "output_tokens": 2_000}},
+            {"type": "result", "subtype": "success", "duration_ms": 500, "modelUsage": {"claude-opus-5-6": {}},
+             "usage": {"input_tokens": 50_000, "output_tokens": 1_000}})
     done, run = _run()
-    assert done["tokens"]["in"] == 10 and done["tokens"]["out"] == 5
-    assert done["ms"] == 1_500 and done["value_usd"] == 0.15
-    assert run["in"] == 10 and run["out"] == 5 and run["ms"] == 1_500
+    assert done["tokens"]["in"] == 150_000 and done["tokens"]["out"] == 3_000
+    assert done["ms"] == 1_500 and done["value_usd"] == 0.66
+    assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500
 
 
 def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeypatch):

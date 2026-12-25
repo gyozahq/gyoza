@@ -116,8 +116,7 @@ def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_p
         seen.append(prompt)
         return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}'
 
-    agents.turn("scout", lead, lambda *a: 'I tried.
-{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
+    agents.turn("scout", lead, lambda *a: 'I tried.\n{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
     agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
     assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
     assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
