@@ -11,6 +11,7 @@ import { useNewThread } from "@/app/new-thread"
 import { Rows, Section } from "@/app/page"
 import { inOrder, ThreadList } from "@/app/thread-list"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
+import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -58,13 +59,14 @@ export function HomePage() {
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false })
   const thread = useNewThread()
   const [picked, setPicked] = useState(() => localStorage.getItem("lastProject") ?? "")
+  const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
   const project = projects.data?.find((p) => p.path === picked) ?? projects.data?.[0]
   const pick = (path: string) => { localStorage.setItem("lastProject", path); setPicked(path) }
 
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
-  const review = (tickets.data ?? []).filter((t) => t.status === "review" || (t.status === "todo" && t.note))
+  const review = (tickets.data ?? []).filter((t) => t.status === "review" || (t.status === "todo" && t.note)).sort((a, b) => b.updated - a.updated)
   const stopped = (agents.data ?? []).filter((a) => !a.doing && (a.error || a.limit * 1000 > Date.now()))
   const working = (agents.data ?? []).filter((a) => a.doing)
   const doing = (tickets.data ?? []).filter((t) => t.status === "doing")
@@ -101,11 +103,13 @@ export function HomePage() {
         </div>
 
         {(review.length > 0 || stopped.length > 0 || approvals.length > 0 || unread > 0) && (
-          <Section title="Needs you">
+          <Section title="Needs you" action={review.length > 4 && (
+            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${review.length - 4} more to review`}</Button>
+          )}>
             <Rows>
               {unread > 0 && <Waiting to="/agents" text={`${unread} unread from your agents`} />}
               {approvals.map((w, n) => <Waiting key={n} to="/knowledge" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />)}
-              {review.map((t) => <TicketLine key={t.id} ticket={t} />)}
+              {(all ? review : review.slice(0, 4)).map((t) => <TicketLine key={t.id} ticket={t} />)}
               {stopped.map((a) => <AgentLine key={a.name} agent={a} />)}
             </Rows>
           </Section>

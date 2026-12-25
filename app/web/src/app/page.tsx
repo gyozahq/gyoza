@@ -34,5 +34,5 @@ export function Section({ title, action, children }: { title: string; action?: R
 
 /** Rows in one bordered list. Put `Item size="sm" className="rounded-none"` inside. */
 export function Rows({ className, ...props }: React.ComponentProps<typeof ItemGroup>) {
-  return <ItemGroup className={cn("gap-0! divide-y overflow-hidden rounded-xl border bg-card", className)} {...props} />
+  return <ItemGroup className={cn("gap-0! divide-y [&>*:not(:last-child)]:border-b-border! overflow-hidden rounded-xl border bg-card", className)} {...props} />
 }
