@@ -344,7 +344,8 @@ def isolate(folder: str, name: str = "", start: str = "") -> dict:
         dest.parent.mkdir(parents=True, exist_ok=True)
         base = start or _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
         _git(repo, "worktree", "add", "-b", branch, str(dest), start or "HEAD")
-        _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
+        _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops these with the branch
+        _git(repo, "config", f"branch.{branch}.gyoza-start", _git(dest, "rev-parse", "HEAD"))
         _bring_included(repo, dest)
     setup_out = ""
     with copy_lock(dest):  # it can't be removed while it is being set up
@@ -667,15 +668,22 @@ def pull_request(folder: str, title: str = "") -> dict:
 
 def merge_back(folder: str, *, manual: bool = False) -> dict:
     """Merge a thread's copy into the main checkout's branch, then remove the copy. If they conflict,
-    nothing changes and the result lists the files."""
+    nothing changes and the result lists the files. Stops if other commits would come along."""
     f = Path(folder).expanduser().resolve()
     if not is_copy(f):
         raise SystemExit("This thread works in the project folder itself; there is no copy to merge.")
     repo = _copy_repo(f)
     with _idle_copy(f, repo, manual):
+        branch = _git(f, "branch", "--show-current")
+        start = _git(repo, "config", f"branch.{branch}.gyoza-start", check=False) or branch_start(f).get("start", "")
+        has = lambda ref: _git(repo, "merge-base", start, ref, check=False) == start  # noqa: E731
+        if start and has(branch) and not has("HEAD"):
+            source = _git(repo, "config", f"branch.{branch}.gyoza-base", check=False) or "another branch"
+            raise SystemExit(f"This copy started from {source}, which has commits that {base(f)} does not. "
+                             f"Merging would bring them into {base(f)}. Merge {source} into {base(f)} first, "
+                             f"or check out {source} in {repo.name} and merge there.")
         if _git(f, "status", "--porcelain"):
             raise SystemExit("Commit or undo the changes in this copy first.")
-        branch = _git(f, "branch", "--show-current")
         if _git(repo, "status", "--porcelain", "--untracked-files=no"):
             raise SystemExit(f"{repo.name} has uncommitted changes; commit or stash them, then merge.")
         into, files = base(f), _merge(repo, branch)

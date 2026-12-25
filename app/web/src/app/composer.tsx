@@ -126,7 +126,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
-  const from = state.settings.from || branches.data?.current || ""
+  const from = (state.settings.fromFolder === folder && state.settings.from) || branches.data?.current || "" // a pick belongs to its project
   const without = state.settings.without ?? kept("pick:without")?.split(",").filter(Boolean) ?? []
   const [accessName, , AccessIcon] = ACCESS[access]
 
@@ -382,7 +382,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuLabel>Start the copy from</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={from} onValueChange={(branch) => choose({ from: branch })}>
+                      <DropdownMenuRadioGroup value={from} onValueChange={(branch) => choose({ from: branch, fromFolder: folder })}>
                         {branches.data.branches.map((branch) => (
                           <DropdownMenuRadioItem key={branch} value={branch}>{branch}</DropdownMenuRadioItem>
                         ))}

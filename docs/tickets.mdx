@@ -40,6 +40,8 @@ stateDiagram-v2
 2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
 3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
 
+A merge also stops if the copy started from commits the project's current branch doesn't have, such as an unfinished release branch, because they would come along. Merge that branch first, or check it out in the project and merge there.
+
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
 
 ## Take in pull requests

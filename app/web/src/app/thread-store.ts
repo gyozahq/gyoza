@@ -5,7 +5,7 @@ import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/
 import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; without: string[] }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[] }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {

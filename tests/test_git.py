@@ -465,6 +465,8 @@ def test_copy_starts_from_a_branch_and_brings_listed_ignored_files(tmp_path, mon
     assert (copy / ".env").read_text() == "TOKEN=1\n" and not (copy / "secret.cfg").exists()
     assert not (copy / "leak").exists() and (copy / "setup.out").read_text() == "ready\n"
     assert made["setup"] == "ready"
+    with pytest.raises(SystemExit, match="started from feature.*main does not"):  # it would bring feature's commit along
+        cli.main(["git", "merge", str(copy)])
 
     git.setup_command(str(repo), "echo boom && exit 2")
     with pytest.raises(SystemExit, match="boom"):
