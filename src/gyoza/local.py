@@ -162,7 +162,7 @@ def _secs(stamp) -> float:
 def _turn(time, request, cwd="", pics=()) -> dict:
     """`pics` are images inside the message itself, used when it does not list them as attached files."""
     request, listed = images.attached(request)
-    return {"time": time, "end": time, "request": request, "images": listed or list(pics), "cwd": cwd, "steps": [], "tokens": 0}
+    return {"time": time, "end": time, "request": request, "images": listed or list(pics), "cwd": cwd, "steps": [], "tokens": 0, "cached": 0, "out": 0}
 
 
 def _add_images(step: dict, t: dict, result, stamp, shown: set) -> None:
@@ -218,6 +218,7 @@ def _claude_turns(path: Path) -> list[dict]:
     calls: dict[str, dict] = {}
     hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
     shown: set = set()
+    counted: dict = {}  # by message id
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
@@ -269,8 +270,15 @@ def _claude_turns(path: Path) -> list[dict]:
                     k = {"t": "tool", "name": b.get("name", "?"), "input": trim(b.get("input") or {})}
                     calls[b.get("id")] = k
                     t["steps"].append(k)
-            u = msg.get("usage") or {}
-            t["tokens"] += sum(int(u.get(k, 0) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+            if u := msg.get("usage"):
+                n = lambda k: int(u.get(k, 0) or 0)  # noqa: E731
+                now = (n("input_tokens") + n("cache_creation_input_tokens") + n("output_tokens"), n("cache_read_input_tokens"), n("output_tokens"))
+                # Each block of a reply is its own line with the same counts, so a call is counted once.
+                before = counted.get(msg.get("id"), (0, 0, 0))
+                if msg.get("id"):
+                    counted[msg["id"]] = now
+                for key, a, b in zip(("tokens", "cached", "out"), now, before):
+                    t[key] += a - b
     return _finish(out)
 
 
@@ -285,6 +293,7 @@ def _codex_turns(path: Path) -> list[dict]:
     shown: set = set()
     cwd = ""
     items = '"item_completed"' in path.read_text(errors="replace")
+    last = None
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
@@ -313,8 +322,13 @@ def _codex_turns(path: Path) -> list[dict]:
         if d.get("type") == "event_msg" and kind == "task_complete" and p.get("error"):
             steps.append({"t": "text", "text": importer.clean(p["error"].get("message", ""))})
         elif d.get("type") == "event_msg" and kind == "token_count":
-            u = (p.get("info") or {}).get("last_token_usage") or {}
-            t["tokens"] += int(u.get("input_tokens", 0)) - int(u.get("cached_input_tokens", 0)) + int(u.get("output_tokens", 0))
+            info = p.get("info") or {}
+            u, total = info.get("last_token_usage"), info.get("total_token_usage")
+            if u and (total is None or total != last):  # else the same count reported again
+                last, cached, made = total, int(u.get("cached_input_tokens", 0)), int(u.get("output_tokens", 0))
+                t["tokens"] += int(u.get("input_tokens", 0)) - cached + made
+                t["cached"] += cached
+                t["out"] += made
         elif items and d.get("type") == "event_msg" and kind == "item_completed":
             it = p.get("item") or {}
             k, had = it.get("type"), len(steps)
