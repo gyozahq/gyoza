@@ -30,7 +30,7 @@ export const useWaiting = () => useKept("waiting", gyoza.waiting)
 /** Where something applies, in plain words. */
 export function whereName(scope: string) {
   const [kind, name = ""] = scope.split(/:(.*)/)
-  if (kind === "org") return "Your workspace"
+  if (kind === "org") return "Everyone"
   if (kind === "team") return `Team ${name}`
   if (kind === "project") return name
   if (kind === "person") return "You"
