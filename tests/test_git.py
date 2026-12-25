@@ -10,7 +10,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import chat, cli, git, tickets
+from gyoza import chat, cli, git, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -60,11 +60,12 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     (repo / "a.txt").write_text("three\n")
     run("commit", "-qam", "Change a too")
+    tickets.end(t["id"], ok=True)
     capsys.readouterr()
     assert cli.main(["git", "merge", str(w)]) == 0  # both changed the same line: nothing moves in the project
     assert json.loads(capsys.readouterr().out)["conflicts"] == ["a.txt"]
     assert (repo / "a.txt").read_text() == "three\n" and not (repo / ".git" / "MERGE_HEAD").exists()
-    assert w.exists() and tickets.all_tickets()[0]["status"] == "doing"
+    assert w.exists() and tickets.all_tickets()[0]["status"] == "review"
 
     assert git.update(str(w)) == {"from": "work", "conflicts": ["a.txt"]}
     assert chat.changes(str(w))["conflicts"] == ["a.txt"]
@@ -76,6 +77,63 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()
+
+    # Removing old copies is independent of merging them or changing the main checkout.
+    clean, dirty, ahead = [Path(git.isolate(str(repo), name)["path"]) for name in ("clean", "dirty", "ahead")]
+    (dirty / "a.txt").write_text("edited")
+    (dirty / "draft.txt").write_text("draft")
+    run("add", "a.txt", cwd=dirty)
+    run("commit", "--allow-empty", "-qm", "Only in this copy", cwd=ahead)
+    (repo / "keep.txt").write_text("main checkout only")
+    (repo / "a.txt").write_text("main checkout edit")
+    before = run("status", "--porcelain").stdout
+    monkeypatch.setattr(local, "COPIES", git.ROOT)
+    thread = tmp_path / "claude" / "project" / "thread.jsonl"
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    thread.parent.mkdir(parents=True)
+    thread.write_text(json.dumps({"type": "user", "cwd": str(dirty), "message": {"content": "Edit the draft"}}))
+    capsys.readouterr()
+    assert cli.main(["git", "copies"]) == 0
+    listed = {r["path"]: r for r in json.loads(capsys.readouterr().out)}
+    assert set(listed) == {str(p) for p in (clean, dirty, ahead)}
+    assert listed[str(clean)]["files"] == listed[str(clean)]["commits"] == []
+    assert listed[str(ahead)]["branch"] == "gyoza/ahead" and listed[str(ahead)]["size"] > 0
+    assert listed[str(dirty)]["threads"] == ["Edit the draft"] and listed[str(dirty)]["running"]
+    for path in (repo, clean.parent, clean / "subfolder"):
+        with pytest.raises(SystemExit, match="Gyoza copy"):
+            git.remove(str(path), confirmed=True)
+    for flag in ([], ["--confirm"]):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "remove", str(dirty), *flag])
+    os.utime(thread, (1, 1))
+
+    def during_chat(*args, **kwargs):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "merge", str(clean)])
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(clean), confirmed=True)
+        return 0
+
+    with monkeypatch.context() as m:
+        m.setattr(cli, "_refresh", lambda *args: "")
+        m.setattr(chat, "send", during_chat)
+        assert cli.main(["chat", "codex", str(clean), "Start a thread"]) == 0
+    tickets.update(t["id"], copy=str(clean), status="doing")
+    with pytest.raises(SystemExit, match="in progress"):
+        git.remove(str(clean), confirmed=True)
+    tickets.update(t["id"], status="review")
+    assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
+    assert not tickets.all_tickets()[0]["copy"]
+    for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):
+        args = ["git", "remove", str(path)]
+        assert web.allowed(args) and web.allowed([*args, "--confirm"])
+        with pytest.raises(SystemExit, match=loss):
+            cli.main(args)
+        assert path.exists() and cli.main([*args, "--confirm"]) == 0 and not path.exists()
+    assert web.allowed(["git", "copies"]) and not web.allowed(["git", "remove", str(repo), "--force"])
+    assert run("status", "--porcelain").stdout == before and (repo / "keep.txt").read_text() == "main checkout only"
+    assert (repo / "a.txt").read_text() == "main checkout edit" and git._git(repo, "rev-parse", "--short", "HEAD") == head
+    assert not git._git(repo, "branch", "--list", "gyoza/*")
 
     # Runs started at the same moment all keep their ticket, and the file stays valid.
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(Path(tickets.__file__).parents[1])}

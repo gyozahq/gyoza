@@ -6,10 +6,11 @@
     learning: '<path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z"/>',
     levels: '<path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/>',
     workspace: '<circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13.5c.5-2.4 2.2-3.7 4.2-3.7s3.7 1.3 4.2 3.7M10.6 3.4a2.3 2.3 0 010 4.3M12 9.9c1.2.5 2 1.7 2.3 3.6"/>',
+    copies: '<rect x="5" y="5" width="8" height="9" rx="1"/><path d="M10 3V2H2v9h1"/>',
     usage: '<path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/>',
     privacy: '<path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z"/>',
   };
-  const NAV = [["general", "General"], ["you", "You"], ["learning", "Learning"], ["levels", "Knowledge levels"], ["workspace", "Workspace"], ["usage", "Usage"], ["privacy", "Privacy"]];
+  const NAV = [["general", "General"], ["you", "You"], ["learning", "Learning"], ["levels", "Knowledge levels"], ["workspace", "Workspace"], ["copies", "Copies"], ["usage", "Usage"], ["privacy", "Privacy"]];
   const icon = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
   const DEFAULT_WS = { name: "Your workspace", local_only: true, me: { name: "You" }, members: [{ name: "You", role: "owner", joined: 0, you: true }], invites: [],
     sharing: { chats: "private", skills: "ask", knowledge: "ask" } };
@@ -105,6 +106,22 @@
           row("Knowledge", "Domain notes, goals and standard work.", select("knowledge", ws.sharing.knowledge, ASK, wsLive)),
         ]) + (ws.local_only ? `<p class="snote">Local only for now: the workspace lives on this Mac. Syncing with teammates comes next.</p>` : "");
     },
+    async copies() {
+      const title = head("Copies", "Worktrees created for tickets and threads on this Mac.");
+      try {
+        const copies = await json(["git", "copies"]);
+        return title + group("", copies.length ? copies.map((c) => {
+          if (c.error) return row(esc(c.path), esc(c.error));
+          const owner = [...c.tickets, ...c.threads].map(esc).join(" · ") || "No linked thread";
+          const state = [c.running && "Run in progress", c.files.length && `${c.files.length} uncommitted`,
+            c.commits.length && `${c.commits.length} unmerged commits`].filter(Boolean).join(" · ") || "Clean";
+          const details = [...c.files, ...c.commits];
+          return row(esc(c.branch || "Detached HEAD"), `${owner}<br>${esc(c.path)} · ${(c.size / 1048576).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB` +
+            (details.length ? `<details><summary>${state}</summary>${details.map(esc).join("<br>")}</details>` : `<br>${state}`),
+            btn("Remove", `data-copy="${esc(c.path)}" ${c.running ? "disabled" : ""}`));
+        }) : [row("No copies", "")]);
+      } catch (e) { return title + row("Could not load copies", esc(e)); }
+    },
     async usage() {
       return head("Usage", "Tokens and cost across your agents, and how often a chat runs into something Gyoza can learn from.") + `<div id="usage-box"><div class="loading"></div></div>`;
     },
@@ -132,6 +149,35 @@
     const me = main.querySelector('input[data-set="me"]');
     if (me) me.onchange = () => set(["workspace", "me", me.value.trim()]);
     main.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => set(["workspace", "remove", b.dataset.remove])));
+    main.querySelectorAll("[data-copy]").forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const result = await json(["git", "remove", b.dataset.copy, ...(b.dataset.confirm ? ["--confirm"] : [])]);
+          await render(sec);
+          if (result.warning) alertLine(result.warning);
+        } catch (e) {
+          if (!b.isConnected) return;
+          if (String(e).startsWith("Removing this copy would discard:")) {
+            const message = document.createElement("p");
+            message.className = "snote err";
+            message.textContent = String(e);
+            b.closest(".sr").querySelector(".srt").append(message);
+            b.dataset.confirm = "1";
+            b.textContent = "Discard and remove";
+            const cancel = document.createElement("button");
+            cancel.className = "sb";
+            cancel.textContent = "Cancel";
+            cancel.onclick = () => render(sec);
+            b.after(cancel);
+          } else {
+            await render(sec);
+            alertLine(String(e));
+          }
+          b.disabled = false;
+        }
+      };
+    });
     main.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = () => set(["workspace", "revoke", b.dataset.revoke])));
     const inv = $("s-invite");
     if (inv) inv.onclick = async () => { const r = await json(["workspace", "invite"]).catch(() => null); if (r?.link) { await navigator.clipboard.writeText(r.link); inv.textContent = "Copied"; } await loadWs(); };

@@ -37,6 +37,7 @@ No level asks for approval mid-run.
 ## Safety
 
 - **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch.
+- **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. An active run blocks removal. The main checkout stays in place.
 - **Rewind to here:** restores files to before that message and deletes files made since. Click twice. Git repos only; commits and ignored files stay.
 - **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.
 
