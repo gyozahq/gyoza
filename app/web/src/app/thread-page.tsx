@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 
 import { lookAt } from "@/app/attention"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
 import { recent, threadPath, useForkThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { usePaneFocus } from "@/app/pane-focus"
+import { usePointedAt } from "@/app/pointed-at"
 import { ThreadFind } from "@/app/thread-find"
 import { markFor, merge, send, sessionOf, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
@@ -236,12 +237,13 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
       setTimeout(() => setSaveNote(""), 1200)
     } catch { setSaveNote("Could not save") }
   }
+  const pointed = usePointedAt(saved ? threadPath({ id: saved }) : "", useLocation(), board, turns)
   // A saved thread opens at the top of its newest answer.
   const placed = useRef(false)
   useEffect(() => {
     if (placed.current || !turns.length) return
     placed.current = true
-    if (busy) return
+    if (busy || pointed) return
     const t = window.setTimeout(() => board.current?.querySelector(`[data-turn="${turns.length - 1}"]`)?.scrollIntoView({ block: "start" }), 60)
     return () => window.clearTimeout(t)
   }, [turns.length, busy])
@@ -285,7 +287,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
               {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
               {turns.map((t, n) => (
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
-                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : undefined} />
+                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
                 </MessageScrollerItem>
               ))}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}

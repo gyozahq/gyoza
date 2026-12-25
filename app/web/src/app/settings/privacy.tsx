@@ -1,5 +1,6 @@
 import { Link } from "react-router"
 
+import { RunReviewRow } from "@/app/knowledge/recurring"
 import { Rows, Section } from "@/app/page"
 import { Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ export function Privacy() {
         <Rows>
           <Row title="Your messages" about="Claude Code and Codex send them to their own providers, as they do in a terminal." />
           <Row title="Learning" about="If you set up learning with LangSmith, traces of your chats and what Gyoza learns are kept in your LangSmith account." />
+          <RunReviewRow />
           <Row title="Cloud agents" about="An agent you connect by link can read your team knowledge and messages.">
             <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/settings/connections" />}>Manage</Button>
           </Row>
