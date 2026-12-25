@@ -61,10 +61,10 @@ export type Learning = {
   noticed: { chat: string; at: number; count: number; first: string }[]
   runs: { kind: "daytime" | "nightly"; when: string; last: string }[]
 }
-export type FileChange = { path: string; before: string; after: string }
+export type TextChange = { path: string; before: string; after: string }
 export type Waiting = {
   scope: string; kind: "test" | "untested" | "live"; files: string[]; cases?: number; tokens?: number; unjudged?: string
-  changes?: FileChange[]
+  changes?: TextChange[]
 }
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }

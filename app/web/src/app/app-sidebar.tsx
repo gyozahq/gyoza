@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { BookOpenIcon, BotIcon, ChevronRightIcon, FolderIcon, HouseIcon, MessagesSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SunIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
@@ -8,6 +8,7 @@ import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
 import { agentState, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { Search } from "@/app/search"
+import { format, useChord, useShortcut } from "@/app/shortcuts"
 import { inOrder, ThreadMenu } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -76,19 +77,8 @@ export function AppSidebar() {
   const at = decodeURIComponent(pathname)
   const [searching, setSearching] = useState(false)
   const [adding, setAdding] = useState(false)
-
-  useEffect(() => {
-    const keys: Record<string, () => void> = {
-      k: () => setSearching(true), n: () => navigate("/"), ",": () => navigate("/settings"), "[": () => navigate(-1), "]": () => navigate(1),
-    }
-    const press = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !keys[e.key]) return
-      e.preventDefault()
-      keys[e.key]()
-    }
-    addEventListener("keydown", press)
-    return () => removeEventListener("keydown", press)
-  }, [navigate])
+  const searchKeys = useChord("search")
+  useShortcut("search", () => setSearching(true))
 
   // Every pinned thread, then the newest few.
   const chats = inOrder(recent(projects.data))
@@ -107,7 +97,7 @@ export function AppSidebar() {
           <PlusIcon /> New thread
         </Button>
         <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setSearching(true)}>
-          <SearchIcon /> Search <Kbd className="ml-auto">⌘K</Kbd>
+          <SearchIcon /> Search <Kbd className="ml-auto">{format(searchKeys)}</Kbd>
         </Button>
       </SidebarHeader>
       <SidebarContent className="gap-0 scrollbar-thin">

@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react"
 import { setPref, usePrefs } from "@/app/attention"
 import { Rows, Section } from "@/app/page"
 import { Command, Failed, Pick, Row } from "@/app/settings/parts"
+import { ShortcutsSettings } from "@/app/settings/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -78,6 +79,7 @@ export function General() {
         </Rows>
         {awakeNote && <p className="text-sm text-muted-foreground">{awakeNote}</p>}
       </Section>
+      <ShortcutsSettings />
       <Section title="Git">
         <Rows>
           <Row title="Credit Gyoza on commits" about="Adds Gyoza as co-author on commits it makes. You stay the author.">

@@ -49,13 +49,15 @@ type Props = {
   wide?: boolean
   onWide?: (wide: boolean) => void
   focus?: string
+  tab?: "changes" | "run"
+  onTab?: (tab: "changes" | "run") => void
 }
 
 /** The panel beside a thread: what changed in its folder, and running the project. */
 export function ThreadPanel(props: Props) {
   const running = useRun(props.folder)?.code === null
   return (
-    <Tabs defaultValue="changes" className="h-full min-h-0 gap-0">
+    <Tabs value={props.tab ?? "changes"} onValueChange={(tab) => { if (tab === "changes" || tab === "run") props.onTab?.(tab) }} className="h-full min-h-0 gap-0">
       <div className="flex h-12 shrink-0 items-center px-3" data-tauri-drag-region>
         <TabsList>
           <TabsTrigger value="changes">Changes</TabsTrigger>
@@ -527,7 +529,7 @@ function RunTab({ folder, busy, onAsk }: Props) {
   return (
     <>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); go(cmd) }}>
-        <Input value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Any command, e.g. npm test" autoComplete="off" />
+        <Input data-run-command="" value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Any command, e.g. npm test" autoComplete="off" />
         <Button type="submit" disabled={running || !cmd.trim()}>Run</Button>
       </form>
       {scripts.isPending && <Skeleton className="h-7 w-2/3 shrink-0" />}
