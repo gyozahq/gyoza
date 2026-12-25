@@ -153,23 +153,26 @@
       b.onclick = async () => {
         b.disabled = true;
         try {
-          const result = await json(["git", "remove", b.dataset.copy, ...(b.dataset.confirm ? ["--confirm"] : [])]);
+          const result = await json(["git", "remove", b.dataset.copy, ...(b.dataset.seen ? ["--confirm", b.dataset.seen] : [])]);
           await render(sec);
           if (result.warning) alertLine(result.warning);
         } catch (e) {
           if (!b.isConnected) return;
           if (String(e).startsWith("Removing this copy would discard:")) {
+            const text = b.closest(".sr").querySelector(".srt");
+            const asked = b.dataset.seen;  // asked before and the work changed since, so Cancel is already there
+            text.querySelector(".err")?.remove();
             const message = document.createElement("p");
             message.className = "snote err";
             message.textContent = String(e);
-            b.closest(".sr").querySelector(".srt").append(message);
-            b.dataset.confirm = "1";
+            text.append(message);
+            b.dataset.seen = String(e);
             b.textContent = "Discard and remove";
             const cancel = document.createElement("button");
             cancel.className = "sb";
             cancel.textContent = "Cancel";
             cancel.onclick = () => render(sec);
-            b.after(cancel);
+            if (!asked) b.after(cancel);
           } else {
             await render(sec);
             alertLine(String(e));

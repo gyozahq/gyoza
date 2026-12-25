@@ -69,7 +69,7 @@ def allowed(args: list) -> bool:
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"], ["end"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong"))
             or args == ["git", "copies"]
-            or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 4 and args[3] == "--confirm")))
+            or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge", "update", "checkpoint", "rewind")))
 
 

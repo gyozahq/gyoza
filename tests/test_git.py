@@ -101,8 +101,8 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert listed[str(dirty)]["threads"] == ["Edit the draft"] and listed[str(dirty)]["running"]
     for path in (repo, clean.parent, clean / "subfolder"):
         with pytest.raises(SystemExit, match="Gyoza copy"):
-            git.remove(str(path), confirmed=True)
-    for flag in ([], ["--confirm"]):
+            git.remove(str(path), seen="x")
+    for flag in ([], ["--confirm", "x"]):
         with pytest.raises(SystemExit, match="in progress"):
             cli.main(["git", "remove", str(dirty), *flag])
     os.utime(thread, (1, 1))
@@ -111,7 +111,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
         with pytest.raises(SystemExit, match="in progress"):
             cli.main(["git", "merge", str(clean)])
         with pytest.raises(SystemExit, match="in progress"):
-            git.remove(str(clean), confirmed=True)
+            git.remove(str(clean), seen="x")
         return 0
 
     with monkeypatch.context() as m:
@@ -120,16 +120,32 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
         assert cli.main(["chat", "codex", str(clean), "Start a thread"]) == 0
     tickets.update(t["id"], copy=str(clean), status="doing")
     with pytest.raises(SystemExit, match="in progress"):
-        git.remove(str(clean), confirmed=True)
+        git.remove(str(clean), seen="x")
     tickets.update(t["id"], status="review")
+    (repo / ".git" / "info" / "exclude").write_text(".venv/\n")  # installed packages are not work
+    (clean / ".venv").mkdir()
+    (clean / ".venv" / "lib.py").write_text("x\n")
     assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
     assert not tickets.all_tickets()[0]["copy"]
     for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):
         args = ["git", "remove", str(path)]
-        assert web.allowed(args) and web.allowed([*args, "--confirm"])
-        with pytest.raises(SystemExit, match=loss):
+        assert web.allowed(args)
+        with pytest.raises(SystemExit, match=loss) as warned:
             cli.main(args)
-        assert path.exists() and cli.main([*args, "--confirm"]) == 0 and not path.exists()
+        seen = ["--confirm", str(warned.value)]
+        assert web.allowed([*args, *seen])
+        (path / "late.txt").write_text("made after the warning")
+        with pytest.raises(SystemExit, match="late.txt") as warned:
+            cli.main([*args, *seen])
+        assert path.exists() and cli.main([*args, "--confirm", str(warned.value)]) == 0 and not path.exists()
+
+    def installing(path):
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(path))
+
+    with monkeypatch.context() as m:
+        m.setattr(git, "_install", installing)
+        git.remove(git.isolate(str(repo), "setting up")["path"])
     assert web.allowed(["git", "copies"]) and not web.allowed(["git", "remove", str(repo), "--force"])
     assert run("status", "--porcelain").stdout == before and (repo / "keep.txt").read_text() == "main checkout only"
     assert (repo / "a.txt").read_text() == "main checkout edit" and git._git(repo, "rev-parse", "--short", "HEAD") == head
@@ -142,6 +158,12 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert [p.wait() for p in procs] == [0] * 20
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
+
+    # Copies of one repo made at the same moment all succeed.
+    copying = "import sys; from gyoza import git; git.isolate(sys.argv[1], 'same')"
+    procs = [subprocess.Popen([sys.executable, "-c", copying, str(repo)], env=env) for _ in range(4)]
+    assert [p.wait() for p in procs] == [0] * 4
+    assert len(list((tmp_path / "home" / ".gyoza" / "worktrees").glob("*/*/.git"))) == 4
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):

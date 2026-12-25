@@ -467,9 +467,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["git", "remove"]:
         from . import git
 
-        if len(argv) != 3 and not (len(argv) == 4 and argv[3] == "--confirm"):
-            raise SystemExit("usage: gyoza git remove FOLDER [--confirm]")
-        print(json.dumps(git.remove(argv[2], confirmed=len(argv) == 4)))
+        if len(argv) != 3 and not (len(argv) == 5 and argv[3] == "--confirm"):
+            raise SystemExit("usage: gyoza git remove FOLDER [--confirm WARNING]")
+        print(json.dumps(git.remove(argv[2], seen=argv[4] if len(argv) == 5 else "")))
         return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git

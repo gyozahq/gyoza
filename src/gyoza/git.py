@@ -16,6 +16,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "worktrees"
+REBUILT = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"}  # tools make these again
 
 
 def _git(folder: str | Path, *args: str, check: bool = True) -> str:
@@ -104,6 +105,7 @@ def _idle_copy(copy: Path, repo: Path, manual: bool):
 def _loss(copy: Path, repo: Path, branch: str):
     files = _git(copy, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching",
                  "--ignore-submodules=none").splitlines()
+    files = [f for f in files if not (f.startswith("!! ") and Path(f[3:].strip('"')).name in REBUILT)]
     base = _git(copy, "config", f"branch.{branch}.gyoza-base", check=False) if branch else ""
     base_id = _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False) if base else ""
     merged = [_git(repo, "rev-parse", "HEAD")]
@@ -150,20 +152,23 @@ def copies() -> list[dict]:
     return result
 
 
-def remove(folder: str, confirmed: bool = False) -> dict:
+def remove(folder: str, seen: str = "") -> dict:
+    """Removes a copy. One with unsaved work goes only when `seen` is the warning that names all of it."""
     copy = Path(folder).expanduser().resolve()
     repo = _copy_repo(copy)
     result = {"removed": str(copy)}
     with _idle_copy(copy, repo, manual=True) as owners:
         branch = _git(copy, "branch", "--show-current")
         files, commits = _loss(copy, repo, branch)
-        if (files or commits) and not confirmed:
-            loss = []
-            if files:
-                loss.append("Uncommitted files: " + ", ".join(files))
-            if commits:
-                loss.append("Unmerged commits: " + ", ".join(commits))
-            raise SystemExit("Removing this copy would discard: " + ". ".join(loss))
+        loss = []
+        if files:
+            loss.append("Uncommitted files: " + ", ".join(files))
+        if commits:
+            loss.append("Unmerged commits: " + ", ".join(commits))
+        warning = "Removing this copy would discard: " + ". ".join(loss)
+        confirmed = bool(loss) and seen.strip() == warning.strip()
+        if loss and not confirmed:
+            raise SystemExit(warning)
         _git(repo, "worktree", "remove", *(["--force"] if confirmed else []), str(copy))
         if branch == f"gyoza/{copy.name}":
             try:
@@ -199,16 +204,21 @@ def isolate(folder: str, name: str = "") -> dict:
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or time.strftime("%m%d-%H%M%S")
-    branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
-    n = 2
-    while dest.exists() or _git(repo, "branch", "--list", branch):
-        branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
-        n += 1
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
-    _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
-    _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
-    _install(dest)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    # Copies of one repo are made one at a time: they share its branch names and git config.
+    with (ROOT / f"{repo.name}.lock").open("w") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
+        n = 2
+        while dest.exists() or _git(repo, "branch", "--list", branch):
+            branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
+            n += 1
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        base = _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
+        _git(repo, "worktree", "add", "-b", branch, str(dest), "HEAD")
+        _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops this with the branch
+    with copy_lock(dest):  # it can't be removed while its packages install
+        _install(dest)
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo)}
 
 
