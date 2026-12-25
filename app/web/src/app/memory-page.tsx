@@ -17,7 +17,7 @@ function Marked({ text, query }: { text: string; query: string }) {
 function Card({ memory: m, query, place }: { memory: Memory; query: string; place: boolean }) {
   return (
     <li className="group/memory relative mb-3 flex break-inside-avoid flex-col gap-2 rounded-2xl p-4 glass-card">
-      <p className="text-[15px] leading-relaxed break-words"><Marked text={m.text} query={query} /></p>
+      <p className="text-[0.9375rem] leading-relaxed break-words"><Marked text={m.text} query={query} /></p>
       {m.more && <p className="text-sm leading-relaxed whitespace-pre-line text-muted-foreground"><Marked text={m.more} query={query} /></p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {(place || m.at) && <span>{[place && whereName(m.scope), m.at].filter(Boolean).join(" · ")}</span>}

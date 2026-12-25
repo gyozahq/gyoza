@@ -12,7 +12,7 @@ export const usePeople = (folder: string) => useQuery({ queryKey: ["people", fol
 /** A person as their first letters. */
 export function Person({ name, className }: { name: string; className?: string }) {
   const letters = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()
-  return <span title={name} aria-label={`Given to ${name}`} className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-medium text-foreground", className)}>{letters}</span>
+  return <span title={name} aria-label={`Given to ${name}`} className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted text-[0.625rem] font-medium text-foreground", className)}>{letters}</span>
 }
 
 /** Shows who sees this project's tickets, and changes it. While they are shared, it keeps them up to date. */

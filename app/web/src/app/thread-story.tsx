@@ -25,7 +25,7 @@ function ChapterRow({ chapter, running, step, onOpen }: { chapter: Chapter; runn
   return (
     <li data-from={chapter.from} className="group/chapter relative">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-5 rounded-2xl px-4 py-2.5 pr-12 text-left transition-colors hover:bg-muted">
-        <span className={cn("min-w-0 flex-1 text-[15px] leading-snug", !open && "truncate")}>{chapter.title}</span>
+        <span className={cn("min-w-0 flex-1 text-[0.9375rem] leading-snug", !open && "truncate")}>{chapter.title}</span>
         {running ? <Spinner /> : <Marks steps={chapter.steps.slice(-16).map((s) => s.step)} />}
         <ChevronRightIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-200", open && "rotate-90")} />
       </button>
@@ -63,7 +63,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
   const now = tools.at(-1)
 
   // A plain answer stays plain text. Only work gets a card.
-  if (!tools.length && !running) return reply ? <div data-step={work.length} className="px-1"><Streamdown components={replyLinks} className="text-[15px] leading-relaxed">{reply}</Streamdown>{children}</div> : null
+  if (!tools.length && !running) return reply ? <div data-step={work.length} className="px-1"><Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed">{reply}</Streamdown>{children}</div> : null
 
   const open = (path: string) => {
     const at = work.findLastIndex((s) => s.t === "tool" && s.input.file_path === path && describe(s).kind === "edit")
@@ -81,15 +81,15 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
         </p>
         {reply ? (
           <>
-            {lead && <Streamdown components={replyLinks} className="text-[19px] leading-[1.5] font-medium tracking-[-0.01em] text-pretty" isAnimating={running}>{lead}</Streamdown>}
-            {rest && whole && <Streamdown components={replyLinks} className={cn("text-[15px] leading-relaxed", lead && "mt-4 text-foreground/85")} isAnimating={running}>{rest}</Streamdown>}
+            {lead && <Streamdown components={replyLinks} className="text-[1.1875rem] leading-[1.5] font-medium tracking-[-0.01em] text-pretty" isAnimating={running}>{lead}</Streamdown>}
+            {rest && whole && <Streamdown components={replyLinks} className={cn("text-[0.9375rem] leading-relaxed", lead && "mt-4 text-foreground/85")} isAnimating={running}>{rest}</Streamdown>}
             {rest && !whole && <Button variant="ghost" size="sm" className="mt-2 -ml-2.5 text-muted-foreground" onClick={() => setAll(true)}>Read the full answer</Button>}
           </>
         ) : running ? (
-          <button type="button" disabled={!now} onClick={() => onOpen(work.indexOf(now!))} className="flex w-full items-center gap-3 text-left text-[19px] leading-[1.5] font-medium tracking-[-0.01em]">
+          <button type="button" disabled={!now} onClick={() => onOpen(work.indexOf(now!))} className="flex w-full items-center gap-3 text-left text-[1.1875rem] leading-[1.5] font-medium tracking-[-0.01em]">
             <Spinner className="size-4.5 shrink-0" /> <span key={tools.length} className="min-w-0 flex-1 truncate duration-300 animate-in fade-in slide-in-from-bottom-1">{now ? describe(now).title : "Thinking"}</span>
           </button>
-        ) : <p className="text-[15px] text-muted-foreground">It stopped before it wrote an answer.</p>}
+        ) : <p className="text-[0.9375rem] text-muted-foreground">It stopped before it wrote an answer.</p>}
         {files.length > 0 && (
           <div className="mt-5 flex flex-wrap gap-2">
             {files.map((f) => (
