@@ -378,6 +378,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
         return 0
+    if argv[:2] == ["view", "places"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.places()))
+        return 0
+    if argv[:2] == ["teach", "share"] and len(argv) == 4:
+        from . import knowledge
+
+        print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
 

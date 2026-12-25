@@ -131,8 +131,8 @@ def _review(t: dict, tool: str, model: str, push: bool, reviewer) -> tuple[str, 
     git.prepare(copy)  # the base branch may have brought new packages
     prompt = REVIEW.format(id=t["id"], base=git.base(copy), ticket=tickets.prompt(t), made=_made(t))
     said = reviewer(tool, copy, prompt, model)
-    got = agents._plan_json(said[said.rfind('{"ok"'):] if '{"ok"' in said else said)
-    if "ok" not in got:
+    got = agents.verdict(said, final=True)
+    if not got:
         return "failed", f"The reviewer gave no verdict.\n\n{said[-1500:]}", ""
     ran, notes = str(got.get("ran", "")).strip(), str(got.get("notes", "")).strip()
     person = got.get("person") or []

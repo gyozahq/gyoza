@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Streamdown } from "streamdown"
 
 import { splitHead, type TreeFile } from "@/app/knowledge/data"
+import { ShareFile } from "@/app/knowledge/levels"
 import { FileMeta } from "@/app/knowledge/tree"
 import { Remove } from "@/app/knowledge/parts"
 import { Switch } from "@/components/ui/switch"
@@ -21,10 +22,13 @@ export function FileView({ file }: { file: TreeFile }) {
             <h2 className="text-2xl font-semibold tracking-tight">{file.name}</h2>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{file.path}</p>
           </div>
+          <div className="flex items-center gap-4">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             Raw source
             <Switch size="sm" aria-label="Show raw source" checked={raw} onCheckedChange={setRaw} />
           </label>
+          <ShareFile file={file} />
+          </div>
         </div>
         <FileMeta file={file} />
       </header>

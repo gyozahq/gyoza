@@ -471,30 +471,70 @@ def people() -> list[dict]:
     return [{"name": n, "teams": list(ts)} for n, ts in data.get("people", {}).items()]
 
 
-def set_teams(name: str, teams: list[str]) -> str:
-    """Put a person in these teams (an empty list leaves them in none), keeping the rest of the file."""
-    import json
+def _set_row(table: str, key: str, values: list[str]) -> None:
+    """Sets one line of a table in the company file, keeping a copy and the rest of the file."""
     import re
     import shutil
     import time
 
     from knowledge_factory.config import HOME
 
-    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
-        raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
     f = HOME / "kf.toml"
     text = f.read_text() if f.exists() else ""
-    shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}") if f.exists() else None
-    line = f"{json.dumps(name)} = {json.dumps(teams)}"
-    if "[people]" not in text:
-        text = text.rstrip() + f"\n\n[people]\n{line}\n"
+    if f.exists():
+        shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+    line, title = f"{json.dumps(key)} = {json.dumps(values)}", f"[{table}]"
+    if title not in text:
+        text = text.rstrip() + f"\n\n{title}\n{line}\n"
     else:
-        head, _, rest = text.partition("[people]\n")
+        head, _, rest = text.partition(f"{title}\n")
         body, sep, tail = rest.partition("\n[")
-        rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(name)}"?\s*=', r)]
-        text = head + "[people]\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
+        rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(key)}"?\s*=', r)]
+        text = head + f"{title}\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
     f.write_text(text)
+
+
+def set_teams(name: str, teams: list[str]) -> str:
+    """Put a person in these teams (an empty list leaves them in none)."""
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
+        raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
+    _set_row("people", name, teams)
     return f"{name}: {', '.join(teams) or 'no team'}"
+
+
+def places() -> dict:
+    """Every level the person can share into, widest first, and whether their yes makes a change live there."""
+    from knowledge_factory.config import load_org
+    from knowledge_factory.traces import pseudonym
+
+    who = os.environ.get("KF_PERSON", "")
+    if not who:
+        return {"person": "", "teams": [], "places": []}
+    org, me = load_org(), pseudonym(who)
+    scopes = ["org", *(f"team:{t}" for t in org.teams(me))]
+    return {"person": who, "teams": list(org.teams(me)),
+            "places": [{"scope": x, "yes": me in org.approvers(x), "nobody": not org.approvers(x),
+                        "people": len(org.members(x[5:])) if x.startswith("team:") else len(org.teams_of)} for x in scopes]}
+
+
+def share(path: str, to: str) -> str:
+    """Copies one of the person's own skills or domains to a wider level. It goes live there once someone who
+    approves for that level says yes. A level nobody approves for yet gets the person as its first approver."""
+    from knowledge_factory import people as kf
+    from knowledge_factory.config import load_org
+
+    parts = Path(path).parts
+    if len(parts) < 2 or parts[0] not in ("skills", "domain"):
+        raise SystemExit("Only skills and domains can be shared.")
+    if to not in {x["scope"] for x in places()["places"]}:
+        raise SystemExit(f"You are not in {to}.")
+    org, store, who, me = _setup()
+    if not org.approvers(to):
+        _set_row("owners", to, [who])
+        org = load_org()
+    return kf.share(org, store, me, parts[1].removesuffix(".md"), to)
 
 
 def remember(text: str) -> str:
