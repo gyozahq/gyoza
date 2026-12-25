@@ -148,6 +148,8 @@
   body { overflow: hidden; -webkit-font-smoothing: antialiased; }
 }
 
+mark.hit.on { background: color-mix(in oklch, var(--wait) 55%, transparent); }
+
 @keyframes breathe {
   0%, 100% { transform: scale(1); }
   45% { transform: scale(1.08, 0.86); }

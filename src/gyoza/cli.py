@@ -399,6 +399,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
         return 0
+    if argv[:2] == ["view", "markdown"] and len(argv) == 3:
+        from . import local
+
+        print(json.dumps(local.markdown(argv[2]), default=str))
+        return 0
     if argv[:1] == ["thread"]:
         from . import local
 

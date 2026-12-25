@@ -7,6 +7,11 @@ const file = (path: unknown) => String(path ?? "").split("/").pop() ?? ""
 
 /** One step of an agent's work as a short line a person can read. */
 export function describe(step: Step): Line {
+  const line = lineOf(step)
+  return step.t === "tool" && step.out ? { ...line, detail: [line.detail, step.out].filter(Boolean).join("\n") } : line
+}
+
+function lineOf(step: Step): Line {
   if (step.t !== "tool") return { kind: step.t === "think" ? "think" : "note", title: step.text.trim().split("\n")[0], detail: step.text.trim() }
   const { name, input } = step
   const command = [input.command ?? input.cmd ?? ""].flat().join(" ")

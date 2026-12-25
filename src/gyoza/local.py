@@ -187,6 +187,85 @@ def chat(chat_id: str, since: float = 0) -> dict:
             **marks().get(chat_id, {})}
 
 
+def _plain(v) -> str:
+    """One tool input as a short line of text."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for key in ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description"):
+            if v.get(key):
+                return _plain(v[key])
+        return " ".join(_plain(x) for x in v.values() if x not in (None, "", [], {}))
+    if isinstance(v, list):
+        return " ".join(_plain(x) for x in v)
+    return "" if v is None else str(v)
+
+
+def markdown(chat_id: str) -> dict:
+    """A thread as a Markdown file: each request, the tools that ran, and the reply as it was written."""
+    c = chat(chat_id)
+    turns = c.get("turns") or []
+    title = (c.get("title") or (turns[0]["request"] if turns else "") or "Thread").splitlines()[0][:80]
+    who = "Codex" if c.get("tool") == "codex" else "Claude"
+    lines = [f"# {title}", ""]
+    for t in turns:
+        lines += ["## You", "", t.get("request") or "", ""]
+        steps = t.get("steps") or []
+        last = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("t") == "text"), -1)
+        work = [s for i, s in enumerate(steps) if i != last]
+        reply = steps[last]["text"] if last >= 0 else ""
+        if work:
+            lines += [f"## {who}", "", "Work:", ""]
+            for s in work:
+                if s.get("t") == "tool":
+                    bit = _plain(s.get("input")).splitlines()[0][:160] if s.get("input") else ""
+                    lines.append(f"- {s.get('name') or 'tool'}{': ' + bit if bit else ''}")
+                    if s.get("out"):
+                        lines += ["", "```", str(s["out"]).rstrip(), "```", ""]
+                elif s.get("text"):
+                    lines += [s["text"], ""]
+            if lines[-1] != "":
+                lines.append("")
+        if reply:
+            if not work:
+                lines += [f"## {who}", ""]
+            lines += [reply, ""]
+    name = re.sub(r"[^\w.-]+", "-", title).strip("-") or "thread"
+    return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
+
+
+def pieces(turn: dict) -> list[dict]:
+    """Searchable bits of one turn: the request, the reply, and each tool call or work note."""
+    out = [{"where": "request", "text": turn.get("request") or "", "step": -1}]
+    steps = turn.get("steps") or []
+    last = next((i for i in range(len(steps) - 1, -1, -1) if steps[i].get("t") == "text"), -1)
+    for i, s in enumerate(steps):
+        if s.get("t") == "text" and i == last:
+            out.append({"where": "reply", "text": s.get("text") or "", "step": i})
+        elif s.get("t") in ("text", "think", "setup"):
+            out.append({"where": "work", "text": s.get("text") or "", "step": i})
+        elif s.get("t") == "tool":
+            text = "\n".join(x for x in (s.get("name"), _plain(s.get("input")), s.get("out") or "",
+                                         "\n".join(s.get("patch") or [])) if x)
+            out.append({"where": "tool", "text": text, "step": i})
+    return out
+
+
+def matches(turns: list[dict], query: str) -> list[dict]:
+    """Every occurrence of `query` in a loaded thread, including turns and tool calls the page has not drawn."""
+    q = query.strip().lower()
+    if not q:
+        return []
+    found = []
+    for n, turn in enumerate(turns):
+        for bit in pieces(turn):
+            hay, start = bit["text"].lower(), 0
+            while (i := hay.find(q, start)) >= 0:
+                found.append({"turn": n, "where": bit["where"], "step": bit["step"], "at": i})
+                start = i + len(q)
+    return found
+
+
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
 
 

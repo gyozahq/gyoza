@@ -1,4 +1,5 @@
 import { BrainIcon, CheckIcon, FileTextIcon, GlobeIcon, MessageSquareIcon, PencilIcon, SearchIcon, TerminalIcon, WrenchIcon } from "lucide-react"
+import { useEffect, useState } from "react"
 
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
@@ -11,9 +12,11 @@ const ICONS: Record<Kind, typeof WrenchIcon> = {
   read: FileTextIcon, edit: PencilIcon, run: TerminalIcon, search: SearchIcon, web: GlobeIcon, think: BrainIcon, note: MessageSquareIcon, other: WrenchIcon,
 }
 
-function StepLine({ step, running }: { step: Step; running?: boolean }) {
+function StepLine({ step, running, open }: { step: Step; running?: boolean; open?: boolean }) {
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
+  const [shown, setShown] = useState(!!open)
+  useEffect(() => { if (open) setShown(true) }, [open])
   const line = (
     <TraceLine status={running ? "running" : undefined}>
       <TraceIcon><Icon /></TraceIcon>
@@ -22,7 +25,7 @@ function StepLine({ step, running }: { step: Step; running?: boolean }) {
   )
   if (!detail || detail === title) return line
   return (
-    <TraceCollapsible>
+    <TraceCollapsible open={shown} onOpenChange={setShown}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         {kind === "run" || kind === "edit" ? (
@@ -40,14 +43,16 @@ function StepLine({ step, running }: { step: Step; running?: boolean }) {
 }
 
 /** An agent's work: what it is doing now while it runs, folded into one line once it is done. */
-export function Work({ steps, running, ms }: { steps: Step[]; running?: boolean; ms?: number }) {
+export function Work({ steps, running, ms, reveal, revealStep }: { steps: Step[]; running?: boolean; ms?: number; reveal?: boolean; revealStep?: number }) {
+  const [open, setOpen] = useState(!!running)
+  useEffect(() => { if (running || reveal) setOpen(true) }, [running, reveal])
   if (!steps.length && !running) return null
   const tools = steps.filter((s) => s.t === "tool")
   const now = steps.findLast((s) => s.t === "tool")
   const edited = new Set(tools.map(describe).filter((l) => l.kind === "edit").map((l) => l.title)).size
   return (
     <Trace>
-      <TraceCollapsible>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
           <TraceLine status={running ? "running" : undefined}>
             <TraceIcon>{running ? <Spinner /> : <CheckIcon className="text-good" />}</TraceIcon>
@@ -60,7 +65,7 @@ export function Work({ steps, running, ms }: { steps: Step[]; running?: boolean;
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <Trace>{steps.map((s, n) => <StepLine key={n} step={s} running={running && n === steps.length - 1} />)}</Trace>
+          <Trace>{steps.map((s, n) => <StepLine key={n} step={s} running={running && n === steps.length - 1} open={reveal && n === revealStep} />)}</Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>

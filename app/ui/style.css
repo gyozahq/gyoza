@@ -321,6 +321,14 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .reply { margin: 0 0 6px; }
 .reply > .md, .out .md { color: var(--text); }
 .reply .foot, .foot { margin-top: 12px; color: var(--dim); }
+.reply-act { margin-top: 8px; }
+.reply-act .copy { font: 11px var(--mono); color: var(--dim); }
+.reply-act .copy:hover { color: var(--text); }
+.findbar { display: inline-flex; align-items: center; gap: 4px; }
+.findbar input { width: 160px; height: 26px; padding: 0 8px; background: none; border: 1px solid var(--line-2); color: var(--text); font: 12.5px var(--font); outline: 0; }
+.find-n { font: 11px var(--mono); color: var(--dim); min-width: 4.5em; }
+mark.hit { background: rgba(255,255,255,.16); color: inherit; }
+mark.hit.on { background: rgba(255,255,255,.28); }
 .note-r { color: var(--text-2); font-size: 13.5px; margin: 10px 0; }
 .worked { margin: 0 0 14px; font-size: 13px; }
 .worked > summary, .task > summary { display: flex; align-items: center; gap: 8px; color: var(--dim-text); }

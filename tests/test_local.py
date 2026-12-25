@@ -155,3 +155,67 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+
+def _chat_file(folder, path, turns):
+    path.write_text("\n".join(json.dumps(d) for t in turns for d in t) + "\n")
+    return f"claude:{path}"
+
+
+def test_markdown_export_keeps_each_turn_of_a_thread(monkeypatch, tmp_path, capsys):
+    claude = tmp_path / "claude"
+    (claude / "-site").mkdir(parents=True)
+    (tmp_path / "site").mkdir()
+    monkeypatch.setattr(local, "TEMP", ())
+    monkeypatch.setattr(importer, "ROOT", claude)
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    monkeypatch.setattr(local, "ADDED", tmp_path / ".gyoza" / "projects.jsonl")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / ".gyoza" / "tickets.json")
+    chat_id = _chat_file(tmp_path / "site", claude / "-site/export.jsonl", [
+        [{"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "Name the files"}},
+         {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Read", "input": {"file_path": "README.md"}}]}},
+         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "Gyoza notes"}]}},
+         {"type": "assistant", "message": {"content": [{"type": "text", "text": "The first file is **README**."}]}}],
+        [{"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "And the tests?"}},
+         {"type": "assistant", "message": {"content": [{"type": "text", "text": "They live in `tests/`."}]}}],
+    ])
+    out = local.markdown(chat_id)
+    text = out["markdown"]
+    assert text.startswith("# Name the files\n")
+    assert "## You\n\nName the files" in text and "The first file is **README**." in text
+    assert "- Read: README.md" in text and "Gyoza notes" in text
+    assert "## You\n\nAnd the tests?" in text and "They live in `tests/`." in text
+    assert "Worked" not in text and "Remember" not in text
+    capsys.readouterr()
+    assert cli.main(["view", "markdown", chat_id]) == 0
+    assert json.loads(capsys.readouterr().out)["markdown"] == text
+
+
+def test_find_in_a_long_thread_sees_undrawn_turns_and_tool_calls(monkeypatch, tmp_path):
+    claude = tmp_path / "claude"
+    (claude / "-site").mkdir(parents=True)
+    (tmp_path / "site").mkdir()
+    monkeypatch.setattr(local, "TEMP", ())
+    monkeypatch.setattr(importer, "ROOT", claude)
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    turns = []
+    for i in range(32):
+        block = [{"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": f"Turn {i}"}}]
+        if i == 30:
+            block += [
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "echo hidden-tool-needle"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "hidden-tool-needle"}]}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "Later reply with hidden-reply-needle."}]}},
+            ]
+        else:
+            block.append({"type": "assistant", "message": {"content": [{"type": "text", "text": f"Reply {i}"}]}})
+        turns.append(block)
+    chat_id = _chat_file(tmp_path / "site", claude / "-site/long.jsonl", turns)
+    loaded = local.chat(chat_id)["turns"]
+    assert len(loaded) == 32
+    reply = local.matches(loaded, "hidden-reply-needle")
+    tool = local.matches(loaded, "hidden-tool-needle")
+    assert reply == [{"turn": 30, "where": "reply", "step": 1, "at": 17}]
+    assert tool and all(m["turn"] == 30 and m["where"] == "tool" for m in tool)
+    assert local.matches(loaded, "Reply 0")[0]["turn"] == 0
+    assert local.matches(loaded[:12], "hidden-reply-needle") == []  # a page that only drew 12 turns would miss it
