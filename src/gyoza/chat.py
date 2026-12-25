@@ -536,6 +536,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket."""
+    from . import git, tickets
+
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
         print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
@@ -548,6 +550,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     env = _env()
     if access == "edit":
         env |= _project_env(folder)
+    owner = tickets.active(folder) if ticket and git.is_copy(folder) else None
+    reply = ""
+    if owner and access != "plan":
+        text += "\n\n" + tickets.RUN_RULES
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
@@ -590,6 +596,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 error = ev["text"]
                 if found := limit_event(tool, error, resets):
                     limit = ev = found
+            if ev["t"] == "text" and not ev.get("parent_tool_use_id"):
+                reply = ev["text"]
             if ev["t"] in ("text", "tool", "output"):
                 add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
@@ -603,15 +611,21 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         error = err[-1] if err else f"{tool} stopped (exit {code})"
         limit = limit_event(tool, error) if tool == "grok" else None
         print(json.dumps(limit or {"t": "error", "text": error}), file=out, flush=True)
-    done = done or {"t": "done", "ok": code == 0 and not limit, "tokens": {}, "value_usd": None}
+    done = done or {"t": "done", "ok": code == 0 and not limit and not owner, "tokens": {}, "value_usd": None}
     if tool == "grok":
         done.pop("ms", None)
+    if owner and (code or error):
+        done["ok"] = False
     if limit:
         done["ok"] = False
         done["limit"] = limit["text"]
         _keep_limit(tool, limit)
     elif done["ok"]:
         _keep_limit(tool, None)
+    if owner and done["ok"] and (reason := tickets.finish(owner, reply, access)):
+        done["ok"] = False
+        tickets.update(owner["id"], note=reason)
+        print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
     done["start"], done["without"] = started, without
