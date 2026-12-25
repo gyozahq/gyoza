@@ -18,10 +18,10 @@ const SECTIONS = [
   ["privacy", "Privacy", Privacy],
 ] as const
 
-export function SettingsPage() {
+export function SettingsPage({ section: given }: { section?: string }) {
   const { section } = useParams()
   const navigate = useNavigate()
-  const at = SECTIONS.find(([key]) => key === section)?.[0] ?? "general"
+  const at = SECTIONS.find(([key]) => key === (given ?? section))?.[0] ?? "general"
 
   return (
     <Page title="Settings">

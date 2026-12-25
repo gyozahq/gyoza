@@ -3,12 +3,13 @@ import { Maximize2Icon, Minimize2Icon, PlusIcon, XIcon } from "lucide-react"
 import { useLayoutEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
-import { AgentPage } from "@/app/agent-page"
 import { Arrange } from "@/app/arrange"
 import { projectPath, recent, useProjects, useThread } from "@/app/data"
 import { Divisions, Edge, Mount } from "@/app/dock"
 import { PaneContent } from "@/app/pane-content"
 import { PaneFocus } from "@/app/pane-focus"
+import { PanePage, pageTitle } from "@/app/pane-page"
+import { PanePick } from "@/app/pane-pick"
 import { useShortcut } from "@/app/shortcuts"
 import { ThreadView, type Start } from "@/app/thread-page"
 import { threadKey, useThreadState } from "@/app/thread-store"
@@ -26,29 +27,40 @@ function read(key: string) {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") } catch { return null }
 }
 
+function folderOf(p: Pane, chats: { id: string; cwd: string }[], fallback: string) {
+  if (p.kind === "page") {
+    if (p.path.startsWith("/project/")) return decodeURIComponent(p.path.slice(9))
+    const id = chatId(p)
+    return chats.find((c) => c.id === id)?.cwd || p.folder || fallback
+  }
+  return p.folder || fallback
+}
+
 export function Workspace() {
   const { pathname, state } = useLocation()
-  const id = decodeURIComponent(pathname.slice(8))
+  const id = pathname.startsWith("/thread/") ? decodeURIComponent(pathname.slice(8)) : ""
   const projects = useProjects()
   const project = projects.data?.find((p) => p.chats.some((c) => c.id === id))
   const session = useThreadState(threadKey(id))
-  const remembered = localStorage.getItem("pane-project:" + pathname)
-  const thread = useThread(project || id.startsWith("new:") || remembered ? "" : id)
-  const folder = state?.folder || project?.path || remembered || session.folder || thread.data?.turns[0]?.cwd
-  if (!state && projects.isPending) return null
-  if (!folder && thread.isFetching && !thread.data) return null
-  return <WorkArea key={folder || id} project={folder || ""} path={pathname} start={state} />
+  const remembered = id ? localStorage.getItem("pane-project:" + pathname) : ""
+  const thread = useThread(project || id.startsWith("new:") || remembered || !id ? "" : id)
+  const fromPath = pathname.startsWith("/project/") ? decodeURIComponent(pathname.slice(9)) : ""
+  const folder = state?.folder || fromPath || project?.path || remembered || session.folder || thread.data?.turns[0]?.cwd
+    || localStorage.getItem("lastProject") || projects.data?.[0]?.path || ""
+  if (id && !state && projects.isPending) return null
+  if (id && !folder && thread.isFetching && !thread.data) return null
+  return <WorkArea project={folder} path={pathname} start={state} />
 }
 
 function WorkArea({ project, path, start }: { project: string; path: string; start?: Start }) {
   const navigate = useNavigate()
   const projects = useProjects()
-  const key = "panes:" + (project || path)
+  const key = "panes"
   const [initial] = useState(() => {
-    const saved = read(key)
-    const old = loadLayout(saved?.tree, desktop)
+    const saved = read(key) ?? read("panes:" + (project || path))
+    const old = loadLayout(saved?.tree ?? saved, desktop)
     if (!old) return page(path)
-    if (saved.path === path || atPath(old, path)) return old
+    if (saved?.path === path || atPath(old, path) || !saved?.path) return old
     const target = panes(old).find(chatId) ?? panes(old)[0]
     return change(old, target.id, () => page(path))
   })
@@ -61,7 +73,7 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
   const [dragging, drag] = useState("")
   const [version, bump] = useState(0)
   const [layouts, setLayouts] = useState<Record<string, Tree>>(() => {
-    const entries = Object.entries(read(key + ":named") ?? {})
+    const entries = Object.entries(read(key + ":named") ?? read("panes:" + (project || path) + ":named") ?? {})
     return Object.fromEntries(entries.flatMap(([name, value]) => {
       const saved = loadLayout(value, desktop)
       return saved ? [[name, saved]] : []
@@ -73,8 +85,9 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
   const thread = chatId(current) || ("thread" in current && current.thread) || undefined
   const state = useThreadState(threadKey(thread ?? ""))
   const folder = current.kind === "page"
-    ? state.folder || chats.find((c) => c.id === thread)?.cwd || current.folder || project
-    : current.folder
+    ? state.folder || chats.find((c) => c.id === thread)?.cwd || current.folder || folderOf(current, chats, project)
+    : current.folder || project
+  const mixed = new Set(all.map((p) => folderOf(p, chats, project)).filter(Boolean)).size > 1
   const replace = (pane: Pane) => setTree((t) => change(t, pane.id, () => pane))
   const focus = (id: string) => {
     select(id)
@@ -86,13 +99,12 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
     })
   }
 
-  // A sidebar click selects an existing chat or replaces the selected chat in this project.
+  // A sidebar click selects an existing page or replaces the selected pane.
   if (route !== navigation) {
     setRoute(navigation)
     const found = atPath(tree, path)
-    const target = chatId(current) ? current : all.find(chatId) ?? current
     const opened = found ?? page(path)
-    if (!found) setTree(change(tree, target.id, () => opened))
+    if (!found) setTree(change(tree, current.id, () => opened))
     select(opened.id)
     fill(false)
   }
@@ -108,7 +120,12 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
     if (!left) {
       localStorage.removeItem(key)
       localStorage.removeItem("resume-panes")
-      navigate("/")
+      if (path !== "/") navigate("/")
+      else {
+        const home = page("/")
+        setTree(home)
+        select(home.id)
+      }
       return
     }
     setTree(left)
@@ -121,6 +138,16 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
     focus(existing ? existing.id : pane.id)
     fill(false)
     show(false)
+  }
+  function cut(side: Side, at = current.id) {
+    fill(false)
+    const empty: Pane = { id: crypto.randomUUID(), kind: "empty", folder: folderOf(all.find((p) => p.id === at) ?? current, chats, folder) }
+    setTree((t) => add(t, at, side, empty))
+    focus(empty.id)
+  }
+  function place(empty: Pane, pane: Pane) {
+    setTree((t) => change(t, empty.id, () => pane))
+    focus(pane.id)
   }
   function tool(kind: "changes" | "run", toggle = false) {
     const found = all.find((p) => p.kind === kind && p.thread === thread && p.folder === folder)
@@ -158,6 +185,8 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
   })
   useShortcut("run", () => tool("run"))
   useShortcut("changes", () => tool("changes", true))
+  useShortcut("paneCutRight", () => cut("right"))
+  useShortcut("paneCutDown", () => cut("down"))
   useShortcut("paneMenu", () => show(true))
   useShortcut("paneClose", () => close(current.id))
   useShortcut("paneFill", () => fill(!filled))
@@ -174,18 +203,21 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
   })
 
   return (
-    <div className="min-h-0 flex-1">
+    <div className="h-full min-h-0 flex-1">
       <Divisions key={version} tree={filled ? current : tree} resize={(id, sizes) =>
         setTree((t) => change(t, id, (node) => ({ ...node, sizes })))} />
       {all.map((p) => {
         const id = chatId(p)
         const active = current.id === p.id
         const chat = chats.find((c) => c.id === id)
-        const dir = active ? folder : p.kind === "page" ? chat?.cwd || p.folder || project : p.folder
-        const label = p.kind === "page" ? id ? chatTitle(chat?.title || "Chat") : decodeURIComponent(p.path.slice(7))
+        const dir = folderOf(p, chats, active ? folder : project)
+        const projectName = projects.data?.find((item) => item.path === dir)?.name || dir.split("/").pop() || ""
+        const label = p.kind === "empty" ? "New pane"
+          : p.kind === "page" ? id ? chatTitle(chat?.title || "Chat") : pageTitle(p.path, projectName)
           : p.kind === "file" ? p.path?.split("/").pop() || "Files" : { run: "Run", changes: "Changes", terminal: "Terminal" }[p.kind]
-        const top = <Top id={p.id} folder={dir} title={all.length === 1 && id ? "" : label} active={active} filled={filled}
-          arrange={() => show(true)} toggle={() => fill(!filled)} close={() => close(p.id)} />
+        const top = <Top id={p.id} folder={dir} title={all.length === 1 && id ? "" : label} project={mixed ? projectName : ""}
+          active={active} filled={filled} cut={() => { select(p.id); cut("right", p.id) }}
+          toggle={() => fill(!filled)} close={() => close(p.id)} />
         return (
           <Mount key={p.id} id={p.id}>
             <PaneFocus value={active}>
@@ -204,8 +236,12 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
                     }} />
                   : <>
                     {top}
-                    <div className="min-h-0 flex-1">
-                      {p.kind === "page" ? <AgentPage agentName={label} /> : <PaneContent pane={p} replace={replace} wide={filled} />}
+                    <div className="min-h-0 flex-1 overflow-hidden">
+                      {p.kind === "empty" ? <PanePick folder={p.folder} close={() => close(p.id)}
+                        setFolder={(next) => replace({ ...p, folder: next })}
+                        pick={(pane) => place(p, pane)} />
+                        : p.kind === "page" ? <PanePage path={p.path} />
+                        : <PaneContent pane={p} replace={replace} wide={filled} />}
                     </div>
                   </>}
                 {dragging && dragging !== p.id && sides.map((side) => <Edge key={side} id={p.id} side={side} />)}
@@ -226,20 +262,20 @@ function WorkArea({ project, path, start }: { project: string; path: string; sta
   )
 }
 
-function Top({ id, folder, title, active, filled, arrange, toggle, close }: {
-  id: string; folder: string; title: string; active: boolean; filled: boolean
-  arrange: () => void; toggle: () => void; close: () => void
+function Top({ id, folder, title, project, active, filled, cut, toggle, close }: {
+  id: string; folder: string; title: string; project: string; active: boolean; filled: boolean
+  cut: () => void; toggle: () => void; close: () => void
 }) {
   const drag = useDraggable({ id })
   return (
     <header className="group/top flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm">
       <div ref={drag.setNodeRef} {...drag.listeners} onDoubleClick={toggle}
         className={cn("flex h-full min-w-0 flex-1 cursor-grab items-center gap-2 pl-2 select-none", !active && "text-muted-foreground")}>
-        {folder && !title && <Link to={projectPath(folder)} draggable={false} className="truncate text-muted-foreground hover:text-foreground">{folder.split("/").pop()}</Link>}
+        {folder && (!title || project) && <Link to={projectPath(folder)} draggable={false} className="truncate text-muted-foreground hover:text-foreground">{project || folder.split("/").pop()}</Link>}
         <span className="truncate font-medium" title={title}>{title}</span>
       </div>
-      <div className="flex opacity-0 group-focus-within/top:opacity-100 group-hover/top:opacity-100">
-        <Button variant="ghost" size="icon-xs" title="Arrange panes" aria-label="Arrange panes" onClick={arrange}><PlusIcon /></Button>
+      <div className="flex">
+        <Button variant="ghost" size="icon-xs" title="Cut right" aria-label="Cut right" onClick={cut}><PlusIcon /></Button>
         <Button variant="ghost" size="icon-xs" title={filled ? "Restore pane" : "Fill pane"} aria-label={filled ? "Restore pane" : "Fill pane"} onClick={toggle}>{filled ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
         <Button variant="ghost" size="icon-xs" title="Close pane" aria-label="Close pane" onClick={close}><XIcon /></Button>
       </div>

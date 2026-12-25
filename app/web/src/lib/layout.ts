@@ -5,6 +5,7 @@ export type Pane =
   | { id: string; kind: "terminal"; folder: string }
   | { id: string; kind: "changes" | "run"; folder: string; thread?: string }
   | { id: string; kind: "file"; folder: string; path?: string }
+  | { id: string; kind: "empty"; folder: string }
 export type Split = { id: string; dir: "row" | "column"; kids: Tree[]; sizes: number[] }
 export type Tree = Pane | Split
 export type Side = "left" | "right" | "up" | "down"
@@ -103,6 +104,7 @@ export function parse(saved: unknown): Tree | undefined {
     return node.kids.every((k) => parse(k)) && node.sizes.every((s) => Number.isFinite(s) && s > 0) ? (node as Split) : undefined
   }
   if (node.kind === "page") return typeof node.path === "string" && (node.folder === undefined || typeof node.folder === "string") ? (node as Pane) : undefined
+  if (node.kind === "empty") return typeof node.folder === "string" ? (node as Pane) : undefined
   return ["terminal", "changes", "run", "file"].includes(node.kind ?? "") && typeof node.folder === "string" ? (node as Pane) : undefined
 }
 
