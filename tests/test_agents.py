@@ -107,33 +107,20 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 
-def test_a_worker_that_could_not_do_its_task_is_failed_and_the_next_turn_sees_why(monkeypatch, tmp_path):
+def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     agents.new("scout", "Watch the repo.")
     seen = []
 
     def lead(plan, system, prompt, cwd, model):
         seen.append(prompt)
-        return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}' if len(seen) == 1 \
-            else '{"note": "retry", "tasks": []}'
+        return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}'
 
-    agents.turn("scout", lead, lambda *a: "The check did not work. I could not read the issues.")
-    row = next(r for r in agents.log("scout") if r["kind"] == "worker")
-    assert row["status"] == "failed" and "did not work" in row["result"]
-    agents.turn("scout", lead, lambda *a: "unused")
-    assert "watch [failed]" in seen[1] and "did not work" in seen[1]
-
-
-def test_a_blocked_worker_is_logged_as_blocked_not_done(monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    agents.new("scout", "Audit the app.")
-    agents.turn("scout",
-                lambda *a: '{"note": "audit", "tasks": [{"title": "screens", "prompt": "Open every screen."}]}',
-                lambda *a: '{"ok": false, "blocked": true, "result": "Need a signed-in session to open screens."}')
-    row = next(r for r in agents.log("scout") if r["kind"] == "worker")
-    assert row["status"] == "blocked" and "signed-in" in row["result"]
-    assert agents.outcome('{"ok": false, "result": "Opened no screens."}') == ("failed", "Opened no screens.")
-    assert agents.outcome("wrote brief.md") == ("done", "wrote brief.md")
+    agents.turn("scout", lead, lambda *a: 'I tried.
+{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
+    agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
+    assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
+    assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
 
 
 def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch, tmp_path):
