@@ -839,7 +839,7 @@ function project(i) {
     ${p.chats.map((c) => `<a class="chat-row" href="#/chat/${encodeURIComponent(c.id)}">${MARK[c.tool] || ""}<span class="t">${esc(chatTitle(c.title))}</span><span class="tk-end"><span data-used="${esc(c.id)}">${usedHtml(data.used?.chats[c.id])}</span>${whenHtml(c, "when")}</span></a>`).join("")}`);
   showUsed();
   $("composer").classList.add("top");
-  wire((text) => openThread(p.path, p.name, text));
+  wire((text) => openThread(p.path, p.name, text, "", [], $("composer").elements.browser.value));
   tickets(p.path);
 }
 
@@ -1003,10 +1003,12 @@ async function runTurn(tool, folder, text, resume, box) {
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
 // `without` adds to what the person has chosen to start a new thread without.
-async function openThread(folder, name, text, tool = "", without = []) {
+// `browser` is the Browser switch of the box the message came from; it is off unless passed.
+async function openThread(folder, name, text, tool = "", without = [], browser = "") {
   startChat(folder, name);
   const f = $("composer"), say = $("say");
-  await f.ready;
+  f.elements.browser.value = browser; // before ready, so the model button is drawn with it
+  await f.ready; // the new box has no model, access or trims until then
   if (tool) f.pickTool(tool);
   f.dataset.without = without.join(",");
   say.value = text;
@@ -1284,10 +1286,7 @@ function home() {
     localStorage.setItem("lastProject", p.path);
     const browser = $("composer").elements.browser.value;
     main.parentElement.classList.remove("home");
-    startChat(p.path, p.name);
-    const f = $("composer");
-    await f.ready; // the new box has no model, access or trims until then
-    f.elements.browser.value = browser; $("say").value = text; f.pickTool(tool); f.requestSubmit();
+    await openThread(p.path, p.name, text, tool, [], browser);
   });
 }
 const CLIP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-4.8 4.8a1.4 1.4 0 002 2l5-5a2.8 2.8 0 00-4-4l-5 5a4.2 4.2 0 006 6l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

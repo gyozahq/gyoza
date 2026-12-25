@@ -1,30 +1,35 @@
 ---
-title: "Browser use"
-description: "Let a thread see and control your Chrome"
+title: Browser use
 ---
 
-A Claude thread can open pages in Chrome, read them, click and type. It is off by default.
+A Claude thread can open pages in your Chrome, read them, click and type. Off by default.
 
-## Turn it on
+## Use
 
-Open the model menu in the thread and set **Browser** to **On**. The model button shows **Browser on** while it is, and the thread remembers the choice. Each action appears as a step in the thread, with screenshots when Claude takes them. The stop button ends the run; what was already done in the browser stays done.
+- **Model menu → Browser → On.** Kept per thread. The model button shows **Browser on**.
+- Actions show as steps, with screenshots when Claude takes them.
+- The stop button ends the run. What was done in the browser stays done.
 
-## What it needs
+## Needs
 
-Claude Code's Chrome integration: Chrome or another Chromium browser, the Claude in Chrome extension, and a direct Anthropic plan signed in with `/login`. API keys are not supported. See [Claude Code with Chrome](https://code.claude.com/docs/en/chrome).
+Chrome or another Chromium browser, the Claude in Chrome extension, and a direct Anthropic plan signed in with `/login`. No API keys. See [Claude Code with Chrome](https://code.claude.com/docs/en/chrome).
 
 ## Safety
 
-- Claude uses your real Chrome, including the sites you are signed in to.
-- While the browser is on, the thread runs in Claude's `auto` permission mode, which checks actions and blocks risky ones. This also replaces **Full access**. **Plan** stays as it is.
-- Gyoza cannot show a permission question in the middle of a run, so an action that needs your answer does not go ahead.
+- It is your real Chrome, with your sign-ins.
+- The thread runs in Claude's `auto` mode, which blocks risky actions, also in place of **Full access**. **Plan** stays.
+- A run cannot stop to ask you. An action that needs your answer does not happen.
 
-## What each agent supports
+## Support
 
-| Agent | Browser in a Gyoza thread | Desktop apps in a Gyoza thread |
+| Agent | Browser | Desktop apps |
 | --- | --- | --- |
-| Claude Code | Yes, through [Chrome](https://code.claude.com/docs/en/chrome) | No. [Computer use](https://code.claude.com/docs/en/computer-use) does not run in the non-interactive mode Gyoza uses |
-| Codex | No switch in Gyoza yet | No switch in Gyoza yet |
-| Grok Bot | No switch in Gyoza yet | No switch in Gyoza yet |
+| Claude Code | [Yes](https://code.claude.com/docs/en/chrome) | No: [computer use](https://code.claude.com/docs/en/computer-use) does not run non-interactively |
+| Codex | No switch yet | No switch yet |
+| Grok Bot | No switch yet | No switch yet |
 
-The **Browser** switch only controls Claude's Chrome integration. Browser connectors you added to an agent yourself work as they did before.
+Browser connectors you added to an agent yourself are not affected by the switch.
+
+## Code
+
+`chat.py` (`command`); `app.js` (`setBrowser`, `openThread`).
