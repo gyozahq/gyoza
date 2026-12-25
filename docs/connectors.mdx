@@ -1,29 +1,15 @@
 ---
 title: Connectors
-description: The tools your agents can reach, and what the curator may read.
 ---
 
-## Your agents' connectors
+Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off).
 
-Connectors are MCP servers. Each tool keeps its own list and logins. Gyoza shows their names and state (on, sign in, off) from `claude mcp list` and `codex mcp list`. It does not read keys.
+- Add: `claude mcp add ...`, `codex mcp add NAME --url URL`.
+- Sign in: `/mcp` in Claude Code, `codex mcp login NAME`.
+- Setup adds `knowledge-factory`: recall, remember, flag, share, approve.
 
-To sign in: type `/mcp` in Claude Code, or run `codex mcp login NAME`.
+**Curator sources:** company sources listed in `kf.toml`, each with allowed tools and readers, and what OpenWiki saved on your Mac.
 
-Setup adds one connector, `knowledge-factory`, with tools to recall, remember, flag, share and approve.
+Code: `src/gyoza/chat.py` (`connectors`); knowledge-factory `setup.py`, `connectors.py`, `sources.py`.
 
-## Sources for the curator
-
-Separately, the curator can read company sources as evidence. Each is listed in `kf.toml` with the exact tools allowed and who may see the results. It can also read what OpenWiki saved on your Mac.
-
-## Where it lives
-
-- `src/gyoza/chat.py`: `connectors`.
-- knowledge-factory `src/knowledge_factory/setup.py`, `connectors.py`, `sources.py`.
-
-## How to check it
-
-```bash
-uv run gyoza view connectors
-claude mcp list
-codex mcp list
-```
+Check: `uv run gyoza view connectors`.
