@@ -122,6 +122,21 @@ LEVEL_TTL = 60
 EMPTY_TTL = 6 * 3600
 
 
+def _changed(scope: str) -> None:
+    """Forgets the saved copy of one level, so the next look shows what was just written."""
+    import fcntl
+
+    for path in (CACHE.parent / "levels").glob("*.json"):
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cache = json.loads(path.read_text())
+            if cache["rows"].pop(scope, None):
+                cache["until"].pop(scope, None)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(cache))
+                tmp.replace(path)
+
+
 def _folders() -> list[str]:
     from knowledge_factory.config import HOME
 
@@ -236,7 +251,7 @@ def levels(agent_names: list[str], *, _worker=False) -> list[dict]:
     cache = read()
     scopes = visible(cache)
     stale = set(folders) != cache["projects"].keys() or any(cache["until"].get(s, 0) <= time.time() for s in scopes)
-    if stale and cache["rows"] and not _worker:
+    if stale and cache["rows"] and all(s in cache["rows"] for s in scopes) and not _worker:
         _schedule_levels(path, agent_names)
     elif stale:
         with path.with_suffix(".lock").open("a") as lock:
@@ -404,7 +419,9 @@ def approve(scope: str, test: bool) -> str:
     from knowledge_factory import people
 
     org, store, _, me = _setup()
-    return (people.approve_test if test else people.approve)(org, store, me, scope)
+    said = (people.approve_test if test else people.approve)(org, store, me, scope)
+    _changed(scope)
+    return said
 
 
 def curator(days: int = 14) -> dict:
@@ -534,13 +551,16 @@ def share(path: str, to: str) -> str:
     if not org.approvers(to):
         _set_row("owners", to, [who])
         org = load_org()
-    return kf.share(org, store, me, parts[1].removesuffix(".md"), to)
+    said = kf.share(org, store, me, parts[1].removesuffix(".md"), to)
+    _changed(to)
+    return said
 
 
 def remember(text: str) -> str:
     """A fact or preference the person states, saved to their memory (it joins memory tonight)."""
     _org, store, _who, me = _setup()
     nid = store.mem(f"person:{me}").note(text.strip(), by="gyoza-app")
+    _changed(f"person:{me}")
     return "Noted. It joins your memory tonight." if nid.startswith("n-") else "Already noted."
 
 

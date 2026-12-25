@@ -187,6 +187,9 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert len(calls) == 7
     calls.clear()
     assert knowledge.levels([]) == rows and not calls
+    knowledge._changed("org")  # what was just shared shows at once, and only that level is asked for
+    assert knowledge.levels([]) == rows and set(calls) == {"test-org", "test-memory-org"}
+    calls.clear()
 
     # A stale view returns immediately. The worker checks memory-only levels, then rediscovers empty ones later.
     now = knowledge.time.time()
