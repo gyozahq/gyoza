@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -62,37 +63,53 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
         assert agents.overview()[0]["next"] == pytest.approx(time.time() + wait, abs=5)
 
     # Threads and workers start without the variables of Gyoza's own process, which keeps them itself.
+    # Each turn and worker records its tokens, also one the plan's limit stopped.
     monkeypatch.setenv("PYTHONPATH", "/gyoza/src")
     monkeypatch.setenv("GYOZA_BIN", "/gyoza/bin")
-    printed = ["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"']
-    monkeypatch.setattr(agents.subscription, "claude", lambda *a, **kw: {"result": subprocess.check_output(printed, text=True)})
-    assert subprocess.check_output(printed, text=True, env=chat._env()) == "[]\n"
-    assert agents._worker("claude-code", "print them", tmp_path) == "[]\n"
-    assert os.environ["PYTHONPATH"] == "/gyoza/src"
-
-    # Each turn and worker records its tokens, also one the plan's limit stopped.
-    monkeypatch.undo()
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    claude = {"is_error": False, "result": "ok", "usage": {"input_tokens": 3, "output_tokens": 4},
-              "modelUsage": {"claude-sonnet-5-6": {"outputTokens": 4}}}
-    codex = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
-             {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
+    assert subprocess.check_output(["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"'], text=True, env=chat._env()) == "[]\n"
+    # A stand-in Claude Code. The prompts "first" and "second" wait so that their runs overlap.
+    claude = r"""#!/bin/sh
+wait_for() { for i in $(seq 200); do [ -e "$1" ] && return; sleep 0.05; done; }
+error=false; out=4
+case "$2" in
+  first) wait_for "HERE/second" ;;
+  second) out=5; touch "HERE/second"; wait_for "HERE/finish" ;;
+  limit) error=true ;;
+esac
+echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": $out}, \"modelUsage\": {\"claude-sonnet-5-6\": {\"outputTokens\": $out}}}"
+"""
+    events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
+              {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
     (tmp_path / "bin").mkdir()
-    for name, events in (("claude", [claude]), ("codex", codex)):
-        fake = tmp_path / "bin" / name
-        fake.write_text("#!/bin/sh\n" + "".join(f"echo '{json.dumps(e)}'\n" for e in events))
-        fake.chmod(0o755)
+    for name, script in (("claude", claude.replace("HERE", str(tmp_path))),
+                         ("codex", "#!/bin/sh\n" + "".join(f"echo '{json.dumps(e)}'\n" for e in events))):
+        (tmp_path / "bin" / name).write_text(script)
+        (tmp_path / "bin" / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     ws = agents.root() / "scout" / "workspace"
+    other = agents.new("other", "Watch.") / "workspace"
+    used = lambda w: [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"])  # noqa: E731
+                      for u in map(json.loads, (w.parent / "usage.jsonl").read_text().splitlines())]
     agents._lead("claude-code", "system", "plan", ws)
     agents._worker("codex", "work", ws, "gpt-6.1-sol")
-    fake = tmp_path / "bin" / "claude"
-    fake.write_text(fake.read_text().replace('"is_error": false', '"is_error": true'))
     with pytest.raises(agents.subscription.SubscriptionError):
-        agents._worker("claude-code", "work", ws)
-    used = [json.loads(ln) for ln in (ws.parent / "usage.jsonl").read_text().splitlines()]
-    assert [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"]) for u in used] == [
-        ("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2), ("worker", "claude", "claude-sonnet-5-6", 4)]
+        agents._worker("claude-code", "limit", ws)
+    assert used(ws) == [("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2),
+                        ("worker", "claude", "claude-sonnet-5-6", 4)]
+
+    # Two runs overlap and the one started first ends first: one line each, and nothing left changed.
+    said = []
+    first = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "first", ws)))
+    second = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "second", other)))
+    first.start()
+    second.start()
+    first.join()
+    (tmp_path / "finish").touch()
+    second.join()
+    assert said == ["[]", "[]"]
+    assert used(ws)[3:] == [("worker", "claude", "claude-sonnet-5-6", 4)]
+    assert used(other) == [("worker", "claude", "claude-sonnet-5-6", 5)]
+    assert agents.subscription.subprocess is subprocess and os.environ["PYTHONPATH"] == "/gyoza/src"
 
 
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):

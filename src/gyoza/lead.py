@@ -91,8 +91,7 @@ def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
 
 
 def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
-    with chat.without_own_env(), agents._counted(plan, cwd, model, "lead"):
-        return agents.subscription.ask(plan, prompt, system=LEAD, model=model, cwd=str(cwd))["result"]
+    return agents._lead(plan, LEAD, prompt, cwd, model)
 
 
 def _dirty(copy: str) -> bool:

@@ -23,7 +23,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -74,16 +73,6 @@ def reply_cost(model: str, usage: dict) -> float | None:
 def _own(name: str) -> bool:
     """Whether a variable is for Gyoza's own process. An agent that got it would import Gyoza's code."""
     return name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV") or name.startswith("GYOZA_")
-
-
-@contextmanager
-def without_own_env():
-    """Takes Gyoza's own variables out of this process while an agent runs, then puts them back."""
-    kept = {k: os.environ.pop(k) for k in list(os.environ) if _own(k)}
-    try:
-        yield
-    finally:
-        os.environ.update(kept)
 
 
 def _env() -> dict:
