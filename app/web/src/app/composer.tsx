@@ -1,6 +1,6 @@
 import { usePaneFocus } from "@/app/pane-focus"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, PlugIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 
@@ -57,11 +57,13 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const plans = usePlans()
   const limits = useLimits()
   const loads = useQuery({ queryKey: ["loads"], queryFn: gyoza.loads, staleTime: Infinity, enabled: !started })
+  const connectors = useQuery({ queryKey: ["connectors"], queryFn: gyoza.connectors, staleTime: 300_000 })
   // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
   const ticket = useQuery({ queryKey: ["tickets", "in", folder], queryFn: async () => (await ticketIn(folder)) ?? null, enabled: isCopy(folder) }).data
   const attach = useAttach((paths) => addFiles(key, paths))
   const [modelOpen, setModelOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
+  const [connOpen, setConnOpen] = useState(false)
   useShortcut("modelMenu", () => active && setModelOpen(true))
   useShortcut("accessMenu", () => active && setAccessOpen(true))
   const box = useRef<HTMLTextAreaElement>(null)
@@ -129,6 +131,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
   const from = (state.settings.fromFolder === folder && state.settings.from) || branches.data?.current || "" // a pick belongs to its project
   const without = state.settings.without ?? kept("pick:without")?.split(",").filter(Boolean) ?? []
+  const keep = state.session || key
+  const off = state.settings.off ?? (kept(`off:${keep}`) ?? kept(`off:${key}`))?.split(",").filter(Boolean) ?? []
+  const listed = (connectors.data ?? []).filter((c) => (tool === "codex" ? c.codex : tool === "claude" ? c.claude : false))
   const [accessName, , AccessIcon] = ACCESS[access]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
@@ -153,6 +158,12 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     const next = on ? without.filter((w) => w !== name) : [...without, name]
     localStorage.setItem("pick:without", next.join(","))
     choose({ without: next })
+  }
+  const toggleOff = (name: string, on: boolean) => {
+    const next = on ? off.filter((x) => x !== name) : [...off.filter((x) => x !== name), name]
+    localStorage.setItem(`off:${key}`, next.join(","))
+    if (state.session) localStorage.setItem(`off:${state.session}`, next.join(","))
+    choose({ off: next })
   }
 
   const slash = useSlash(folder, tool, state.draft)
@@ -223,7 +234,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       if (taken) { update(key, { draft: "" }); return }
       const files = state.files
       update(key, { draft: "", files: [], lastSent: text })
-      onSend({ text, files, tool, model, effort, access, browser, own, from: own ? from : "", without: started || tool !== "claude" ? [] : without })
+      onSend({ text, files, tool, model, effort, access, browser, own, from: own ? from : "", without: started || tool !== "claude" ? [] : without, off: tool === "grok" ? [] : off })
     })
   }
 
@@ -359,6 +370,28 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
+          {tool !== "grok" && (
+            <DropdownMenu open={connOpen} onOpenChange={setConnOpen}>
+              <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label="Connectors" title="Connectors for this thread" />}>
+                <PlugIcon /> {off.length ? `${off.length} off` : "Connectors"}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-72">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="font-normal">Connectors for this thread</DropdownMenuLabel>
+                  {connectors.isPending && <p className="px-1.5 py-1 text-xs text-muted-foreground">Asking Claude Code and Codex.</p>}
+                  {connectors.isError && <p className="px-1.5 py-1 text-xs text-destructive">Could not list your connectors.</p>}
+                  {!connectors.isPending && !connectors.isError && listed.length === 0 && (
+                    <p className="px-1.5 py-1 text-xs text-muted-foreground">No connectors for this agent yet.</p>
+                  )}
+                  {listed.map((c) => (
+                    <DropdownMenuCheckboxItem key={c.name} checked={!off.includes(c.name)} onCheckedChange={(on) => toggleOff(c.name, on)}>
+                      <span className="flex flex-col">{c.name}<span className="text-xs text-muted-foreground">{c[tool === "codex" ? "codex" : "claude"] === "sign-in" ? "Needs sign-in" : c[tool === "codex" ? "codex" : "claude"] === "off" ? "Turned off in settings" : c[tool === "codex" ? "codex" : "claude"] === "failed" ? "Not connecting" : "On by default"}</span></span>
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {(tool === "claude" || !started) && (
             <DropdownMenu>
               <DropdownMenuTrigger render={<InputGroupButton size="icon-sm" variant="ghost" aria-label="More options" title="More options" />}>

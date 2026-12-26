@@ -535,7 +535,7 @@ const LOGO = { notion: "notion", slack: "slack", vercel: "vercel", "google-drive
 const logo = (name) => name === "gyoza-team" ? `<img class="lg img" src="mark.svg" alt="">`
   : LOGO[name] ? `<i class="lg" style="--u:url(logos/${LOGO[name]}.svg)"></i>` : `<i class="lg tile">${esc(name[0].toUpperCase())}</i>`;
 const PLANLOGO = { claude: `<i class="lg big" style="--u:url(logos/claude.svg)"></i>`, codex: `<i class="lg big" style="--u:url(logos/openai.svg)"></i>`, grok: `<i class="lg big tile">G</i>` };
-const STATE = { on: "On", "sign-in": "Sign in", off: "Off" };
+const STATE = { on: "On", "sign-in": "Sign in", off: "Off", failed: "Not connecting" };
 let connP;
 const connectorList = (fresh) => ((fresh || !connP) ? (connP = json(["view", "connectors"]).catch(() => [])) : connP);
 

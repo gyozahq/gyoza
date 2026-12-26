@@ -17,7 +17,7 @@ const plain = (v: unknown): string => {
 
 /** All the text of a tool call, with a helper's own steps. */
 const toolText = (s: Step): string => s.t !== "tool" ? s.text
-  : [s.name, describe(s).title, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
+  : [s.name, s.connector, describe(s).title, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
 
 /** Searchable bits of one turn: the request, the reply, and each tool call or work note. */
 export function pieces(turn: Turn) {

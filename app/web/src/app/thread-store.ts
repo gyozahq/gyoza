@@ -5,7 +5,7 @@ import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/
 import { place } from "@/lib/steps"
 
 export type Access = "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[] }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[] }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -173,7 +173,7 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, lead: e.state.lead }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, lead: e.state.lead, off: message.off ?? [] }, (event) => {
         if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
           change((t) => ({ ...t, steps: place([...t.steps], event) }))
           if (e.state.lead && event.t === "output") void e.queries?.invalidateQueries({ queryKey: ["tickets"] })

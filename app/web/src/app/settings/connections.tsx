@@ -1,5 +1,6 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRightIcon } from "lucide-react"
+import { useState } from "react"
 
 import { useLimits, usePlans } from "@/app/data"
 import { Mark, ToolLogo } from "@/app/marks"
@@ -11,14 +12,16 @@ import slack from "@/app/settings/logos/slack.svg"
 import vercel from "@/app/settings/logos/vercel.svg"
 import { PlanRow, TOOLS } from "@/app/settings/plan-row"
 import { CustomProviders } from "@/app/settings/providers"
-import { Command, Failed, Loading, past, Row } from "@/app/settings/parts"
+import { Confirm, Failed, Loading, past, Row } from "@/app/settings/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { gyoza, type Connector, type ConnectorState, type Tool } from "@/lib/gyoza"
+import { Switch } from "@/components/ui/switch"
+import { gyoza, type Connector } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 const LOGOS: Record<string, string> = { notion, slack, vercel, "google-drive": googledrive, node_repl: nodedotjs }
@@ -60,17 +63,87 @@ function CloudRow() {
   )
 }
 
-/** The next thing to do for one connector in one tool. */
-function Step({ tool, name, state }: { tool: Tool; name: string; state?: ConnectorState }) {
-  if (state === "on") return <span>Works. Nothing to do.</span>
-  if (tool === "claude") {
-    if (state === "sign-in") return <span>In Claude Code type <Command>/mcp</Command>, choose {name} and sign in.</span>
-    if (state === "off") return <span>Not connecting. In Claude Code type <Command>/mcp</Command> and choose {name} to see why.</span>
-    return <span>Add it with <Command>{`claude mcp add ${name} <address or command>`}</Command></span>
+const failText = (error: unknown) => {
+  const text = String(error).replace(/^Error: /, "")
+  return /authorization|bearer |api[_-]?key|token|secret|password/i.test(text) ? "That did not work." : text
+}
+
+function AddConnector({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
+  const queries = useQueryClient()
+  const [name, setName] = useState("")
+  const [target, setTarget] = useState("")
+  const [claude, setClaude] = useState(true)
+  const [codex, setCodex] = useState(true)
+  const tools = claude && codex ? "both" : claude ? "claude" : "codex"
+  const add = useMutation({
+    mutationFn: () => gyoza.addConnector(name.trim(), target.trim(), tools),
+    onSuccess: () => {
+      setName(""); setTarget(""); onOpen(false)
+      void queries.refetchQueries({ queryKey: ["connectors"] })
+    },
+  })
+  const ready = !!name.trim() && !!target.trim() && (claude || codex) && !add.isPending
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) add.reset(); onOpen(next) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add a connector</DialogTitle>
+          <DialogDescription>Claude Code and Codex keep their own lists. A web address or a command is enough. Sign in after, if it asks.</DialogDescription>
+        </DialogHeader>
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ready) add.mutate() }}>
+          <label className="flex flex-col gap-1.5 text-sm">Name<Input value={name} onChange={(e) => { setName(e.target.value); add.reset() }} autoFocus /></label>
+          <label className="flex flex-col gap-1.5 text-sm">Address or command<Input value={target} onChange={(e) => { setTarget(e.target.value); add.reset() }} placeholder="https://… or a command" /></label>
+          <div className="flex items-center justify-between text-sm"><span>Claude Code</span><Switch aria-label="Add to Claude Code" checked={claude} onCheckedChange={setClaude} /></div>
+          <div className="flex items-center justify-between text-sm"><span>Codex</span><Switch aria-label="Add to Codex" checked={codex} onCheckedChange={setCodex} /></div>
+          {add.isError && <p role="alert" className="text-xs text-destructive">{failText(add.error)}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={!ready}>{add.isPending && <Spinner />} Add</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ToolActions({ tool, connector }: { tool: "claude" | "codex"; connector: Connector }) {
+  const queries = useQueryClient()
+  const state = connector[tool]
+  const cli = (tool === "claude" ? connector.claude_name : connector.codex_name) || connector.name
+  const refresh = () => queries.refetchQueries({ queryKey: ["connectors"] })
+  const signIn = useMutation({ mutationFn: () => gyoza.loginConnector(tool, cli), onSuccess: refresh })
+  const toggle = useMutation({ mutationFn: (on: boolean) => gyoza.setConnector(cli, tool, on), onSuccess: refresh })
+  const remove = useMutation({ mutationFn: () => gyoza.removeConnector(cli, tool), onSuccess: refresh })
+  const error = signIn.error || toggle.error || remove.error
+  if (!state) {
+    return (
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <span className="w-24 shrink-0 text-foreground">{TOOLS[tool]}</span>
+          <span className="text-muted-foreground">Not added.</span>
+        </div>
+      </div>
+    )
   }
-  if (state === "sign-in") return <span>Run <Command>{`codex mcp login ${name}`}</Command></span>
-  if (state === "off") return <span>Turned off. Set <Command>enabled = true</Command> under <Command>{`[mcp_servers.${name}]`}</Command> in <Command>~/.codex/config.toml</Command></span>
-  return <span>Add it with <Command>{`codex mcp add ${name} --url <address>`}</Command></span>
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-24 shrink-0 text-foreground">{TOOLS[tool]}</span>
+        {state === "sign-in" && (
+          <Button variant="outline" size="sm" disabled={signIn.isPending} onClick={() => signIn.mutate()}>
+            {signIn.isPending && <Spinner />} Sign in
+          </Button>
+        )}
+        {state === "failed" && <span className="text-xs text-destructive">Not connecting.</span>}
+        {signIn.isPending && <span className="text-xs text-muted-foreground">Finish signing in in your browser.</span>}
+        <Switch aria-label={`${TOOLS[tool]} ${connector.name}`} checked={state !== "off"} disabled={toggle.isPending}
+          onCheckedChange={(on) => toggle.mutate(on)} />
+        <Confirm label="Remove" title={`Remove ${connector.name} from ${TOOLS[tool]}?`} about="The tool drops this connector. You can add it again later."
+          onYes={() => remove.mutate()} />
+      </div>
+      {error && <p role="alert" className="pl-24 text-xs text-destructive">{failText(error)}</p>}
+    </div>
+  )
 }
 
 function ConnectorRow({ connector }: { connector: Connector }) {
@@ -88,12 +161,7 @@ function ConnectorRow({ connector }: { connector: Connector }) {
         <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 px-3 pb-3 pl-9.5 text-sm text-muted-foreground">
-        {(["claude", "codex"] as const).map((tool) => (
-          <div key={tool} className="flex gap-3">
-            <span className="w-24 shrink-0 text-foreground">{TOOLS[tool]}</span>
-            <Step tool={tool} name={connector.name} state={connector[tool]} />
-          </div>
-        ))}
+        {(["claude", "codex"] as const).map((tool) => <ToolActions key={tool} tool={tool} connector={connector} />)}
         {connector.cloud && <div className="flex gap-3"><span className="w-24 shrink-0 text-foreground">Grok Bot</span><span>Comes with the connect link above.</span></div>}
       </CollapsibleContent>
     </Collapsible>
@@ -108,6 +176,7 @@ export function Connections() {
   const plans = usePlans()
   const limits = useLimits()
   const connectors = useQuery({ queryKey: ["connectors"], queryFn: gyoza.connectors, staleTime: 300_000 })
+  const [adding, setAdding] = useState(false)
 
   return (
     <>
@@ -123,24 +192,25 @@ export function Connections() {
         <p className="text-sm text-muted-foreground">You sign in with each company on its own page. Gyoza never sees your login.</p>
       </Section>
       <CustomProviders />
-      <Section title="Connectors" action={<CheckAgain busy={connectors.isFetching} onClick={() => connectors.refetch()} />}>
-        {connectors.isPending && <><p className="text-sm text-muted-foreground">Asking Claude Code and Codex. This can take a minute.</p><Loading rows={4} /></>}
+      <Section title="Connectors" action={<div className="flex items-center gap-1"><CheckAgain busy={connectors.isFetching} onClick={() => connectors.refetch()} /><Button size="sm" onClick={() => setAdding(true)}>Add</Button></div>}>
+        {(connectors.isPending || (connectors.isFetching && !connectors.data?.length)) && <><p className="text-sm text-muted-foreground">Asking Claude Code and Codex. This can take a minute.</p><Loading rows={4} /></>}
         {connectors.isError && <Failed text="Could not list your connectors." retry={() => connectors.refetch()} />}
-        {connectors.data?.length === 0 && (
+        {connectors.data?.length === 0 && !connectors.isFetching && (
           <Empty className="border">
             <EmptyHeader>
               <EmptyTitle>No connectors yet</EmptyTitle>
-              <EmptyDescription>Add one with <Command>claude mcp add</Command> or <Command>codex mcp add</Command>, then check again.</EmptyDescription>
+              <EmptyDescription>Add one for Claude Code, Codex, or both. Then check again.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}
         {!!connectors.data?.length && (
           <>
             <Rows>{connectors.data.map((c) => <ConnectorRow key={c.name} connector={c} />)}</Rows>
-            <p className="text-sm text-muted-foreground">Open a row for the step to connect it. Grok Bot keeps its other connectors in its own cloud, so they are not listed.</p>
+            <p className="text-sm text-muted-foreground">Open a row to sign in, turn it off or remove it. Grok Bot keeps its other connectors in its own cloud, so they are not listed.</p>
           </>
         )}
       </Section>
+      <AddConnector open={adding} onOpen={setAdding} />
     </>
   )
 }

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, Navigate, useParams, useSearchParams } from "react-router"
 
+import { AgentSetup } from "@/app/agent-setup"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
 import { Composer } from "@/app/composer"
 import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@/app/data"
@@ -151,6 +152,7 @@ export function ProjectPage() {
                 <Tickets key={path} folder={path} />
                 <Running folder={path} />
                 <CopySetup key={`setup:${path}`} folder={path} />
+                <AgentSetup key={`agents:${path}`} folder={path} />
               </>
             )}
             {tab === "scheduled" && <Scheduled />}
