@@ -2,17 +2,20 @@ import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useQueryClient } from "@tanstack/react-query"
 import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useLocation, useNavigate } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 
 import { lookAt } from "@/app/attention"
+import { called } from "@/app/ask-store"
 import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
-import { recent, threadPath, useForkThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
+import { projectName, projectPath, recent, threadPath, useForkThread, useNewThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { usePaneFocus } from "@/app/pane-focus"
+import { ProjectPicker } from "@/app/project-picker"
+import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { ThreadFind } from "@/app/thread-find"
-import { markFor, merge, send, sessionOf, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { markFor, merge, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
 import { ChangesButton } from "@/app/thread-panel"
@@ -136,6 +139,10 @@ function EditMessage({ turn, restore, resend }: { turn: SentTurn; restore?: { fo
   </fieldset>
 }
 
+/** The threads a chat started in one turn, read from what its tool answered. */
+const startedIn = (turn: SentTurn) => turn.steps.flatMap((s) =>
+  s.t === "tool" && called(s)?.tool === "start_thread" ? s.out?.match(/Thread ([A-Z0-9]+-\d+):/)?.[1] ?? [] : [])
+
 function TurnView({ turn, resend, first, title, newest, running, rewind, folder, tool, onFile, onOpen, hit }: {
   resend?: (text: string) => void; turn: SentTurn; first: boolean; title: string; newest: boolean; running?: boolean; rewind?: { folder: string; id: string }; folder: string; tool?: Tool
   onFile: (path: string) => void; onOpen: (step: number) => void; hit?: Hit
@@ -157,6 +164,7 @@ function TurnView({ turn, resend, first, title, newest, running, rewind, folder,
       <Story turn={turn} tool={tool} newest={newest} running={running} folder={folder} hit={hit} onFile={onFile} onOpen={onOpen}>
         {reply && !running && <div className="mt-3 -ml-2"><CopyReply text={reply} /></div>}
       </Story>
+      {startedIn(turn).map((id) => <StartedThread key={id} id={id} />)}
     </div>
   )
 }
@@ -182,6 +190,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const projects = useProjects()
   const queries = useQueryClient()
   const navigate = useNavigate()
+  const startNew = useNewThread()
   const plans = usePlans()
   const limits = useLimits()
   const began = useRef(false)
@@ -306,6 +315,16 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   }
 
   const toggle = () => review(true)
+  // Until the second message a chat can move: its first message starts again in the other project.
+  const move = (to: string) => {
+    const first = state.turns[0]
+    stop(key)
+    if (saved) void gyoza.markThread(saved, { archived: true }).then(() => queries.invalidateQueries({ queryKey: ["projects"] }))
+    startNew(to, { ...(state.settings as Sent), text: first.request, files: first.files ?? [] })
+  }
+  const own = state.turns.length === 1 && turns.length === 1
+    ? <ProjectPicker value={folder} onPick={move} />
+    : <Button variant="ghost" size="sm" className="text-muted-foreground" nativeButton={false} render={<Link to={folder && projectName(folder) !== "No project" ? projectPath(folder) : "/threads"} />}>{projectName(folder)}</Button>
   const started = start && "text" in start ? start.text : ""
   const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
   const composer = (
@@ -317,6 +336,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   return (
     <div className="@container/thread flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1">
+        {!isCopy(folder) && <span className="flex h-12 items-center pl-3 text-sm">{own}</span>}
         {top}
         {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}

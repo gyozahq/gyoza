@@ -321,7 +321,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
         const owner = agents.data?.find((a) => a.name === agent)?.project || owners[n]
         const label = paneName(p, chats)
         const alone = all.length === 1 && !!id
-        const top = <Top id={p.id} folder={several || alone ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
+        const top = <Top id={p.id} folder={several && !alone && !id ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
           empty={p.kind === "empty"} cut={(side) => cut(side, p.id)} close={() => close(p.id)}
           toggle={() => { select(p.id); fill(!filled); focus(p.id) }} />
         return (

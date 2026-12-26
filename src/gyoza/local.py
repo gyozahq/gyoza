@@ -28,6 +28,7 @@ OWN = (Path.home() / ".gyoza", Path.home() / ".knowledge-factory")  # agent work
 TEMP = (Path("/tmp"), Path("/private/tmp"), Path("/private/var/folders"), Path("/var/folders"))
 
 
+CHATS = Path.home() / ".gyoza" / "chats"  # chats that belong to no project
 COPIES = Path.home() / ".gyoza" / "worktrees"  # threads that work in their own copy of a repo
 # Claude stores a slash command as tags; the person typed the name and any arguments.
 _COMMAND = re.compile(
@@ -73,7 +74,7 @@ def person_said(text: str) -> str:
 def _project(cwd: str) -> bool:
     """A folder the person works in: it still exists and is not a temporary or agent folder."""
     f = Path(cwd)
-    if COPIES in f.parents:
+    if COPIES in f.parents or f == CHATS:
         return f.is_dir()
     return f.is_dir() and not any(o == f or o in f.parents for o in OWN + TEMP)
 

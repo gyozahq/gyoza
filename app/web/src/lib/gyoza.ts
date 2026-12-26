@@ -177,6 +177,8 @@ export const gyoza = {
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
+  /** The project a first message is about, or an empty path. */
+  pickProject: (message: string) => run<{ path: string }>("view", "pick-project", message).then((r) => r.path),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
   allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
   addProject: (where: string) => run<{ path: string }>("project", "add", where),
@@ -342,13 +344,13 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
-      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
     return stream("chat", o.run, args, on)
   },

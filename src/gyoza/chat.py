@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, live, providers
+from . import accounts, ask, grok, images, live, mainchat, providers
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -283,11 +283,13 @@ def _prompt(text, paths):
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
-            off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "") -> list[str]:
+            off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "",
+            main: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome and keeps permission checks enabled. `asked` is a message
-    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`."""
+    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`.
+    `main` is a chat the person started, which can start threads."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     interactive = interactive or access == "ask"
@@ -328,6 +330,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         if off and not asked and not report:
             head += _codex_off(folder, off)
+        if main:
+            head += mainchat.flags(tool, folder)
         if not interactive:
             head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         custom = providers.resolve(model) if model else None
@@ -355,8 +359,11 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         settings["claudeMdExcludes"] = [str(root / "rules" / "**") for root in roots]
     if settings:
         head += ["--settings", json.dumps(settings)]
-    if claude_mode == "acceptEdits" and not report:
-        head += ["--append-system-prompt", EDIT_NOTE]
+    note = EDIT_NOTE if claude_mode == "acceptEdits" and not report else ""
+    if main:
+        head += mainchat.flags(tool, folder, note)
+    elif note:
+        head += ["--append-system-prompt", note]
     if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     if not report and off:
@@ -816,7 +823,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
-         reviewer: bool = False) -> int:
+         reviewer: bool = False, main: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
@@ -860,7 +867,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             pass
     interactive = (interactive or background or access == "ask") and tool != "grok" and not report
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
-                  fork, off, project, interactive, through)
+                  fork, off, project, interactive, through, main)
     if interactive:
         paths = [str(Path(a).expanduser()) for a in attach or []]
         prompt = _prompt(text, paths)

@@ -369,7 +369,8 @@ impl Threads {
     pub(crate) fn is_project(&self, folder: &Path) -> bool {
         let own = [self.home.join(".gyoza"), self.home.join(".knowledge-factory")];
         let skip = own.iter().any(|o| folder.starts_with(o)) || TEMP.iter().any(|t| folder.starts_with(t));
-        (!skip || self.is_copy(folder)) && folder.is_dir()
+        let loose = folder == self.home.join(".gyoza/chats"); // chats that belong to no project
+        (!skip || loose || self.is_copy(folder)) && folder.is_dir()
     }
 
     /// Whether a thread works here in its own copy of a repo.
