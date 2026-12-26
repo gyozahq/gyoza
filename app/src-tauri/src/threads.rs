@@ -2,7 +2,7 @@
 // project folder. The same results as src/gyoza/local.py, which `gyoza view ...` still uses.
 
 use crate::images::{self, Shown};
-use crate::tickets::Tickets;
+use crate::tickets::{Ticket, Tickets};
 use crate::usage::{self, Tokens};
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
@@ -242,6 +242,8 @@ impl Threads {
             }
             chats.sort_by(|a, b| b.time.total_cmp(&a.time));
         }
+        settle(&mut chats, &Tickets::at(&self.home).list("").unwrap_or_default());
+        self.once(&mut chats);
         for c in chats {
             let path = self.home_of(&c.cwd);
             let i = *at.entry(path.clone()).or_insert_with(|| {
@@ -300,6 +302,28 @@ impl Threads {
         (ours && !path.components().any(|c| c == Component::ParentDir)).then_some(path)
     }
 
+    /// One row per conversation. Codex can import a Claude chat and lists what it imported; the row
+    /// kept is the side that was carried on, the original if neither was, and both if both were.
+    fn once(&self, chats: &mut Vec<Thread>) {
+        let ledger = self.codex.with_file_name("external_agent_session_imports.json");
+        let Some(ledger) = fs::read_to_string(ledger).ok().and_then(|t| record(&t)) else { return };
+        let mut hidden: HashSet<String> = HashSet::new();
+        for r in list(&ledger["records"]) {
+            let source = format!("claude:{}", text(&r["source_path"]));
+            let copied = format!("{}.jsonl", text(&r["imported_thread_id"]));
+            let original = chats.iter().find(|c| c.id == source);
+            let copy = chats.iter().find(|c| c.tool == "codex" && c.id.ends_with(&copied));
+            let (Some(original), Some(copy)) = (original, copy) else { continue };
+            let later = r["imported_at"].as_f64().unwrap_or(0.0) + 60.0;
+            if copy.time <= later {
+                hidden.insert(copy.id.clone());
+            } else if original.time <= later {
+                hidden.insert(original.id.clone());
+            }
+        }
+        chats.retain(|c| !hidden.contains(&c.id));
+    }
+
     fn marks(&self) -> HashMap<String, Mark> {
         fs::read_to_string(self.home.join(".gyoza/threads.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
@@ -318,6 +342,25 @@ impl Threads {
             .collect();
         out.sort_by(|a, b| b.time.total_cmp(&a.time));
         out
+    }
+
+    /// Ids of Codex threads copied from a Claude chat that is still on this machine.
+    pub(crate) fn copied(&self) -> HashSet<String> {
+        let saved = fs::read_to_string(self.codex.with_file_name("external_agent_session_imports.json")).unwrap_or_default();
+        let (mut left, mut ids) = (vec![serde_json::from_str(&saved).unwrap_or(Value::Null)], HashSet::new());
+        while let Some(v) = left.pop() {
+            if let (Some(id), Some(source)) = (v["imported_thread_id"].as_str(), v["source_path"].as_str()) {
+                if Path::new(source).is_file() {
+                    ids.insert(id.to_string());
+                }
+            }
+            match v {
+                Value::Array(a) => left.extend(a),
+                Value::Object(o) => left.extend(o.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        ids
     }
 
     /// A folder the person works in: it still exists and is not a temporary or agent folder.
@@ -358,6 +401,29 @@ impl Threads {
             .filter(|d| list(&d["evidence"]).iter().any(|e| e == key))
             .collect();
         (moments, taught)
+    }
+}
+
+/// Whether a Codex file is one of these copies; its name ends with the thread id.
+pub(crate) fn is_copied(path: &Path, copied: &HashSet<String>) -> bool {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    copied.contains(stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem))
+}
+
+/// Stops work that is over from asking for the person: a thread in the copy of a ticket that is
+/// done, or that has since been run again, counts as done. `chats` are newest first.
+fn settle(chats: &mut [Thread], tickets: &[Ticket]) {
+    let mut seen = HashSet::new();
+    for c in chats {
+        let owners: Vec<&Ticket> = tickets.iter().filter(|t| t.copy == c.cwd).collect();
+        if owners.is_empty() {
+            continue;
+        }
+        let newer = !seen.insert(c.cwd.clone());
+        let over = owners.iter().all(|t| t.status == "done" || (t.status == "doing" && t.updated > c.time));
+        if (newer || over) && matches!(c.state, "failed" | "waiting") {
+            c.state = "done";
+        }
     }
 }
 
@@ -504,6 +570,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
     let mut pending: HashMap<String, bool> = HashMap::new();
     let (mut last_text, mut last_user, mut plan, mut ended, mut closed) = (String::new(), String::new(), false, "", false);
     let mut unread = false; // a message or tool result the agent has not replied to yet
+    let mut why = String::new(); // what the latest failure said
     for d in records {
         let kind = d["type"].as_str().unwrap_or("");
         if kind == "assistant" && !yes(&d["isSidechain"]) {
@@ -520,6 +587,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
             }
             if !d["error"].is_null() {
                 (ended, closed) = ("failed", true); // after the text, which is the error message itself
+                why.clone_from(&last_text);
             }
         } else if kind == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
             let results: Vec<&Value> = list(&d["message"]["content"]).iter().filter(|b| b["type"] == "tool_result").collect();
@@ -538,6 +606,7 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
         } else if kind == "result" {
             let failed = yes(&d["is_error"]) || !matches!(d["subtype"].as_str(), None | Some("success"));
             (ended, closed) = (if failed { "failed" } else { "done" }, true);
+            why = d["result"].as_str().filter(|r| !r.is_empty()).map_or_else(|| last_text.clone(), Into::into);
         }
     }
     if pending.values().any(|asks| *asks) {
@@ -547,6 +616,10 @@ fn claude_end(records: &[Value]) -> (&'static str, bool) {
         return ("running", false);
     }
     if ended != "failed" && (asked(&last_text) || (plan && ended == "done")) {
+        return ("waiting", true);
+    }
+    // A run that stopped at its plan's limit is waiting, not failed.
+    if ended == "failed" && LIMIT.is_match(&why) {
         return ("waiting", true);
     }
     if !ended.is_empty() {
@@ -563,6 +636,7 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
     let (mut last_text, mut last_user, mut ended, mut closed) = (String::new(), String::new(), "", false);
     let mut pending: HashSet<String> = HashSet::new();
     let mut unread = false;
+    let mut why = String::new();
     for d in records {
         let p = &d["payload"];
         let kind = p["type"].as_str().unwrap_or("");
@@ -587,14 +661,20 @@ fn codex_end(records: &[Value]) -> (&'static str, bool) {
             unread = false;
         } else if d["type"] == "event_msg" && kind == "task_complete" {
             (ended, closed) = (if p["error"].is_object() || p["error"].is_string() { "failed" } else { "done" }, true);
+            why = p["error"].to_string();
         } else if matches!(d["type"].as_str(), Some("turn.failed" | "error")) || matches!(kind, "turn.failed" | "error") {
             (ended, closed) = ("failed", true);
+            why = d.to_string();
         }
     }
     if (!pending.is_empty() || unread) && !closed {
         return ("running", false);
     }
     if ended != "failed" && asked(&last_text) {
+        return ("waiting", true);
+    }
+    // A run that stopped at its plan's limit is waiting, not failed.
+    if ended == "failed" && LIMIT.is_match(&why) {
         return ("waiting", true);
     }
     if !ended.is_empty() {
@@ -1245,7 +1325,8 @@ mod tests {
         let (site, copy) = (home.join("site"), home.join(".gyoza/worktrees/site/fix"));
         fs::create_dir_all(&site).unwrap();
         let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&site).args(args).output().unwrap().status.success());
-        git(&["init", "-q"]);
+        // Not named .git: an agent's sandbox refuses to write a .git/config.
+        git(&["init", "-q", "--separate-git-dir", ".gitdata"]);
         git(&["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "first"]);
         git(&["worktree", "add", "-q", copy.to_str().unwrap()]);
         write(site.join("AGENTS.md"), KNOWLEDGE);
@@ -1359,6 +1440,38 @@ mod tests {
         assert_eq!(listed, python(&["projects"]));
         let row = list(&listed[0]["chats"]).iter().find(|c| c["id"] == json!(id)).unwrap();
         assert_eq!((&row["title"], &row["cwd"]), (&json!("add a footer"), &json!(copy)));
+
+        // Codex copies of a Claude chat: what came from Claude is not counted again, what Codex ran is.
+        let spent = |n: u64| event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": n, "output_tokens": 1}}}));
+        let before = crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"].as_u64().unwrap();
+        let (unused, resumed) = (codex.join("rollout-unused.jsonl"), codex.join("rollout-resumed.jsonl"));
+        write(unused.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(500)]));
+        write(resumed.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(600),
+            json!({"type": "turn_context", "payload": {"model": "gpt-5"}}), said("user", "go on"), spent(40)]));
+        write(home.join(".codex/external_agent_session_imports.json"), json!({"records": [
+            {"source_path": claude, "imported_thread_id": "rollout-unused"}, {"source_path": claude, "imported_thread_id": "rollout-resumed"}]}).to_string());
+        assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"], before + 41);
+        for path in [&unused, &resumed] {
+            fs::remove_file(path).unwrap();
+        }
+
+        // A done ticket's failure is over, and a chat Codex imported is not listed a second time.
+        let failed = home.join(".claude/projects/-site/over.jsonl");
+        let twin = codex.join("rollout-twin.jsonl");
+        write(failed.clone(), lines(&[json!({"type": "user", "cwd": copy, "message": {"content": "add a header"}}),
+            json!({"type": "result", "subtype": "error", "is_error": true})]));
+        write(twin.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": copy}}), said("user", "add a header")]));
+        write(home.join(".gyoza/tickets.json"), json!({"counts": {}, "items": [{"id": "SITE-1", "project": site, "copy": copy, "status": "done"}]}).to_string());
+        write(home.join(".codex/external_agent_session_imports.json"),
+            json!({"records": [{"source_path": failed, "imported_thread_id": "twin", "imported_at": 4_000_000_000u64}]}).to_string());
+        let listed = serde_json::to_value(threads.projects(false)).unwrap();
+        assert_eq!(listed, python(&["projects"]));
+        let rows: Vec<&Value> = list(&listed).iter().flat_map(|p| list(&p["chats"])).collect();
+        assert!(rows.iter().all(|c| c["id"] != json!(format!("codex:{}", twin.display()))));
+        assert_eq!(rows.iter().find(|c| c["id"] == json!(format!("claude:{}", failed.display()))).unwrap()["state"], "done");
+        for path in [&failed, &twin] {
+            fs::remove_file(path).unwrap();
+        }
 
         let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));

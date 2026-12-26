@@ -236,7 +236,44 @@ def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     _save_heads()
     marked = marks()
-    return sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
+    listed = sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
+    _settle(listed)
+    return _once(listed)
+
+
+def _settle(chats: list[dict]) -> None:
+    """Stops work that is over from asking for the person: a thread in the copy of a ticket that is
+    done, or that has since been run again, counts as done."""
+    every, seen = tickets.all_tickets(), set()
+    for c in chats:  # newest first
+        owners = [t for t in every if t.get("copy") == c["cwd"]]
+        if not owners:
+            continue
+        over = c["cwd"] in seen or all(t["status"] == "done" or (t["status"] == "doing" and t.get("updated", 0) > c["time"]) for t in owners)
+        seen.add(c["cwd"])
+        if over and c["state"] in ("failed", "waiting"):
+            c["state"] = "done"
+
+
+def _once(chats: list[dict]) -> list[dict]:
+    """One row per conversation. Codex can import a Claude chat and lists what it imported; the row
+    kept is the side that was carried on, the original if neither was, and both if both were."""
+    try:
+        records = json.loads((importer.CODEX_ROOT.parent / "external_agent_session_imports.json").read_text())["records"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return chats
+    hidden = set()
+    for r in records:
+        original = next((c for c in chats if c["id"] == f"claude:{r.get('source_path')}"), None)
+        copy = next((c for c in chats if c["tool"] == "codex" and c["id"].endswith(f"{r.get('imported_thread_id')}.jsonl")), None)
+        if not original or not copy:
+            continue
+        later = r.get("imported_at", 0) + 60
+        if copy["time"] <= later:
+            hidden.add(copy["id"])
+        elif original["time"] <= later:
+            hidden.add(original["id"])
+    return [c for c in chats if c["id"] not in hidden]
 
 
 def _added() -> set[str]:
@@ -302,6 +339,7 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
     """How a Claude chat's latest turn ended, and whether the file holds that end."""
     pending: dict[str, bool] = {}
     last_text, last_user, plan, ended, closed = "", "", False, "", False
+    why = ""  # what the latest failure said
     unread = False  # a message or tool result the agent has not replied to yet
     for d in records:
         kind = d.get("type")
@@ -315,7 +353,7 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
                 elif b.get("type") == "text" and (x := str(b.get("text") or "").strip()):
                     last_text, ended, closed, unread = x, "", False, False
             if d.get("error"):  # after the text, which is the error message itself
-                ended, closed = "failed", True
+                ended, closed, why = "failed", True, last_text
         elif kind == "user" and not d.get("isMeta") and not d.get("isSidechain"):
             content = (d.get("message") or {}).get("content")
             results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
@@ -331,11 +369,14 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
         elif kind == "result":
             ended = "failed" if d.get("is_error") or d.get("subtype") not in (None, "success") else "done"
             closed = True
+            why = str(d.get("result") or last_text)
     if any(pending.values()):
         return "waiting", True
     if (pending or unread) and not closed:
         return "running", False
     if ended != "failed" and (_asked(last_text) or (plan and ended == "done")):
+        return "waiting", True
+    if ended == "failed" and _limited(why):
         return "waiting", True
     if ended:
         return ended, closed
@@ -344,9 +385,16 @@ def _claude_end(records: list[dict]) -> tuple[str, bool]:
     return ("failed" if last_user else "done"), False
 
 
+def _limited(said: str) -> bool:
+    """Whether a run stopped at its plan's limit, which is a wait and not a failure."""
+    from .chat import LIMIT
+
+    return bool(LIMIT.search(said))
+
+
 def _codex_end(records: list[dict]) -> tuple[str, bool]:
     """How a Codex chat's latest turn ended, and whether the file holds that end."""
-    last_text, last_user, ended, closed = "", "", "", False
+    last_text, last_user, ended, closed, why = "", "", "", False, ""
     pending: set[str] = set()
     unread = False
     for d in records:
@@ -370,12 +418,14 @@ def _codex_end(records: list[dict]) -> tuple[str, bool]:
             pending.clear()
             unread = False
         elif d.get("type") == "event_msg" and kind == "task_complete":
-            ended, closed = ("failed" if p.get("error") else "done"), True
+            ended, closed, why = ("failed" if p.get("error") else "done"), True, str(p.get("error"))
         elif d.get("type") in ("turn.failed", "error") or kind in ("turn.failed", "error"):
-            ended, closed = "failed", True
+            ended, closed, why = "failed", True, str(d)
     if (pending or unread) and not closed:
         return "running", False
     if ended != "failed" and _asked(last_text):
+        return "waiting", True
+    if ended == "failed" and _limited(why):
         return "waiting", True
     if ended:
         return ended, closed
