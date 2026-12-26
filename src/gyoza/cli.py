@@ -206,6 +206,8 @@ def update_steps() -> list[tuple[list[str], str | None]]:
     import subprocess
     from importlib.metadata import distribution
 
+    if (Path(sys.prefix) / "app-engine").exists():
+        return []  # it came inside the app, which updates it
     uv = shutil.which("uv")
     info = json.loads(distribution("gyoza").read_text("direct_url.json") or "{}")
     if info.get("dir_info", {}).get("editable"):
@@ -226,7 +228,11 @@ def update(dry: bool) -> int:
     import subprocess
     from shlex import join
 
-    for cmd, cwd in update_steps():
+    steps = update_steps()
+    if not steps:
+        print("The engine comes with the app. Update the app to update both.")
+        return 0
+    for cmd, cwd in steps:
         print(f"{'would run' if dry else 'running'}: {join(cmd)}" + (f"  (in {cwd})" if cwd else ""), flush=True)
         if not dry and subprocess.run(cmd, cwd=cwd).returncode:
             print(f"failed: {join(cmd)}", file=sys.stderr)
@@ -327,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
         return 0
+    if argv[:1] == ["recurring"] or argv[:2] == ["view", "recurring"]:
+        from . import recurring
+
+        return recurring.main(argv)
     if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
         from . import git
 
@@ -459,6 +469,14 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        return 0
+    if argv in (["view", "learning"], ["learning", "on"]):
+        from . import knowledge
+
+        if argv[0] == "view":
+            print(json.dumps({"on": bool(os.environ.get("KF_PERSON"))}))
+        else:  # the key comes on stdin, so it is never in a process list
+            print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge

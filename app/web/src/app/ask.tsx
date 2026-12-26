@@ -93,7 +93,7 @@ function Answer({ asked, running, send }: { asked: Asked; running: boolean; send
   return (
     <li className="flex flex-col gap-3">
       <p className="max-w-[85%] self-end rounded-2xl bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap">{asked.text}</p>
-      {reply && <Streamdown className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
+      {reply && <Streamdown className="text-[0.9375rem] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
       {uses.filter((u) => u.tool === "show").map((u, n) => <Shown key={n} input={u.input} send={send} />)}
       {running && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

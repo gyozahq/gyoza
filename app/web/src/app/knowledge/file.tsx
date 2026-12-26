@@ -43,7 +43,7 @@ export function FileView({ file }: { file: TreeFile }) {
         {raw || !markdown
           ? <pre className="font-mono text-xs leading-5 whitespace-pre-wrap">{file.content || "This file is empty."}</pre>
           : body.trim()
-            ? <Streamdown className="text-[15px] leading-relaxed">{shown}</Streamdown>
+            ? <Streamdown className="text-[0.9375rem] leading-relaxed">{shown}</Streamdown>
             : <p className="text-sm text-muted-foreground">There is nothing written here yet.</p>}
       </div>
       {file.status === "untested" && <Remove scope={file.scope} path={file.path} title={file.path} />}

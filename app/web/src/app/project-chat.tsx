@@ -23,7 +23,7 @@ function Answer({ turn, running }: { turn: SentTurn; running: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       {turn.request && <Request text={turn.request} files={turn.files} />}
-      {reply && <Streamdown components={replyLinks} className="text-[15px] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
+      {reply && <Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
       {running && !reply && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <Mark className="w-5 origin-bottom animate-breathe text-live motion-reduce:animate-none" />

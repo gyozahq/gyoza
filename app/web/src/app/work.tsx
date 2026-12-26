@@ -12,18 +12,19 @@ const ICONS: Record<Kind, typeof WrenchIcon> = {
   read: FileTextIcon, edit: PencilIcon, run: TerminalIcon, search: SearchIcon, web: GlobeIcon, think: BrainIcon, note: MessageSquareIcon, other: WrenchIcon,
 }
 
-type LineProps = { step: Step; running?: boolean; open?: boolean }
+/** `at` is the step's number in its turn, so a link can scroll to it. */
+type LineProps = { step: Step; running?: boolean; open?: boolean; at?: number }
 
 export const StepLine = (p: LineProps) =>
-  p.step.t === "tool" && isHelper(p.step) ? <Helper step={p.step} running={p.running} open={p.open} /> : <PlainStep {...p} />
+  p.step.t === "tool" && isHelper(p.step) ? <Helper step={p.step} running={p.running} open={p.open} at={p.at} /> : <PlainStep {...p} />
 
-function PlainStep({ step, running, open }: LineProps) {
+function PlainStep({ step, running, open, at }: LineProps) {
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
   const [shown, setShown] = useState(!!open)
   useEffect(() => { if (open) setShown(true) }, [open])
   const line = (
-    <TraceLine status={running ? "running" : step.t === "tool" && step.error ? "error" : undefined}>
+    <TraceLine data-step={at} status={running ? "running" : step.t === "tool" && step.error ? "error" : undefined}>
       <TraceIcon><Icon /></TraceIcon>
       <TraceTitle>{title}</TraceTitle>
     </TraceLine>
@@ -49,7 +50,7 @@ function PlainStep({ step, running, open }: LineProps) {
 }
 
 /** One helper: its task, the steps it took, its result, and whether it is still running. */
-function Helper({ step, running, open }: { step: Extract<Step, { t: "tool" }>; running?: boolean; open?: boolean }) {
+function Helper({ step, running, open, at }: { step: Extract<Step, { t: "tool" }>; running?: boolean; open?: boolean; at?: number }) {
   const { title, detail } = describe(step)
   const live = !!running && step.out == null
   const kids = step.steps ?? []
@@ -59,7 +60,7 @@ function Helper({ step, running, open }: { step: Extract<Step, { t: "tool" }>; r
   return (
     <TraceCollapsible open={shown} onOpenChange={setShown}>
       <TraceCollapsibleTrigger>
-        <TraceLine status={live ? "running" : step.error ? "error" : undefined}>
+        <TraceLine data-step={at} status={live ? "running" : step.error ? "error" : undefined}>
           <TraceIcon>{live ? <Spinner /> : <UsersIcon />}</TraceIcon>
           <TraceTitle>{title}</TraceTitle>
           <TraceDescription>{live ? "running" : step.error ? "failed" : "done"}</TraceDescription>

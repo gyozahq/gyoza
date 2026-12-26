@@ -16,6 +16,7 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v5
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri

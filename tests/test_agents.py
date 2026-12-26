@@ -164,12 +164,13 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
 
     def slow(*a):  # the review only answers once a run has started
         assert running.wait(5), "the run waited for the review"
-        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```'
+        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": "",\n  "later": ["Try Codex"]\n}\n```'
 
     lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
               spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
+    assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
     assert (repo / "done.txt").exists() and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
@@ -208,7 +209,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     (repo / "check.py").write_text('from pathlib import Path\nassert "Hello" in Path("hello.py").read_text()\n')
     run("add", ".")
     run("commit", "-qm", "hello")
-    run("push", "origin", "main")
+    run("push", "-u", "origin", "main")
     base = run("rev-parse", "HEAD").strip()
     rows = []
     for n, title in enumerate(("Greet Alice", "Greet Bob", "Write instructions"), 1):
@@ -280,13 +281,56 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert "changed" in agents.log("app-lead")[-1]["result"]
     assert git._git(hub, "rev-parse", "main") == base
     rows[0]["head"]["sha"] = original
+    # A key written while resolving a clash stops the joined push, and the merge stays on a local branch.
+    key = "ghp_" + "a1b2c3" * 5  # built here, so this file holds no key
+
+    def leak(tool, copy, *a):
+        resolve(tool, copy, *a)
+        with (Path(copy) / "hello.py").open("a") as out:
+            out.write(f"# {key}\n")
+
+    monkeypatch.setattr(lead, "_reviewer", leak)
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=review)
+    assert git._git(hub, "rev-parse", "main") == base and run("branch", "--list", "gyoza/held-*")
+    held = tickets.all_tickets()[-1]
+    assert held["note"].startswith("Your check: Not pushed") and "hello.py:2 (key or token" in held["note"]
+    for t in tickets.all_tickets()[-3:]:
+        tickets.update(t["id"], status="todo", note="")
+    monkeypatch.setattr(lead, "_reviewer", resolve)
     result = lead.turn("app-lead", lead=lambda *a: plan, reviewer=review)
     assert result["tasks"] == ["Merged pull requests [3, 1, 2]"], agents.log("app-lead")[-1]
     assert all(merged(row) for row in rows) and not pulls.list_open(str(repo))
     assert all(t["status"] == "done" for t in tickets.all_tickets()[-3:])
     assert run("rev-parse", "HEAD").strip() == git._git(hub, "rev-parse", "main")
     assert git._git(hub, "show", "main:hello.py") == 'print("Hello Alice and Bob")'
-    assert len(resolved) == 3 and all(not Path(path).exists() for path in resolved)
+    assert len(resolved) == 4 and all(not Path(path).exists() for path in resolved)
+
+    # A reviewed ticket with a key merges on this computer only; a clean one is pushed.
+    for name, text, sends in (("leak.txt", f"ok\n{key}\n", False), ("clean.txt", "token = secrets.token_urlsafe(24)\n", True)):
+        tid = tickets.add(str(repo), name)["id"]
+        (Path(tickets.begin(tid)["copy"]) / name).write_text(text)
+        tickets.update(tid, status="review", agent="claude")
+        before = git._git(hub, "rev-parse", "main")
+        lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+                  reviewer=lambda *a: '{"ok":true,"ran":"checks passed"}')
+        now = tickets.all_tickets()[-1]
+        assert (repo / name).exists() and (git._git(hub, "rev-parse", "main") != before) == sends
+        assert now["status"] == ("done" if sends else "review")
+        if not sends:
+            assert "leak.txt:2 (key or token" in now["note"] and key not in now["note"]
+            run("reset", "-q", "--hard", "origin/main")
+
+    # A ticket the person merged by hand is closed without a review.
+    tid = tickets.add(str(repo), "By hand")["id"]
+    now = tickets.begin(tid)
+    (Path(now["copy"]) / "hand.txt").write_text("done\n")
+    git.commit(now["copy"], f"By hand ({tid})")
+    tickets.update(tid, status="review")
+    run("merge", "-q", "--squash", now["branch"])
+    run("commit", "-qm", "squashed by hand")
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+              reviewer=lambda *a: pytest.fail("merged by hand"))
+    assert tickets.all_tickets()[-1]["status"] == "done"
 
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
