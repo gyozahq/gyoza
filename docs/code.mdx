@@ -11,7 +11,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors. `reply_cost` prices one reply from its tokens. `--fork` starts a new session from a resumed one.
 - `ci.py`: thread watches, GitHub Actions polling and read-only failure reports.
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
-- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to. A Codex copy of a Claude chat is left out until a turn is run on it.
+- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to.
 - `commands.py`: the `/` list for one agent in one folder.
 - `images.py`: images in chats.
 - `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
@@ -35,6 +35,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
 - `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
+- `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
 - `usage.rs`: tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top. No Python twin.
 
@@ -49,6 +50,7 @@ Change twins together.
 - `usage_report`: tokens and cost between two times, for one project or agent, or all.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
+- `voice_start`, `voice_stop`: listen for the message box.
 - `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell.
 - `app_update`: check for or install a new app.
 - `keep_awake`: keep the Mac awake while agents work, or let it sleep.
@@ -57,7 +59,7 @@ Change twins together.
 
 The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
-`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
+`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
 
 ## `app/ui/app.js`
 

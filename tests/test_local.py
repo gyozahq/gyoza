@@ -35,17 +35,6 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     cli.add_project(str(tmp_path / "site"))
     tickets.add(str(board), "First ticket")
     tickets.add(str(tmp_path / "site"), "Update the site")
-    # Codex can copy a Claude chat: the copy is listed only once a turn has been run on it in Codex.
-    said = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": "fix the header"}]}}
-    for name, more in (("unused", []), ("kept", [{"type": "turn_context", "payload": {}}])):
-        (codex / f"2026/12/24/{name}.jsonl").write_text("".join(
-            json.dumps(d) + "\n" for d in [{"type": "session_meta", "payload": {"cwd": str(tmp_path / "site")}}, said, *more]))
-    (tmp_path / "external_agent_session_imports.json").write_text(json.dumps({"records": [
-        {"source_path": str(claude / "-site/a.jsonl"), "imported_thread_id": name} for name in ("unused", "kept")]}))
-    site, empty, ticketed = local.projects()
-    assert sorted(Path(c["id"]).name for c in site["chats"]) == ["a.jsonl", "b.jsonl", "kept.jsonl"]
-    for name in ("unused", "kept"):
-        (codex / f"2026/12/24/{name}.jsonl").unlink()
     site, empty, ticketed = local.projects()
     assert [(p["path"], p["chats"]) for p in (empty, ticketed)] == [(str(added), []), (str(board), [])]
     assert tickets.all_tickets(ticketed["path"])[0]["title"] == "First ticket"

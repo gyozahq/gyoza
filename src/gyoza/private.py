@@ -11,14 +11,22 @@ from knowledge_factory.importer import SECRETS
 from .git import _git
 
 # A value typed into the code, with letters and digits, not an expression that reads it from somewhere.
-TYPED = re.compile(r"""(?=.*[A-Za-z])(?=.*\d)(?:(["'`])[^"'`\s$<{]{8,}\1|[\w+/=!@#%^&*-]{8,})[,;)\]}]*""")
+TYPED = re.compile(r"""(?=.*[A-Za-z])(?=.*\d)(?:(["'`])[^"'`\s]{8,}\1|[\w+/=!@#%^&*.:~-]{8,})[,;)\]}]*""")
+REFERENCE = re.compile(
+    r"""["'`]?(?:\$[\w.]+|\$?\{[^}]+\}|<[^>]+>)["'`]?[,;)\]}]*"""
+    r"""|(?:(?:process\.)?env\.\w+|[a-z_]\w*_(?:token|password|passwd|secret|api_key))[,;)\]}]*""", re.I)
+STANDALONE = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 
 
 def _key(line: str) -> bool:
+    if STANDALONE.search(line):
+        return True
+    line = line.replace("\0", " ")
     at = 0
     while m := SECRETS.search(line, at):
         if m[2]:  # a `name = value` hit
-            if TYPED.fullmatch(re.split("[:=]", m[0], maxsplit=1)[1].strip()):
+            value = re.split("[:=]", m[0], maxsplit=1)[1].strip()
+            if TYPED.fullmatch(value) and not REFERENCE.fullmatch(value):
                 return True
         elif not line[:m.start()][-1:].isalnum():  # "task-..." is not an "sk-..." key
             return True
@@ -33,7 +41,7 @@ def found(repo: str | Path, tip: str = "HEAD", base: str = "") -> list[str]:
         branch = _git(repo, "symbolic-ref", "-q", "HEAD", check=False)
         remote = branch and _git(repo, "for-each-ref", "--format=%(push:remotename)", branch)
     p = subprocess.run(
-        ["git", "-C", str(repo), "-c", "core.quotePath=false", "log", "-p", "--root", "--diff-merges=dense-combined",
+        ["git", "-C", str(repo), "-c", "core.quotePath=false", "log", "-p", "--text", "--root", "--diff-merges=dense-combined",
          "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--src-prefix=a/",
          "--dst-prefix=b/", "--format=%x00%h%n%B%x00", tip, "--not", base or f"--remotes={remote or 'origin'}", "--"],
         capture_output=True, encoding="utf-8", errors="replace", timeout=120)
@@ -51,7 +59,8 @@ def found(repo: str | Path, tip: str = "HEAD", base: str = "") -> list[str]:
     def scan(line: str, where: str, commit: str) -> None:
         hits.extend(f"{where} ({kind}, commit {commit})" for kind, test in rules if test(line))
 
-    parts = p.stdout.split("\0")[1:]
+    # A patch can contain NUL bytes, but its lines start with diff markers.
+    parts = re.split(r"^\0([0-9a-f]+\n[^\0]*)\0", p.stdout, flags=re.M)[1:]
     for head, patch in zip(parts[::2], parts[1::2]):
         commit, *message = head.split("\n")
         for n, line in enumerate(message, 1):

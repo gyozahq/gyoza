@@ -3,7 +3,6 @@ title: Threads and projects
 ---
 
 - A **thread** is one chat. Gyoza reads Claude Code and Codex chats directly and saves the Grok Build threads you start here.
-- Codex can copy a Claude chat into its own list. Gyoza leaves the copy out while the Claude chat is still there, until you run a turn on the copy in Codex.
 - A turn started with a slash command is shown as that command, for example `/code-review the header`.
 - A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
 - A chat in a ticket's copy counts under the original repo.
@@ -13,6 +12,8 @@ title: Threads and projects
 - A chat written in the last 30 seconds shows **live**.
 - Listing projects reads each chat file again only after that file’s size or modified time changes.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked **Finished**, **Failed** or **Waiting**. Opening the thread clears the mark.
+- A run stopped by a plan limit shows **Waiting**. A finished or re-run ticket's earlier threads are not marked.
+- A Claude chat that Codex imported is listed once. Usage counts only what Codex ran on it.
 
 ## Rename, pin, archive
 
