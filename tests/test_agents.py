@@ -306,9 +306,23 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert len(resolved) == 4 and all(not Path(path).exists() for path in resolved)
 
     # A reviewed ticket with a key merges on this computer only; a clean one is pushed.
-    for name, text, sends in (("leak.txt", f"ok\n{key}\n", False), ("clean.txt", "token = secrets.token_urlsafe(24)\n", True)):
+    password = "PASSWORD=" + "Summ3r.2024!"
+    dotted = "SG.a1:b~xyz"
+    quoted = '"a2b$c<d{e"'
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    clean = ('token = secrets.token_urlsafe(24)\ntoken = oauth2_token\npassword = os.environ["PASS2"]\n'
+             'secret="${SECRET_123}"\npassword="<PASSWORD_123>"\ntoken = process.env.TOKEN_123\n')
+    for name, text, sends in (
+        ("typed.txt", f"ok\n{password}\napi_key={dotted}\nsecret={quoted}\n", False),
+        ("leak.txt", f"ok\0data\n{key}\ngithub_pat_{'a1b2' * 20}\n{header}\n", False),
+        ("hidden.txt", f"ok\n{key}\n", False),
+        ("clean.txt", clean, True),
+    ):
         tid = tickets.add(str(repo), name)["id"]
-        (Path(tickets.begin(tid)["copy"]) / name).write_text(text)
+        folder = Path(tickets.begin(tid)["copy"])
+        (folder / name).write_text(text)
+        if name == "hidden.txt":
+            (folder / ".gitattributes").write_text("hidden.txt -diff\n")
         tickets.update(tid, status="review", agent="claude")
         before = git._git(hub, "rev-parse", "main")
         lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
@@ -317,7 +331,9 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
         assert (repo / name).exists() and (git._git(hub, "rev-parse", "main") != before) == sends
         assert now["status"] == ("done" if sends else "review")
         if not sends:
-            assert "leak.txt:2 (key or token" in now["note"] and key not in now["note"]
+            for n in range(2, len(text.splitlines()) + 1):
+                assert f"{name}:{n} (key or token" in now["note"]
+            assert key not in now["note"] and password not in now["note"]
             run("reset", "-q", "--hard", "origin/main")
 
     # A ticket the person merged by hand is closed without a review.
