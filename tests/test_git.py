@@ -11,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import accounts, chat,cli, git, lead, local, tickets, web
+from gyoza import accounts, chat, cli, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
