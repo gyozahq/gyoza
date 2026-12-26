@@ -396,7 +396,10 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert git._git(copy, "log", "-1", "--format=%s") == "Fix the title (APP-1)"
     assert git._git(repo, "log", "-1", "--format=%s") == "init"
 
-    tickets.update("APP-1", review="Use blue")
+    agent("codex", stopped[0], message("Checks not run: Record audio"), {"type": "turn.completed"})
+    _, t, _ = run("codex", "Check audio too")
+    assert gap in lead._made(t) and "Record audio" in lead._made(t)
+    tickets.update("APP-1", review="Use blue", reviewed_checks=t["unrun"])
     agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
     _, t, asked = run("claude")
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"

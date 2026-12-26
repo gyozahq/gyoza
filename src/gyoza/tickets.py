@@ -76,14 +76,16 @@ def add(project: str, title: str, body: str = "") -> dict:
     return t
 
 
-def update(tid: str, **fields) -> dict:
+def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
         if "review" in fields:
             t.pop("review_answered", None)
-            t.pop("unrun", None)
+        # Conflict notes are saved before review. Only retire steps sent to a reviewer.
+        if reviewed_checks and reviewed_checks == t.get("unrun"):
+            del t["unrun"]
         t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
     return t
 
@@ -241,7 +243,9 @@ def finish(t: dict, reply: str, access: str) -> str:
     if marker and (checks := reply[marker.end():].strip("* \n")):
         # The app clears the visible note on a follow-up. Keep the full steps until review.
         with _change() as d:
-            _find(d, t["id"])["unrun"] = checks
+            current = _find(d, t["id"])
+            previous = current.get("unrun", "")
+            current["unrun"] = f"{previous}\n{checks}" if previous else checks
     return ""
 
 

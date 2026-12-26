@@ -471,7 +471,8 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
             status, text, notes = outcome()
             log(f"Review {t['id']}: {t['title']}", status, text, start)
             if status != "failed" and (ran_review or notes):
-                tickets.update(t["id"], review=notes)
+                checks = t.get("unrun", "") if ran_review else ""
+                tickets.update(t["id"], review=notes, reviewed_checks=checks)
             if notes:
                 run({"ticket": t["id"], "tool": t["agent"]}, t)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed review does not stop the others

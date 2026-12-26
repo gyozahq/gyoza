@@ -16,7 +16,7 @@ stateDiagram-v2
 - Ids come from the folder name, like `APP-3`. You can set any state by hand.
 - Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock. If the file can't be read, you get an error and it is left as it is. A merge still goes through, and says the ticket was not marked done.
 - A stopped run returns to **To do** with a note, even if files changed. Its copy and thread stay available.
-- If only a check remains, the agent lists the steps under **Checks not run:**. Gyoza commits the work and counts the run as successful. The ticket shows up to 600 characters. The full steps stay available through follow-up messages until review. The [reviewer](/persistent-agents) tries those steps and decides which checks must wait for you before merge and which you can try later.
+- If only a check remains, the agent lists the steps under **Checks not run:**. Gyoza commits the work and counts the run as successful. The ticket shows up to 600 characters. Each follow-up adds its checks to the list. The reviewer gets the full list even if the agent first has to resolve a merge conflict. The [reviewer](/persistent-agents) tries those steps and decides which checks must wait for you before merge and which you can try later.
 - A **Not done:** or **Blocked:** line stops the run even if the reply also lists checks. The ticket shows what the agent needs under **Your check**. The lead waits for you. Reply in the thread to continue.
 - The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.

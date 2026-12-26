@@ -205,12 +205,24 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert not asked and tickets.all_tickets()[0]["note"].startswith("Your check: This copy")
     run("reset", "-q", "--hard", "HEAD@{1}")
     tickets.update("APP-1", note="")
+
+    # A conflict sends the copy back before the reviewer sees the checks.
+    (repo / "done.txt").write_text("main\n")
+    run("add", "done.txt")
+    run("commit", "-qm", "Change the same file")
+    fixes = []
+    lead.turn("app-lead", lead=lambda *a: again, spawn=lambda *a: fixes.append(a), reviewer=lambda *a: asked.append(a[2]))
+    fixing = tickets.all_tickets()[0]
+    assert not asked and fixes and "done.txt" in fixing["review"] and git.conflicts(str(copy)) == ["done.txt"]
+    (copy / "done.txt").write_text("resolved\n")
+    assert not tickets.finish(fixing, "Resolved the conflict.", "edit")
+    tickets.end("APP-1", ok=True)
     for _ in range(2):
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
     held = tickets.all_tickets()[0]
     assert len(asked) == 1 and "No file changed" not in asked[0]
     assert "Open Settings" in asked[0] and "unrun" not in held
-    assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and not (repo / "done.txt").exists()
+    assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and (repo / "done.txt").read_text() == "main\n"
     agents._write("app-lead", {"kind": "person", "text": "Settings works. Review APP-1 again."})
 
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
@@ -229,7 +241,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
-    assert (repo / "done.txt").exists() and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
+    assert (repo / "done.txt").read_text() == "resolved\n" and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
     assert started == [("APP-2", "claude", "")]  # one run at once; the run picks the ticket's model
     # A run started from the app is known to be alive however long it takes.
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
