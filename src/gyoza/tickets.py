@@ -76,11 +76,16 @@ def add(project: str, title: str, body: str = "") -> dict:
     return t
 
 
-def update(tid: str, **fields) -> dict:
+def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
+        if "review" in fields:
+            t.pop("review_answered", None)
+        # A merge or a hold for the person clears only the checks that reviewer saw.
+        if reviewed_checks and reviewed_checks == t.get("unrun"):
+            del t["unrun"]
         t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
     return t
 
@@ -101,6 +106,8 @@ def delete(tid: str) -> dict:
 
 
 def _review(t: dict) -> str:
+    if t.get("review_answered"):
+        return ""
     return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
 
 
@@ -201,7 +208,12 @@ def _remember(t: dict, agent: str, session: str = "", chat: str = "") -> dict:
 
 RUN_RULES = """Work in this ticket's copy. Do not commit, ask for permission to commit, or make another copy.
 Gyoza commits your changes here when you finish successfully.
-If you cannot finish, start your final reply with "Not done:" and say what you need from the person."""
+If the work is finished but you cannot run a check, list the steps under "Checks not run:" for review.
+Only if the work itself is unfinished or blocked, start your final reply with "Not done:" and say what you need from the person."""
+
+
+UNRUN = "Checks not run:"
+STOP = re.compile(r"(?im)^[ \t*#_-]*(not done|blocked)[*_ ]*(?:[:.!—-]|$)")
 
 
 def active(copy: str) -> dict | None:
@@ -213,7 +225,7 @@ def finish(t: dict, reply: str, access: str) -> str:
     """Check the agent's final reply and save successful edits before review."""
     from . import git
 
-    if re.search(r"(?im)^[ \t*#_-]*(?:not done|blocked)[*_ ]*(?:[:.!—-]|$)", reply):
+    if STOP.search(reply):
         return "Your check: " + reply.strip()
     if access == "plan":
         return ""
@@ -227,6 +239,13 @@ def finish(t: dict, reply: str, access: str) -> str:
                 git.commit(copy, f"{t['title']} ({t['id']})")
     except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
         return f"Your check: Could not commit the ticket copy. {e}"
+    marker = re.search(r"(?im)^[ \t*#_-]*Checks not run[*_ ]*:", reply)
+    if marker and (checks := reply[marker.end():].strip("* \n")):
+        # The app clears the visible note on a follow-up. Keep the full steps until review.
+        with _change() as d:
+            current = _find(d, t["id"])
+            previous = current.get("unrun", "")
+            current["unrun"] = f"{previous}\n{checks}" if previous else checks
     return ""
 
 
@@ -241,9 +260,16 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             threads = _remember(t, agent, session or kept, chat or old["chat"])
         else:
             t["history"], t["threads"] = history(t), threads
+        if ok and t.get("review"):
+            t["review_answered"] = True
+        note = t.get("note", "")
+        if ok:
+            note = f"{UNRUN} {t['unrun']}"[:600] if t.get("unrun") else ""
+        else:
+            note = limit or note or f"{agent.title()}: did not finish"
         t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
                  updated=time.time(), pid=0, status="review" if ok else "todo",
-                 note="" if ok else limit or t.get("note") or f"{agent.title()}: did not finish")
+                 note=note)
     return t
 
 
