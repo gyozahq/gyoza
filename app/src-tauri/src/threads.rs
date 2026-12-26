@@ -49,6 +49,11 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
 static CMD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"tools\.(exec_command|apply_patch|view_image)\(\{?\s*(?:cmd|input|path)?\s*:?\s*("(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap()
 });
+static MCP_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^mcp__(.+?)__(.+)$").unwrap());
+
+fn mcp_connector(name: &str) -> Option<String> {
+    MCP_TOOL.captures(name).map(|c| c[1].to_string())
+}
 /// A JSON escape: a surrogate pair, half of one, or any other.
 static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[dD][89a-fA-F][0-9a-fA-F]{2}|\\.").unwrap()
@@ -180,6 +185,8 @@ struct Tool {
     images: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     steps: Vec<Step>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connector: Option<String>,
     #[serde(skip)]
     agent: Option<String>,
     #[serde(skip)]
@@ -1011,10 +1018,12 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
                     }
                 } else if b["type"] == "tool_use" {
                     calls.insert(text(&b["id"]), (turn, t.steps.len()));
+                    let name = b["name"].as_str().unwrap_or("?");
                     t.tool(Tool {
                         id: b["id"].as_str().map(String::from),
-                        name: b["name"].as_str().unwrap_or("?").into(),
+                        name: name.into(),
                         input: input(&b["input"]),
+                        connector: mcp_connector(name),
                         ..Tool::default()
                     });
                 }
@@ -1144,6 +1153,7 @@ fn codex_item(it: &Value) -> Option<Tool> {
         "Extension" => tool("web search", json!({ "query": it.get("query").map_or_else(|| "".into(), trim) })),
         "McpToolCall" => Tool {
             error: Some(it["status"] == "failed"),
+            connector: it["server"].as_str().or(it["server_name"].as_str()).filter(|s| !s.is_empty()).map(String::from),
             ..tool(it["tool"].as_str().unwrap_or("?"), input(&it["arguments"]))
         },
         "ImageView" => tool("view image", json!({ "path": text(&it["path"]).trim_start_matches("file://") })),

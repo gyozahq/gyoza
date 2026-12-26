@@ -2,14 +2,18 @@
 title: Connectors
 ---
 
-Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off).
+Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off). On the Connectors page you can add one to Claude Code, Codex or both, sign in, turn it off or on, and remove it. Each action runs that tool's own `mcp` command. Keys and tokens stay with the tool.
 
-- Add: `claude mcp add ...`, `codex mcp add NAME --url URL`.
-- Sign in: `/mcp` in Claude Code, `codex mcp login NAME`.
+A thread can also leave some of them off: **Connectors** in the message box, or `gyoza chat ... --off NAME,NAME`. They start on. Claude then gets `--disallowedTools` for those connectors' tools. Codex gets `-c mcp_servers.NAME.enabled=false` for each one in its config. Everything else loads as usual. An MCP tool call in the thread names the connector that ran it.
+
+- Add: `claude mcp add`, `codex mcp add`. A web address or a command.
+- Sign in: `claude mcp login NAME`, `codex mcp login NAME`.
+- Off or on: `claude mcp disable|enable NAME`, `codex mcp disable|enable NAME`. If a CLI has no such command, Gyoza asks the tool the same way its own screens do, and still never reads keys.
+- Remove: `claude mcp remove NAME`, `codex mcp remove NAME`.
 - Setup adds `knowledge-factory`: recall, remember, flag, share, approve.
 
 **Curator sources:** company sources listed in `kf.toml`, each with allowed tools and readers, and what OpenWiki saved on your Mac.
 
-Code: `src/gyoza/chat.py` (`connectors`); knowledge-factory `setup.py`, `connectors.py`, `sources.py`.
+Code: `src/gyoza/chat.py` (`connectors`, `manage_connectors`, `login_connector`); knowledge-factory `setup.py`, `connectors.py`, `sources.py`.
 
 Check: `uv run gyoza view connectors`.
