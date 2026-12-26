@@ -17,7 +17,7 @@ const plain = (v: unknown): string => {
 
 /** All the text of a tool call, with a helper's own steps. */
 const toolText = (s: Step): string => s.t !== "tool" ? s.text
-  : [s.name, describe(s).title, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
+  : [s.name, s.connector, describe(s).title, plain(s.input), s.out, ...(s.patch ?? []), ...(s.steps ?? []).map(toolText)].filter(Boolean).join("\n")
 
 /** Searchable bits of one turn: the request, the reply, and each tool call or work note. */
 export function pieces(turn: Turn) {
@@ -45,6 +45,17 @@ export function matches(turns: Turn[], query: string): Hit[] {
     }
   })
   return found
+}
+
+const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+
+/** How well typed text matches the starts of words: 0 is best, -1 is no match. */
+export function rank(query: string, label: string, note = "") {
+  const typed = words(query)
+  const starts = (of: string[]) => typed.every((t) => of.some((w) => w.startsWith(t)))
+  if (!starts(words(`${label} ${note}`))) return -1
+  if (label.toLowerCase().startsWith(query.trim().toLowerCase())) return 0
+  return starts(words(label)) ? 1 : 2
 }
 
 export function replyMarkdown(turn: Turn) {

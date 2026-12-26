@@ -45,7 +45,9 @@ Each turn prefers the agent's saved plan. If that plan is at its limit, the lead
 
 ## Project lead
 
-An agent with a project works that project's [tickets](/tickets). Make one with `gyoza agent new NAME --project FOLDER` or **Add a lead** on the project page. A project has one lead. There is no workspace lead.
+An agent with a project works that project's [tickets](/tickets). A project gets one when you add it or first write in its [chat](/app#a-projects-chat); the app calls it Gyoza. You can also make one with `gyoza agent new NAME --project FOLDER`. A project has one lead. There is no workspace lead.
+
+A lead made by the app only works on tickets you have started, and asks no model while there is nothing to do. A lead you make with `agent new` works the whole queue. Neither starts a ticket that is part of a plan you have not started.
 
 A turn reads the queue and your [conversation](#messages). The model then picks:
 
@@ -63,7 +65,7 @@ Runs start before the reviews, so a long review does not hold them up. A run tha
 
 The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) and their conflicts. It skips covered tickets. With push enabled it can spend its review on a group of pull requests to the same branch. Drafts, forks and pull requests matched to another person's tickets need manual intake.
 
-It never pushes unless you allow it with `--push on` or on the project page. Before a push it [checks for private details](/tickets#private-details). `gyoza agent pause NAME` and `resume` stop and start its schedule.
+It never pushes unless you allow it with `--push on` or on the project's To-do tab. Before a push it [checks for private details](/tickets#private-details). `gyoza agent pause NAME` and `resume` stop and start its schedule.
 
 ## Use
 

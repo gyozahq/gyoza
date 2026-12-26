@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { useLocation } from "react-router"
 
-import { Ask } from "@/app/ask"
 import { AppSidebar } from "@/app/app-sidebar"
 import { Attention } from "@/app/attention"
 import { Backdrop, useTint } from "@/app/backdrop"
@@ -44,7 +43,6 @@ export default function App() {
               <div className="flex h-full">
                 <SidebarInset className="relative min-w-0 overflow-hidden">
                   <Workspace />
-                  <Ask />
                 </SidebarInset>
               </div>
             </ResizablePanel>

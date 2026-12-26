@@ -359,9 +359,23 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert len(resolved) == 4 and all(not Path(path).exists() for path in resolved)
 
     # A reviewed ticket with a key merges on this computer only; a clean one is pushed.
-    for name, text, sends in (("leak.txt", f"ok\n{key}\n", False), ("clean.txt", "token = secrets.token_urlsafe(24)\n", True)):
+    password = "PASSWORD=" + "Summ3r.2024!"
+    dotted = "SG.a1:b~xyz"
+    quoted = '"a2b$c<d{e"'
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    clean = ('token = secrets.token_urlsafe(24)\ntoken = oauth2_token\npassword = os.environ["PASS2"]\n'
+             'secret="${SECRET_123}"\npassword="<PASSWORD_123>"\ntoken = process.env.TOKEN_123\n')
+    for name, text, sends in (
+        ("typed.txt", f"ok\n{password}\napi_key={dotted}\nsecret={quoted}\n", False),
+        ("leak.txt", f"ok\0data\n{key}\ngithub_pat_{'a1b2' * 20}\n{header}\n", False),
+        ("hidden.txt", f"ok\n{key}\n", False),
+        ("clean.txt", clean, True),
+    ):
         tid = tickets.add(str(repo), name)["id"]
-        (Path(tickets.begin(tid)["copy"]) / name).write_text(text)
+        folder = Path(tickets.begin(tid)["copy"])
+        (folder / name).write_text(text)
+        if name == "hidden.txt":
+            (folder / ".gitattributes").write_text("hidden.txt -diff\n")
         tickets.update(tid, status="review", agent="claude")
         before = git._git(hub, "rev-parse", "main")
         lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
@@ -370,7 +384,9 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
         assert (repo / name).exists() and (git._git(hub, "rev-parse", "main") != before) == sends
         assert now["status"] == ("done" if sends else "review")
         if not sends:
-            assert "leak.txt:2 (key or token" in now["note"] and key not in now["note"]
+            for n in range(2, len(text.splitlines()) + 1):
+                assert f"{name}:{n} (key or token" in now["note"]
+            assert key not in now["note"] and password not in now["note"]
             run("reset", "-q", "--hard", "origin/main")
 
     # A ticket the person merged by hand is closed without a review.
@@ -512,3 +528,33 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
     inside = [r["text"] for r in team.inbox("claude")]
     assert "a message from inside the run" in inside and "What year is it?" not in inside
+
+
+def test_a_goal_in_a_projects_chat_waits_for_go_then_runs_and_merges(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "site"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "Old idea")
+    tickets.add(str(repo), "Footer")
+    tickets.update("SITE-2", note=f"{lead.PLANNED}waits for your go")
+    name = agents.lead_of(str(repo))
+    assert agents.lead_of(str(repo)) == name
+
+    # Nothing was started, so the lead's turn asks no model and starts nothing.
+    lead.turn(name, lead=lambda *a: pytest.fail("idle"))
+    started = []
+    assert lead.go(["SITE-2"], spawn=lambda *a: started.append(a)) == ["SITE-2: started on Claude"]
+    (Path(tickets.all_tickets()[1]["copy"]) / "footer.txt").write_text("footer\n")
+    tickets.end("SITE-2", True, "claude")
+    plan = '{"note": "go", "actions": [{"do": "run", "ticket": "SITE-1"}, {"do": "review", "ticket": "SITE-2"}]}'
+    lead.turn(name, lead=lambda *a: plan, spawn=lambda *a: started.append(a),
+              reviewer=lambda *a: '{"ok": true, "ran": "cat footer.txt", "notes": ""}')
+    assert started == [("SITE-2", "claude", "")]  # the old ticket was never started by the person
+    assert [t["status"] for t in tickets.all_tickets()] == ["todo", "done"] and (repo / "footer.txt").exists()

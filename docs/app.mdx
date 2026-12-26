@@ -6,45 +6,44 @@ Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, 
 
 ## Sidebar
 
-- **New thread**, **Home**, **Threads**, **What it learned**, **Knowledge & memory**, **Agents**, **Connectors**.
-- Messages and approvals waiting for you.
-- Agents with last good and next turn. Projects with their latest 5 threads.
-- Bottom left: your name, plans, settings, usage, agent messages, updates.
+- **Home**, **Knowledge**, **Memory**, **Learning**, search.
+- Your projects, each with its threads inside. Threads that need you and pinned ones are listed first.
+- Settings, light or dark, updates.
 
 Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
 
-## Cut the screen
+## Split the screen
 
-Press `⌘D` to cut the current pane to the right, or `⌘⇧D` to cut it down. The **+** in a pane’s top bar does the same as `⌘D`. Cutting works from any page. From Home or another page, it opens the screen of the project the page is about, or the project picked on Home.
+Every pane’s top bar has one **Split screen** button. Its menu has **Split right** (`⌘D`), **Split down** (`⌘⇧D`), **Fill** (`⌘⌥Enter`) and **Close** (`⌘⌥W`). The keys also work from Home and other pages: they open the screen of the project the page is about, or the project picked on Home.
 
-The new half asks what goes there. Pick with the arrows and `Enter`, type to filter, or press `Esc` to close it. The list has:
+The new half shows large choices: **Terminal** (Mac app only), one for each installed agent (Claude, Codex, Grok Build), **Changes** and **Files**. Under them are up to five recent threads, then persistent agents and saved layouts. Press `Esc` to close the half.
 
-- **Terminal**, in the Mac app only.
-- A new chat for each installed agent: Claude Code, Codex or Grok Build.
-- **Changes** and **Files**.
-- Recent threads and persistent agents.
-- Saved layouts. Type a name and pick **Save layout** to keep the current one.
+Typing in Search matches the starts of words, best match first. To keep the current layout, split a screen that has at least two panes, type a name that matches nothing and pick **Save layout**.
 
 The first row names the project the new pane opens in. Pick it to choose another, so two projects can sit side by side. Each pane’s top bar then shows its project.
 
-Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, double-click the title to fill the work area or restore it, and click **×** to close. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
+Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
 
 Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
 
-Drag the right edge of the sidebar to resize it. **Arrange sidebar** beside Settings lets you reorder or hide Threads, Agents and Projects. Press `⌘B` to hide or show the sidebar.
+Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show the sidebar.
 
 ## Screens
 
-- **Home:** pick a project, type, send.
-- **Project:** message box, [tickets](/tickets), copy setup command, all threads.
+- **Home:** one box. Say anything; work on a project moves to that project's chat, and Gyoza asks if it can't tell which one. Under it, what needs you, each with why.
+- **Project:** four tabs.
+  - **Chat:** one ongoing [conversation with Gyoza](#a-projects-chat).
+  - **Threads:** start one yourself on any plan, and all the project's threads.
+  - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
+  - **Scheduled:** [agents](/persistent-agents) that repeat on a timer.
 - **New project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
 - **[Thread](/threads-and-projects):** the chat.
 - **Threads:** all threads, searchable by title or project. A second tab lists shared ones.
 - **[Ticket](/tickets):** title, details, status, agent, model, Start. Each thread the ticket has had opens from here.
-- **Knowledge:** a file tree of `goals.md`, `domain/*.md`, `skills/*/SKILL.md` and `memory.json`, grouped by you, each project, the workspace, and one agent. The open file stays in the address. Markdown is shown rendered, with a switch to the raw source. A skill's `name` and `description` read as fields. Memory is listed by kind, with a switch to the raw JSON. Each file shows whether it is in use or being tried, how long it is, and which agents load it. **Learned** is a history of files changed. **Waiting for you** shows the added and removed lines above Approve and Not now. **Drop** removes an untested item. **Export everything** saves plain files.
+- **Knowledge:** the files in their real folders (`goals.md`, `domain/`, `skills/NAME/SKILL.md`), with full file names, filtered by who they apply to. A file lists the threads it was learned from, when Gyoza recorded them. Memory has its own page. The open file stays in the address. Markdown is shown rendered, with a switch to the raw source. A skill's `name` and `description` read as fields. Memory is listed by kind, with a switch to the raw JSON. Each file shows whether it is in use or being tried, how long it is, and which agents load it. **Learned** is a history of files changed. **Waiting for you** shows the added and removed lines above Approve and Not now. **Drop** removes an untested item. **Export everything** saves plain files.
 - **Agents, New agent, agent page:** [state, model, log, run a turn](/persistent-agents).
 - **Agent messages:** members, unread counts, send.
-- **Connectors:** per plan, what is connected and how to add more. **Check again** rereads.
+- **Connectors:** per plan, what is connected. **Add** puts a connector on Claude Code, Codex or both. **Sign in**, **Turn off** and **Remove** sit on the row. A failure shows next to that action. **Check again** rereads.
 
 ## Message box
 
@@ -57,16 +56,21 @@ Drag the right edge of the sidebar to resize it. **Arrange sidebar** beside Sett
 - **Files:** clip button, drop on the window, or paste. Type `@` and part of a name to pick a file or folder in the project; arrows, Enter or Tab choose, Esc closes. The path is written into the message and a file is attached.
 - **Image paste:** saved as PNG in `~/.gyoza/attachments/`. The agent may read that image's folder. A paste that also has text pastes the text.
 
-## Ask Gyoza
+## A project's chat
 
-`⌘I` on any page, or pick **Gyoza** in the box on Home. It knows the page you are on and the text you have selected. Say what you want:
+Say a goal, bug, idea or question. A question is answered from the code. For work, Gyoza reads the code and files a plan: the tickets, why they are split or kept together, and Claude or Codex for each. Nothing starts until you press **Start** or say to go ahead. **Edit** changes a part first.
 
-- "Which tickets are about login? Start the first one."
-- "What do you remember about how I write?"
-- "Add a ticket for what is left in this thread."
-- "What is every agent doing?"
+Under the conversation, the work shows live:
 
-It answers with live tickets, threads, agents and memories. It runs on your own plan with only the app's own tools (`src/gyoza/ask.py`): it cannot change files, run commands, push, delete or approve knowledge. Work on code goes through a ticket.
+- A running ticket has its current step; **Open** goes to its thread.
+- A finished one has the review's verdict, the changed files, **Merge**, and a box to send it back.
+- A ticket that stopped or asks something has a box to answer in.
+
+The chat answers while work runs. It can read the project's code and use Gyoza's own tools (`src/gyoza/ask.py`): it cannot change files or push.
+
+## Home's box
+
+Ask about everything, or say what to do: "What is every agent doing?", "What do you remember about how I write?". `⌘I` goes there from any page. It runs on your own plan with only the app's tools: it cannot change files, run commands, push, delete or approve knowledge.
 
 ## In a thread
 
@@ -82,6 +86,9 @@ It answers with live tickets, threads, agents and memories. It runs on your own 
 - **Run this plan** after a Plan reply switches to Edit files.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked in Home, the sidebar and the thread lists. Opening it clears the mark.
 - A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed.
+- A run that stopped at a plan limit is **Waiting**, not **Failed**.
+- A ticket's thread stops asking for you once the ticket is done or has been run again.
+- A Claude chat that Codex imported is listed once: the side you carried on, or the original. If you carried on both, both are listed.
 - A notification says when a thread finishes, fails, or needs an answer while you are elsewhere. Clicking it opens that thread. Settings can silence each of those notices.
 
 ## Changes panel

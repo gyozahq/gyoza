@@ -12,6 +12,8 @@ title: Token use
 
 A new Claude thread can start without your `~/.claude/rules`, or without connectors other than `knowledge-factory` and `gyoza-team`. Project files, hooks and skills always load. A resumed thread keeps its choice.
 
+A thread can also leave individual connectors off. They start on. Later turns in that thread keep those connectors' tools denied; everything else loads as usual.
+
 Model menu, **Thread loads**, or `--without rules,connectors`.
 
 Nothing is left out by default. Ticket runs load your whole setup: the app follows your **Thread loads** choice, and `gyoza tickets run` takes `--without`.

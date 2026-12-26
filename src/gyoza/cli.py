@@ -25,6 +25,35 @@ def _refresh(folder: Path, plan: str) -> str:
     return ""
 
 
+def _lead_chat(a) -> int:
+    """One message in a project's ongoing chat with its lead. The chat is kept on the lead."""
+    import io
+
+    from . import agents, chat
+
+    if a.tool == "grok":
+        raise SystemExit("A project's chat needs Claude Code or Codex.")
+    project = os.path.abspath(os.path.expanduser(a.folder))
+    name = agents.lead_of(project, a.tool)
+
+    class Keep(io.TextIOBase):
+        def write(self, s: str) -> int:
+            sys.stdout.write(s)
+            for line in s.splitlines():
+                e = json.loads(line) if line.startswith("{") else {}
+                if e.get("t") == "done" and e.get("chat"):
+                    agents.update(name, chat=e["chat"])
+                elif e.get("t") == "session" and e.get("id"):
+                    agents.update(name, session=e["id"], tool=a.tool)
+            return len(s)
+
+        def flush(self) -> None:
+            sys.stdout.flush()
+
+    return chat.send(a.tool, str(agents.root() / name / "workspace"), a.text, a.resume, out=Keep(), model=a.model,
+                     attach=a.attach, ticket=False, asked=True, project=project)
+
+
 def agent(argv: list[str]) -> int:
     from . import agents
 
@@ -400,6 +429,24 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.connectors()))
         return 0
+    if argv[:1] == ["connectors"] and len(argv) >= 2:
+        from . import chat
+
+        try:
+            if argv[1] == "add" and len(argv) == 5:
+                print(json.dumps(chat.manage_connectors("add", argv[2], argv[4], argv[3])))
+            elif argv[1] in ("remove", "on", "off") and len(argv) == 4:
+                print(json.dumps(chat.manage_connectors(argv[1], argv[2], argv[3])))
+            elif argv[1] == "login" and len(argv) == 4:
+                print(json.dumps(chat.login_connector(argv[2], argv[3])))
+            else:
+                print("usage: gyoza connectors add NAME TARGET claude|codex|both;"
+                      " remove|on|off NAME claude|codex|both; login claude|codex NAME", file=sys.stderr)
+                return 2
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        return 0
     if argv[:2] == ["view", "loads"]:
         from . import chat
 
@@ -409,6 +456,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import commands
 
         print(json.dumps(commands.listed(argv[2], argv[3] if len(argv) > 3 else "claude")))
+        return 0
+    if argv[:2] == ["view", "setup"] and len(argv) == 3:
+        from . import setup
+
+        print(json.dumps(setup.listed(argv[2])))
         return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
@@ -534,6 +586,12 @@ def main(argv: list[str] | None = None) -> int:
                 if t["status"] != "done":
                     print(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |"))
             return 0
+        if sub == "go" and rest:
+            from . import lead
+
+            say = next((x[6:] for x in rest if x.startswith("--say=")), "")
+            print(json.dumps(lead.go([x for x in rest if not x.startswith("--say=")], say)))
+            return 0
         if sub in ("share", "sync", "people") and rest:
             from . import shared
 
@@ -546,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | go <id> ... [--say=<text>] | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -634,7 +692,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(do()))
         return 0
     if argv[:2] == ["project", "add"] and len(argv) == 3:
-        print(json.dumps({"path": str(add_project(argv[2]))}))
+        from . import agents
+
+        path = str(add_project(argv[2]))
+        agents.lead_of(path)
+        print(json.dumps({"path": path}))
         return 0
     if argv == ["attach-image"]:
         from . import chat
@@ -665,9 +727,13 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+        c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
+        c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         a = c.parse_args(argv[1:])
+        if a.lead:
+            return _lead_chat(a)
         if a.ask and a.tool == "grok":
             c.error("--ask requires Claude Code or Codex")
         if a.fork and not a.resume:
@@ -683,8 +749,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
                 except Exception as e:  # noqa: BLE001
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+            off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser, fork=a.fork)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

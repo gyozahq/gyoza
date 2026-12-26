@@ -15,7 +15,7 @@ export type Project = { path: string; name: string; time: number; chats: Chat[];
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
-      out?: string; error?: boolean; steps?: Step[] }
+      out?: string; error?: boolean; steps?: Step[]; connector?: string }
 export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean }
 export type AgentEntry = { at: number } & (
@@ -27,6 +27,7 @@ export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
+  chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 export type PlanModel = { id: string; name: string; efforts?: string[] }
 export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
@@ -44,7 +45,7 @@ export type People = { on: boolean; me: string; remote: boolean; people: string[
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
 export type KnowledgeFile = {
   path: string; status: "production" | "untested"; content: string; about?: string
-  lines?: number; loads?: Loads
+  lines?: number; loads?: Loads; chats?: string[]
 }
 export type MemoryFile = { path: string; lines: number; content: string; loads: Loads }
 export type Level = {
@@ -76,8 +77,8 @@ export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
 export type Member = { name: string; where: string; seen?: number; unread?: number }
-export type ConnectorState = "on" | "sign-in" | "off"
-export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState }
+export type ConnectorState = "on" | "sign-in" | "off" | "failed"
+export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
   name: string; local_only: boolean; me: { name: string }
   members: { name: string; role: string; joined: number; you: boolean }[]
@@ -121,6 +122,10 @@ export type Changes = {
   conflicts: string[]
 }
 export type Script = { name: string; cmd: string }
+export type SetupFile = { name: string; folder: string; path: string; shown: string }
+export type SetupHook = SetupFile & { event: string; matcher: string; file: string }
+export type SetupSide = { instructions: SetupFile[]; skills: SetupFile[]; subagents: SetupFile[]; hooks: SetupHook[] }
+export type AgentFiles = { claude: SetupSide; codex: SetupSide }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
 /** A thread's own copy of a repo. One that can't be read carries only its path and the error. */
 export type Copy = { path: string } & (
@@ -234,6 +239,10 @@ export const gyoza = {
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
   connectors: () => run<Connector[]>("view", "connectors"),
+  addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
+  removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
+  setConnector: (name: string, tools: "claude" | "codex" | "both", on: boolean) => run<{ ok: boolean }>("connectors", on ? "on" : "off", name, tools),
+  loginConnector: (tool: "claude" | "codex", name: string) => run<{ ok: boolean }>("connectors", "login", tool, name),
   workspace: () => run<Workspace>("view", "workspace"),
   changeWorkspace: (...args: string[]) => run<unknown>("workspace", ...args),
   credit: (to?: "on" | "off") => run<{ on: boolean }>("git", "credit", ".", ...(to ? [to] : [])),
@@ -256,6 +265,7 @@ export const gyoza = {
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
   commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),
+  agentSetup: (folder: string) => run<AgentFiles>("view", "setup", folder),
   /** A snapshot of the folder's files; the id is empty outside a repo. */
   checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
   rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),
@@ -318,19 +328,21 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; fork?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; lead?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...(o.fork ? ["--fork"] : []),
-      ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")),
-      ...(o.browser ? ["--browser"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
+      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
     return stream("chat", o.run, args, on)
   },
   /** One message to Gyoza itself, which can look things up in the app and act on them. */
-  ask: (o: { run: string; tool: Tool; text: string; resume: string }, on: (e: Event) => void) =>
-    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : [])], on),
+  ask: (o: { run: string; tool: Tool; text: string; resume: string; files: string[] }, on: (e: Event) => void) =>
+    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f])], on),
+  /** Starts, continues or sends back tickets; `say` reaches their agents. */
+  go: (ids: string[], say = "") => run<string[]>("tickets", "go", ...ids, ...(say ? [`--say=${say}`] : [])),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
   openUrl: (url: string) => text("open-url", url),
   selected: (folder: string, action: "commit" | "undo", version: string, picks: Map<string, number[] | null>, message: string) =>

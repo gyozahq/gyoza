@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 
 import type { Message } from "@/app/thread-store"
-import { gyoza, type Agent, type Chat, type Project, type Thread } from "@/lib/gyoza"
+import { gyoza, type Agent, type Chat, type Project, type Thread, type Tool } from "@/lib/gyoza"
 
 const liveChat = (projects: Project[] = []) => projects.some((p) => p.chats.some((c) => c.state === "live" || Date.now() / 1000 - c.time < 30))
 
@@ -32,6 +32,16 @@ export const useThread = (id: string) => {
 export const recent = (projects: Project[] = []): Chat[] => projects.flatMap((p) => p.chats).sort((a, b) => b.time - a.time)
 export const threadPath = (chat: { id: string }) => `/thread/${encodeURIComponent(chat.id)}`
 export const projectPath = (path: string) => `/project/${encodeURIComponent(path)}`
+
+/** The plan to use when the person has not picked one: the last used, unless it is at its limit. */
+export function usePickTool() {
+  const plans = usePlans().data, limits = useLimits().data
+  return (not?: Tool): Tool => {
+    const signedIn = (plans ?? []).filter((p) => p.signed_in && p.tool !== "grok" && p.tool !== not).map((p) => p.tool)
+    const order = [localStorage.getItem("pick:last") as Tool | null, "claude", "codex"].filter((t): t is Tool => !!t && signedIn.includes(t as Tool))
+    return order.find((t) => !limits?.[t]) ?? order[0] ?? "claude"
+  }
+}
 
 /** What an agent is up to, in one line. */
 export function agentState(a: Agent): { text: string; tone: "busy" | "wait" | "quiet" } {
