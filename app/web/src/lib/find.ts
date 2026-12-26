@@ -47,6 +47,17 @@ export function matches(turns: Turn[], query: string): Hit[] {
   return found
 }
 
+const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+
+/** How well typed text matches the starts of words: 0 is best, -1 is no match. */
+export function rank(query: string, label: string, note = "") {
+  const typed = words(query)
+  const starts = (of: string[]) => typed.every((t) => of.some((w) => w.startsWith(t)))
+  if (!starts(words(`${label} ${note}`))) return -1
+  if (label.toLowerCase().startsWith(query.trim().toLowerCase())) return 0
+  return starts(words(label)) ? 1 : 2
+}
+
 export function replyMarkdown(turn: Turn) {
   const last = [...(turn.steps ?? [])].reverse().find((s) => s.t === "text")
   return last && last.t === "text" ? last.text : ""
