@@ -32,6 +32,8 @@ def agent(argv: list[str]) -> int:
     p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("text", nargs="?", default="", help="for say: the message; for model: the model")
+    p.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--dispatch", action="store_true", help="start due turns without waiting for them")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
@@ -63,13 +65,26 @@ def agent(argv: list[str]) -> int:
         out = agents.say(a.name, a.text, refresh=_refresh)
         print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
         return 0
-    names = [a.name] if a.name else agents.due()
+    if a.name:
+        out = agents.turn(a.name, refresh=_refresh, scheduled=a.scheduled)
+        print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
+        return 0
+
+    import subprocess
+
+    names = agents.due()
     if not names:
         print("No agent is due.")
-    for name in names:
-        out = agents.turn(name, refresh=_refresh)
-        print(f"{name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
-    return 0
+        return 0
+    # A scheduled child must not keep the app's output pipes open.
+    stream = subprocess.DEVNULL if a.dispatch else None
+    children = [subprocess.Popen([sys.executable, "-m", "gyoza.cli", "agent", "turn", name, "--scheduled"],
+                                 stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=a.dispatch)
+                for name in names]
+    if a.dispatch:
+        return 0
+    codes = [child.wait() for child in children]
+    return int(any(codes))
 
 
 def setup_link() -> None:
@@ -81,34 +96,35 @@ def setup_link() -> None:
 
 
 def daytime(dry: bool) -> str:
-    """Every 15 minutes, even with the app closed: learn from today's chats, then give due agents their turn.
-    launchd on macOS, cron elsewhere. Keeps this shell's PATH so the job finds claude and codex."""
+    """Schedule learning and due turns independently, even with the app closed."""
     import subprocess
     from shlex import quote
-    from xml.sax.saxutils import escape
 
     exe = quote(str(Path(sys.executable).with_name("gyoza")))
     out = Path.home() / ".gyoza" / "daytime.log"
     path = os.environ.get("PATH", "")
-    job = f"{exe} watch; {exe} agent turn"
     if sys.platform == "darwin":
-        plist = Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist"
-        body = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>dev.gyoza.daytime</string>'
-                f'<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>{escape(job)}</string></array>'
-                f'<key>StartInterval</key><integer>900</integer><key>StandardOutPath</key><string>{out}</string>'
-                f'<key>StandardErrorPath</key><string>{out}</string>'
-                f'<key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(path)}</string></dict></dict></plist>\n')
-        if not dry:
-            out.parent.mkdir(parents=True, exist_ok=True)
-            plist.parent.mkdir(parents=True, exist_ok=True)
-            plist.write_text(body)
-            subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
-            subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
-        return f"{'would write' if dry else 'wrote'} {plist} (watch + agent turn every 15 minutes)"
-    line = f"*/15 * * * * PATH={quote(path)} sh -c {quote(job)} >> {out} 2>&1"
+        import plistlib
+
+        folder = Path.home() / "Library" / "LaunchAgents"
+        for label, interval, args in [("dev.gyoza.daytime", 900, ["watch"]),
+                                      ("dev.gyoza.agents", 60, ["agent", "turn", "--dispatch"])]:
+            plist = folder / f"{label}.plist"
+            body = {"Label": label, "ProgramArguments": [str(Path(sys.executable).with_name("gyoza")), *args],
+                    "StartInterval": interval, "RunAtLoad": args[0] == "agent",
+                    "StandardOutPath": str(out), "StandardErrorPath": str(out), "EnvironmentVariables": {"PATH": path}}
+            if not dry:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                folder.mkdir(parents=True, exist_ok=True)
+                plist.write_bytes(plistlib.dumps(body))
+                subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
+                subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
+        return f"{'would write' if dry else 'wrote'} jobs in {folder} (watch every 15 minutes, agent check every minute)"
+    line = (f"*/15 * * * * PATH={quote(path)} {exe} watch >> {out} 2>&1 # gyoza daytime\n"
+            f"* * * * * PATH={quote(path)} {exe} agent turn >> {out} 2>&1")
     if not dry:
         cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
-        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln)
+        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
         subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
     return f"cron: {line}"
 

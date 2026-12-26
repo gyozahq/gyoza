@@ -26,9 +26,11 @@ A `--template` folder adds `instructions.md` and `skills/` to the lead.
 
 ## Schedule
 
-Default every 60 minutes. After a failure: retry in 5 minutes once, then the usual interval. At a plan limit: a minute after the reset.
+Agents run every 60 minutes by default. Different agents can work at the same time. Each agent has only one turn at a time. When a ticket finishes, the next check can start its project lead even if another agent is still working.
 
-`gyoza setup` runs due agents every 15 minutes, app closed (log: `~/.gyoza/daytime.log`). Without it, the open app does.
+The app checks for overdue turns at startup and every minute, including after wake. A missed interval results in one turn. With the app closed, `gyoza setup` installs a separate check every minute and at login on macOS. Run setup again to update an older 15-minute job.
+
+Each turn prefers the agent's saved plan. If that plan is at its limit, the lead and workers use the other plan with a compatible model for this turn. If both plans are full, the turn waits without recording a failure. A turn that discovers a limit can retry on the other plan at the next check. The usual retry on the same plan is a minute after reset. Other failures retry once after 5 minutes, then at the usual interval.
 
 ## Limits
 

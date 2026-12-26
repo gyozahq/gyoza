@@ -102,8 +102,7 @@ def _files(t: dict) -> str:
 
 def _tool(want: str) -> str:
     """The agent asked for, or the other one while its plan is at its limit. Empty when both are."""
-    limited = chat.limits()
-    return next((x for x in (want, "codex" if want == "claude" else "claude") if x not in limited), "")
+    return chat.available_tool(want, chat.limits())
 
 
 def _spawn(tid: str, tool: str, say: str) -> None:
@@ -275,11 +274,11 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
     return "done", "\n\n".join(x for x in text if x), ""
 
 
-def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
+def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) -> dict:
     """One turn: read the queue, let the lead choose, then file tickets, start runs and review."""
     from . import pulls
 
-    cfg = agents.load(name)
+    cfg = cfg or agents.load(name)
     project, runs = cfg["project"], cfg.get("runs", RUNS)
     history, read = agents.log(name), time.time()
     seen = max((r.get("read", r["at"]) for r in history if r["kind"] == "lead" and r.get("status") == "ok"), default=0)

@@ -238,20 +238,17 @@ fn main() {
         let _ = run(&["ci".into(), "poll".into()], None);
         thread::sleep(Duration::from_secs(120));
     });
-    // one loop: due agents get their turn each minute, learning runs every 15, both after a short wait.
-    // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
+    // Check overdue turns on startup and within a minute of waking, even with an old daytime job.
+    thread::spawn(|| loop {
+        let _ = run(&["agent".into(), "turn".into(), "--dispatch".into()], None);
+        thread::sleep(Duration::from_secs(60));
+    });
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join("Library/LaunchAgents/dev.gyoza.daytime.plist");
-    thread::spawn(move || {
-        for tick in 1u64.. {
-            thread::sleep(Duration::from_secs(60));
-            if job.exists() {
-                continue;
-            }
-            let _ = run(&["agent".into(), "turn".into()], None);
-            if tick % 15 == 0 {
-                let _ = run(&["watch".into()], None);
-            }
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(900));
+        if !job.exists() {
+            let _ = run(&["watch".into()], None);
         }
     });
     tauri::Builder::default()

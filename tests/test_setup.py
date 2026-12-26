@@ -2,6 +2,7 @@
 go on with the app closed."""
 
 import io
+import plistlib
 import subprocess
 import sys
 from pathlib import Path
@@ -11,14 +12,17 @@ import pytest
 from gyoza import cli, web
 
 
-def test_setup_schedules_watch_and_agent_turns_every_15_minutes(monkeypatch, tmp_path, capsys):
+def test_setup_schedules_watch_and_agent_turns_independently(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "platform", "darwin")
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(cmd))
     cli.daytime(dry=False)
     body = (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").read_text()
-    assert "<integer>900</integer>" in body and "watch;" in body and "agent turn" in body
+    assert "<integer>900</integer>" in body and "watch" in body
+    job = plistlib.loads((tmp_path / "Library/LaunchAgents/dev.gyoza.agents.plist").read_bytes())
+    assert job["StartInterval"] == 60 and job["RunAtLoad"]
+    assert job["ProgramArguments"][1:] == ["agent", "turn", "--dispatch"]
     assert ["launchctl", "load", str(tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist")] in calls
 
     # Turning learning on from the app or the browser installs the same job, and names each step that failed.
