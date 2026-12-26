@@ -83,7 +83,7 @@ def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
         t = _find(d, tid)
         if "review" in fields:
             t.pop("review_answered", None)
-        # Conflict notes are saved before review. Only retire steps sent to a reviewer.
+        # A merge or a hold for the person clears only the checks that reviewer saw.
         if reviewed_checks and reviewed_checks == t.get("unrun"):
             del t["unrun"]
         t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
@@ -239,7 +239,7 @@ def finish(t: dict, reply: str, access: str) -> str:
                 git.commit(copy, f"{t['title']} ({t['id']})")
     except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
         return f"Your check: Could not commit the ticket copy. {e}"
-    marker = re.search(r"(?im)^[ \t*#_-]*Checks not run:", reply)
+    marker = re.search(r"(?im)^[ \t*#_-]*Checks not run[*_ ]*:", reply)
     if marker and (checks := reply[marker.end():].strip("* \n")):
         # The app clears the visible note on a follow-up. Keep the full steps until review.
         with _change() as d:

@@ -217,6 +217,14 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     (copy / "done.txt").write_text("resolved\n")
     assert not tickets.finish(fixing, "Resolved the conflict.", "edit")
     tickets.end("APP-1", ok=True)
+
+    # Fixing review notes still leaves the person's check for the next reviewer.
+    send_back = json.dumps({**json.loads(unrun), "notes": "Fix the title."})
+    lead.turn("app-lead", lead=lambda *a: again, spawn=lambda *a: fixes.append(a), reviewer=lambda *a: send_back)
+    fixing = tickets.all_tickets()[0]
+    assert len(fixes) == 2 and fixing["review"] == "Fix the title."
+    assert not tickets.finish(fixing, "Fixed the title.", "edit")
+    tickets.end("APP-1", ok=True)
     for _ in range(2):
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
     held = tickets.all_tickets()[0]

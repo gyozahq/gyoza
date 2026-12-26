@@ -186,7 +186,8 @@ def _try_later(extras: list[str]) -> str:
     return "Try later: " + "; ".join(extras) if extras else ""
 
 
-def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None) -> tuple[str, str, str]:
+def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None,
+            reviewed_checks: str = "") -> tuple[str, str, str]:
     """How a review went. Only a must check holds the merge; try later checks are added to `extras`.
     A joined review, which has no ticket id, needs separate evidence of the real flow."""
     got = agents.verdict(said, final=True)
@@ -201,7 +202,8 @@ def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None
         return "sent back", f"{notes}\n\n{checks}\n\nRan: {ran}", notes
     if person:
         if tid:
-            tickets.update(tid, note=(HELD + " | ".join(x for x in ("; ".join(person), _try_later(extras)) if x))[:600])
+            note = HELD + " | ".join(x for x in ("; ".join(person), _try_later(extras)) if x)
+            tickets.update(tid, note=note[:600], reviewed_checks=reviewed_checks)
         return "waiting", "\n\n".join(x for x in (checks, _try_later(extras), f"Ran: {ran}") if x), ""
     if not tid:
         flow = got.get("flow")
@@ -276,7 +278,8 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
     Returns how it went, the text for the log, and the notes to send back to the ticket's agent."""
     copy = t["copy"]
     extras: list[str] = []
-    status, ran, notes = verdict(said, copy, t["id"], extras)
+    unrun = t.get("unrun", "")
+    status, ran, notes = verdict(said, copy, t["id"], extras, unrun)
     checks = 0
     while status == "passed" and (now := _head(copy)) != head:
         if checks == 3:
@@ -285,7 +288,7 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
         if notes := _update(copy):
             return "sent back", notes, notes
         said = reviewer(tool, copy, RECHECK.format(id=t["id"], ticket=tickets.prompt(t), kinds=KINDS), model)
-        status, ran, notes = verdict(said, copy, t["id"], extras)
+        status, ran, notes = verdict(said, copy, t["id"], extras, unrun)
     if status != "passed":
         return status, ran, notes
     if all(x["id"] != t["id"] for x in tickets.all_tickets()):
@@ -296,7 +299,7 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
         return "sent back", notes, notes
     unmarked = tickets.merged(copy)
     if not unmarked:  # the finished ticket keeps only what is left to try
-        tickets.update(t["id"], note=_try_later(extras)[:600])
+        tickets.update(t["id"], note=_try_later(extras)[:600], reviewed_checks=unrun)
     if push and (found := private.found(result["repo"])):
         return "waiting", _held([t["id"]], f"Merged into {result['into']} on this computer only.", found), ""
     if push:
@@ -471,8 +474,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
             status, text, notes = outcome()
             log(f"Review {t['id']}: {t['title']}", status, text, start)
             if status != "failed" and (ran_review or notes):
-                checks = t.get("unrun", "") if ran_review else ""
-                tickets.update(t["id"], review=notes, reviewed_checks=checks)
+                tickets.update(t["id"], review=notes)
             if notes:
                 run({"ticket": t["id"], "tool": t["agent"]}, t)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed review does not stop the others
