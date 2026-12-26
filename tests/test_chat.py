@@ -49,7 +49,7 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
     folder = tickets.all_tickets()[0]["copy"]
     lead._reviewer("claude", folder, "Review")
-    assert (bins / "claude.search").read_text().strip() == "true"
+    assert (bins / "claude.search").read_text().strip() == "false"
     done, run = _run()
     assert (bins / "claude.search").read_text().strip() == "false"
     assert done["tokens"]["in"] == 150_000 and done["tokens"]["out"] == 3_000

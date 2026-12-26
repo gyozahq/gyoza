@@ -799,7 +799,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         off = []
     env = _env()
     if tool == "claude" and reviewer:
-        env["ENABLE_TOOL_SEARCH"] = "true"
+        env.setdefault("ENABLE_TOOL_SEARCH", "true")
     if tool == "codex":
         env = providers.with_key(env, model)
     if access == "edit":

@@ -118,7 +118,7 @@ echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\":
     monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
     agents._lead("claude-code", "system", "plan", ws)
     args = (ws / "args").read_text().splitlines()
-    assert args[0] == "true" and args[args.index("--tools") + 1] == "Read,Grep,Glob,ToolSearch"
+    assert args[0] == "false" and args[args.index("--tools") + 1] == "Read,Grep,Glob,ToolSearch"
     assert args[args.index("--allowedTools") + 1] == "Read,Grep,Glob"
     assert args[args.index("--permission-mode") + 1] == "dontAsk"
     agents._worker("codex", "work", ws, "gpt-6.1-sol")

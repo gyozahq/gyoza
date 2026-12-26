@@ -314,7 +314,7 @@ def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subproces
 def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
     cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
            "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
-    env = {"ENABLE_TOOL_SEARCH": "true"} if step == "lead" else {}
+    env = {"ENABLE_TOOL_SEARCH": "true"} if step == "lead" and "ENABLE_TOOL_SEARCH" not in os.environ else {}
     done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false", **env)
     try:
         out = json.loads(done.stdout)

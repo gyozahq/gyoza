@@ -34,7 +34,7 @@ Each turn prefers the agent's saved plan. If that plan is at its limit, the lead
 
 ## Limits
 
-- On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
+- On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed by default. If you set `ENABLE_TOOL_SEARCH`, Gyoza keeps your value. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
 - Time: lead 30 minutes, worker 20.
 - Kept from a worker: last 4,000 characters.
 - Workers read files, search the web, and write and run commands only in the workspace. Claude workers are also refused destructive commands such as sudo, git push and force-delete.
