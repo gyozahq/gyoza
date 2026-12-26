@@ -164,12 +164,13 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
 
     def slow(*a):  # the review only answers once a run has started
         assert running.wait(5), "the run waited for the review"
-        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": ""\n}\n```'
+        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": "",\n  "later": ["Try Codex"]\n}\n```'
 
     lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
               spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
+    assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
     assert (repo / "done.txt").exists() and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
@@ -318,6 +319,18 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
         if not sends:
             assert "leak.txt:2 (key or token" in now["note"] and key not in now["note"]
             run("reset", "-q", "--hard", "origin/main")
+
+    # A ticket the person merged by hand is closed without a review.
+    tid = tickets.add(str(repo), "By hand")["id"]
+    now = tickets.begin(tid)
+    (Path(now["copy"]) / "hand.txt").write_text("done\n")
+    git.commit(now["copy"], f"By hand ({tid})")
+    tickets.update(tid, status="review")
+    run("merge", "-q", "--squash", now["branch"])
+    run("commit", "-qm", "squashed by hand")
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+              reviewer=lambda *a: pytest.fail("merged by hand"))
+    assert tickets.all_tickets()[-1]["status"] == "done"
 
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
