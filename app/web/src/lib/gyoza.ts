@@ -39,6 +39,7 @@ export type Ticket = {
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
   history?: TicketThread[]
   who?: string // the person it is given to
+  review?: string // what the last review asked to fix
   from?: string // the teammate it came from, if it was not added on this Mac
 }
 export type People = { on: boolean; me: string; remote: boolean; people: string[] }

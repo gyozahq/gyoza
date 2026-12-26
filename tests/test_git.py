@@ -406,6 +406,10 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
     assert "--resume" not in asked and "--model\nsonnet\n" in asked  # the cheap model unless the ticket says
+    tickets.update("APP-1", review="Add the year.")
+    assert "--model\nopus\n" in run("claude")[2]  # sent back by the review: the stronger model
+    tickets.update("APP-1", model="haiku")
+    assert "--model\nhaiku\n" in run("claude")[2]  # the person's own pick wins
     tickets.update("APP-1", model="opus")
 
     agent("codex", {"type": "thread.started", "thread_id": "cx"}, {"type": "turn.completed"})

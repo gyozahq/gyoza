@@ -120,7 +120,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const tool: Tool = started ?? state.settings.tool ?? offered.find((p) => p.tool === last)?.tool ?? offered[0]?.tool ?? "claude"
   const plan = offered.find((p) => p.tool === tool)
   const picked = !state.settings.tool || state.settings.tool === tool ? state.settings : {}
-  const wanted = picked.model || (ticket ? ticketModel(ticket.model, tool) : keptPick(tool).model)
+  const wanted = picked.model || (ticket ? ticketModel(ticket, tool) : keptPick(tool).model)
   const model = ticket ? (wanted ?? "") : (plan?.models.find((m) => m.id === wanted)?.id ?? plan?.models[0]?.id ?? "")
   const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
@@ -144,10 +144,12 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     const allowed = levelsOf(next, chosenModel)
     const wanted = level ?? keptPick(to).effort ?? ""
     const nextEffort = allowed.includes(wanted) ? wanted : ""
-    choose({ tool: to, model: id, effort: nextEffort })
+    // On a ticket, changing only the thinking level is not a pick of the model.
+    const picks = !ticket || level === undefined || to !== tool || id !== model
+    choose({ tool: to, model: picks ? id : (picked.model ?? ""), effort: nextEffort })
     if (!started) localStorage.setItem("pick:last", to)
     localStorage.setItem(`pick:${to}`, JSON.stringify({ ...keptPick(to), ...(ticket ? {} : { model: id }), effort: nextEffort }))
-    if (ticket) {
+    if (ticket && picks) {
       setPickProblem("")
       void gyoza.setTicket(ticket.id, { model: id }).then(() => queries.invalidateQueries({ queryKey: ["tickets"] })).catch((err: unknown) => {
         setPickProblem(`The ticket was not updated: ${err instanceof Error ? err.message : String(err)}`)

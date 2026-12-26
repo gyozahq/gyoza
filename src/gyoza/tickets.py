@@ -19,6 +19,7 @@ from pathlib import Path
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
 DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
+STRONGER_MODEL = {"claude": "opus"}  # used after a review sends a ticket back; others stay on their default
 CLAUDE_MODELS = ("claude", "opus", "sonnet", "haiku", "fable")
 WARM = 3600  # seconds Claude Code keeps a session's cache
 SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
@@ -116,12 +117,13 @@ def prompt(t: dict) -> str:
 
 
 def model_for(t: dict, tool: str) -> str:
-    """The ticket's model if it is one of this agent's, else the agent's default for tickets."""
+    """The person's pick if it is one of this agent's. Else the agent's default for tickets, or its
+    stronger model while a review's notes are open on the ticket."""
     model = t.get("model") or ""
     owner = "claude" if model.startswith(CLAUDE_MODELS) else "grok" if model.startswith("grok") else "codex"
     if model and owner == tool:
         return model
-    return DEFAULT_MODEL.get(tool, "")
+    return (t.get("review") and STRONGER_MODEL.get(tool)) or DEFAULT_MODEL.get(tool, "")
 
 
 def begin(tid: str) -> dict:

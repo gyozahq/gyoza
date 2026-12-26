@@ -2,13 +2,13 @@
 title: Model routing
 ---
 
-Nothing routes automatically.
+One thing routes automatically: a ticket with no model picked moves to a stronger model after its review sends it back.
 
 | Work | Model |
 | --- | --- |
 | App thread | your pick, remembered per tool |
 | `gyoza chat` | `--model`, `--effort`, else tool default |
-| Ticket | its model, else Claude `sonnet`, or the Codex or Grok Build CLI default |
+| Ticket | its model, else Claude `sonnet` (`opus` after a review sends it back), or the Codex or Grok Build CLI default |
 | Persistent agent | its model, else the same as tickets |
 | Curator and tests | `KF_MODEL` (setup sets your plan, e.g. `claude-code`); `gyoza run --judge` for the judge |
 | Chat reader | `KF_READER_MODEL`, else `KF_MODEL` |

@@ -14,10 +14,20 @@ export const STATUS = {
 export const useTicketList = (folder: string) =>
   useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder), refetchInterval: 10_000 })
 
-/** The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py). */
-export function ticketModel(model: string, tool: Tool) {
-  const owner = /^(claude|opus|sonnet|haiku|fable)/.test(model) ? "claude" : model?.startsWith("grok") ? "grok" : "codex"
-  return model && owner === tool ? model : tool === "claude" ? "sonnet" : ""
+const picked = (model: string, tool: Tool) =>
+  !!model && tool === (/^(claude|opus|sonnet|haiku|fable)/.test(model) ? "claude" : model.startsWith("grok") ? "grok" : "codex")
+
+/** The model a ticket's next run uses (as model_for in tickets.py). */
+export function ticketModel(ticket: Pick<Ticket, "model" | "review">, tool: Tool) {
+  if (picked(ticket.model, tool)) return ticket.model
+  return tool !== "claude" ? "" : ticket.review ? "opus" : "sonnet"
+}
+
+/** Why the ticket's next run uses that model. */
+export function modelReason(ticket: Pick<Ticket, "model" | "review">, tool: Tool) {
+  if (picked(ticket.model, tool)) return "Your pick. Gyoza never changes it."
+  if (tool !== "claude") return "The agent's own default. Gyoza only moves up to a stronger model on Claude."
+  return ticket.review ? "Opus, because the review sent this ticket back." : "Sonnet, the default. It moves up to Opus if the review sends the ticket back."
 }
 
 /** Every thread the ticket has had, oldest first. Old records stored one thread per agent. */
@@ -50,7 +60,7 @@ export function useStartTicket() {
     const begun = await gyoza.beginTicket(ticket.id)
     queries.invalidateQueries({ queryKey: ["tickets"] })
     navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), {
-      state: { text: begun.prompt, tool, model: ticketModel(ticket.model, tool), access: "edit", folder: begun.copy },
+      state: { text: begun.prompt, tool, model: ticketModel(ticket, tool), access: "edit", folder: begun.copy },
     })
   }
 }

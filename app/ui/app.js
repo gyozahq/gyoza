@@ -993,11 +993,11 @@ async function startTicket(id) {
   await openThread(t.copy, t.id, t.prompt, t.agent);
 }
 
-// The model a ticket's runs use: its own if it is one of this agent's, else the default (as in tickets.py).
+// The model a ticket's next run uses (as model_for in tickets.py).
 const TICKET_MODEL = { claude: "sonnet", codex: "", grok: "" };
-function ticketModel({ model }, tool) {
+function ticketModel({ model, review }, tool) {
   const owner = /^(claude|opus|sonnet|haiku|fable)/.test(model) ? "claude" : model?.startsWith("grok") ? "grok" : "codex";
-  return model && owner === tool ? model : TICKET_MODEL[tool];
+  return model && owner === tool ? model : (review && tool === "claude" && "opus") || TICKET_MODEL[tool];
 }
 // The ticket whose copy of the repo this folder is.
 async function ticketIn(folder) {
@@ -1041,7 +1041,7 @@ async function ticketPage(id) {
   // The chosen agent's models; `picked` stays null until the person chooses one.
   let picked = null;
   const drawModels = () => {
-    const who = f.elements.agent.value, on = ticketModel({ model: picked ?? t.model }, who);
+    const who = f.elements.agent.value, on = ticketModel({ ...t, model: picked ?? t.model }, who);
     const all = Object.fromEntries(offered.find((p) => p.tool === who)?.models.map((m) => [m.id, m.name]) || []);
     if (who === "codex") all[""] = "Codex's own";
     if (!(on in all)) all[on] = cap(on);

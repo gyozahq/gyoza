@@ -7,7 +7,7 @@ import { threadPath, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { usePeople } from "@/app/tickets/sharing"
-import { STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
+import { modelReason, STATUS, ticketModel,ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -64,7 +64,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
 
   const tool = (ticket.agent || "claude") as Tool
   const agents = { claude: "Claude Code", codex: "Codex", ...(tool === "grok" || plans.data?.some((p) => p.tool === "grok" && p.signed_in) ? { grok: "Grok Build" } : {}) }
-  const model = ticketModel(ticket.model, tool)
+  const model = ticketModel(ticket, tool)
   const offered = Object.fromEntries(plans.data?.find((p) => p.tool === tool)?.models.map((m) => [m.id, m.name]) ?? [])
   const models = { ...(tool === "codex" && { "": "Codex's own" }), ...offered, ...(model && !offered[model] && { [model]: model }) }
 
@@ -105,6 +105,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <Pick label="Agent" value={tool} options={agents} onChange={(agent) => save.mutate({ agent, model: "" })} />
           <Pick label="Model" value={model} options={models} onChange={(m) => save.mutate({ model: m })} />
         </div>
+        <p className="text-sm text-muted-foreground">{modelReason(ticket, tool)}</p>
         {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
         {threads.length > 0 && (
           <Rows>
