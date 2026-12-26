@@ -19,7 +19,7 @@ from pathlib import Path
 from knowledge_factory import subscription
 
 from . import tickets
-from .chat import _keep_limit, _own, limit_event, limits
+from .chat import _keep_limit, _own, available_tool, limit_event, limits
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
@@ -120,10 +120,14 @@ def load(name: str) -> dict:
 def update(name: str, **fields) -> dict:
     """Changes only these fields, so an edit made while a turn runs is kept."""
     path = root() / name / "agent.json"
-    cfg = {**load(name), **fields}
-    path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
-    path.with_suffix(".tmp").replace(path)
-    return cfg
+    with _log_lock(name):
+        cfg = load(name)
+        if "good" in fields and cfg.get("next") == 0:
+            fields.pop("next", None)  # a ticket finished during this turn
+        cfg.update(fields)
+        path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
+        path.with_suffix(".tmp").replace(path)
+        return cfg
 
 
 def _tool(cfg: dict) -> str:
@@ -139,10 +143,10 @@ def set_model(name: str, value: str) -> None:
     update(name, model=value)
 
 
-def _finish(name: str, error: str = "") -> None:
+def _finish(name: str, cfg: dict, error: str = "") -> None:
     """Records how a turn ended and when the next one is: after the reset for a plan limit, soon for
     a first other failure, else after the usual interval."""
-    cfg, now = load(name), time.time()
+    now = time.time()
     every = cfg["every"] * 60
     if not error:
         update(name, good=now, next=now + every, error="", limit=0, fails=0)
@@ -421,34 +425,39 @@ def _hand_off(name: str, asked: dict, filed: list[str]) -> tuple[list[str], list
     return done, refused
 
 
-def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
+def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False) -> dict:
     """One turn, unless one is already running. A project's lead works its tickets."""
     load(name)
     with _one_turn(name) as free:
         if not free:
             return {"note": "A turn is already running; it reads new messages next time.", "tasks": []}
-        if not load(name).get("project"):
-            return _turn(name, lead, worker, refresh)
+        cfg = load(name)
+        if scheduled and not _ready(cfg, time.time()):
+            return {"note": "No turn due.", "tasks": []}
+        tool = available_tool(_tool(cfg), limits())
+        if not tool:
+            return {"note": "Waiting for a free plan.", "tasks": []}
+        cfg["plan"] = "claude-code" if tool == "claude" else "codex"
+        if not cfg.get("project"):
+            return _turn(name, cfg, lead, worker, refresh)
         from . import lead as project_lead
 
-        cfg = load(name)
         update(name, last=time.time(), next=time.time() + cfg["every"] * 60, doing="Reading the queue")
         try:
-            out = project_lead.turn(name)
-            _finish(name)
+            out = project_lead.turn(name, cfg=cfg)
+            _finish(name, cfg)
             return out
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
             _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
-            _finish(name, _why(e))
+            _finish(name, cfg, _why(e))
             return {"note": _why(e), "tasks": []}
         finally:
             update(name, doing="")
 
 
-def _turn(name: str, lead, worker, refresh) -> dict:
+def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
     """Refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
-    cfg, d = load(name), root() / name
-    ws = d / "workspace"
+    ws = root() / name / "workspace"
     if refresh:
         try:  # a turn still runs if the knowledge hub can't be reached
             refresh(ws, cfg["plan"])
@@ -468,7 +477,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
     except Exception as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
         _write(name, {"kind": "lead", "status": "failed", "note": _why(e)})
-        _finish(name, _why(e))
+        _finish(name, cfg, _why(e))
         return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
     _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
@@ -498,7 +507,7 @@ def _turn(name: str, lead, worker, refresh) -> dict:
                       "result": out, "seconds": round(time.time() - start)})
         if limited:  # the rest would fail the same way; the next turn picks them up
             break
-    _finish(name, limited)
+    _finish(name, cfg, limited)
     return {"note": plan.get("note", ""), "tasks": [t.get("title", "") for t in tasks]}
 
 
@@ -513,13 +522,17 @@ def _all() -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(root().glob("*/agent.json"))]
 
 
+def _ready(cfg: dict, now: float) -> bool:
+    # A turn waiting for one plan's reset can use the other plan in the meantime.
+    return not cfg.get("paused") and (now >= _next(cfg) or cfg.get("limit", 0) > now)
+
+
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due, leaving out paused ones. One waiting for a plan's reset is due
-    as soon as the plan works again, for example after signing in with another account."""
-    now = now or time.time()
-    every = [c for c in _all() if not c.get("paused")]
-    held = limits() if any(c.get("limit", 0) > now for c in every) else {}
-    return [c["name"] for c in every if now >= _next(c) or (c.get("limit", 0) > now and _tool(c) not in held)]
+    """Recheck the schedule and plan under the turn lock when the agent starts."""
+    now = time.time() if now is None else now
+    ready = [c for c in _all() if _ready(c, now)]
+    held = limits(now) if ready else {}
+    return [c["name"] for c in ready if available_tool(_tool(c), held)]
 
 
 def wake(project: str) -> None:

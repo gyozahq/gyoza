@@ -72,7 +72,8 @@ gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --mo
 gyoza agent new NAME --project DIR   # that project's lead: --runs N --push on|off
 gyoza agent set NAME                 # --runs N --push on|off
 gyoza agent pause|resume NAME
-gyoza agent turn [NAME]
+gyoza agent turn [NAME]              # without a name, run due agents in parallel
+gyoza agent turn --dispatch          # start due agents and return immediately
 gyoza agent say NAME TEXT
 gyoza agent model NAME MODEL
 gyoza team                           # members
