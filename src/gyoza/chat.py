@@ -775,7 +775,7 @@ def on_stop() -> None:
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
-         fork: bool = False, off: list[str] | None = None, project: str = "") -> int:
+         fork: bool = False, off: list[str] | None = None, project: str = "", reviewer: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
@@ -798,6 +798,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if tool == "grok" or asked or report:
         off = []
     env = _env()
+    if tool == "claude" and reviewer:
+        env["ENABLE_TOOL_SEARCH"] = "true"
     if tool == "codex":
         env = providers.with_key(env, model)
     if access == "edit":

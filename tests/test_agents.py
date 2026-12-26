@@ -94,6 +94,7 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     # A stand-in Claude Code. The prompts "first" and "second" wait so that their runs overlap.
     claude = r"""#!/bin/sh
 wait_for() { for i in $(seq 200); do [ -e "$1" ] && return; sleep 0.05; done; }
+printf '%s\n' "$ENABLE_TOOL_SEARCH" "$@" > args
 error=false; out=4
 case "$2" in
   first) wait_for "HERE/second" ;;
@@ -114,10 +115,19 @@ echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\":
     other = agents.new("other", "Watch.") / "workspace"
     used = lambda w: [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"])  # noqa: E731
                       for u in map(json.loads, (w.parent / "usage.jsonl").read_text().splitlines())]
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
     agents._lead("claude-code", "system", "plan", ws)
+    args = (ws / "args").read_text().splitlines()
+    assert args[0] == "true" and args[args.index("--tools") + 1] == "Read,Grep,Glob,ToolSearch"
+    assert args[args.index("--allowedTools") + 1] == "Read,Grep,Glob"
+    assert args[args.index("--permission-mode") + 1] == "dontAsk"
     agents._worker("codex", "work", ws, "gpt-6.1-sol")
     with pytest.raises(agents.subscription.SubscriptionError):
         agents._worker("claude-code", "limit", ws)
+    args = (ws / "args").read_text().splitlines()
+    assert args[0] == "false" and "ToolSearch" not in args[args.index("--tools") + 1]
+    assert args[args.index("--permission-mode") + 1] == "acceptEdits"
+    assert args[args.index("--disallowedTools") + 1] == agents.WORKER_DENY
     assert used(ws) == [("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2),
                         ("worker", "claude", "claude-sonnet-5-6", 4)]
 
