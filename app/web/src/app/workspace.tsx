@@ -1,5 +1,5 @@
 import { useDndMonitor, useDraggable } from "@dnd-kit/core"
-import { Maximize2Icon, Minimize2Icon, PlusIcon, XIcon } from "lucide-react"
+import { Columns2Icon, Maximize2Icon, Minimize2Icon, PanelBottomIcon, PanelRightIcon, XIcon } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -12,10 +12,11 @@ import { chatId, paneName, paneProject } from "@/app/pane-label"
 import { PanePicker } from "@/app/pane-picker"
 import { Pages } from "@/app/pages"
 import { saveScreen, screenOf, screenPath } from "@/app/screen-store"
-import { format, useChord, useShortcut } from "@/app/shortcuts"
+import { format, useBindings, useShortcut } from "@/app/shortcuts"
 import { ThreadView, type Start } from "@/app/thread-page"
 import { threadKey, update, useThreadState } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { desktop } from "@/lib/gyoza"
 import { add, arranged, change, loadLayout, move, next, open, panes, remove, savedChat, type Pane, type Side, type Tree } from "@/lib/layout"
 import { cn } from "@/lib/utils"
@@ -129,7 +130,6 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
   const navigate = useNavigate()
   const projects = useProjects()
   const agents = useAgents()
-  const cutKeys = useChord("paneCutRight")
   const [initial] = useState(() => {
     const saved = screenOf(name)
     const tree: Tree = saved?.tree ?? page(path || projectPath(project))
@@ -322,13 +322,16 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
         const label = paneName(p, chats)
         const alone = all.length === 1 && !!id
         const top = <Top id={p.id} folder={several || alone ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
-          keys={format(cutKeys)} cut={() => cut("right", p.id)} toggle={() => fill(!filled)} close={() => close(p.id)} />
+          empty={p.kind === "empty"} cut={(side) => cut(side, p.id)} close={() => close(p.id)}
+          toggle={() => { select(p.id); fill(!filled); focus(p.id) }} />
         return (
           <Mount key={p.id} id={p.id}>
             <PaneFocus value={active}>
               <section aria-label={label} id={"pane-" + p.id} data-pane="" data-current={active || undefined} data-path={p.kind === "page" ? p.path : undefined}
                 tabIndex={-1} className="relative flex h-full min-w-0 flex-col overflow-hidden outline-none"
-                onPointerDownCapture={() => select(p.id)} onFocusCapture={() => select(p.id)}>
+                // A menu drawn outside the pane reports here too; it must not take the selection back.
+                onPointerDownCapture={(e) => e.currentTarget.contains(e.target as Node) && select(p.id)}
+                onFocusCapture={(e) => e.currentTarget.contains(e.target) && select(p.id)}>
                 {p.kind === "page" && id ?
                   <ThreadView key={id} id={id} top={top} fallback={dir} start={p.path === path ? target.start : undefined}
                     panel={all.some((item) => item.kind === "changes" && item.thread === id)}
@@ -343,7 +346,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
                     {top}
                     <div className="min-h-0 flex-1">
                       {p.kind === "empty" ? <PanePicker pane={p} layouts={layouts} pick={(picked) => pick(p.id, picked)}
-                          restore={restore} save={(title) => save(title, p.id)} close={() => close(p.id)} />
+                          restore={restore} save={(title) => save(title, p.id)} close={() => close(p.id)} several={all.length > 2} />
                         : p.kind !== "page" ? <PaneContent pane={p} replace={replace} wide={filled} />
                         : agent ? <AgentPage agentName={agent} />
                         : <Pages at={p.path} />}
@@ -359,23 +362,39 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
   )
 }
 
-function Top({ id, folder, title, active, filled, keys, cut, toggle, close }: {
-  id: string; folder: string; title: string; active: boolean; filled: boolean; keys: string
-  cut: () => void; toggle: () => void; close: () => void
+function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
+  id: string; folder: string; title: string; active: boolean; filled: boolean; empty: boolean
+  cut: (side: Side) => void; toggle: () => void; close: () => void
 }) {
   const drag = useDraggable({ id })
+  const keys = useBindings()
+  // After a choice the new pane takes the keyboard, so the menu must not take it back.
+  const chose = useRef(false)
+  const items = [
+    { name: "Split right", Icon: PanelRightIcon, chord: keys.paneCutRight, run: () => cut("right"), off: empty },
+    { name: "Split down", Icon: PanelBottomIcon, chord: keys.paneCutDown, run: () => cut("down"), off: empty },
+    { name: filled ? "Restore" : "Fill", Icon: filled ? Minimize2Icon : Maximize2Icon, chord: keys.paneFill, run: toggle },
+    { name: "Close", Icon: XIcon, chord: keys.paneClose, run: close },
+  ]
   return (
-    <header className="group/top flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm">
+    <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm">
       <div ref={drag.setNodeRef} {...drag.listeners} onDoubleClick={toggle}
         className={cn("flex h-full min-w-0 flex-1 cursor-grab items-center gap-2 pl-2 select-none", !active && "text-muted-foreground")}>
         {title && <span className="truncate font-medium" title={title}>{title}</span>}
         {folder && <Link to={projectPath(folder)} draggable={false} className="truncate text-muted-foreground hover:text-foreground">{folder.split("/").pop()}</Link>}
       </div>
-      <div className="flex opacity-0 group-focus-within/top:opacity-100 group-hover/top:opacity-100">
-        <Button variant="ghost" size="icon-xs" title={`Cut right (${keys})`} aria-label="Cut right" onClick={cut}><PlusIcon /></Button>
-        <Button variant="ghost" size="icon-xs" title={filled ? "Restore pane" : "Fill pane"} aria-label={filled ? "Restore pane" : "Fill pane"} onClick={toggle}>{filled ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
-        <Button variant="ghost" size="icon-xs" title="Close pane" aria-label="Close pane" onClick={close}><XIcon /></Button>
-      </div>
+      <DropdownMenu onOpenChange={(open) => { if (open) chose.current = false }}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" title="Split screen" aria-label="Split screen" />}>
+          <Columns2Icon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48" finalFocus={() => !chose.current}>
+          {items.map((item) => (
+            <DropdownMenuItem key={item.name} disabled={item.off} onClick={() => { chose.current = true; item.run() }}>
+              <item.Icon /> {item.name}<DropdownMenuShortcut>{format(item.chord)}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </header>
   )
 }
