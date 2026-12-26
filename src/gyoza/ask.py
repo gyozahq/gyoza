@@ -172,10 +172,14 @@ def server():
         if not t:
             return f"No ticket {id}."
         tickets.delete(id)
-        shared.sync(t["project"])
-        return f"Deleted {t['id']}: {t['title']}"
+        done = f"Deleted {t['id']}: {t['title']}"
+        try:
+            shared.sync(t["project"])
+        except (SystemExit, OSError, ValueError, subprocess.SubprocessError):
+            return f"{done}. Teammates will see it after the next sync."
+        return done
 
-    @tool("Gives a ticket to a person, by name,or to nobody with an empty name. It answers with who there is if the "
+    @tool("Gives a ticket to a person, by name, or to nobody with an empty name. It answers with who there is if the "
           "name is not known.")
     def give_ticket(id: str, person: str) -> str:
         t = next((t for t in tickets.all_tickets() if t["id"] == id), None)

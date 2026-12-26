@@ -359,7 +359,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         agents._write(name, row)
 
     known = {t["id"]: t for t in queue}
-    order = {"delete": 0, "extend": 0,"file": 0, "run": 1, "take": 2, "review": 2}  # runs don't wait for a review
+    order = {"delete": 0, "extend": 0, "file": 0, "run": 1, "take": 2, "review": 2}  # runs don't wait for a review
     todo = sorted((a for a in actions if a.get("do") in order), key=lambda a: order[a["do"]])
     under = {a.get("ticket") for a in todo if a["do"] == "review"}
     later, picked, started, took = [], [], set(), False
@@ -407,10 +407,14 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         if t and do in ("review", "run") and t.get("note", "").startswith(HELD) and not said:
             continue  # waits for the person
         try:
-            if do == "delete" and said and t:
-                tickets.delete(t["id"])
-                del known[t["id"]]
-                log(f"Deleted {t['id']}: {t['title']}", "done", "", start)
+            if do == "delete" and said:
+                if t:
+                    tickets.delete(t["id"])
+                    del known[t["id"]]
+                    log(f"Deleted {t['id']}: {t['title']}", "done", "", start)
+                else:
+                    log(f"Delete {a.get('ticket', '')}", "waiting", "Not deleted: it is not in this lead's queue. "
+                        "A teammate's ticket, or one given to someone else, can be deleted in the app.", start)
             elif do == "take" and not took and not picked:
                 if not cfg.get("push"):
                     log("Take pull requests", "waiting", "Push is off.", start)
