@@ -163,6 +163,10 @@ def _made(t: dict) -> str:
     when no file changed, the project's tickets."""
     said = tickets._last_reply(t) if t["chat"] else ""
     text = f"What its agent said last:\n{said}" if said else ""
+    if t.get("review_answered"):
+        text += f"\n\nVerify the fixes requested by the last review:\n{t['review']}"
+    if t.get("note", "").startswith(tickets.UNRUN):
+        text += f"\n\nTry these checks and sort any you still cannot run into person or later:\n{t['note']}"
     if _files(t):
         return text
     rows = [f"{x['id']} [{x['status']}] {x['title']}"
@@ -333,7 +337,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         state = "running" if alive(t) else "stopped" if t["status"] == "doing" else t["status"]
         lines.append(f"{t['id']} [{state}] {t['title']}" + (f" | {t['note']}" if t.get("note") else "")
                      + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else "")
-                     + (f"\n    last review: {t['review'][:600]}" if t.get("review") else ""))
+                     + (f"\n    last review: {t['review'][:600]}" if t.get("review") and not t.get("review_answered") else ""))
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
     past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] != "person")
     prompt = (agents.conversation(history)

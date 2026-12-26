@@ -254,6 +254,9 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     tid, tool, say = started[-1]
     tickets.run(tid, tool, say=say)
     assert tid == "APP-3" and notes in sent[0]
+    assert notes in tickets.begin(tid)["prompt"]  # the run above stopped without a done event
+    fixed = tickets.end(tid, ok=True)
+    assert notes not in tickets.prompt(fixed) and notes in lead._made(fixed)
     # GitHub's pull refs live in a bare remote. Derive merged status from its actual main history.
     hub = tmp_path / "origin.git"
     run("init", "--bare", "-b", "main", str(hub))
