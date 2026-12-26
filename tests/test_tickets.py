@@ -4,9 +4,10 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from knowledge_factory import importer
 
-from gyoza import chat, git, tickets
+from gyoza import chat, cli, git, tickets
 
 
 def _repo(tmp_path, monkeypatch):
@@ -96,3 +97,13 @@ def test_two_people_share_one_list_of_tickets_and_lose_nothing(tmp_path, monkeyp
     assert a["who"] == b["who"] == "Bo" and a["status"] == b["status"] == "review"
     assert a["body"] == b["body"] and "Safari" in a["body"] and "night" in a["body"]
     assert by_title("Ana")["Login"]["note"] == "private"
+
+    # A running ticket stays; a deleted one leaves both lists and does not come back.
+    on("Ana", tickets.update, "APP-1", status="doing")
+    with pytest.raises(SystemExit, match="Stop it first"):
+        on("Ana", tickets.delete, "APP-1")
+    on("Ana", tickets.update, "APP-1", status="todo")
+    assert on("Ana", cli.main, ["tickets", "delete", "APP-1"]) == 0  # the command the app runs
+    for name in ("Ana", "Bo", "Ana", "Bo"):
+        on(name, shared.sync, str(repos[name]))
+    assert list(by_title("Ana")) == list(by_title("Bo")) == ["Search"]

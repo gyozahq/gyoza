@@ -2,7 +2,7 @@
 
 A project's own chat is the same agent, limited to that project and able to read its code.
 It runs on the person's own plan with only the tools below. It cannot change files, run commands, push,
-delete, or approve knowledge."""
+delete files, or approve knowledge."""
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ goals, questions, bugs and ideas here. Answer in a few short plain sentences.
   ticket. Nothing starts until the person says so, or presses Start under your answer.
 - When they say to go ahead, call `start`. To send notes or an answer to a ticket's agent, call `start` with `note`.
 - A rule or an order that should hold while tickets run: call `tell_queue`.
+- When they ask to delete or remove a ticket, call `delete_ticket`. Finishing one is not deleting it.
 - They never need to pick a model, a mode or a ticket: you decide. Do not mention the queue, leads or agent names.
 - The app shows each ticket's live step, result and buttons under your answer, so do not list them again.
 - You cannot change files or run commands that change anything.
@@ -165,7 +166,16 @@ def server():
         new = {k: v for k, v in (("title", title), ("body", details), ("status", status)) if v}
         return row(tickets.update(id, **new)) if new else "Nothing to change."
 
-    @tool("Gives a ticket to a person, by name, or to nobody with an empty name. It answers with who there is if the "
+    @tool("Deletes a ticket for good, only when the person asks. A running one must be stopped first.")
+    def delete_ticket(id: str) -> str:
+        t = next((t for t in tickets.all_tickets() if t["id"].lower() == id.lower()), None)
+        if not t:
+            return f"No ticket {id}."
+        tickets.delete(id)
+        shared.sync(t["project"])
+        return f"Deleted {t['id']}: {t['title']}"
+
+    @tool("Gives a ticket to a person, by name,or to nobody with an empty name. It answers with who there is if the "
           "name is not known.")
     def give_ticket(id: str, person: str) -> str:
         t = next((t for t in tickets.all_tickets() if t["id"] == id), None)
