@@ -205,9 +205,11 @@ def _settle(name: str, rows: list[dict]) -> list[dict]:
         if r.get("kind") != "worker" or r.get("status") != "running":
             continue
         t = by_id.get(r.get("ticket", ""))
-        if not t or (t["status"] == "doing" and lead.alive(t)):
+        if (not t and not r.get("ticket")) or (t and t["status"] == "doing" and lead.alive(t)):
             continue
-        if t["status"] in ("review", "done"):
+        if not t:
+            r["status"], r["result"] = "done", "The ticket was deleted."
+        elif t["status"] in ("review", "done"):
             r["status"] = "done"
             if not (r.get("result") or "").strip():
                 r["result"] = "The run finished."
