@@ -303,14 +303,34 @@ impl Threads {
         let codex = files(&self.codex, 3).into_iter().map(|p| (p, "codex"));
         let grok = files(&self.grok, 0).into_iter().map(|p| (p, "grok"));
         let marks = self.marks();
+        let copied = self.copied();
         let mut out: Vec<Thread> = claude.chain(codex).chain(grok)
             .filter_map(|(path, tool)| {
-                let time = modified(&path).filter(|t| *t >= since)?;
+                let time = modified(&path).filter(|t| *t >= since && !unused_copy(&path, &copied))?;
                 head(&path, tool, time).filter(|c| self.is_project(Path::new(&c.cwd))).map(|c| c.marked(&marks))
             })
             .collect();
         out.sort_by(|a, b| b.time.total_cmp(&a.time));
         out
+    }
+
+    /// Ids of Codex threads copied from a Claude chat that is still on this machine.
+    pub(crate) fn copied(&self) -> HashSet<String> {
+        let saved = fs::read_to_string(self.codex.with_file_name("external_agent_session_imports.json")).unwrap_or_default();
+        let (mut left, mut ids) = (vec![serde_json::from_str(&saved).unwrap_or(Value::Null)], HashSet::new());
+        while let Some(v) = left.pop() {
+            if let (Some(id), Some(source)) = (v["imported_thread_id"].as_str(), v["source_path"].as_str()) {
+                if Path::new(source).is_file() {
+                    ids.insert(id.to_string());
+                }
+            }
+            match v {
+                Value::Array(a) => left.extend(a),
+                Value::Object(o) => left.extend(o.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        ids
     }
 
     /// A folder the person works in: it still exists and is not a temporary or agent folder.
@@ -352,6 +372,17 @@ impl Threads {
             .collect();
         (moments, taught)
     }
+}
+
+/// Whether a Codex file is one of these copies; its name ends with the thread id.
+pub(crate) fn is_copied(path: &Path, copied: &HashSet<String>) -> bool {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    copied.contains(stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem))
+}
+
+/// Whether this is such a copy and no turn has been run on it in Codex.
+fn unused_copy(path: &Path, copied: &HashSet<String>) -> bool {
+    is_copied(path, copied) && fs::read(path).is_ok_and(|t| !String::from_utf8_lossy(&t).contains("\"turn_context\""))
 }
 
 /// The .jsonl files exactly `depth` folders below `root`.
@@ -1349,6 +1380,21 @@ mod tests {
         assert_eq!(listed, python(&["projects"]));
         let row = list(&listed[0]["chats"]).iter().find(|c| c["id"] == json!(id)).unwrap();
         assert_eq!((&row["title"], &row["cwd"]), (&json!("add a footer"), &json!(copy)));
+
+        // Codex copies of a Claude chat: an unused one is neither listed nor counted, a used one is both.
+        let spent = |n: u64| event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": n, "output_tokens": 1}}}));
+        let before = crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"].as_u64().unwrap();
+        let (unused, resumed) = (codex.join("rollout-unused.jsonl"), codex.join("rollout-resumed.jsonl"));
+        write(unused.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(500)]));
+        write(resumed.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(600),
+            json!({"type": "turn_context", "payload": {"model": "gpt-5"}}), said("user", "go on"), spent(40)]));
+        write(home.join(".codex/external_agent_session_imports.json"), json!({"records": [
+            {"source_path": claude, "imported_thread_id": "rollout-unused"}, {"source_path": claude, "imported_thread_id": "rollout-resumed"}]}).to_string());
+        let listed = serde_json::to_value(threads.projects(false)).unwrap();
+        assert_eq!(listed, python(&["projects"]));
+        let has = |path: &Path| list(&listed[0]["chats"]).iter().any(|c| c["id"] == json!(format!("codex:{}", path.display())));
+        assert_eq!((has(&unused), has(&resumed)), (false, true));
+        assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"], before + 41);
 
         let used = crate::usage::report(&threads, 0.0, f64::MAX, "", "claude").unwrap();
         assert_eq!((&used["all"]["calls"], &used["all"]["total"]), (&json!(2), &json!(1612)));

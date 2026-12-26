@@ -214,6 +214,26 @@ def update_mark(chat_id: str, changes: dict, expected_ci=None) -> dict:
     return one
 
 
+def _copied() -> set[str]:
+    """Ids of Codex threads copied from a Claude chat that is still on this machine."""
+    records: list[dict] = []
+    try:
+        text = (importer.CODEX_ROOT.parent / "external_agent_session_imports.json").read_text()
+        json.loads(text, object_hook=lambda o: records.append(o) or o)
+    except (OSError, ValueError):
+        return set()
+    return {r["imported_thread_id"] for r in records
+            if r.get("imported_thread_id") and Path(r.get("source_path") or "").is_file()}
+
+
+def _unused_copy(path: Path, copied: set[str]) -> bool:
+    """Whether this is such a copy and no turn has been run on it in Codex."""
+    if path.stem[-36:] not in copied:  # a Codex file name ends with the thread id
+        return False
+    with path.open(errors="replace") as f:
+        return not any('"turn_context"' in line for line in f)
+
+
 def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     """Every local chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
@@ -224,7 +244,9 @@ def chats(days: int | None = 60, since: float = 0) -> list[dict]:
         found = [(p, "claude") for p in importer.sessions(days)] + [(p, "codex") for p in importer.sessions(days, agent="codex")]
     cutoff = time.time() - days * 86400 if days is not None else 0
     found.extend((p, "grok") for p in grok.ROOT.glob("*.jsonl") if p.stat().st_mtime >= cutoff)
-    out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
+    copied = _copied()
+    out = [h for p, tool in found if p.stat().st_mtime > since and not _unused_copy(p, copied)
+           and (h := _head(p, tool)) and _project(h["cwd"])]
     _save_heads()
     marked = marks()
     return sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
