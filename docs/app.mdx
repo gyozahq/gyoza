@@ -47,8 +47,8 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 
 ## Message box
 
-- `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and the button stops it. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
-- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
+- `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and **Stop** ends the run. For Claude Code and Codex, **Steer now** sends a text correction during the current run. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
+- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
 - Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
 - **Browser:** a switch in the model menu lets a Claude thread [use Chrome](/browser-use).
 - **Own copy:** work on a separate branch.
@@ -62,7 +62,7 @@ Say a goal, bug, idea or question. A question is answered from the code. For wor
 
 Under the conversation, the work shows live:
 
-- A running ticket has its current step; **Open** goes to its thread.
+- Select **Ask first** before starting the plan to review actions that need permission. Answer questions and approvals on the running ticket or open its thread.
 - A finished one has the review's verdict, the changed files, **Merge**, and a box to send it back.
 - A ticket that stopped or asks something has a box to answer in.
 
@@ -73,6 +73,9 @@ The chat answers while work runs. It can read the project's code and use Gyoza's
 Ask about everything, or say what to do: "What is every agent doing?", "What do you remember about how I write?". `⌘I` goes there from any page. It runs on your own plan with only the app's tools: it cannot change files, run commands, push, delete or approve knowledge.
 
 ## In a thread
+
+- When Claude Code or Codex asks a question, choose an option or type an answer. With **Ask first**, you can allow one action, remember it in this thread, or deny it. These requests also appear in the project chat.
+- **Edit and resend** starts again from a message in a new thread. You can also restore the files if Gyoza took a [checkpoint](/threads-and-projects#safety).
 
 - **Worked** folds the tool calls. Images open full size; click again for real size.
 - A helper the agent started is its own fold: its task, its steps, its result, and whether it is still running.

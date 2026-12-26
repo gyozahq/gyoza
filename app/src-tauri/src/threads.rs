@@ -136,6 +136,8 @@ pub enum Chat {
 /// One request with everything the agent did after it.
 #[derive(Serialize)]
 pub struct Turn {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    through: String,
     time: Option<String>,
     #[serde(skip)]
     end: Option<String>,
@@ -838,7 +840,7 @@ impl Turn {
     fn new(stamp: Option<String>, request: String, cwd: String, pics: Vec<String>) -> Self {
         let (request, listed) = images::attached(&request);
         let images = if listed.is_empty() { pics } else { listed };
-        Self { end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, cached: 0, out: 0, usd: 0.0, ms: 0 }
+        Self { through: String::new(), end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, cached: 0, out: 0, usd: 0.0, ms: 0 }
     }
 
     /// The times the turn started and now ends, in seconds.
@@ -957,6 +959,7 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
     let mut out: Vec<Turn> = Vec::new();
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut hooked: HashSet<String> = HashSet::new(); // hook lines not yet checked against a reply
+    let mut previous = String::new();
     let mut counted: HashMap<String, Tokens> = HashMap::new(); // by message id
     for d in file.lines().filter_map(record) {
         if d["attachment"]["hookEvent"] == "SessionStart" {
@@ -965,6 +968,7 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
         if (yes(&d["isSidechain"]) && !sidechain) || yes(&d["isMeta"]) {
             continue;
         }
+        if d["type"] == "assistant" && !out.is_empty() { previous = text(&d["uuid"]); }
         let (msg, stamp) = (&d["message"], d["timestamp"].as_str().map(String::from));
         let content = &msg["content"];
         if d["type"] == "user" {
@@ -973,6 +977,7 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
             let said = claude_request(content);
             if said.is_some() || (!pics.is_empty() && clean(&claude_text(content)).is_empty()) {
                 out.push(Turn::new(stamp, said.unwrap_or_default(), text(&d["cwd"]), pics));
+                out.last_mut().unwrap().through = previous.clone();
                 shown = images::known(&out[out.len() - 1].images);
                 continue;
             }
@@ -1049,6 +1054,7 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut cwd = String::new();
     let (mut model, mut last) = (String::new(), Value::Null);
+    let mut previous = String::new();
     let file = &(codex_history(path, &mut HashSet::new()) + file);
     let items = file.contains(r#""item_completed""#);
     for d in file.lines().filter_map(record) {
@@ -1058,6 +1064,7 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
             cwd = text(&p["cwd"]);
             continue;
         }
+        if group == "event_msg" && kind == "task_complete" { previous = text(&p["turn_id"]); }
         if group == "turn_context" {
             model = text(&p["model"]);
         }
@@ -1066,6 +1073,7 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
             let said = codex_request(p);
             if said.is_some() || (!pics.is_empty() && codex_said(&p["content"]).is_empty()) {
                 out.push(Turn::new(stamp.clone(), said.unwrap_or_default(), cwd.clone(), pics));
+                out.last_mut().unwrap().through = std::mem::take(&mut previous);
                 shown = images::known(&out[out.len() - 1].images);
             }
         }
@@ -1350,7 +1358,7 @@ mod tests {
                 {"type": "tool_use", "id": "1", "name": "Edit", "input": {"z": "  indented ", "a": [1, 2.5, null, "x"]}}]}}),
             // one reply written as two lines, which is one model call
             json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 1}, "content": []}}),
-            json!({"type": "assistant", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}}),
+            json!({"type": "assistant", "uuid": "before-review", "timestamp": "2026-01-02T03:04:07.001Z", "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}}),
             json!({"type": "user", "timestamp": "2026-01-02T03:04:08Z", "toolUseResult": {"structuredPatch": [{"oldStart": 3, "lines": ["-a", "+b", "   c"]}]},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": true, "content": [{"type": "text", "text": "no"}]}]}}),
             json!({"type": "user", "cwd": copy, "timestamp": "2026-01-02T03:04:09Z", "message": {"content": "<command-name>/code-review</command-name>\n<command-message>code-review</command-message>\n<command-args>the header</command-args>"}}),
@@ -1368,7 +1376,7 @@ mod tests {
             event(json!({"type": "item_completed", "item": {"type": "McpToolCall", "tool": "find", "status": "failed"}})),
             event(json!({"type": "item_completed", "item": {"type": "ImageView", "path": "file:///x/a.png"}})),
             event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 9, "cached_input_tokens": 4, "output_tokens": 2}}})),
-            event(json!({"type": "task_complete", "error": {"message": "limit reached"}}))]));
+            event(json!({"type": "task_complete", "turn_id": "footer-turn", "error": {"message": "limit reached"}}))]));
         let old = codex.join("rollout-old.jsonl");
         let call = |id: &str, name: &str, args: &str| json!({"type": "response_item", "payload": {"type": "function_call", "call_id": id, "name": name, "arguments": args}});
         write(old.clone(), lines(&[start, said("user", "run it"),
@@ -1423,6 +1431,7 @@ mod tests {
         assert_eq!(serde_json::to_value(threads.projects(false)).unwrap(), python(&["projects"]));
         assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "grok").unwrap()["all"]["total"], 12);
         let reviewed = read(&format!("claude:{}", claude.display()), 0.0);
+        assert_eq!(reviewed["turns"][1]["through"], "before-review");
         assert_eq!(reviewed["turns"][1]["request"], "/code-review the header");
 
         // A forked Codex file holds only its new messages and points at how much of its parent came before.
@@ -1434,6 +1443,7 @@ mod tests {
             "history_base": {"thread_id": "new", "end_byte_offset": kept}}}), said("user", "try again")]));
         let id = format!("codex:{}", fork.display());
         let forked = read(&id, 0.0);
+        assert_eq!(forked["turns"][1]["through"], "footer-turn");
         assert_eq!(forked, python(&["chat", &id]));
         assert_eq!(list(&forked["turns"]).iter().map(|t| text(&t["request"])).collect::<Vec<_>>(), ["add a footer", "try again"]);
         let listed = serde_json::to_value(threads.projects(false)).unwrap();
@@ -1496,7 +1506,7 @@ mod tests {
         File::options().write(true).open(site.join("old.png")).unwrap().set_modified(UNIX_EPOCH).unwrap();
         let inline = json!({"type": "image", "source": {"type": "base64", "data": "iVBORw0KGgpzbWFsbA=="}});
         let stamp = "2026-01-02T03:04:07Z";
-        let shot = site.join("shot.png");
+        let shot = Path::new("/a/shot.png");
         let pics = claude.with_file_name("pics.jsonl");
         write(pics.clone(), lines(&[
             json!({"type": "user", "cwd": site, "timestamp": "2026-01-02T03:04:05Z", "message": {"content": format!("look\n\nAttached files (read them):\n- {}\n- /a/notes.txt", shot.display())}}),

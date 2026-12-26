@@ -51,7 +51,7 @@ def _lead_chat(a) -> int:
             sys.stdout.flush()
 
     return chat.send(a.tool, str(agents.root() / name / "workspace"), a.text, a.resume, out=Keep(), model=a.model,
-                     attach=a.attach, ticket=False, asked=True, project=project)
+                     attach=a.attach, ticket=False, asked=True, project=project, interactive=a.live)
 
 
 def agent(argv: list[str]) -> int:
@@ -573,14 +573,22 @@ def main(argv: list[str] | None = None) -> int:
         from . import tickets as tk
 
         sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
+        if sub in ("prompts", "reply") and len(rest) == 1:
+            from . import live
+
+            print(json.dumps(live.requests(rest[0], json.load(sys.stdin) if sub == "reply" else None)))
+            return 0
         if sub == "run":
             p = argparse.ArgumentParser(prog="gyoza tickets run")
+            p.add_argument("--background", action="store_true")
             p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex", "grok"])
-            p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
+            p.add_argument("--access", default="edit", choices=["plan", "ask", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
             p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
             a = p.parse_args(rest)
-            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
+            if a.tool == "grok" and a.access == "ask":
+                p.error("Ask first requires Claude Code or Codex")
+            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","), background=a.background)
         if sub == "list" and "--short" in rest:  # one line per open ticket
             for t in tk.all_tickets(next((x for x in rest if x != "--short"), "")):
                 if t["status"] != "done":
@@ -590,7 +598,8 @@ def main(argv: list[str] | None = None) -> int:
             from . import lead
 
             say = next((x[6:] for x in rest if x.startswith("--say=")), "")
-            print(json.dumps(lead.go([x for x in rest if not x.startswith("--say=")], say)))
+            access = next((x[9:] for x in rest if x.startswith("--access=")), "")
+            print(json.dumps(lead.go([x for x in rest if not x.startswith(("--say=", "--access="))], say, access=access)))
             return 0
         if sub in ("share", "sync", "people") and rest:
             from . import shared
@@ -725,14 +734,20 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--fork", action="store_true", help="start a new thread from the resumed session")
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
-        c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
+        c.add_argument("--access", default="edit", choices=["plan", "ask", "edit", "full"])
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
+        c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
+        c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
         c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         a = c.parse_args(argv[1:])
+        if a.through and (not a.fork or not a.live or a.tool == "grok" or a.lead or a.ask):
+            c.error("--through needs a live Claude or Codex fork")
+        if a.access == "ask" and a.tool == "grok":
+            c.error("Ask first requires Claude Code or Codex")
         if a.lead:
             return _lead_chat(a)
         if a.ask and a.tool == "grok":
@@ -752,7 +767,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
             off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

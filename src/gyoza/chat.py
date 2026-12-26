@@ -8,6 +8,8 @@ Prints one JSON event per line while the agent works:
   tool, output and a helper's own text also carry "parent_tool_use_id" when a subagent produced them
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
+  Interactive chats also send "question" and "approval" with a request id, "delta" for partial text and
+  "steered" for a correction. The next complete "text" replaces its deltas.
   One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
 """
 
@@ -34,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import ask, grok, images, providers
+from . import ask, grok, images, live, providers
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -108,7 +110,7 @@ def _short(v) -> str:
 
 
 # How much a thread may do: plan (read and propose only), edit (change files in the folder), full (anything).
-ACCESS = {"plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
+ACCESS = {"ask": ("default", "read-only"), "plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
           "full": ("bypassPermissions", "danger-full-access")}
 
 CLAUDE_EDIT_SETTINGS = {
@@ -274,19 +276,26 @@ def loads() -> dict:
     return {"rules": {"files": len(files), "kb": round(sum(f.stat().st_size for f in files) / 1000)}}
 
 
+def _prompt(text, paths):
+    return text + (images.ATTACHED + "\n".join(f"- {a}" for a in paths) if paths else "")
+
+
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
-            off: list[str] | None = None, project: str = "") -> list[str]:
-    """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
+            off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "") -> list[str]:
+    """The CLI call for one message, at the thread's access level.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
-    `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
+    `browser` lets Claude use Chrome and keeps permission checks enabled. `asked` is a message
     to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
-    if attach:
-        text += images.ATTACHED + "\n".join(f"- {a}" for a in attach)
+    interactive = interactive or access == "ask"
+    if not interactive:
+        text = _prompt(text, attach)
     if tool == "grok":
+        if access == "ask":
+            raise ValueError("Ask first requires Claude Code or Codex")
         if asked:
             raise ValueError("Grok Build does not support the app tools")
         profile = {"plan": "read-only", "edit": "workspace", "full": "off"}[access]
@@ -294,32 +303,50 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--always-approve"] if access == "full" else []), *(["--resume", resume] if resume else []),
                 *(["--fork-session"] if resume and fork else []),
                 *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+    if tool == "claude":
+        head = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events"]
+        if interactive:
+            head += ["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages"]
+            if through:
+                head += ["--resume-session-at", through]
+        else:
+            head.insert(2, text)
     if asked and tool == "claude":
         pasted = [x for a in attach if Path(a).parent.parent == PASTED for x in ("--add-dir", str(Path(a).parent))]
-        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-chrome", *ask.flags(tool, project), *pasted,
+        return [*head, "--no-chrome", *ask.flags(tool, project, interactive), *pasted,
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
         codex_box = "read-only" if asked else codex_box
-        head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool, project) if asked else []), "-s", codex_box, "-C", folder]
+        if interactive:
+            head = ["codex", "app-server", "--enable", "default_mode_request_user_input"]
+            if asked:
+                head += ask.flags(tool, project, True) + _codex_off(folder, _codex_servers(folder))
+        else:
+            head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool, project) if asked else []), "-s", codex_box, "-C", folder]
         if report:
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         if off and not asked and not report:
             head += _codex_off(folder, off)
-        head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
+        if not interactive:
+            head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         custom = providers.resolve(model) if model else None
         if custom:
             head += providers.flags(custom[0])
             model = custom[1]
-        head += (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
+        if model and not interactive:
+            head += ["-m", model]
+        if effort:
+            head += ["-c", f"model_reasoning_effort={effort}"]
+        if interactive:
+            return head
         if resume and fork:
             return head + ["fork", resume, text]
         return head + (["resume", resume, text] if resume else [text])
     settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
-    if browser and claude_mode != "plan":
+    if browser and claude_mode not in ("plan", "default"):
         claude_mode = "auto"  # also in place of full access, which would skip every check
-    head = ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events",
-            "--permission-mode", claude_mode, "--chrome" if browser else "--no-chrome"]
+    head += ["--permission-mode", claude_mode, "--chrome" if browser else "--no-chrome"]
     if report:
         head += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", ""]
     if "rules" in (without or []):
@@ -775,7 +802,8 @@ def on_stop() -> None:
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
-         fork: bool = False, off: list[str] | None = None, project: str = "", reviewer: bool = False) -> int:
+         fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
+         reviewer: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
@@ -814,10 +842,28 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             offset = Path(prior.removeprefix("codex:")).stat().st_size
         except OSError:
             pass
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork, off, project)
+    interactive = (interactive or background or access == "ask") and tool != "grok" and not report
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
+                  fork, off, project, interactive, through)
+    if interactive:
+        paths = [str(Path(a).expanduser()) for a in attach or []]
+        prompt = _prompt(text, paths)
+        if tool == "claude":
+            protocol = lambda write, events: live.claude(write, events, prompt, access, folder)
+        else:
+            options = {"cwd": folder, "sandbox": "read-only" if asked else ACCESS[access][1], "approvalPolicy": "never"}
+            if model:
+                custom = providers.resolve(model)
+                options["model"] = custom[1] if custom else model
+            if through:
+                options["lastTurnId"] = through
+            if access == "ask" and not asked:
+                options.update(approvalPolicy="untrusted", approvalsReviewer="user")
+            pictures = [a for a in paths if a.lower().endswith(IMAGES)]
+            protocol = lambda write, events: live.codex(write, events, prompt, options, resume, fork, pictures)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
-        p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, bufsize=1)
     except FileNotFoundError:
         print(json.dumps({"t": "error", "text": f"{tool} is not installed on this Mac"}), file=out, flush=True)
@@ -829,10 +875,15 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
-    records = _records(p.stdout)
+    records = live.exchange(p, _records, protocol, folder if background else "") if interactive else _records(p.stdout)
     if tool == "grok":
         records = grok.records(records, folder, cmd[2], access, model, resume if fork else "")
     for d in records:
+        if interactive and "t" in d:
+            print(json.dumps(d), file=out, flush=True)
+            if d["t"] == "error":
+                error = d["text"]
+            continue
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
@@ -871,6 +922,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 add_images(ev, calls, shown, folder, start)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
+    if interactive:
+        code = 0 if done and done["ok"] else 1
     RUNNING.discard(p)
     if tool == "grok" and (code or error or not done):
         code = code or 1

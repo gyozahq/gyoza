@@ -43,6 +43,11 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     snap = git.checkpoint(str(w))["id"]
     (w / "a.txt").write_text("bad\n")
+    second = git.checkpoint(str(w))["id"]
+    (w / "stray.txt").write_text("x\n")
+    assert git._git(w, "rev-parse", f"refs/gyoza/checkpoints/{snap}") == snap
+    git.rewind(str(w), second)
+    assert (w / "a.txt").read_text() == "bad\n" and not (w / "stray.txt").exists()
     (w / "stray.txt").write_text("x\n")
     git.rewind(str(w), snap)
     assert (w / "a.txt").read_text() == "one\n" and not (w / "stray.txt").exists()
@@ -405,9 +410,8 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
-    assert "--resume" not in asked and "--model\nsonnet\n" in asked  # the cheap model unless the ticket says
-    tickets.update("APP-1", review="Add the year.")
-    assert "--model\nopus\n" in run("claude")[2]  # sent back by the review: the stronger model
+    assert "--resume" not in asked and "--model\nopus\n" in asked  # sent back by the review: the stronger model
+    assert "--model\nsonnet\n" in run("claude")[2]  # its notes are fixed: the default again
     tickets.update("APP-1", model="haiku")
     assert "--model\nhaiku\n" in run("claude")[2]  # the person's own pick wins
     tickets.update("APP-1", model="opus")

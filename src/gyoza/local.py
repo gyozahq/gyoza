@@ -624,6 +624,7 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
     calls: dict[str, dict] = {}
     hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
     shown: set = set()
+    previous = ""
     counted: dict = {}  # by message id
     for line in path.open(errors="replace"):
         try:
@@ -644,6 +645,8 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
             pics = images.inline([b for b in blocks if isinstance(b, dict) and b.get("type") == "image"])
             if text or pics:
                 out.append(_turn(stamp, text, d.get("cwd", ""), pics))
+                if previous:
+                    out[-1]["through"] = previous
                 shown = images.known(out[-1]["images"])
                 continue
             for b in content if isinstance(content, list) else []:
@@ -660,6 +663,7 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
                 if isinstance(r, dict) and r.get("agentId"):
                     k["agent"] = r["agentId"]
         elif out:
+            previous = d.get("uuid") or ""
             t = out[-1]
             t["end"] = stamp or t["end"]
             for b in content if isinstance(content, list) else []:
@@ -705,6 +709,7 @@ def _codex_turns(path: Path) -> list[dict]:
     calls: dict[str, list] = {}
     shown: set = set()
     cwd = ""
+    previous = ""
     lines = _codex_history(path) + path.read_text(errors="replace").split("\n")
     items = any('"item_completed"' in line for line in lines)
     last = None
@@ -715,6 +720,8 @@ def _codex_turns(path: Path) -> list[dict]:
             continue
         p, stamp = d.get("payload") or {}, d.get("timestamp")
         kind = p.get("type")
+        if d.get("type") == "event_msg" and kind == "task_complete":
+            previous = p.get("turn_id") or ""
         if d.get("type") == "session_meta":
             cwd = p.get("cwd", "")
             continue
@@ -725,6 +732,9 @@ def _codex_turns(path: Path) -> list[dict]:
                 pics = images.inline(p.get("content"))
                 if (text or pics) and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
                     out.append(_turn(stamp, text, cwd, pics))
+                    if previous:
+                        out[-1]["through"] = previous
+                    previous = ""
                     shown = images.known(out[-1]["images"])
             elif out and text:
                 out[-1]["steps"].append({"t": "text", "text": text})

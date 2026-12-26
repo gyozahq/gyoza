@@ -1,3 +1,4 @@
+import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useQueryClient } from "@tanstack/react-query"
 import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -25,6 +26,7 @@ import { Message, MessageContent } from "@/components/ui/message"
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
+import { Textarea } from "@/components/ui/textarea"
 import { Skeleton } from "@/components/ui/skeleton"
 import { chatTitle, gyoza, isCopy, isLive, type Chat, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
@@ -107,8 +109,34 @@ function Ask({ text, files = [] }: { text: string; files?: string[] }) {
   )
 }
 
-function TurnView({ turn, first, title, newest, running, rewind, folder, tool, onFile, onOpen, hit }: {
-  turn: SentTurn; first: boolean; title: string; newest: boolean; running?: boolean; rewind?: { folder: string; id: string }; folder: string; tool?: Tool
+function EditMessage({ turn, restore, resend }: { turn: SentTurn; restore?: { folder: string; id: string }; resend: (text: string) => void }) {
+  const [editing, edit] = useState(false)
+  const [text, change] = useState(turn.request)
+  const [files, reset] = useState(false)
+  const [error, fail] = useState("")
+  const [busy, wait] = useState(false)
+  if (!editing) return <Button variant="ghost" size="xs" className="self-end text-muted-foreground" onClick={() => edit(true)}>Edit and resend</Button>
+  return <fieldset disabled={busy} className="flex flex-col gap-2 text-sm">
+    <Textarea aria-label="Edited message" className="min-h-24" value={text} onChange={e => change(e.target.value)} />
+    {restore && <label><input type="checkbox" checked={files} onChange={e => reset(e.target.checked)} /> Restore files and remove files created since this message</label>}
+    <div className="flex justify-end gap-2">
+      <Button variant="outline" onClick={() => edit(false)}>Cancel</Button>
+      <Button disabled={!text.trim()} onClick={async () => {
+        wait(true)
+        try {
+          if (files && restore) await gyoza.rewind(restore.folder, restore.id)
+          resend(text.trim())
+          edit(false)
+        } catch (e) { fail(String(e)) }
+        finally { wait(false) }
+      }}>Send in new thread</Button>
+    </div>
+    {error && <p className="text-destructive">{error}</p>}
+  </fieldset>
+}
+
+function TurnView({ turn, resend, first, title, newest, running, rewind, folder, tool, onFile, onOpen, hit }: {
+  resend?: (text: string) => void; turn: SentTurn; first: boolean; title: string; newest: boolean; running?: boolean; rewind?: { folder: string; id: string }; folder: string; tool?: Tool
   onFile: (path: string) => void; onOpen: (step: number) => void; hit?: Hit
 }) {
   const reply = replyMarkdown(turn)
@@ -122,6 +150,7 @@ function TurnView({ turn, first, title, newest, running, rewind, folder, tool, o
           <Ask text={same && title.length < 110 ? rest.join("\n").trim() : turn.request.trim()} files={turn.files} />
         </header>
       ) : turn.request && <Request text={turn.request} files={turn.files} />}
+      {resend && <EditMessage turn={turn} restore={rewind} resend={resend} />}
       {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
       {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
       <Story turn={turn} tool={tool} newest={newest} running={running} folder={folder} hit={hit} onFile={onFile} onOpen={onOpen}>
@@ -195,7 +224,22 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   useEffect(() => {
     if (active && saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
   }, [active, saved, thread.data?.time, chat?.time])
-  const turns = merge(thread.data?.turns ?? [], state)
+  const historyTurns = thread.data?.turns ?? []
+  const cut = !saved && state.through ? historyTurns.findIndex(t => t.through === state.through) : -1
+  const turns = merge(!saved && state.through ? historyTurns.slice(0, Math.max(cut, 0)) : historyTurns, state)
+  const resend = (turn: SentTurn, text: string) => {
+    if (!tool || !saved) return
+    const next = `new:${crypto.randomUUID()}`
+    const message: Sent = {
+      model: "", effort: "", browser: !!localStorage.getItem(`browser:${key}`), from: "", without: [],
+      off: localStorage.getItem(`off:${key}`)?.split(",").filter(Boolean) ?? [], ...state.settings,
+      tool, access: state.settings.access ?? (localStorage.getItem("pick:access") as Sent["access"]) ?? "edit",
+      text, files: turn.files ?? [], own: false,
+    }
+    update(next, { settings: message, tool, folder, through: turn.through, forkFrom: turn.through ? saved : "", session: turn.through ? key : "" })
+    void send(next, message, folder, queries)
+    navigate(threadPath({ id: next }))
+  }
   const hits = find ? matches(turns, query) : []
   const hit = hits[at]
   const closeFind = () => { setFind(false); setQuery(""); setAt(0) }
@@ -267,7 +311,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
   )
-  if (stage && turns[stage.turn] && !find)
+  if (stage && turns[stage.turn] && !find && !state.prompts.length)
     return <>{top}<Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} /></>
   return (
     <div className="@container/thread flex h-full min-h-0 flex-col">
@@ -287,9 +331,12 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
               {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
               {turns.map((t, n) => (
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
-                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
+                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} resend={saved && !running && tool !== "grok" && t.request && (!n || t.through) ? text => resend(t, text) : undefined}
+                    rewind={running ? undefined : markFor(t, state.marks, saved, folder)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
                 </MessageScrollerItem>
               ))}
+              <Prompts thread={key} />
+              {!running && isCopy(folder) && <TicketPrompts folder={folder} />}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
               {limit && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">

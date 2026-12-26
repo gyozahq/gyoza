@@ -33,6 +33,11 @@ SHIM = """<script>(() => {
   async function invoke(cmd, opts = {}) {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
     const { args, input, onEvent, id } = opts;
+    if (cmd === "reply") {
+      const r = await call("/reply", [id, opts.message]);
+      if (!r.ok) throw await r.text();
+      return;
+    }
     if (cmd === "stop") return call("/stop", [id || ""]);
     const live = cmd === "chat" || cmd === "connect";
     const r = await call(live ? "/" + cmd : "/api", live ? [id || "", ...args] : { args, input });
@@ -69,7 +74,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["team", "send"] and len(args) >= 4)
             or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 4)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
-            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["share"], ["sync"], ["people"]))
+            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["prompts"], ["reply"], ["share"], ["sync"], ["people"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
             or args in (["recurring", "on"], ["recurring", "off"]) or (args[:2] == ["recurring", "file"] and len(args) == 4)
             or (args[:2] == ["provider", "add"] and len(args) >= 6)
@@ -136,6 +141,16 @@ def handler(token: str, port: int):
                 return self.stream(args[0], ["chat", *args[1:]])
             if self.path == "/connect" and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
                 return self.stream(args[0], ["connect", *args[1:]])
+            if self.path == "/reply" and isinstance(args, list) and len(args) == 2 and isinstance(args[0], str) and isinstance(args[1], dict):
+                p = RUNNING.get(args[0])
+                if p and p.stdin:
+                    try:
+                        p.stdin.write((json.dumps(args[1]) + "\n").encode())
+                        p.stdin.flush()
+                        return self.send(200, b"")
+                    except (OSError, ValueError):
+                        pass
+                return self.send(409, b"This chat has ended")
             if self.path == "/stop" and isinstance(args, list) and args:
                 if RUNNING.get(args[0]):
                     RUNNING[args[0]].terminate()
@@ -144,7 +159,7 @@ def handler(token: str, port: int):
 
         def stream(self, run: str, args: list[str]):
             """Passes each line a command prints to the page as it arrives."""
-            p = gyoza(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            p = gyoza(args, stdin=subprocess.PIPE if args[0] == "chat" else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             RUNNING[run] = p
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")

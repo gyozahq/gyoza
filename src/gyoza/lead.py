@@ -109,11 +109,20 @@ def _tool(want: str) -> str:
     return chat.available_tool(want, chat.limits())
 
 
+def _access_file(tid):
+    import hashlib
+
+    return tickets.FILE.parent / "access" / hashlib.sha256(tid.encode()).hexdigest()
+
+
 def _spawn(tid: str, tool: str, say: str) -> None:
     """Starts `gyoza tickets run` on its own, so it goes on after the turn ends."""
     logs = Path.home() / ".gyoza" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, "-m", "gyoza.cli", "tickets", "run", tid, tool, *([f"--say={say}"] if say else [])]
+    access = _access_file(tid)
+    if tool != "grok" and access.is_file():
+        cmd += ["--background", "--access", "ask" if access.read_text() == "ask" else "edit"]
     with (logs / f"{tid}.jsonl").open("a") as out:
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True,
                          env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])})
@@ -134,7 +143,7 @@ def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
     return agents._lead(plan, f"{LEAD}\n{agents.TALK}", prompt, cwd, model)
 
 
-def go(ids: list[str], say: str = "", spawn=_spawn) -> list[str]:
+def go(ids: list[str], say: str = "", spawn=_spawn, access: str = "") -> list[str]:
     """Starts, continues or sends back tickets at the person's word, up to the project's run limit.
     The rest wait their turn, and the lead starts them."""
     out = []
@@ -143,6 +152,10 @@ def go(ids: list[str], say: str = "", spawn=_spawn) -> list[str]:
         if not t or t["status"] == "done" or alive(t):
             out.append(f"{tid}: {'no such ticket' if not t else 'already done' if t['status'] == 'done' else 'already running'}")
             continue
+        if access in ("ask", "edit") or not _access_file(t["id"]).exists():
+            path = _access_file(t["id"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(access or "edit")
         runs = agents.load(agents.lead_of(t["project"])).get("runs", RUNS)
         tool = _tool(t["agent"] or "claude")
         if not tool or sum(alive(x) for x in tickets.all_tickets()) >= runs:

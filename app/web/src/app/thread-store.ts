@@ -1,10 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
-import { gyoza, isCopy, type Event, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { gyoza, isCopy, type Event, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
 import { place } from "@/lib/steps"
 
-export type Access = "plan" | "edit" | "full"
+export type Access = "ask" | "plan" | "edit" | "full"
 export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[] }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
@@ -15,6 +15,7 @@ type State = {
   turns: SentTurn[] // sent from this window
   queue: Message[]
   run: string // the running message's id, empty when idle
+  prompts: Prompt[]
   stopping: boolean
   error: string
   limit?: { tool: Tool; text: string; message: Message }
@@ -25,12 +26,13 @@ type State = {
   session: string // the agent's own id for the thread
   chat: string // the saved chat's id
   lastSent: string // the last message sent from this box, for Up in an empty box
+  through?: string
   forkFrom: string // the thread this one is copied from, until the first message starts the new session
   lead?: boolean // a project's ongoing chat with its lead
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
-const EMPTY: State = { draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "", forkFrom: "" }
+const EMPTY: State = { prompts: [], draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "", forkFrom: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
 function entry(key: string) {
@@ -86,11 +88,11 @@ export function merge(saved: Turn[], state: State): SentTurn[] {
 }
 
 /** The snapshot taken just before the message that started this turn. */
-export const markFor = (turn: Turn, marks: State["marks"]) =>
-  marks.findLast((m) => {
-    const after = Date.parse(turn.time) - m.at
-    return after > -2000 && after < 180_000 && turn.request.startsWith(m.text)
-  })
+export function markFor(turn: Turn, marks: State["marks"], chat: string, folder: string) {
+  const id = localStorage.getItem(`checkpoint:${chat}:${turn.time}:${folder}`)
+  if (id) return { id, folder }
+  return marks.findLast(m => Date.parse(turn.time) === m.at && turn.request === m.text && m.folder === folder)
+}
 
 /** Sends a message, or queues it behind the one running. */
 export function send(key: string, message: Message, folder: string, queries: QueryClient) {
@@ -108,6 +110,11 @@ export async function drain(key: string) {
     set(e, { queue })
     if (await turn(e, next)) return
   }
+}
+
+export function resolvePrompt(key: string, id: string) {
+  const e = entry(key)
+  set(e, { prompts: e.state.prompts.filter(p => p.id !== id) })
 }
 
 export function stop(key: string) {
@@ -130,6 +137,7 @@ async function turn(e: Entry, message: Message) {
   const from = Date.now()
   let folder = e.state.folder
   let done: Extract<Event, { t: "done" }> | undefined
+  let partial = ""
   let limited = false
   let ticket: Ticket | undefined
   const change = (f: (t: SentTurn) => SentTurn) => set(e, { turns: [...e.state.turns.slice(0, -1), f(e.state.turns.at(-1)!)] })
@@ -142,7 +150,7 @@ async function turn(e: Entry, message: Message) {
   }
 
   set(e, {
-    run, tool, stopping: false, error: "", limit: undefined, plan: undefined,
+    run, tool, settings: message, stopping: false, error: "", limit: undefined, plan: undefined,
     turns: [...e.state.turns, { time: new Date(from).toISOString(), request: text, cwd: folder, steps: [], files }],
   })
   try {
@@ -173,9 +181,21 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, lead: e.state.lead, off: message.off ?? [] }, (event) => {
-        if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
-          change((t) => ({ ...t, steps: place([...t.steps], event) }))
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, off: message.off ?? [] }, (event) => {
+        if (event.t === "question" || event.t === "approval") set(e, { prompts: [...e.state.prompts, event] })
+        else if (event.t === "resolved") set(e, { prompts: e.state.prompts.filter(p => p.id !== event.id) })
+        else if (event.t === "steered") note("You: " + event.text)
+        else if (event.t === "delta") {
+          change(t => {
+            const steps = partial ? t.steps.slice(0, -1) : [...t.steps]
+            partial += event.text
+            return { ...t, steps: [...steps, { t: "text", text: partial }] }
+          })
+        }
+        else if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
+          const complete = partial && event.t === "text" && !event.parent_tool_use_id
+          change((t) => ({ ...t, steps: place(complete ? t.steps.slice(0, -1) : [...t.steps], event) }))
+          if (complete || (event.t === "tool" && !event.parent_tool_use_id)) partial = ""
           if (e.state.lead && event.t === "output") void e.queries?.invalidateQueries({ queryKey: ["tickets"] })
         }
         else if (event.t === "setup") note(event.text)
@@ -199,13 +219,21 @@ async function turn(e: Entry, message: Message) {
   const ms = Date.now() - from
   const mark = e.state.marks.at(-1)
   if (mark?.at === from) {
+    if (done?.chat) {
+      const saved = await gyoza.thread(done.chat).catch(() => undefined)
+      const sent = saved?.turns.find(t => Date.parse(t.time) >= from && t.request.startsWith(text))
+      if (sent) {
+        try { localStorage.setItem(`checkpoint:${done.chat}:${sent.time}:${folder}`, mark.id) }
+        catch { note("The checkpoint could not be saved for reopening.") }
+      }
+    }
     const after = await gyoza.checkpoint(folder).catch(() => undefined)
     if (after?.id) set(e, { marks: [...e.state.marks.slice(0, -1), { ...mark, after: after.id }] })
   }
   const ok = !!done && done.ok !== false
   change((t) => ({ ...t, ms }))
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
-  set(e, { run: "", stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
+  set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   for (const name of ["projects", "limits", "thread", "tickets", "agents"]) void e.queries?.invalidateQueries({ queryKey: [name] })
   return limited
 }

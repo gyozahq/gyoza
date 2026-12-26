@@ -656,3 +656,8 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .tlr:hover .tmore, .tlr:focus-within .tmore, .chat-row:hover .tmore, .chat-row:focus-within .tmore { visibility: visible; }
 .pt:hover .tmore, .pt:focus-within .tmore { display: inline-flex; }
 @media (hover: none) { .tlr .tmore, .chat-row .tmore { visibility: visible; } .pt .tmore { display: inline-flex; } }
+
+.prompt { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; border: 1px solid var(--line-2); padding: 12px; color: var(--text); }
+.prompt :is(pre, p, input:not([type=checkbox]), textarea) { width: 100%; min-width: 0; margin: 0; }
+.prompt pre { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt textarea { min-height: 6em; }

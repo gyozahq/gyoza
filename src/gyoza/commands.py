@@ -29,7 +29,7 @@ CLAUDE = (
 # Actions Gyoza itself carries out. Compact is listed for Claude because sending `/compact` works.
 GYOZA = (
     ("model", "Set the model for the next message", ""),
-    ("access", "Plan, edit files, or full access", ""),
+    ("access", "Plan, ask first, edit files, or full access", ""),
     ("review", "Show what changed in this folder", ""),
     ("compact", "Summarize the conversation to free up context", "claude"),
     ("fork", "Work in its own copy of the repo", ""),

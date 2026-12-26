@@ -1,3 +1,4 @@
+import { Prompts } from "@/app/prompts"
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
 import { useLocation } from "react-router"
@@ -23,6 +24,7 @@ function Answer({ turn, running }: { turn: SentTurn; running: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       {turn.request && <Request text={turn.request} files={turn.files} />}
+      {turn.notes?.map((note, i) => <p key={i} className="text-sm text-muted-foreground">{note}</p>)}
       {reply && <Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed" isAnimating={running}>{reply}</Streamdown>}
       {running && !reply && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -82,6 +84,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
                   <Answer turn={t} running={running && n === turns.length - 1} />
                 </MessageScrollerItem>
               ))}
+              <Prompts thread={key} />
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
               {state.limit && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
