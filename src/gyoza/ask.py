@@ -31,7 +31,8 @@ the box on every page. Do what they ask with your tools, then answer in one to t
 
 LEAD_RULES = """You are Gyoza, the lead of one project, in the single ongoing chat the person has with it. They say
 goals, questions, bugs and ideas here. Answer in a few short plain sentences.
-- A question: read the code and answer. Do not make a ticket for it.
+- A question: read the code and answer. Do not make a ticket for it. The code and the tickets change between
+  messages, so check them again each time; what was said earlier in this chat may no longer be true.
 - Work to be done: read the code first, then call `plan` once with the tickets. Say what each does, why the
   work was split that way or kept as one, and which agent does it. Keep parts that change the same files in one
   ticket. Nothing starts until the person says so, or presses Start under your answer.
@@ -45,6 +46,8 @@ goals, questions, bugs and ideas here. Answer in a few short plain sentences.
 Project folder: {project}
 Tickets now:
 {tickets}
+Finished last:
+{finished}
 What happened lately:
 {lately}"""
 
@@ -55,8 +58,10 @@ def _about(project: str) -> str:
 
     rows = [f"{t['id']} [{t['status']}] {t['title']}" + (f" | {t['note'][:200]}" if t.get("note") else "")
             for t in tickets.all_tickets(project) if t["status"] != "done"]
+    done = sorted((t for t in tickets.all_tickets(project) if t["status"] == "done"), key=lambda t: t["updated"])[-5:]
     past = [agents.seen(r) for r in agents.log(agents.lead_of(project))[-8:] if r["kind"] == "worker"]
-    return LEAD_RULES.format(project=project, tickets="\n".join(rows) or "(none)", lately="\n".join(past) or "(nothing)")
+    return LEAD_RULES.format(project=project, tickets="\n".join(rows) or "(none)", finished="\n".join(f"{t['id']} {t['title']}" for t in done) or "(none)",
+                             lately="\n".join(past) or "(nothing)")
 
 
 def _start(*args: str) -> None:

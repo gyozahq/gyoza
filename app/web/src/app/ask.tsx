@@ -41,7 +41,7 @@ export function useAskGyoza() {
   }
   const hand = (project: string, message: string, files: string[]) => {
     if (!projects?.some((p) => p.path === project)) return // the tool answers that there is no such project
-    const say: Message = { text: message, files, tool: pick(), model: "", effort: "", access: "edit", browser: false, own: false, from: "", without: [] }
+    const say: Message = { text: message, files, tool: pick(), model: "", effort: "", access: "edit", browser: false, own: false, from: "", without: [], off: [] }
     navigate(projectPath(project), { state: { say } })
   }
   return (text: string, files: string[] = []) => void ask(text, { files, queries, go, hand, tool: pick() })
