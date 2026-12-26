@@ -366,8 +366,9 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += ["--append-system-prompt", note]
     if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
-    if not report and off:
-        head += ["--disallowedTools", _denied(folder, off)]
+    refused = [*([mainchat.TIMERS] if main else []), *([_denied(folder, off)] if off and not report else [])]
+    if refused:
+        head += ["--disallowedTools", ",".join(filter(None, refused))]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
         if Path(a).parent.parent == PASTED:

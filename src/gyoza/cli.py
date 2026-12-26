@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -101,6 +102,11 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
+    from . import mainchat
+
+    if any(w["next"] <= time.time() for w in mainchat.wakes()):
+        subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
     names = agents.due()
     if not names:
         print("No agent is due.")
@@ -740,6 +746,11 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"Could not save the image: {e}", file=sys.stderr)
             return 1
+        return 0
+    if argv == ["wake"]:
+        from . import mainchat
+
+        mainchat.wake()
         return 0
     if argv == ["ask-tools"]:
         from . import ask, mainchat
