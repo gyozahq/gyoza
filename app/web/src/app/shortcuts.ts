@@ -37,7 +37,7 @@ export const ACTIONS: Action[] = [
   { id: "accessMenu", title: "Access menu", chord: chord("KeyA", "a", { meta: true, shift: true }) },
   { id: "voice", title: "Voice input", about: "Press to talk, press again to stop.", chord: chord("KeyS", "s", { meta: true, shift: true }) },
   { id: "newThread", title: "New thread", chord: chord("KeyN", "n", { meta: true }) },
-  { id: "ask", title: "Ask Gyoza", about: "On any page. Selected text comes along.", chord: chord("KeyI", "i", { meta: true }) },
+  { id: "ask", title: "Ask Gyoza", about: "Goes to the box on Home.", chord: chord("KeyI", "i", { meta: true }) },
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },

@@ -25,6 +25,35 @@ def _refresh(folder: Path, plan: str) -> str:
     return ""
 
 
+def _lead_chat(a) -> int:
+    """One message in a project's ongoing chat with its lead. The chat is kept on the lead."""
+    import io
+
+    from . import agents, chat
+
+    if a.tool == "grok":
+        raise SystemExit("A project's chat needs Claude Code or Codex.")
+    project = os.path.abspath(os.path.expanduser(a.folder))
+    name = agents.lead_of(project, a.tool)
+
+    class Keep(io.TextIOBase):
+        def write(self, s: str) -> int:
+            sys.stdout.write(s)
+            for line in s.splitlines():
+                e = json.loads(line) if line.startswith("{") else {}
+                if e.get("t") == "done" and e.get("chat"):
+                    agents.update(name, chat=e["chat"])
+                elif e.get("t") == "session" and e.get("id"):
+                    agents.update(name, session=e["id"], tool=a.tool)
+            return len(s)
+
+        def flush(self) -> None:
+            sys.stdout.flush()
+
+    return chat.send(a.tool, str(agents.root() / name / "workspace"), a.text, a.resume, out=Keep(), model=a.model,
+                     attach=a.attach, ticket=False, asked=True, project=project)
+
+
 def agent(argv: list[str]) -> int:
     from . import agents
 
@@ -541,6 +570,12 @@ def main(argv: list[str] | None = None) -> int:
                 if t["status"] != "done":
                     print(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |"))
             return 0
+        if sub == "go" and rest:
+            from . import lead
+
+            say = next((x[6:] for x in rest if x.startswith("--say=")), "")
+            print(json.dumps(lead.go([x for x in rest if not x.startswith("--say=")], say)))
+            return 0
         if sub in ("share", "sync", "people") and rest:
             from . import shared
 
@@ -553,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | go <id> ... [--say=<text>] | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -641,7 +676,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(do()))
         return 0
     if argv[:2] == ["project", "add"] and len(argv) == 3:
-        print(json.dumps({"path": str(add_project(argv[2]))}))
+        from . import agents
+
+        path = str(add_project(argv[2]))
+        agents.lead_of(path)
+        print(json.dumps({"path": path}))
         return 0
     if argv == ["attach-image"]:
         from . import chat
@@ -675,7 +714,10 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
+        c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         a = c.parse_args(argv[1:])
+        if a.lead:
+            return _lead_chat(a)
         if a.ask and a.tool == "grok":
             c.error("--ask requires Claude Code or Codex")
         if a.fork and not a.resume:

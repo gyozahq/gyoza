@@ -13,7 +13,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
 export function AgentsPage() {
-  const agents = useAgents()
+  const all = useAgents()
+  // A project's lead is that project's chat, not an agent of its own to list.
+  const agents = { ...all, data: all.data?.filter((a) => !a.project) }
   return (
     <Page title="Agents" about="Each one keeps at a job on a schedule, on your own plan." action={<NewAgentDialog />}>
       {agents.isPending && <div className="flex flex-col gap-2">{[0, 1, 2].map((n) => <Skeleton key={n} className="h-20 rounded-xl" />)}</div>}

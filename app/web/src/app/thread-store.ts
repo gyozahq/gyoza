@@ -26,6 +26,7 @@ type State = {
   chat: string // the saved chat's id
   lastSent: string // the last message sent from this box, for Up in an empty box
   forkFrom: string // the thread this one is copied from, until the first message starts the new session
+  lead?: boolean // a project's ongoing chat with its lead
 }
 type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
 
@@ -145,7 +146,7 @@ async function turn(e: Entry, message: Message) {
     turns: [...e.state.turns, { time: new Date(from).toISOString(), request: text, cwd: folder, steps: [], files }],
   })
   try {
-    if (!e.state.session && message.own && !isCopy(folder)) {
+    if (!e.state.session && message.own && !e.state.lead && !isCopy(folder)) {
       try {
         const copy = await gyoza.copy(folder, text.slice(0, 40), message.from)
         folder = copy.path
@@ -164,7 +165,7 @@ async function turn(e: Entry, message: Message) {
       if (ticket?.status === "done") ticket = undefined
       if (ticket) await gyoza.setTicket(ticket.id, { status: "doing", agent: tool, note: "" }).catch(problem)
     }
-    const snapshot = await gyoza.checkpoint(folder).catch(() => ({ id: "" }))
+    const snapshot = e.state.lead ? { id: "" } : await gyoza.checkpoint(folder).catch(() => ({ id: "" }))
     if (snapshot.id) set(e, { marks: [...e.state.marks, { at: from, text, id: snapshot.id, folder }] })
 
     const resume = e.state.session
@@ -172,9 +173,10 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, off: message.off ?? [] }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, lead: e.state.lead, off: message.off ?? [] }, (event) => {
         if (event.t === "text" || event.t === "think" || event.t === "tool" || event.t === "output") {
           change((t) => ({ ...t, steps: place([...t.steps], event) }))
+          if (e.state.lead && event.t === "output") void e.queries?.invalidateQueries({ queryKey: ["tickets"] })
         }
         else if (event.t === "setup") note(event.text)
         else if (event.t === "knowledge") {
@@ -204,7 +206,7 @@ async function turn(e: Entry, message: Message) {
   change((t) => ({ ...t, ms }))
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
   set(e, { run: "", stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
-  for (const name of ["projects", "limits", "thread", "tickets"]) void e.queries?.invalidateQueries({ queryKey: [name] })
+  for (const name of ["projects", "limits", "thread", "tickets", "agents"]) void e.queries?.invalidateQueries({ queryKey: [name] })
   return limited
 }
 

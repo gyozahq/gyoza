@@ -43,6 +43,7 @@ files as one that is running, stopped with work, waiting for review, or one you 
 finished work before starting work that overlaps it. Before you file, check the open tickets: if one covers the
 same problem or the same code, extend it instead.
 A ticket whose note starts "Your check:" waits for the person. Do not review or run it unless they ask.
+A ticket whose note starts "Next:" was started by the person: run it as soon as a slot is free.
 Finish work before starting more. Answer the person's new messages in the note and act on them.
 A ticket's review notes reach its next run on their own, so do not copy them into "say".
 Reply with JSON only: {"note": "one line on where things stand", "actions": [...]}"""
@@ -71,6 +72,8 @@ KINDS = """Put each one in the right list:
 "later" (try later): an extra, such as a second tool, another account, a microphone or how a screen looks. You can't
 open a page in a browser here, so check a screen's code and build and leave its look for later. This does not hold the merge."""
 HELD = "Your check: "  # starts the note of a ticket that waits for the person
+PLANNED = "Planned: "  # in a plan the person has not started
+NEXT = "Next: "  # started by the person, waiting for a free slot; the rest of the note goes to its agent
 
 
 def alive(t: dict) -> bool:
@@ -129,6 +132,27 @@ def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
 
 def _think(plan: str, prompt: str, cwd: Path, model: str) -> str:
     return agents._lead(plan, f"{LEAD}\n{agents.TALK}", prompt, cwd, model)
+
+
+def go(ids: list[str], say: str = "", spawn=_spawn) -> list[str]:
+    """Starts, continues or sends back tickets at the person's word, up to the project's run limit.
+    The rest wait their turn, and the lead starts them."""
+    out = []
+    for tid in ids:
+        t = next((x for x in tickets.all_tickets() if x["id"] == tid), None)
+        if not t or t["status"] == "done" or alive(t):
+            out.append(f"{tid}: {'no such ticket' if not t else 'already done' if t['status'] == 'done' else 'already running'}")
+            continue
+        runs = agents.load(agents.lead_of(t["project"])).get("runs", RUNS)
+        tool = _tool(t["agent"] or "claude")
+        if not tool or sum(alive(x) for x in tickets.all_tickets()) >= runs:
+            tickets.update(tid, status="todo", note=(NEXT + say)[:600])
+            out.append(f"{tid}: waits for {'a plan limit to reset' if not tool else 'a free slot'}")
+            continue
+        tickets.begin(tid)
+        spawn(tid, tool, say)
+        out.append(f"{tid}: started on {tool.title()}")
+    return out
 
 
 def _dirty(copy: str) -> bool:
@@ -298,6 +322,11 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
         prs = []
     covered = {p["ticket"] for p in prs}
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
+    # A lead made on its own costs nothing while there is nothing to do.
+    busy = any(t["status"] != "done" and not t.get("note", "").startswith((HELD, PLANNED))
+               and (t["status"] != "todo" or t.get("note", "").startswith(NEXT)) for t in queue)
+    if cfg.get("auto") and not (said or busy or (prs and cfg.get("push"))):
+        return {"note": "Nothing to do.", "tasks": []}
     lines = []
     for t in queue:
         if t["status"] == "done":
@@ -346,26 +375,32 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn) -> dict:
                 log(f"Run {t['id']}", "waiting", f"Waits for {a['after']} to merge.", start)
                 return
             now = queued[t["id"]]
+            waiting = now.get("note", "")
+            # A lead made on its own never starts work the person has not started.
+            if cfg.get("auto") and now["status"] == "todo" and not now["copy"] and not waiting.startswith(NEXT):
+                return
+            say = a.get("say") or (waiting[len(NEXT):] if waiting.startswith(NEXT) else "")
             tool = _tool(a.get("tool") or now["agent"] or "claude")
             if now["status"] == "done" or alive(now):
                 return
             if not tool or sum(alive(x) for x in tickets.all_tickets()) >= runs:
                 why = "Both plans are at their limit." if not tool else f"{runs} runs are already going."
-                tickets.update(t["id"], note=f"Waiting: {a.get('say') or why}"[:600])
+                if not waiting.startswith(NEXT):
+                    tickets.update(t["id"], note=f"Waiting: {say or why}"[:600])
                 log(f"Run {t['id']}", "waiting", why, start)
                 return
             agents.update(name, doing=f"Starting {t['id']}")
             model = tickets.model_for(now, tool)
             tickets.begin(t["id"])
             started.add(t["id"])
-            spawn(t["id"], tool, a.get("say", ""))
-            log(f"Started {t['id']} on {tool.title()} {model}".strip(), "running", a.get("say", "") or t["title"], start, t["id"])
+            spawn(t["id"], tool, say)
+            log(f"Started {t['id']} on {tool.title()} {model}".strip(), "running", say or t["title"], start, t["id"])
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed action does not stop the others
             failed("run", t["id"], e, start)
 
     for a in todo:
         do, t, start = a["do"], known.get(a.get("ticket", "")), time.time()
-        if t and do in ("review", "run") and t["id"] in covered:
+        if t and do in ("review", "run") and (t["id"] in covered or t.get("note", "").startswith(PLANNED)):
             continue
         if t and do in ("review", "run") and t.get("note", "").startswith(HELD) and not said:
             continue  # waits for the person

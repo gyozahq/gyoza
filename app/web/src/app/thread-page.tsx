@@ -30,7 +30,7 @@ import { chatTitle, gyoza, isCopy, isLive, type Chat, type Tool } from "@/lib/gy
 import { cn } from "@/lib/utils"
 
 /** What a turn was started by: a person's words, or the harness itself. */
-function Request({ text, files = [] }: { text: string; files?: string[] }) {
+export function Request({ text, files = [] }: { text: string; files?: string[] }) {
   if (/^<(task-notification|system-reminder)/.test(text.trim())) {
     return (
       <Marker>

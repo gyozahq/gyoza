@@ -39,11 +39,10 @@ export function whereName(scope: string) {
 
 export type TreeFile = {
   key: string; scope: string; path: string; content: string; lines: number; name: string; about: string; kind: Kind
-  status?: "production" | "untested"; loads?: Loads
+  status?: "production" | "untested"; loads?: Loads; chats: string[]
 }
 
-const KINDS = ["Goals", "Domains", "Skills", "Other files"] as const
-export type Kind = (typeof KINDS)[number]
+export type Kind = "Goals" | "Domains" | "Skills" | "Other files"
 
 const kindOf = (path: string): Kind =>
   path === "goals.md" ? "Goals" : path.startsWith("domain/") ? "Domains" : path.startsWith("skills/") ? "Skills" : "Other files"
@@ -60,7 +59,7 @@ function treeFile(level: Level, file: KnowledgeFile): TreeFile {
   return {
     key: `${level.scope}/${file.path}`, scope: level.scope, path: file.path, content: file.content,
     name: nameOf(file.path), kind: kindOf(file.path), about: (fields?.description || first).replace(/^["']|["']$/g, "").replace(/^Covers: (.)/, (_, c: string) => c.toUpperCase()),
-    lines: file.lines ?? (file.content ? file.content.split("\n").length : 0), status: file.status, loads: file.loads,
+    lines: file.lines ?? (file.content ? file.content.split("\n").length : 0), status: file.status, loads: file.loads, chats: file.chats ?? [],
   }
 }
 
@@ -68,8 +67,22 @@ function treeFile(level: Level, file: KnowledgeFile): TreeFile {
 export const filesIn = (levels: Level[]): TreeFile[] =>
   levels.flatMap((l) => l.files.filter((f) => !f.path.startsWith("proposals/")).map((f) => treeFile(l, f)))
 
-export const byKind = (files: TreeFile[]) =>
-  KINDS.map((kind) => ({ kind, files: files.filter((f) => f.kind === kind).sort((a, b) => a.name.localeCompare(b.name)) })).filter((g) => g.files.length)
+export type Folder = { name: string; folders: Folder[]; files: TreeFile[] }
+
+/** The files in the folders their paths name. */
+export function inFolders(files: TreeFile[]) {
+  const root: Folder = { name: "", folders: [], files: [] }
+  for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+    let at = root
+    for (const name of file.path.split("/").slice(0, -1)) {
+      let next = at.folders.find((f) => f.name === name)
+      if (!next) at.folders.push(next = { name, folders: [], files: [] })
+      at = next
+    }
+    at.files.push(file)
+  }
+  return root
+}
 
 export const findFile = (levels: Level[], scope: string, path: string) => filesIn(levels).find((f) => f.scope === scope && f.path === path)
 

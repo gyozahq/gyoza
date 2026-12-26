@@ -276,7 +276,7 @@ def loads() -> dict:
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
-            off: list[str] | None = None) -> list[str]:
+            off: list[str] | None = None, project: str = "") -> list[str]:
     """The CLI call for one message, at the thread's access level; nothing asks for approval mid-run.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome, in its auto mode so risky actions are still checked. `asked` is a message
@@ -294,12 +294,13 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--fork-session"] if resume and fork else []),
                 *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     if asked and tool == "claude":
-        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-chrome", *ask.flags(tool),
+        pasted = [x for a in attach if Path(a).parent.parent == PASTED for x in ("--add-dir", str(Path(a).parent))]
+        return ["claude", "-p", text, "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-chrome", *ask.flags(tool, project), *pasted,
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
         codex_box = "read-only" if asked else codex_box
-        head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool) if asked else []), "-s", codex_box, "-C", folder]
+        head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool, project) if asked else []), "-s", codex_box, "-C", folder]
         if report:
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         if off and not asked and not report:
@@ -734,7 +735,7 @@ def on_stop() -> None:
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
-         fork: bool = False, off: list[str] | None = None) -> int:
+         fork: bool = False, off: list[str] | None = None, project: str = "") -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
     from . import git, tickets
@@ -765,7 +766,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     reply = ""
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
-    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork, off)
+    cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork, off, project)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
