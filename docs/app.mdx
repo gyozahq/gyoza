@@ -12,21 +12,17 @@ Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, 
 
 Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
 
-## Cut the screen
+## Split the screen
 
-Press `⌘D` to cut the current pane to the right, or `⌘⇧D` to cut it down. The **+** in a pane’s top bar does the same as `⌘D`. Cutting works from any page. From Home or another page, it opens the screen of the project the page is about, or the project picked on Home.
+Every pane’s top bar has one **Split screen** button. Its menu has **Split right** (`⌘D`), **Split down** (`⌘⇧D`), **Fill** (`⌘⌥Enter`) and **Close** (`⌘⌥W`). The keys also work from Home and other pages: they open the screen of the project the page is about, or the project picked on Home.
 
-The new half asks what goes there. Pick with the arrows and `Enter`, type to filter, or press `Esc` to close it. The list has:
+The new half shows large choices: **Terminal** (Mac app only), one for each installed agent (Claude, Codex, Grok Build), **Changes** and **Files**. Under them are up to five recent threads, then persistent agents and saved layouts. Press `Esc` to close the half.
 
-- **Terminal**, in the Mac app only.
-- A new chat for each installed agent: Claude Code, Codex or Grok Build.
-- **Changes** and **Files**.
-- Recent threads and persistent agents.
-- Saved layouts. Type a name and pick **Save layout** to keep the current one.
+Typing in Search matches the starts of words, best match first. To keep the current layout, split a screen that has at least two panes, type a name that matches nothing and pick **Save layout**.
 
 The first row names the project the new pane opens in. Pick it to choose another, so two projects can sit side by side. Each pane’s top bar then shows its project.
 
-Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, double-click the title to fill the work area or restore it, and click **×** to close. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
+Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
 
 Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
 
@@ -90,6 +86,9 @@ Ask about everything, or say what to do: "What is every agent doing?", "What do 
 - **Run this plan** after a Plan reply switches to Edit files.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked in Home, the sidebar and the thread lists. Opening it clears the mark.
 - A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed.
+- A run that stopped at a plan limit is **Waiting**, not **Failed**.
+- A ticket's thread stops asking for you once the ticket is done or has been run again.
+- A Claude chat that Codex imported is listed once: the side you carried on, or the original. If you carried on both, both are listed.
 - A notification says when a thread finishes, fails, or needs an answer while you are elsewhere. Clicking it opens that thread. Settings can silence each of those notices.
 
 ## Changes panel

@@ -6,20 +6,23 @@ import { AgentMark, ToolLogo } from "@/app/marks"
 import { usePaneFocus } from "@/app/pane-focus"
 import { useEscape } from "@/app/shortcuts"
 import { update } from "@/app/thread-store"
-import { Command, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { chatTitle, desktop, type Tool } from "@/lib/gyoza"
+import { rank } from "@/lib/find"
 import type { Pane, Tree } from "@/lib/layout"
 
 type Row = { value: string; label: string; icon: React.ReactNode; note?: string; run: () => void }
 
-/** The new half of a cut: one box and one short list of what can go there. */
-export function PanePicker({ pane, layouts, pick, restore, save, close }: {
+/** The new half of a cut: a few large choices, then recent threads. Typing turns it into one ranked list. */
+export function PanePicker({ pane, layouts, pick, restore, save, close, several }: {
   pane: Extract<Pane, { kind: "empty" }>
   layouts: Record<string, Tree>
   pick: (pane: Pane) => void
   restore: (tree: Tree) => void
   save: (name: string) => void
   close: () => void
+  /** The screen holds more than one pane besides this one, so it is worth saving. */
+  several: boolean
 }) {
   const active = usePaneFocus()
   const projects = useProjects()
@@ -29,7 +32,7 @@ export function PanePicker({ pane, layouts, pick, restore, save, close }: {
   const [choosing, choose] = useState(false)
   const [text, setText] = useState("")
   const [at, setAt] = useState("")
-  const query = text.trim().toLowerCase()
+  const query = text.trim()
   const type = (next: string) => { setText(next); setAt("") }
   const swap = (on: boolean) => { choose(on); type("") }
   useEscape(active, () => (choosing ? swap(false) : close()))
@@ -39,10 +42,11 @@ export function PanePicker({ pane, layouts, pick, restore, save, close }: {
   const here = all.find((p) => p.path === folder || p.chats.some((c) => c.cwd === folder))?.name
     ?? folder.split("/").pop() ?? ""
   const id = () => crypto.randomUUID()
-  const has = (row: Row) => `${row.label} ${row.note ?? ""}`.toLowerCase().includes(query)
+  const best = (rows: Row[]) => rows.map((row) => ({ row, at: rank(query, row.label, row.note) }))
+    .filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.row)
 
   const chat = (tool: Tool, name: string): Row => ({
-    value: "new:" + tool, label: `New ${name} chat`, icon: <ToolLogo tool={tool} />,
+    value: "new:" + tool, label: name, icon: <ToolLogo tool={tool} />,
     run: () => {
       const draft = "new:" + id()
       update(draft, { settings: { tool } })
@@ -67,36 +71,57 @@ export function PanePicker({ pane, layouts, pick, restore, save, close }: {
   const saved: Row[] = Object.entries(layouts).map(([title, tree]) => ({
     value: "layout:" + title, label: title, note: "saved layout", icon: <LayoutPanelLeftIcon />, run: () => restore(tree),
   }))
-  const title = text.trim()
-  const keep: Row[] = title ? [{
-    value: "save", label: `${Object.hasOwn(layouts, title) ? "Update" : "Save"} layout “${title}”`, icon: <SaveIcon />,
-    run: () => { save(title); type("") },
+  // Saving is offered only for text that finds nothing.
+  const found = query ? best([...things, ...best(threads).slice(0, 12), ...persistent, ...saved]) : []
+  const keep: Row[] = query && !found.length && several ? [{
+    value: "save", label: `Save layout “${query}”`, icon: <SaveIcon />, run: () => { save(query); type("") },
   }] : []
-  const rows = choosing
-    ? all.filter((p) => p.name.toLowerCase().includes(query)).map((p): Row => ({
-      value: p.path, label: p.name, icon: <FolderIcon />, run: () => { setFolder(p.path); swap(false) },
-    }))
-    : [...things.filter(has), ...threads.filter(has).slice(0, query ? 12 : 5), ...persistent.filter(has), ...saved.filter(has), ...keep]
+  const groups = [
+    { heading: "Recent threads", rows: threads.slice(0, 5) },
+    { heading: "Agents", rows: persistent },
+    { heading: "Saved layouts", rows: saved },
+  ].filter((g) => g.rows.length)
+  const projectRows = choosing ? best(all.map((p): Row => ({
+    value: p.path, label: p.name, icon: <FolderIcon />, run: () => { setFolder(p.path); swap(false) },
+  }))) : []
+  const list = choosing ? projectRows : query ? [...found, ...keep] : []
+  const searching = choosing || !!query
+  const first = searching ? list[0] : things[0]
+  const item = (row: Row) => (
+    <CommandItem key={row.value} value={row.value} onSelect={row.run}>
+      {row.icon} <span className="truncate">{row.label}</span>
+      {row.note && <CommandShortcut className="shrink-0 tracking-normal">{row.note}</CommandShortcut>}
+    </CommandItem>
+  )
 
   return (
     <div className="mx-auto flex h-full w-full max-w-md flex-col px-3 pb-3">
       {/* A fresh list per step, so the first real choice is the selected one. */}
-      <Command key={String(choosing)} shouldFilter={false} value={at || rows[0]?.value || ""} onValueChange={setAt} className="bg-transparent">
+      <Command key={String(choosing)} shouldFilter={false} value={at || first?.value || ""} onValueChange={setAt} className="bg-transparent">
         <CommandInput autoFocus={active} value={text} onValueChange={type}
-          aria-label={choosing ? "Choose a project" : "What goes here"} placeholder={choosing ? "Which project?" : "What goes here?"} />
+          aria-label={choosing ? "Choose a project" : "Search"} placeholder={choosing ? "Which project?" : "Search"} />
         <CommandList className="max-h-none min-h-0 flex-1">
-          {!choosing && !query && (
-            <CommandItem value="project" onSelect={() => swap(true)} className="text-muted-foreground">
-              <FolderIcon /> In {here}<CommandShortcut>change</CommandShortcut>
-            </CommandItem>
+          {searching ? (
+            <>
+              {list.map(item)}
+              {!list.length && <p className="p-3 text-sm text-muted-foreground">Nothing found.</p>}
+            </>
+          ) : (
+            <>
+              <CommandItem value="project" onSelect={() => swap(true)} className="text-muted-foreground">
+                <FolderIcon /> In {here}<CommandShortcut>change</CommandShortcut>
+              </CommandItem>
+              <div className="grid grid-cols-3 gap-2 p-1">
+                {things.map((row) => (
+                  <CommandItem key={row.value} value={row.value} onSelect={row.run}
+                    className="min-w-0 flex-col justify-center gap-2 rounded-xl! border px-1 py-4 text-center [&>[aria-label]]:size-6! [&>svg]:size-6! [&>svg:last-child]:hidden">
+                    {row.icon}<span className="max-w-full truncate">{row.label}</span>
+                  </CommandItem>
+                ))}
+              </div>
+              {groups.map((g) => <CommandGroup key={g.heading} heading={g.heading}>{g.rows.map(item)}</CommandGroup>)}
+            </>
           )}
-          {rows.map((row) => (
-            <CommandItem key={row.value} value={row.value} onSelect={row.run}>
-              {row.icon} <span className="truncate">{row.label}</span>
-              {row.note && <CommandShortcut className="shrink-0 tracking-normal">{row.note}</CommandShortcut>}
-            </CommandItem>
-          ))}
-          {!rows.length && <p className="p-3 text-sm text-muted-foreground">Nothing found.</p>}
         </CommandList>
       </Command>
     </div>
