@@ -268,7 +268,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("gyoza-tickets-{}", std::process::id()));
         let file = home.join(".gyoza/tickets.json");
         fs::create_dir_all(home.join(".gyoza")).unwrap();
-        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "review": "Add the year.", "later": 7}]}"#).unwrap();
+        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "review": "Add the year.", "unrun": "Open Settings.", "later": 7}]}"#).unwrap();
         let python = |code: &str| {
             let mut c = Command::new("python3");
             c.args(["-c", &format!("import json; from gyoza import tickets as t; {code}")])
@@ -295,6 +295,7 @@ mod tests {
         assert!(python("t.end('APP-1', ok=True)").status().unwrap().success());
         let next = tickets.begin("APP-1", |_, _| Err("it already has a copy".into())).unwrap();
         assert_eq!(next.prompt, "APP-1: Old");
+        assert_eq!(next.ticket.other("unrun"), "Open Settings.");
         assert!(tickets.set("APP-1", Fields { status: Some("lost".into()), ..Fields::default() }).is_err());
         tickets.merged(&copy).unwrap();
 

@@ -362,7 +362,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     def message(text):
         return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
 
-    need = "Not done: no panes are usable yet.\nPlease provide a sample file."
+    need = "Not done: I could not run the tests because the code does not compile yet.\nChecks not run: Open Settings."
     agent("codex", stopped[0], message(need), {"type": "turn.completed"}, work="echo partial > title.txt")
     events, t, asked = run("codex")
     assert "Use the sample title." in asked
@@ -375,28 +375,30 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
 
     git._git(repo, "config", "user.name", "t")
     git._git(repo, "config", "user.email", "t@t")
-    gap = "The title is implemented and tests pass, but I cannot check the screen. Open Settings."
-    agent("codex", stopped[0], message("Not done: " + gap), {"type": "turn.completed"},
+    gap = "Open Settings. " + "Check the title. " * 36 + "Try the narrow layout."
+    agent("codex", stopped[0], message("Finished. 31 passed, 0 failed.\nChecks not run: " + gap), {"type": "turn.completed"},
           work="echo ready > title.txt")
     events, t, asked = run("codex", "Sample provided")
     assert "Use the sample title." in asked and "Checks not run:" in asked
     assert events[-1]["ok"] and not t["runs"][-1]["failed"] and t["status"] == "review"
     assert git._git(copy, "show", "HEAD:title.txt") == "ready" and not git._git(copy, "status", "--porcelain")
-    assert t["note"] == "Checks not run: " + gap and gap in lead._made(t)
+    assert t["note"] == ("Checks not run: " + gap)[:600] and gap in lead._made(t)
 
     agent("codex", stopped[0], message(need), message("Finished."), {"type": "turn.completed"},
           work="echo finished > title.txt")
     _, t, asked = run("codex", "Finish the title")
     assert "Use the sample title." not in asked
     assert "resume\ncx\n" in asked and "Do not commit" in asked
-    assert t["status"] == "review" and not t["note"] and t["copy"] == str(copy)
+    assert t["status"] == "review" and t["copy"] == str(copy)
+    assert t["note"] == ("Checks not run: " + gap)[:600] and gap in lead._made(t)
     assert not git._git(copy, "status", "--porcelain")
     assert git._git(copy, "show", "HEAD:title.txt") == "finished"
     assert git._git(copy, "log", "-1", "--format=%s") == "Fix the title (APP-1)"
     assert git._git(repo, "log", "-1", "--format=%s") == "init"
 
+    tickets.update("APP-1", review="Use blue")
     agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
-    _, t, asked = run("claude", "Use blue")
+    _, t, asked = run("claude")
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked

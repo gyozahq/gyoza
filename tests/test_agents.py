@@ -185,7 +185,9 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     run("commit", "-qm", "init", "--allow-empty")
     for title in ("Finished", "Next", "Later"):
         tickets.add(str(repo), title)
-    copy = Path(tickets.begin("APP-1")["copy"])
+    ticket = tickets.begin("APP-1")
+    copy = Path(ticket["copy"])
+    assert not tickets.finish(ticket, "Checks not run: Open Settings", "edit")
     (copy / "done.txt").write_text("work, not committed\n")
     tickets.update("APP-1", status="review", agent="claude")
     assert cli.main(["agent", "new", "app-lead", "--project", str(repo), "--runs", "1"]) == 0
@@ -207,6 +209,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
     held = tickets.all_tickets()[0]
     assert len(asked) == 1 and "No file changed" not in asked[0]
+    assert "Open Settings" in asked[0] and "unrun" not in held
     assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and not (repo / "done.txt").exists()
     agents._write("app-lead", {"kind": "person", "text": "Settings works. Review APP-1 again."})
 

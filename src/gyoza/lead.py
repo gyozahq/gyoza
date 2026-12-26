@@ -166,8 +166,8 @@ def _made(t: dict) -> str:
     text = f"What its agent said last:\n{said}" if said else ""
     if t.get("review_answered"):
         text += f"\n\nVerify the fixes requested by the last review:\n{t['review']}"
-    if t.get("note", "").startswith(tickets.UNRUN):
-        text += f"\n\nTry these checks and sort any you still cannot run into person or later:\n{t['note']}"
+    if t.get("unrun"):
+        text += f"\n\nTry these checks and sort any you still cannot run into person or later:\n{t['unrun']}"
     if _files(t):
         return text
     rows = [f"{x['id']} [{x['status']}] {x['title']}"
@@ -465,12 +465,12 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
                 later.remove((a, t))
                 run(a, t)
 
-    def reviewed(t: dict, outcome, start: float) -> None:
+    def reviewed(t: dict, outcome, start: float, *, ran_review: bool = True) -> None:
         """Takes one review to its end: merged, or back to its agent."""
         try:
             status, text, notes = outcome()
             log(f"Review {t['id']}: {t['title']}", status, text, start)
-            if status != "failed":  # the whole notes stay on the ticket, for whenever its next run is
+            if status != "failed" and (ran_review or notes):
                 tickets.update(t["id"], review=notes)
             if notes:
                 run({"ticket": t["id"], "tool": t["agent"]}, t)
@@ -495,7 +495,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
                 try:
                     head, stuck = _ready(t)
                     if stuck:
-                        reviewed(t, lambda: stuck, start)
+                        reviewed(t, lambda: stuck, start, ran_review=False)
                         continue
                     prompt = REVIEW.format(flow="", id=t["id"], base=git.base(t["copy"]), ticket=tickets.prompt(t), made=_made(t),
                                            kinds=KINDS)
