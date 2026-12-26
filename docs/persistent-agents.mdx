@@ -52,7 +52,7 @@ A lead made by the app only works on tickets you have started, and asks no model
 
 A turn reads the queue and your [conversation](#messages). The model then picks:
 
-1. **Review** up to 2 finished tickets, side by side if they changed different files. For each, the lead commits any remaining edits and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. Each retry gets the full notes until a run succeeds, including after a plan limit. The next reviewer sees the notes to verify the fixes. Later runs get only new requests. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
+1. **Review** up to 2 finished tickets, side by side if they changed different files. For each, the lead commits any remaining edits and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. Each retry gets the full notes until an editing run succeeds. A plan-only reply or a plan limit leaves the notes for the next run. The next reviewer sees the notes to verify the fixes. Later runs get only new requests. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
 
    The reviewer also tries checks the ticket’s agent couldn’t run. The reviewer sorts any checks still out of reach into two lists.
    - **Must check**: the project's tests, or the main thing the ticket promises, could not be run. The ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead.

@@ -1079,6 +1079,7 @@ async function ticketPage(id) {
 
 // Sends one message. In a ticket's copy the ticket follows the run: doing, then how the run ended.
 async function runTurn(tool, folder, text, resume, box, f, fork) {
+  const access = f.thread.pick.access;
   const turn = stream(tool, folder, text, resume, box, f, fork);
   if (!isCopy(folder)) return turn;
   const problem = (x) => box.insertAdjacentHTML("beforeend", `<div class="err">The ticket was not updated: ${esc(x)}</div>`);
@@ -1087,7 +1088,7 @@ async function runTurn(tool, folder, text, resume, box, f, fork) {
     const t = await tk("list", { folder: "" }).then((l) => l.find((x) => x.copy === folder && x.status !== "done")).catch(problem);
     if (t) await tk("set", { id: t.id, fields: { status: "doing", agent: tool, note: "" } }).catch(problem);
     const e = await turn;
-    if (t) await json(["tickets", "end", t.id, `ok=${e.ok === false ? "" : 1}`, `agent=${tool}`, `chat=${e.chat || ""}`, `limit=${e.limit || ""}`]).catch(problem);
+    if (t) await json(["tickets", "end", t.id, `access=${access}`, `ok=${e.ok === false ? "" : 1}`, `agent=${tool}`, `chat=${e.chat || ""}`, `limit=${e.limit || ""}`]).catch(problem);
     return e;
   } finally { liveCopies.delete(folder); $("tickets")?.redraw?.(); }
 }

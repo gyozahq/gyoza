@@ -278,8 +278,8 @@ export const gyoza = {
   /** A snapshot of the folder's files; the id is empty outside a repo. */
   checkpoint: (folder: string) => run<{ id: string }>("git", "checkpoint", folder),
   rewind: (folder: string, id: string) => run<{ restored: number; removed: number }>("git", "rewind", folder, id),
-  endTicket: (id: string, o: { ok: boolean; tool: Tool; chat: string; limit: string }) =>
-    run("tickets", "end", id, `ok=${o.ok ? 1 : ""}`, `agent=${o.tool}`, `chat=${o.chat}`, `limit=${o.limit}`),
+  endTicket: (id: string, o: { ok: boolean; tool: Tool; access: string; chat: string; limit: string }) =>
+    run("tickets", "end", id, `access=${o.access}`, `ok=${o.ok ? 1 : ""}`, `agent=${o.tool}`, `chat=${o.chat}`, `limit=${o.limit}`),
   image: (path: string) => run<{ src: string }>("view", "image", path),
   /** Saves a PNG given as base64 and returns where it is. */
   saveImage: async (data: string) =>

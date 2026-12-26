@@ -242,7 +242,8 @@ def finish(t: dict, reply: str, access: str) -> str:
     except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
         return f"Your check: Could not commit the ticket copy. {e}"
     marker = re.search(r"(?im)^[ \t*#_-]*Checks not run[*_ ]*:", reply)
-    if marker and (checks := reply[marker.end():].strip("* \n")):
+    checks = reply[marker.end():].strip("* \n") if marker else ""
+    if checks and checks.casefold().rstrip(".") != "none":
         # The app clears the visible note on a follow-up. Keep the full steps until review.
         with _change() as d:
             current = _find(d, t["id"])
@@ -251,7 +252,8 @@ def finish(t: dict, reply: str, access: str) -> str:
     return ""
 
 
-def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
+def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "",
+        access: str = "edit") -> dict:
     """A stopped run keeps its copy and a note for the person."""
     with _change() as d:
         t = _find(d, tid)
@@ -262,7 +264,7 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             threads = _remember(t, agent, session or kept, chat or old["chat"])
         else:
             t["history"], t["threads"] = history(t), threads
-        if ok and t.get("review"):
+        if ok and access != "plan" and t.get("review"):
             t["review_answered"] = True
         note = t.get("note", "")
         if ok:
@@ -412,7 +414,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
                      without=without, background=background)
     last = stream.last
     ok = not code and last.get("ok", False)
-    end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""))
+    end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""), access=access)
     if ok or last.get("limit"):  # a quick failure waits for the lead's usual turn, so it can't loop
         from . import agents
 

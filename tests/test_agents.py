@@ -332,6 +332,10 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
         row = rows[int(endpoint[1:]) - 1]
         return dict(row, merged=merged(row))
 
+    tickets.update("APP-5", review="Include the full greeting.")
+    greeting = tickets.begin("APP-5")
+    assert not tickets.finish(greeting, "Checks not run: Hear the greeting", "edit")
+    tickets.end("APP-5", ok=True)
     monkeypatch.setattr(pulls, "_repo", lambda folder, **kw: "test/app")
     monkeypatch.setattr(pulls, "_api", github)
     monkeypatch.setattr("builtins.input", lambda prompt: "n")
@@ -344,7 +348,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     plan = '{"actions":[{"do":"run","ticket":"APP-5"},{"do":"take","prs":[1,2,3]}]}'
     lead.turn("app-lead", lead=lambda *a: plan, spawn=lambda *a: pytest.fail("covered"))
     assert git._git(hub, "rev-parse", "main") == base
-    assert all(t["status"] == "todo" and not t["copy"] for t in tickets.all_tickets()[-3:])
+    assert all(t["status"] == "todo" and not t["copy"] for t in tickets.all_tickets()[-2:])
 
     resolved = []
 
@@ -364,7 +368,21 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     agents.update("app-lead", push=True)
     lead.turn("app-lead", lead=lambda *a: plan, reviewer=lambda *a: '{"ok":true,"ran":"checks passed"}')
     assert git._git(hub, "rev-parse", "main") == base and not Path(resolved[-1]).exists()
-    assert all(t["status"] == "todo" for t in tickets.all_tickets()[-3:])
+    assert tickets.all_tickets()[-3]["unrun"] == "Hear the greeting"
+    assert all(t["status"] == "todo" for t in tickets.all_tickets()[-2:])
+
+    # The joined review is the only review for a ticket covered by a pull request.
+    prompts = []
+    must = json.dumps(dict(ok=True, ran="check.py", flow="hello.py", person=["Hear the greeting"]))
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=lambda *a: prompts.append(a[2]) or must)
+    assert "Include the full greeting." in prompts[0] and "Hear the greeting" in prompts[0]
+    assert git._git(hub, "rev-parse", "main") == base
+    waiting = tickets.all_tickets()[-3]
+    assert waiting["note"] == "Your check: Hear the greeting" and "unrun" not in waiting
+    for t in tickets.all_tickets()[-3:]:
+        tickets.update(t["id"], note="")
+    assert not tickets.finish(greeting, "Checks not run: Check volume", "edit")
+    tickets.end("APP-5", ok=True)
     # A contributor updates the head during review. The old verdict cannot authorize that push.
     def moved(*args):
         verdict = review(*args)
@@ -374,6 +392,7 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     original = rows[0]["head"]["sha"]
     lead.turn("app-lead", lead=lambda *a: plan, reviewer=moved)
     assert "changed" in agents.log("app-lead")[-1]["result"]
+    assert tickets.all_tickets()[-3]["unrun"] == "Check volume"
     assert git._git(hub, "rev-parse", "main") == base
     rows[0]["head"]["sha"] = original
     # A key written while resolving a clash stops the joined push, and the merge stays on a local branch.
@@ -398,7 +417,8 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert all(t["status"] == "done" for t in tickets.all_tickets()[-3:])
     assert run("rev-parse", "HEAD").strip() == git._git(hub, "rev-parse", "main")
     assert git._git(hub, "show", "main:hello.py") == 'print("Hello Alice and Bob")'
-    assert len(resolved) == 4 and all(not Path(path).exists() for path in resolved)
+    assert "unrun" not in tickets.all_tickets()[-3]
+    assert len(resolved) == 5 and all(not Path(path).exists() for path in resolved)
 
     # A reviewed ticket with a key merges on this computer only; a clean one is pushed.
     password = "PASSWORD=" + "Summ3r.2024!"
