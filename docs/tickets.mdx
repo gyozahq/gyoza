@@ -7,48 +7,101 @@ stateDiagram-v2
   todo: To do
   [*] --> todo
   todo --> Doing: Start
-  Doing --> Review: finished, or changed something
-  Doing --> todo: failed, no changes
+  Doing --> Review: finished successfully
+  Doing --> todo: stopped or failed
   Review --> Doing: reply or run again
   Review --> Done: merge
 ```
 
 - Ids come from the folder name, like `APP-3`. You can set any state by hand.
-- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock.
-- A failed run leaves a note, such as a plan limit.
-- The page saves as you edit. A ticket with a thread opens the thread.
+- Stored in `~/.gyoza/tickets.json`, shared by app and command with a lock. If the file can't be read, you get an error and it is left as it is. A merge still goes through, and says the ticket was not marked done.
+- A stopped run returns to **To do** with a note, even if files changed. Its copy and thread stay available.
+- If only a check remains, the agent lists the steps under **Checks not run:**. Gyoza commits the work and counts the run as successful. The ticket shows up to 600 characters. Each follow-up adds its checks to the list. Writing `Checks not run: none` leaves the list unchanged. The full list follows the ticket through requested fixes and merge conflicts until the reviewer merges the work or holds it for you. The [reviewer](/persistent-agents) tries those steps and decides which checks must wait for you before merge and which you can try later.
+- A **Not done:** or **Blocked:** line stops the run even if the reply also lists checks. The ticket shows what the agent needs under **Your check**. The lead waits for you. Reply in the thread to continue.
+- The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.
+- A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run. If Codex fails without reporting usage, Gyoza reads the latest token totals from the saved chat and subtracts any usage from before the run.
+
+## Give and share
+
+- **Given to** names the person who has a ticket: anyone who has committed to the project or is already on a ticket. It is separate from the agent that runs it.
+- **Only you / Shared**, beside the Tickets title, shares the list with everyone who can open the repo. Nothing else to install or sign in to. Off until you turn it on, per project.
+- Shared: title, details, status, who has it, who wrote it. Kept on your Mac: threads, notes, folders, agents.
+- Changes go both ways every 30 seconds while the project is open, or with `gyoza tickets sync <folder>`. Two people can change one ticket at once: each field is merged, and if both rewrote the details, both texts are kept.
+- A project's lead never starts a ticket a teammate wrote. You read it and press Start.
+- It lives on the remote as `refs/gyoza/tickets`, outside your branches. On a public repo anyone can read it. To delete it: `git push origin :refs/gyoza/tickets`.
+
+## Delete
+
+Open a ticket, press **Delete** and confirm. You can also ask Gyoza's chat or a project's lead to delete it. It leaves every list and can't be brought back. Its threads and its copy of the project stay. A running ticket has to be stopped first. Deleting a shared ticket removes it for everyone at the next sync.
 
 ## Copy
 
-**Start** makes a worktree from the current commit, once. A project with `uv.lock` gets its packages installed.
+**Start** makes a worktree from the current commit, once. Ignored files listed in the repo's `.worktreeinclude` are copied in, and the project's copy setup command runs if one is set. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.
 
 ## Merge
 
-1. **Commit** in the Changes panel.
+1. Gyoza asks the agent to leave edits in the ticket copy. After a successful editing run, Gyoza commits pending changes on the ticket branch before review. A clean copy needs no commit. A commit error stops the run and leaves a note. Use **Commit** in the Changes panel for later edits.
 2. **Merge into the project.** Both sides must be clean. The copy and branch are removed.
 3. On conflict nothing changes. **Bring in the latest** merges into the copy; resolve there, then commit.
 
+A merge also stops if the copy started from commits the project's current branch doesn't have, such as an unfinished release branch, because they would come along. Merge that branch first, or check it out in the project and merge there. If the branch it started from is the current one and was rewritten (amended, rebased or reset), the message gives the `git rebase --onto` command to run in the copy. The lead holds such a ticket for you without reviewing it.
+
 **Open pull request** pushes the branch and uses `gh`. The ticket stays open.
+
+## Take in pull requests
+
+For a GitHub.com `origin`, sign in with `gh`. Use Git with `merge-tree --write-tree` support.
+
+```bash
+gyoza prs list .
+gyoza prs take . 12 14 17
+```
+
+The list shows each open pull request, its ticket and the files Git predicts will conflict with another pull request to the same branch. Gyoza looks for a unique open ticket ID in the branch or title, then the description, then an exact branch or title match. The CLI and lead skip covered tickets even if you leave the pull request open. If GitHub can't be checked, ticket starts wait.
+
+Choose numbers with the same base, or omit them for all open pull requests. Check the list before confirming, especially for forks, as the reviewer runs project code. Use `--yes` to skip the question and `--tool claude` to switch from Codex.
+
+Gyoza starts one temporary copy at the remote base. At each step it picks the head with the fewest conflicting files against the joined result, breaking ties by remaining clashes and then number. An agent resolves conflicts. A fresh reviewer sees the outstanding checks and previous review notes for each linked ticket. The reviewer must report passing project checks and the real flow on the final commit. A **Must check** stops the push and appears under **Your check** on every linked ticket in the batch. A failed or incomplete review stops the push and the temporary copy is removed.
+
+The push keeps each head in the branch history and requires direct push access. Gyoza waits for GitHub to confirm each merge before marking tickets done. A clean checkout still at the original base fast-forwards. Other checkouts stay as they were.
+
+## Private details
+
+Before a lead pushes, or `gyoza prs take` does, Gyoza reads the added lines and commit messages that the push would add, and looks for:
+
+- keys and tokens,
+- your home folder path,
+- the email in your git settings. A noreply address is fine, and so are `Signed-off-by` lines.
+
+If it finds one, nothing is pushed. A reviewed ticket stays merged on your computer. Joined pull requests are kept on a local branch, `gyoza/held-…`. The ticket goes under **Needs you** with the file and line.
+
+Rewrite those commits before you push: a later commit that removes a line still sends it. If it is a false alarm, push yourself. The check needs no setup.
+
+## Co-author
+
+Commits and merges Gyoza makes end with one line that shows it as co-author on GitHub. You stay the author. Commits an agent makes itself are not touched.
+
+Turn it off in **Settings, General**, or for one repo: `git config gyoza.coauthor false`.
 
 ## Run without the app
 
-`gyoza tickets run ID claude|codex` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
+`gyoza tickets run ID claude|codex|grok` (`--access`, `--model`, `--say`, `--without`) resumes the old session when cheap:
 
-- Codex: always.
+- Codex and Grok Build resume when the saved thread is available.
 - Claude: last reply under an hour old, or session up to 80,000 tokens.
 
-Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply.
+Otherwise, or when another agent takes over, a new thread gets the ticket, commits, changed files and last reply. The ticket keeps the earlier thread, and a later resume still uses the newest one for that agent.
 
 This command does not write fresh knowledge into the copy. The app does.
 
 ## Model
 
-A ticket's model applies to the agent it belongs to. Otherwise Claude uses `sonnet`, Codex its default.
+A ticket's model applies to the agent it belongs to, and Gyoza never changes it. With none picked, Claude uses `sonnet`, and `opus` for the next run after the review sends the ticket back (failed tests, a merge conflict or other notes). It goes back to `sonnet` once a review clears those notes. Codex and Grok Build always use their CLI defaults. The ticket shows the model and why. A custom provider model is stored as `provider/model` and runs as Codex on that endpoint.
 
 ## Code
 
-`src/gyoza/tickets.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
+`src/gyoza/tickets.py`, `shared.py`, `git.py`; app side `app/src-tauri/src/tickets.rs`.
 
 ## Check it
 

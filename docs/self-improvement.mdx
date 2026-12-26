@@ -18,7 +18,18 @@ flowchart TD
 - Nightly `gyoza run` reviews, tests and folds memory.
 - Token limits: nightly 200,000 (or half of what it read, if less), watch 150,000.
 
-No run files a ticket by itself. You or an agent with a shell adds it.
+No run files a ticket by itself. You, a project's lead or an agent with a shell adds it.
+
+## What keeps going wrong
+
+Off until you turn on **Run review** in Settings, Privacy. Then, when a ticket or thread run started from Gyoza ends, `raven-1` (`langchain/raven-1:free` on OpenRouter) reads the whole thread in the background and answers set questions: a repeated failing step, a refused command, missing packages or files, re-read files, unasked changes, done without a check, a plan limit, a misread task, a correction.
+
+- Needs `OPENROUTER_API_KEY` under `[env]` in `kf.toml`. Without it nothing is sent.
+- The thread is sent to OpenRouter, with keys, tokens and email addresses that are recognised removed.
+- A thread counts once, however many times it runs or is imported by another tool.
+- Learning shows each problem per project over 30 days, linked to the quoted message, with a button that files a ticket.
+- A project's lead gets the problems seen in two or more runs.
+- Runs you stop, review runs and chats started in a terminal are not read.
 
 ## Check it
 

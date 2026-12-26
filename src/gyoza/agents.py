@@ -9,27 +9,63 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import time
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
 from knowledge_factory import subscription
 
-from .chat import limit_event, without_own_env
+from . import accounts, tickets
+from .chat import _keep_limit, _own, available_tool, limit_event, limits
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
 WORKERS = 3
+FILED = 3  # tickets one turn's workers can have filed
 RETRY = 300  # seconds before the one early retry of a failed turn
 AFTER_RESET = 60  # seconds past a plan's reset before the next turn
-WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch"
+WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch,Bash"
+# Destructive or escaping commands a worker cannot run, even inside the sandbox.
+WORKER_DENY = (
+    "Bash(sudo *),Bash(su *),Bash(doas *),Bash(ssh *),Bash(scp *),Bash(sftp *),"
+    "Bash(git push *),Bash(shutdown *),Bash(reboot *),Bash(halt *),"
+    "Bash(mkfs *),Bash(dd *),Bash(kill *),Bash(killall *),Bash(pkill *),"
+    "Bash(launchctl *),Bash(crontab *),Bash(rm -rf *),Bash(rm -fr *)"
+)
+# Commands write only inside the workspace and never fall back to running outside the sandbox.
+WORKER_SETTINGS = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
+                               "allowUnsandboxedCommands": False, "failIfUnavailable": True}}
+TALK = """Your conversation with the person is given on every turn. A rule, order or plan they gave or agreed to
+holds until a later message of theirs changes it. Answer and act on the messages marked new, and do not repeat
+a one-off request you already handled."""
 LEAD = """You lead a long-running agent. Your goal and the work so far are below.
 Pick the next tasks that move the goal forward, at most {n}. Each task is done by a fresh worker
-agent that can read and write files in the workspace and search the web, and sees only your
-prompt, so write each prompt complete. When the goal is met or nothing is useful now, give no tasks.
+agent that can read and write files in the workspace, run sandboxed commands there and search the
+web, and sees only your prompt, so write each prompt complete. A worker cannot run gyoza or open apps
+itself, but it can ask for tickets to be filed or the Gyoza app to be opened, done when it finishes. It cannot
+see or click the app. When the goal is met or nothing is useful now, give no tasks.
 To ask one of the other agents listed below for something instead, add a task with "agent": its name
 and the message as "prompt"; it reads the message on its next turn and you see its answer in its notes.
+A task marked failed or blocked did not get done: read why, and do not treat it as finished.
 Reply with JSON only: {{"note": "one line on where things stand", "tasks": [{{"title": "...", "prompt": "...", "agent": ""}}]}}"""
+# The worker says itself how it went; nothing here guesses from its words.
+WORKER_END = """
+
+Commands run in a sandbox: they cannot write outside this folder, and destructive ones are refused.
+When you finish, end with JSON only:
+{"ok": true or false, "blocked": true or false, "result": "what you did, or why you could not"}
+Set ok to false if you could not do the task. Set blocked to true if something stopped you, such as a refused command."""
+# What the sandbox stops is asked for in the verdict and done by Gyoza, which is outside it.
+HAND_OFF = """
+You cannot file tickets or open apps from here. If the task needs either, add it to that JSON and Gyoza does it
+when you finish; asking this way is not a failure.
+"tickets": [{"project": "a folder listed below", "title": "...", "body": "..."}], at most %d in a turn.
+"open_app": true opens the Gyoza app. You will not be able to see or click it.
+Project folders:
+%s"""
 
 
 def root() -> Path:
@@ -52,6 +88,19 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
     return d
 
 
+def lead_of(project: str, tool: str = "claude") -> str:
+    """The name of the project's lead, made if it has none. One made this way is marked `auto`:
+    it only works on tickets the person has started."""
+    project = os.path.abspath(Path(project).expanduser())
+    if name := next((c["name"] for c in _all() if c.get("project") == project), ""):
+        return name
+    slug = re.sub(r"[^a-z0-9]+", "-", Path(project).name.lower()).strip("-")[:30] or "project"
+    name = next(n for i in range(1, 100) if not (root() / (n := f"{slug}-lead{'' if i == 1 else i}")).exists())
+    new(name, LEAD_GOAL, 30, "codex" if tool == "codex" else "claude-code", project=project)
+    update(name, auto=True)
+    return name
+
+
 @contextmanager
 def _one_turn(name: str):
     """Holds the agent's turn lock. Gives False when a turn is already running."""
@@ -71,10 +120,14 @@ def load(name: str) -> dict:
 def update(name: str, **fields) -> dict:
     """Changes only these fields, so an edit made while a turn runs is kept."""
     path = root() / name / "agent.json"
-    cfg = {**load(name), **fields}
-    path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
-    path.with_suffix(".tmp").replace(path)
-    return cfg
+    with _log_lock(name):
+        cfg = load(name)
+        if "good" in fields and cfg.get("next") == 0:
+            fields.pop("next", None)  # a ticket finished or a message came during this turn
+        cfg.update(fields)
+        path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
+        path.with_suffix(".tmp").replace(path)
+        return cfg
 
 
 def _tool(cfg: dict) -> str:
@@ -90,15 +143,17 @@ def set_model(name: str, value: str) -> None:
     update(name, model=value)
 
 
-def _finish(name: str, error: str = "") -> None:
+def _finish(name: str, cfg: dict, error: str = "") -> None:
     """Records how a turn ended and when the next one is: after the reset for a plan limit, soon for
     a first other failure, else after the usual interval."""
-    cfg, now = load(name), time.time()
+    now = time.time()
     every = cfg["every"] * 60
     if not error:
         update(name, good=now, next=now + every, error="", limit=0, fails=0)
         return
     found = limit_event(_tool(cfg), error)
+    if found:  # the other agents and tickets on this plan wait too
+        _keep_limit(_tool(cfg), found)
     resets = found["resets"] if found else 0
     fails = 0 if resets else cfg.get("fails", 0) + 1
     wait = max(resets - now, 0) + AFTER_RESET if resets else min(RETRY, every) if fails == 1 else every
@@ -109,15 +164,125 @@ def _why(e: Exception) -> str:
     return "took too long and was stopped" if isinstance(e, subprocess.TimeoutExpired) else str(e)[:300]
 
 
-def log(name: str, limit: int | None = None) -> list[dict]:
+@contextmanager
+def _log_lock(name: str):
+    """One writer at a time for this agent's log, so a settle and an append do not clash."""
+    path = root() / name / "log.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _rows(name: str) -> list[dict]:
     p = root() / name / "log.jsonl"
-    rows = [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+    return [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
+
+
+def _rewrite(name: str, rows: list[dict]) -> None:
+    path = root() / name / "log.jsonl"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp.replace(path)
+
+
+def _settle(name: str, rows: list[dict]) -> list[dict]:
+    """A lead's Started line stays running until that ticket's run ends, then takes the real outcome."""
+    try:
+        cfg = load(name)
+    except (OSError, ValueError):
+        return rows
+    if not cfg.get("project") or not any(r.get("status") == "running" for r in rows):
+        return rows
+    from . import lead
+
+    try:
+        by_id = {t["id"]: t for t in tickets.all_tickets(cfg["project"])}
+    except SystemExit:
+        return rows  # a damaged tickets file leaves the lines as they are
+    changed = False
+    for r in rows:
+        if r.get("kind") != "worker" or r.get("status") != "running":
+            continue
+        t = by_id.get(r.get("ticket", ""))
+        if (not t and not r.get("ticket")) or (t and t["status"] == "doing" and lead.alive(t)):
+            continue
+        if not t:
+            r["status"], r["result"] = "done", "The ticket was deleted."
+        elif t["status"] in ("review", "done"):
+            r["status"] = "done"
+            if not (r.get("result") or "").strip():
+                r["result"] = "The run finished."
+        else:
+            r["status"] = "failed"
+            r["result"] = t.get("note") or r.get("result") or "The run did not finish."
+        changed = True
+    if changed:
+        _rewrite(name, rows)
+    return rows
+
+
+def log(name: str, limit: int | None = None) -> list[dict]:
+    with _log_lock(name):
+        rows = _settle(name, _rows(name))
     return rows[-limit:] if limit else rows
 
 
 def _write(name: str, row: dict) -> None:
-    with (root() / name / "log.jsonl").open("a") as f:
-        f.write(json.dumps({"at": time.time(), **row}) + "\n")
+    with _log_lock(name):
+        with (root() / name / "log.jsonl").open("a") as f:
+            f.write(json.dumps({"at": time.time(), **row}) + "\n")
+
+
+def seen(row: dict) -> str:
+    """One log line for the next lead turn: kind, title, status, and a worker's result."""
+    title = row.get("title") or row.get("note", "")
+    line = f"- {row['kind']}: {title} [{row.get('status', '')}]"
+    if row["kind"] == "worker" and (result := (row.get("result") or "").strip()):
+        line += f" {result[:240]}"
+    return line
+
+
+def verdict(raw: str, *, final: bool = False) -> dict:
+    """Find the last verdict. Reviews must end with it, apart from a closing fence."""
+    decoder = json.JSONDecoder()
+    for m in reversed(list(re.finditer(r"\{", raw))):
+        try:
+            got, end = decoder.raw_decode(raw, m.start())
+        except ValueError:
+            continue
+        if "ok" in got and (not final or raw[end:].strip() in ("", "```")):
+            return got
+    return {}
+
+
+def outcome(text: str) -> tuple[str, str]:
+    """How a worker says it went (done, failed or blocked) and the text to keep.
+    A reply without that verdict counts as done; the lead reads the reply on its next turn."""
+    raw = (text or "").strip()
+    if not raw:
+        return "failed", "The worker said nothing."
+    if got := verdict(raw):
+        status = "blocked" if got.get("blocked") is True else "done" if got["ok"] is True else "failed"
+        return status, str(got.get("result") or raw)
+    return "done", raw
+
+
+def conversation(rows: list[dict]) -> str:
+    """Every message from the person, with your note before and after each, so that what was agreed
+    is not lost. Another agent's message is shown only until a turn has read it."""
+    noted = [i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"]
+    seen = max((rows[i].get("read", rows[i]["at"]) for i in noted), default=0)
+    keep = set()
+    for i, r in enumerate(rows):
+        if r["kind"] == "person" and (not r.get("from") or r["at"] > seen):
+            keep.update([i, *[j for j in noted if j < i][-1:], *[j for j in noted if j > i][:1]])
+    lines = []
+    for r in (rows[i] for i in sorted(keep)):
+        who = "you" if r["kind"] == "lead" else f"{r['from']} (agent)" if r.get("from") else "person"
+        new = " (new)" if r["kind"] == "person" and r["at"] > seen else ""
+        lines.append(f"- {who}{new}: {r.get('text') or r.get('note', '')}")
+    return "Conversation, oldest first:\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
 def _instructions(cfg: dict) -> str:
@@ -129,19 +294,88 @@ def _instructions(cfg: dict) -> str:
     return "\n\n".join(parts)
 
 
-@without_own_env()
+# The calls are made here, not through the factory's helpers, which do not hand back what a call used.
+# Each call has its own environment and output, so runs can overlap. None keeps a chat file.
+
+
+def _record(cwd: Path, step: str, tool: str, model: str, usage: dict) -> None:
+    """Saves one call's tokens next to the agent whose workspace is `cwd`, for the Usage page."""
+    with (cwd.parent / "usage.jsonl").open("a") as f:
+        f.write(json.dumps({"at": time.time(), "step": step, "tool": tool, "model": model, "usage": usage}) + "\n")
+
+
+def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subprocess.CompletedProcess:
+    """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`."""
+    env = {**{k: v for k, v in accounts.use(os.environ).items() if not _own(k) and k != drop}, **env}
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout,
+                          stdin=subprocess.DEVNULL, check=False)
+
+
+def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
+    cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
+           "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
+    env = {"ENABLE_TOOL_SEARCH": "true"} if step == "lead" and "ENABLE_TOOL_SEARCH" not in os.environ else {}
+    done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false", **env)
+    try:
+        out = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        out = {"is_error": True, "result": (done.stdout + done.stderr)[-2000:]}
+    if usage := out.get("usage"):
+        models = out.get("modelUsage") or {}  # side calls are listed too; the one that wrote most did the work
+        used = max(models, key=lambda m: models[m].get("outputTokens", 0), default=model)
+        _record(cwd, step, "claude", used, usage)
+    if out.get("is_error"):  # a usage limit or login problem, never an answer
+        raise subscription.SubscriptionError(str(out.get("result", "")).strip() or "claude -p failed")
+    return str(out.get("result", ""))
+
+
+def _codex_model() -> str:
+    """The person's configured model, since Codex does not print the one it used."""
+    config = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+    return (tomllib.loads(config.read_text()).get("model", "") if config.exists() else "") or "Codex default model"
+
+
+def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "") -> str:
+    with tempfile.TemporaryDirectory(prefix="gyoza-codex-") as work:
+        cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", sandbox, "-C", str(cwd)]
+        cmd += ["-c", f"developer_instructions={json.dumps(system)}"] if system else []
+        cmd += ["-m", model] if model else []
+        done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY",
+                    CODEX_HOME=str(subscription._codex_home(Path(work), model, None)))
+    text, error = "", ""
+    for line in (done.stdout + ("\n" + done.stderr if done.returncode else "")).splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+            text = item.get("text", "")
+        elif event.get("type") == "turn.completed":
+            _record(cwd, step, "codex", model or _codex_model(), event.get("usage") or {})
+        elif event.get("type") in ("turn.failed", "error"):
+            error = json.dumps(event.get("error") or event.get("message") or event)[:2000]
+    if error or not text:
+        raise subscription.SubscriptionError(error or "codex exec gave no answer")
+    return text
+
+
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> str:
-    return subscription.ask(plan, prompt, system=system, model=model, cwd=str(cwd))["result"]
-
-
-@without_own_env()
-def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
-    """One worker on the person's plan, able to change files only inside the workspace."""
+    """A lead's thinking: it can read the workspace and change nothing."""
     if plan == "codex":
-        return subscription.codex(prompt, model=model, cwd=str(cwd), sandbox="workspace-write", timeout=1200)["result"][-4000:]
-    out = subscription.claude(prompt, model=model, cwd=str(cwd), timeout=1200,
-                              extra=["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--permission-mode", "acceptEdits"])
-    return str(out.get("result", ""))[-4000:]
+        return _codex(prompt, cwd, model, "lead", 1800, "read-only", system)
+    read = "Read,Grep,Glob"
+    return _claude(prompt, cwd, model, "lead", 1800, ["--tools", read + ",ToolSearch", "--allowedTools", read,
+                                                      "--permission-mode", "dontAsk", "--system-prompt", system])
+
+
+def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
+    """One worker on the person's plan, able to change files and run commands only inside the workspace."""
+    if plan == "codex":
+        return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")
+    return _claude(prompt, cwd, model, "worker", 1200,
+                   ["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--disallowedTools", WORKER_DENY,
+                    "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])
 
 
 def _plan_json(text: str) -> dict:
@@ -152,63 +386,105 @@ def _plan_json(text: str) -> dict:
         return {}
 
 
-def turn(name: str, lead=_lead, worker=_worker, refresh=None) -> dict:
+def _projects() -> list[str]:
+    """The folders a worker can have tickets filed in: ones the person added, ticketed or gave a lead."""
+    from . import local
+
+    found = {t["project"] for t in tickets.all_tickets()} | local._added() | {c.get("project") for c in _all()}
+    return sorted(p for p in found if p and Path(p).is_dir())
+
+
+def _hand_off(name: str, asked: dict, filed: list[str]) -> tuple[list[str], list[str]]:
+    """Files the tickets and opens the app a worker asked for. Gives what was done and what was refused."""
+    done, refused = [], []
+    wanted = asked.get("tickets")
+    for w in wanted if isinstance(wanted, list) else []:
+        w = w if isinstance(w, dict) else {}
+        project, title = str(w.get("project", "")), " ".join(str(w.get("title", "")).split())[:120]
+        try:
+            if not title or project not in _projects():
+                refused.append(f"ticket {title!r}: needs a title and a listed project folder")
+            elif same := next((t for t in tickets.all_tickets(project) if t["status"] != "done"
+                               and t["title"].casefold() == title.casefold()), None):
+                done.append(f"{same['id']} already covers {title!r}")
+            elif len(filed) >= FILED:
+                refused.append(f"ticket {title!r}: this turn already filed {FILED}")
+            else:
+                body = f"{str(w.get('body', ''))[:2000]}\n\nFiled by the agent {name}."
+                filed.append(tickets.add(project, title, body)["id"])
+                done.append(f"filed {filed[-1]}")
+        except (OSError, SystemExit) as e:
+            refused.append(f"ticket {title!r}: {e}")
+    if asked.get("open_app") is True:
+        try:  # this one app and nothing else
+            if sys.platform != "darwin":
+                raise OSError("only works on a Mac")
+            subprocess.run(["open", "-a", "Gyoza"], check=True, capture_output=True, timeout=30)
+            done.append("opened the Gyoza app")
+        except (OSError, subprocess.SubprocessError) as e:
+            refused.append(f"could not open the Gyoza app: {e}")
+    return done, refused
+
+
+def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False) -> dict:
     """One turn, unless one is already running. A project's lead works its tickets."""
     load(name)
     with _one_turn(name) as free:
         if not free:
-            return {"note": "A turn is already running; it reads new messages next time.", "tasks": []}
-        if not load(name).get("project"):
-            return _turn(name, lead, worker, refresh)
+            if not scheduled:  # it takes another turn as soon as this one ends
+                update(name, next=0)
+            return {"note": "A turn is already running; the next one starts right after it.", "tasks": []}
+        cfg = load(name)
+        if scheduled and not _ready(cfg, time.time()):
+            return {"note": "No turn due.", "tasks": []}
+        tool = available_tool(_tool(cfg), limits())
+        if not tool:
+            return {"note": "Waiting for a free plan.", "tasks": []}
+        cfg["plan"] = "claude-code" if tool == "claude" else "codex"
+        if not cfg.get("project"):
+            return _turn(name, cfg, lead, worker, refresh)
         from . import lead as project_lead
 
-        cfg = load(name)
         update(name, last=time.time(), next=time.time() + cfg["every"] * 60, doing="Reading the queue")
         try:
-            out = project_lead.turn(name)
-            _finish(name)
+            out = project_lead.turn(name, cfg=cfg)
+            _finish(name, cfg)
             return out
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
             _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
-            _finish(name, _why(e))
+            _finish(name, cfg, _why(e))
             return {"note": _why(e), "tasks": []}
         finally:
             update(name, doing="")
 
 
-def _turn(name: str, lead, worker, refresh) -> dict:
+def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
     """Refresh knowledge, let the lead pick tasks, run each worker, log all of it."""
-    cfg, d = load(name), root() / name
-    ws = d / "workspace"
+    ws = root() / name / "workspace"
     if refresh:
         try:  # a turn still runs if the knowledge hub can't be reached
             refresh(ws, cfg["plan"])
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
-    rows = log(name, 30)
-    past = "\n".join(f"- {r['kind']}: {r.get('title') or r.get('note', '')} [{r.get('status', '')}]"
-                     for r in rows if r["kind"] != "person") or "(nothing yet)"
-    last_lead = max((i for i, r in enumerate(rows) if r["kind"] == "lead" and r.get("status") == "ok"), default=-1)
-    said = [(f"{r['from']} (agent): " if r.get("from") else "") + r["text"]
-            for r in rows[last_lead + 1:] if r["kind"] == "person"]
+    history, read = log(name), time.time()
+    past = "\n".join(seen(r) for r in history[-30:] if r["kind"] != "person") or "(nothing yet)"
     others = "\n".join(f"- {c['name']}: {c['goal'][:160]} | last note: {next((r.get('note', '') for r in reversed(log(c['name'], 10)) if r['kind'] == 'lead'), '')[:200]}"
                        for c in _all() if c["name"] != name) or "(none)"
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
                       and not p.name.startswith("."))[:3000] or "(empty)"
-    system = LEAD.format(n=WORKERS) + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
-    prompt = f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}"
-    if said:  # the person's messages come first; answer them in the note and act on them in the tasks
-        prompt = "Messages from the person since your last turn:\n" + "\n".join(f"- {t}" for t in said) + "\n\n" + prompt
+    system = LEAD.format(n=WORKERS) + "\n" + TALK + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
+    prompt = (conversation(history)
+              + f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}")
     update(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg)))
     except Exception as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
         _write(name, {"kind": "lead", "status": "failed", "note": _why(e)})
-        _finish(name, _why(e))
+        _finish(name, cfg, _why(e))
         return {"note": _why(e), "tasks": []}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
-    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks)})
-    limited = ""
+    _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
+    limited, filed = "", []
     for t in tasks:
         if t.get("agent"):  # a message to another agent, read on its next turn
             ok = t["agent"] != name and (root() / t["agent"] / "agent.json").exists()
@@ -219,15 +495,22 @@ def _turn(name: str, lead, worker, refresh) -> dict:
             continue
         start = time.time()
         try:
-            out, status = worker(cfg["plan"], t["prompt"], ws, model(cfg)), "done"
-        except Exception as e:  # noqa: BLE001 - one failed worker does not stop the others
+            hand_off = HAND_OFF % (FILED, "\n".join(_projects()) or "(none)")
+            raw = worker(cfg["plan"], t["prompt"] + WORKER_END + hand_off, ws, model(cfg))
+            status, out = outcome(raw)
+            done, refused = _hand_off(name, verdict(raw), filed)
+            status = "blocked" if refused else status
+            notes = [f"Gyoza: {', '.join(done)}."] if done else []
+            notes += [f"Refused: {'; '.join(refused)}."] if refused else []
+            out = " ".join([*notes, out[-4000:]])  # first, so the next lead turn sees it
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed worker does not stop the others
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""
         _write(name, {"kind": "worker", "title": t.get("title", ""), "prompt": t["prompt"], "status": status,
                       "result": out, "seconds": round(time.time() - start)})
         if limited:  # the rest would fail the same way; the next turn picks them up
             break
-    _finish(name, limited)
+    _finish(name, cfg, limited)
     return {"note": plan.get("note", ""), "tasks": [t.get("title", "") for t in tasks]}
 
 
@@ -242,10 +525,24 @@ def _all() -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(root().glob("*/agent.json"))]
 
 
+def _ready(cfg: dict, now: float) -> bool:
+    # A turn waiting for one plan's reset can use the other plan in the meantime.
+    return not cfg.get("paused") and (now >= _next(cfg) or cfg.get("limit", 0) > now)
+
+
 def due(now: float | None = None) -> list[str]:
-    """Agents whose next turn is due, leaving out paused ones."""
-    now = now or time.time()
-    return [c["name"] for c in _all() if not c.get("paused") and now >= _next(c)]
+    """Recheck the schedule and plan under the turn lock when the agent starts."""
+    now = time.time() if now is None else now
+    ready = [c for c in _all() if _ready(c, now)]
+    held = limits(now) if ready else {}
+    return [c["name"] for c in ready if available_tool(_tool(c), held)]
+
+
+def wake(project: str) -> None:
+    """Makes a project's leads due now, so a finished ticket is reviewed and the next one starts."""
+    for c in _all():
+        if c.get("project") == project:
+            update(c["name"], next=0)
 
 
 def _next(cfg: dict) -> float:

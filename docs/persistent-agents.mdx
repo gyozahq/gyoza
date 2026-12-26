@@ -5,10 +5,14 @@ title: Persistent agents
 ## A turn
 
 1. Your knowledge is written into the workspace.
-2. A **lead** reads the goal, last 30 log entries, file list, other agents and new messages.
+2. A **lead** reads the goal, last 30 log entries, file list, other agents and your [conversation](#messages).
 3. It writes a note and at most 3 tasks.
 4. A fresh **worker** does each, in order. A task can instead message another agent.
-5. All of it is logged.
+5. All of it is logged. A worker ends by saying whether it did the task, failed or was blocked. The next turn sees that and its result.
+
+## Messages
+
+Every message you send stays in the lead's prompt, with the lead's note before and after it. A rule or order holds until a later message changes it. A message from another agent is shown until a turn has read it.
 
 ## State
 
@@ -22,29 +26,47 @@ A `--template` folder adds `instructions.md` and `skills/` to the lead.
 
 ## Schedule
 
-Default every 60 minutes. After a failure: retry in 5 minutes once, then the usual interval. At a plan limit: a minute after the reset.
+Agents run every 60 minutes by default. Different agents can work at the same time. Each agent has only one turn at a time. When a ticket finishes, the next check can start its project lead even if another agent is still working.
 
-`gyoza setup` runs due agents every 15 minutes, app closed (log: `~/.gyoza/daytime.log`). Without it, the open app does.
+The app checks for overdue turns at startup and every minute, including after wake. A missed interval results in one turn. With the app closed, `gyoza setup` installs a separate check every minute and at login on macOS. Run setup again to update an older 15-minute job.
+
+Each turn prefers the agent's saved plan. If that plan is at its limit, the lead and workers use the other plan with a compatible model for this turn. If both plans are full, the turn waits without recording a failure. A turn that discovers a limit can retry on the other plan at the next check. The usual retry on the same plan is a minute after reset. Other failures retry once after 5 minutes, then at the usual interval.
 
 ## Limits
 
+- On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed by default. If you set `ENABLE_TOOL_SEARCH`, Gyoza keeps your value. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
 - Time: lead 30 minutes, worker 20.
 - Kept from a worker: last 4,000 characters.
-- Claude workers: read, write, edit, search, web. No shell. Codex workers write only in the workspace.
+- Workers read files, search the web, and write and run commands only in the workspace. Claude workers are also refused destructive commands such as sudo, git push and force-delete.
+- Workers can't file tickets or open apps from their sandbox. They ask in their final reply, and Gyoza does it when they finish:
+  - Up to 3 tickets a turn, only in a project you added, ticketed or gave a lead. An open ticket with the same title is not filed again. A project lead may run a filed ticket like any other.
+  - Open the Gyoza app (Mac). Workers can't see or click it.
 - No token budget.
 - Lead and workers are not saved as chats, so nothing is learned from them.
 
 ## Project lead
 
-An agent with a project works that project's [tickets](/tickets). Make one with `gyoza agent new NAME --project FOLDER` or **Add a lead** on the project page. A project has one lead. There is no workspace lead.
+An agent with a project works that project's [tickets](/tickets). A project gets one when you add it or first write in its [chat](/app#a-projects-chat); the app calls it Gyoza. You can also make one with `gyoza agent new NAME --project FOLDER`. A project has one lead. There is no workspace lead.
 
-A turn reads the queue and your messages. The model then picks:
+A lead made by the app only works on tickets you have started, and asks no model while there is nothing to do. A lead you make with `agent new` works the whole queue. Neither starts a ticket that is part of a plan you have not started.
 
-1. **Review** one finished ticket. The lead commits it and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes.
+A turn reads the queue and your [conversation](#messages). The model then picks:
+
+1. **Review** up to 2 finished tickets, side by side if they changed different files. For each, the lead commits any remaining edits and brings in the base branch. A reviewer runs the tests and the real flow. A pass is merged. A fail goes back to the ticket's agent with notes. Each retry gets the full notes until an editing run succeeds. A plan-only reply or a plan limit leaves the notes for the next run. The next reviewer sees the notes to verify the fixes. Later runs get only new requests. A ticket that changed no files is reviewed against its agent's last reply and the project's tickets.
+
+   The reviewer also tries checks the ticket’s agent couldn’t run. The reviewer sorts any checks still out of reach into two lists.
+   - **Must check**: the project's tests, or the main thing the ticket promises, could not be run. The ticket stays in review with **Your check:** and the steps. It is not merged, run or reviewed again until you merge it or message the lead.
+   - **Try later**: an extra, such as a second tool, another account, a microphone or how a screen looks. It does not stop the merge. The finished ticket keeps the list as **Try later:**.
+
+   Reviewers can't look at a screen: the browser does not start in the sandbox, and local ports are closed. A ticket you already merged yourself, with a merge or a squash, is marked done and not reviewed again.
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
 3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
 
-It never pushes unless you allow it with `--push on` or on the project page. `gyoza agent pause NAME` and `resume` stop and start its schedule.
+Runs start before the reviews, so a long review does not hold them up. A run that touches the same files as a ticket under review waits for that ticket to merge. Merges happen one at a time. If the base branch moved after a review started, it is brought into the copy and the tests run again before the merge. A lead runs one turn at a time, so a run slot that frees up during a review is filled on a later turn.
+
+The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) and their conflicts. It skips covered tickets. With push enabled it can spend its review on a group of pull requests to the same branch. Drafts, forks and pull requests matched to another person's tickets need manual intake.
+
+It never pushes unless you allow it with `--push on` or on the project's To-do tab. Before a push it [checks for private details](/tickets#private-details). `gyoza agent pause NAME` and `resume` stop and start its schedule.
 
 ## Use
 

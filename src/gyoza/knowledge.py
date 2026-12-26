@@ -39,6 +39,60 @@ def _kind(path: str) -> str:
     return "skills"
 
 
+def _lines(content: str) -> int:
+    """How many lines a file has. An empty file is 0."""
+    if not content:
+        return 0
+    return content.count("\n") + (0 if content.endswith("\n") else 1)
+
+
+def _agents(scope: str) -> list[str]:
+    """Who reads this level, in the names the app uses."""
+    if scope.startswith("agent:"):
+        name = scope.split(":", 1)[1]
+        if name.endswith("codex"):
+            return ["Codex"]
+        if name.endswith("claude-code"):
+            return ["Claude Code"]
+        return ["This agent"]
+    if scope.startswith("project:"):
+        return ["Agents in this project"]
+    return ["Claude Code", "Codex"]
+
+
+def loads(scope: str, path: str) -> dict:
+    """Which agents read a knowledge file, and whether they always load it or only when a task needs it."""
+    always = path in ("goals.md", "skills/standard-work/SKILL.md")
+    return {"agents": _agents(scope), "when": "always" if always else "needed"}
+
+
+def memory_loads(scope: str) -> dict:
+    """Preferences go into instructions. Facts, past sessions and notes are recalled when a task needs them."""
+    return {"agents": _agents(scope), "when": "mixed",
+            "always": "preferences", "needed": "facts, past sessions and notes"}
+
+
+def _file(scope: str, item: dict) -> dict:
+    content = item.get("content") or ""
+    return {**item, "lines": _lines(content), "loads": loads(scope, item["path"])}
+
+
+def _prod(store, scope: str):
+    from knowledge_factory.hub import PRODUCTION, Snapshot
+
+    try:
+        return store.kb(scope).pull(PRODUCTION)
+    except Exception:  # noqa: BLE001 - no production tag yet
+        return Snapshot(None, {})
+
+
+def file_changes(store, scope: str, paths: list[str]) -> list[dict]:
+    """Each waiting file as the live text and the text waiting to replace it."""
+    latest, prod = store.kb(scope).pull(), _prod(store, scope)
+    return [{"path": p, "before": prod.files.get(p) or "", "after": latest.files.get(p) or ""}
+            for p in paths if not p.startswith("proposals/")]
+
+
 def memory_md(label: str, mem: dict) -> str:
     """One level's memory as a page a person can read."""
     p = mem.get("profile") or {}
@@ -58,68 +112,202 @@ def _setup():
 
     who = os.environ.get("KF_PERSON", "")
     if not who:
-        raise SystemExit("No person set (KF_PERSON). Run `gyoza setup` first.")
+        raise SystemExit("Learning is off. Turn it on in Settings.")
     org = load_org()
     # one client for every level, so they share connections; these commands only use the hub, never tracing
     return org, Store(org.hub_prefix, Client(auto_batch_tracing=False)), who, pseudonym(who)
 
 
-def levels(agent_names: list[str]) -> list[dict]:
-    """Each level: its files as they are in the hub (marked tested or new today), and its memory."""
+def turn_on(email: str, key: str, endpoint: str = "") -> list[str]:
+    """Turns learning on, as `gyoza setup --nightly` does. Returns each step that did not work, with its command."""
+    from knowledge_factory.setup import setup
+    from langsmith import Client
+
+    from .cli import daytime, setup_link
+
+    email, key, endpoint = email.strip(), key.strip(), endpoint.strip() or "https://api.smith.langchain.com"
+    if "@" not in email or not key:
+        raise SystemExit("Give your email and a LangSmith key.")
+    try:
+        next(iter(Client(api_url=endpoint, api_key=key, auto_batch_tracing=False).list_projects(limit=1)), None)
+    except Exception as e:  # noqa: BLE001 - a wrong key, a wrong address or no network
+        raise SystemExit("LangSmith did not accept that key. Check the key, the address and your connection.") from e
+    setup_link()
+    log = setup(email, key, endpoint, run_nightly=True)
+    daytime(dry=False)
+    # A failure line follows the "$ command" it belongs to.
+    return [f"{command.removeprefix('$ ')} {line.strip()}" for command, line in zip(log, log[1:]) if "(failed:" in line]
+
+
+LEVEL_TTL = 60
+EMPTY_TTL = 6 * 3600
+
+
+def _changed(scope: str) -> None:
+    """Forgets the saved copy of one level, so the next look shows what was just written."""
+    import fcntl
+
+    for path in (CACHE.parent / "levels").glob("*.json"):
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cache = json.loads(path.read_text())
+            if cache["rows"].pop(scope, None):
+                cache["until"].pop(scope, None)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(cache))
+                tmp.replace(path)
+
+
+def _folders() -> list[str]:
+    from knowledge_factory.config import HOME
+
+    from .local import COPIES, TEMP
+
+    try:
+        synced = json.loads((HOME / "synced.json").read_text())
+    except (OSError, ValueError):
+        return []
+    skip = (COPIES.resolve(), *TEMP, Path("/var/tmp"), Path("/private/var/tmp"))
+    folders = {Path(folder).expanduser().resolve() for folder in synced if folder}
+    return sorted(str(p) for p in folders if p.is_dir() and not any(p.is_relative_to(root) for root in skip))
+
+
+def _sources(scope: str) -> dict[str, list[str]]:
+    """Per file of a level, the chats it was learned from, newest first."""
+    from knowledge_factory.config import HOME
+
+    log = HOME / "learned.jsonl"
+    out: dict[str, list[str]] = {}
+    for line in reversed(log.read_text().splitlines() if log.exists() else []):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("scope") == scope:
+            seen = out.setdefault(d.get("item", ""), [])
+            seen += [c for c in d.get("evidence") or [] if c not in seen]
+    return out
+
+
+def _level(scope, latest, prod, mem):
+    from knowledge_factory.views import _about
+
+    label = _label(scope)
+    files, sources = [], _sources(scope)
+    for path, content in sorted(latest.files.items()):
+        if path.startswith("proposals/"):
+            continue
+        tested = prod is None or prod.files.get(path) == content
+        files.append(_file(scope, {"path": path, "status": "production" if tested else "untested",
+                                   "about": "" if prod is None else _about(path, content), "content": content,
+                                   "chats": sources.get(path, [])}))
+    mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
+    raw = json.dumps(mem, indent=1)
+    return {"scope": scope, "label": label, "files": files, "memory": mem, "memory_md": memory_md(label, mem),
+            "memory_file": {"path": "memory.json", "lines": _lines(raw), "loads": memory_loads(scope), "content": raw}}
+
+
+def _refresh_levels(store, scopes, cache):
     from concurrent.futures import ThreadPoolExecutor
 
-    from knowledge_factory import config
-    from knowledge_factory.hub import PRODUCTION, Snapshot
-    from knowledge_factory.views import lessons
+    from knowledge_factory.hub import PRODUCTION
+
+    def files(scope):
+        kb = store.kb(scope)
+        latest = kb.pull()
+        if scope.startswith("agent:"):
+            return latest, None
+        return latest, kb.pull(PRODUCTION) if latest.commit else latest
+
+    now = time.time()
+    rows = cache["rows"]
+    with ThreadPoolExecutor(16) as pool:
+        pending = {s: (pool.submit(files, s), pool.submit(store.mem(s).load))
+                   for s in scopes if cache["until"].get(s, 0) <= now}
+        for scope, (kb, memory) in pending.items():
+            cache["until"][scope] = now + LEVEL_TTL
+            try:
+                latest, prod = kb.result()
+            except Exception:
+                if scope not in rows:
+                    raise
+                continue
+            try:
+                mem = memory.result()
+            except Exception:  # A failed memory read never proves the level is empty.
+                if scope not in rows:
+                    rows[scope] = _level(scope, latest, prod, {})
+                continue
+            row = rows[scope] = _level(scope, latest, prod, mem)
+            mem = row["memory"]
+            if not (row["files"] or any(mem["profile"].values()) or mem["facts"] or mem["episodes"] or mem["notes"]):
+                cache["until"][scope] = now + EMPTY_TTL
+
+
+def _schedule_levels(path, agent_names):
+    import fcntl
+
+    try:
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The child inherits the lock until it has replaced the file.
+            subprocess.Popen([sys.executable, "-m", "gyoza.knowledge", "levels", *agent_names],
+                             pass_fds=(lock.fileno(),), start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:  # Another window is refreshing, or we cannot start a worker.
+        pass
+
+
+
+def levels(agent_names: list[str], *, _worker=False) -> list[dict]:
+    """Show saved levels immediately. One process refreshes due levels for all windows."""
+    import fcntl
+
+    from knowledge_factory.hub import project_of
 
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, who, me = _setup()
-    shared = org.scopes_of(me)
-    own = [org.scopes_of(me, name)[-1] for name in agent_names]  # an agent's own level sits under the person who made it
+    base = org.scopes_of(me) + [org.scopes_of(me, name)[-1] for name in agent_names]
+    key = hashlib.sha256(json.dumps([org.hub_prefix, who, base]).encode()).hexdigest()
+    path = CACHE.parent / "levels" / f"{key}.json"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folders = _folders()
 
-    def load(mem):
+    def read():
         try:
-            return mem.load()
-        except Exception:  # noqa: BLE001
-            return {}
+            data = json.loads(path.read_text())
+            if all(isinstance(data.get(k), dict) for k in ("projects", "rows", "until")):
+                return data
+        except (OSError, ValueError, AttributeError):
+            pass
+        return {"projects": {}, "rows": {}, "until": {}}
 
-    # Every level's reads start at once; `lessons` then picks up the answers instead of asking one by one.
-    with ThreadPoolExecutor(16) as pool:
-        mems = {}
+    def visible(data):
+        projects = {data["projects"].get(f) for f in folders}
+        return list(dict.fromkeys(base + sorted(f"project:{p}" for p in projects if p)))
 
-        def start(scope):
-            kb = store.kb(scope)
-            pull, latest = kb.pull, pool.submit(kb.pull)
-            mems[scope] = pool.submit(load, store.mem(scope))
-
-            def ready(version=None):
-                if version == PRODUCTION and latest.result().commit is None:
-                    return Snapshot(None, {})  # an empty level has no production version to ask for
-                return pull(version) if version else latest.result()
-            kb.pull = ready
-
-        for scope in dict.fromkeys([*shared, *own]):
-            start(scope)
-        for project in getattr(config, "synced_projects", list)():  # older knowledge factories have no projects
-            start(f"project:{project}")
-        scopes = {s["scope"]: s for s in lessons(org, store, who)}
-    for scope in own:
-        if scope not in scopes:
-            try:
-                latest = store.kb(scope).pull()
-                scopes[scope] = {"scope": scope, "lessons": [
-                    {"path": p, "status": "production", "about": "", "content": c}
-                    for p, c in sorted(latest.files.items()) if not p.startswith("proposals/")]}
-            except Exception:  # noqa: BLE001 - an agent with nothing learned yet has no level
-                continue
-    out = []
-    for scope, s in scopes.items():
-        mem = mems[scope].result() if scope in mems else load(store.mem(scope))
-        mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
-        out.append({"scope": scope, "label": _label(scope), "files": s["lessons"], "memory": mem,
-                    "memory_md": memory_md(_label(scope), mem)})
+    cache = read()
+    scopes = visible(cache)
+    stale = set(folders) != cache["projects"].keys() or any(cache["until"].get(s, 0) <= time.time() for s in scopes)
+    if stale and cache["rows"] and all(s in cache["rows"] for s in scopes) and not _worker:
+        _schedule_levels(path, agent_names)
+    elif stale:
+        with path.with_suffix(".lock").open("a") as lock:
+            if not _worker:
+                # Other cold starts wait for the first window, then reuse its reads.
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                cache = read()
+            cache["projects"] = {f: project_of(f) for f in folders}
+            scopes = visible(cache)
+            _refresh_levels(store, scopes, cache)
+            for field in ("rows", "until"):
+                cache[field] = {s: cache[field][s] for s in scopes}
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache, default=str))
+            tmp.replace(path)
     order = {"Team": 0, "You": 2}
+    out = [cache["rows"][s] for s in scopes if s in cache["rows"]]
     return sorted(out, key=lambda x: (order.get(x["label"], 1 if x["label"].startswith("Team") else 3), x["label"]))
 
 
@@ -240,17 +428,29 @@ def activity() -> dict:
 
 
 if __name__ == "__main__":
-    refresh()
+    if sys.argv[1:2] == ["levels"]:
+        levels(sys.argv[2:], _worker=True)
+    else:
+        refresh()
 
 
 def waiting() -> list[dict]:
-    """What waits for the person's OK: costly tests to run tonight, tested changes to make live."""
+    """What waits for the person's OK: costly tests to run tonight, tested changes to make live.
+    Each item also carries the live text and the waiting text of every changed file."""
     from knowledge_factory import people
 
     if not os.environ.get("KF_PERSON"):
         return []
     org, store, _, me = _setup()
-    return people.waiting(org, store, me)
+    rows = people.waiting(org, store, me)
+    out = []
+    for w in rows:
+        try:
+            changes = file_changes(store, w["scope"], w.get("files") or [])
+        except Exception:  # noqa: BLE001 - the list still shows if a file cannot be read
+            changes = []
+        out.append({**w, "changes": changes})
+    return out
 
 
 def approve(scope: str, test: bool) -> str:
@@ -258,7 +458,9 @@ def approve(scope: str, test: bool) -> str:
     from knowledge_factory import people
 
     org, store, _, me = _setup()
-    return (people.approve_test if test else people.approve)(org, store, me, scope)
+    said = (people.approve_test if test else people.approve)(org, store, me, scope)
+    _changed(scope)
+    return said
 
 
 def curator(days: int = 14) -> dict:
@@ -279,7 +481,9 @@ def curator(days: int = 14) -> dict:
         except json.JSONDecodeError:
             continue
         if d.get("at", 0) >= since:
-            changes.append(d)
+            # learned.jsonl keeps when, kind, scope, item, reason and evidence. It does not keep the earlier text.
+            changes.append({**d, "before": None, "after": None,
+                            "kept": [k for k in ("at", "kind", "scope", "item", "reason", "evidence") if k in d]})
     noticed = []
     for p in (HOME / "moments").glob("*.json"):
         if p.stat().st_mtime < since:
@@ -323,36 +527,79 @@ def people() -> list[dict]:
     return [{"name": n, "teams": list(ts)} for n, ts in data.get("people", {}).items()]
 
 
-def set_teams(name: str, teams: list[str]) -> str:
-    """Put a person in these teams (an empty list leaves them in none), keeping the rest of the file."""
-    import json
+def _set_row(table: str, key: str, values: list[str]) -> None:
+    """Sets one line of a table in the company file, keeping a copy and the rest of the file."""
     import re
     import shutil
     import time
 
     from knowledge_factory.config import HOME
 
-    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
-        raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
     f = HOME / "kf.toml"
     text = f.read_text() if f.exists() else ""
-    shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}") if f.exists() else None
-    line = f"{json.dumps(name)} = {json.dumps(teams)}"
-    if "[people]" not in text:
-        text = text.rstrip() + f"\n\n[people]\n{line}\n"
+    if f.exists():
+        shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+    line, title = f"{json.dumps(key)} = {json.dumps(values)}", f"[{table}]"
+    if title not in text:
+        text = text.rstrip() + f"\n\n{title}\n{line}\n"
     else:
-        head, _, rest = text.partition("[people]\n")
+        head, _, rest = text.partition(f"{title}\n")
         body, sep, tail = rest.partition("\n[")
-        rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(name)}"?\s*=', r)]
-        text = head + "[people]\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
+        rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(key)}"?\s*=', r)]
+        text = head + f"{title}\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
     f.write_text(text)
+
+
+def set_teams(name: str, teams: list[str]) -> str:
+    """Put a person in these teams (an empty list leaves them in none)."""
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
+        raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
+    _set_row("people", name, teams)
     return f"{name}: {', '.join(teams) or 'no team'}"
+
+
+def places() -> dict:
+    """Every level the person can share into, widest first, and whether their yes makes a change live there."""
+    from knowledge_factory.config import load_org
+    from knowledge_factory.traces import pseudonym
+
+    who = os.environ.get("KF_PERSON", "")
+    if not who:
+        return {"person": "", "teams": [], "places": []}
+    org, me = load_org(), pseudonym(who)
+    scopes = ["org", *(f"team:{t}" for t in org.teams(me))]
+    return {"person": who, "teams": list(org.teams(me)),
+            "places": [{"scope": x, "yes": me in org.approvers(x), "nobody": not org.approvers(x),
+                        "people": len(org.members(x[5:])) if x.startswith("team:") else len(org.teams_of)} for x in scopes]}
+
+
+def share(path: str, to: str) -> str:
+    """Copies one of the person's own skills or domains to a wider level. It goes live there once someone who
+    approves for that level says yes. A level nobody approves for yet gets the person as its first approver."""
+    from knowledge_factory import people as kf
+    from knowledge_factory.config import load_org
+
+    parts = Path(path).parts
+    if len(parts) < 2 or parts[0] not in ("skills", "domain"):
+        raise SystemExit("Only skills and domains can be shared.")
+    if to not in {x["scope"] for x in places()["places"]}:
+        raise SystemExit(f"You are not in {to}.")
+    org, store, who, me = _setup()
+    if not org.approvers(to):
+        _set_row("owners", to, [who])
+        org = load_org()
+    said = kf.share(org, store, me, parts[1].removesuffix(".md"), to)
+    _changed(to)
+    return said
 
 
 def remember(text: str) -> str:
     """A fact or preference the person states, saved to their memory (it joins memory tonight)."""
     _org, store, _who, me = _setup()
     nid = store.mem(f"person:{me}").note(text.strip(), by="gyoza-app")
+    _changed(f"person:{me}")
     return "Noted. It joins your memory tonight." if nid.startswith("n-") else "Already noted."
 
 

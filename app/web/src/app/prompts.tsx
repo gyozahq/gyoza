@@ -1,0 +1,70 @@
+import { useQuery } from "@tanstack/react-query"
+import { useState } from "react"
+import { resolvePrompt, useThreadState } from "@/app/thread-store"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { gyoza, type Prompt } from "@/lib/gyoza"
+
+function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) => Promise<void> }) {
+  const [answers, set] = useState<Record<string, string>>({})
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState("")
+  async function send(message: object) {
+    wait(true)
+    try { await reply({ id: prompt.id, ...message }) }
+    catch (e) { fail(String(e)); wait(false) }
+  }
+  return (
+    <fieldset disabled={busy} className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm">
+      {prompt.t === "approval" && <>
+        <p className="font-medium">{prompt.name}</p>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all">{prompt.text}</pre>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void send({ decision: "once" })}>Allow once</Button>
+          <Button variant="outline" onClick={() => void send({ decision: "thread" })}>Allow for this thread</Button>
+          <Button variant="outline" onClick={() => void send({ decision: "deny" })}>Deny</Button>
+        </div>
+      </>}
+      {prompt.t === "question" && <>
+        {prompt.questions.map((q) => (
+          <div key={q.id} className="flex flex-col gap-2">
+            <p className="font-medium">{q.text}</p>
+            {q.options.map(({ label, description }) => {
+              const values = (answers[q.id] || "").split(", ").filter(Boolean)
+              const picked = values.includes(label)
+              return <Button key={label} variant={picked ? "secondary" : "outline"} aria-pressed={picked} className="h-auto justify-start whitespace-normal text-left"
+                onClick={() => set({ ...answers, [q.id]: !q.multi ? label : (picked ? values.filter(v => v !== label) : [...values, label]).join(", ") })}>
+                {label} <span className="text-muted-foreground">{description}</span>
+              </Button>
+            })}
+            <Input aria-label={q.text} type={q.secret ? "password" : "text"} placeholder="Type an answer" value={answers[q.id] ?? ""} onChange={e => set({ ...answers, [q.id]: e.target.value })} />
+          </div>
+        ))}
+        <Button className="self-start" disabled={prompt.questions.some(q => !answers[q.id]?.trim())} onClick={() => void send({ answers })}>Send answer</Button>
+      </>}
+      {error && <p className="text-destructive">{error}</p>}
+    </fieldset>
+  )
+}
+
+export function TicketPrompts({ folder }: { folder: string }) {
+  const pending = useQuery({ queryKey: ["prompts", folder], queryFn: () => gyoza.prompts(folder), refetchInterval: 2000, enabled: !!folder })
+  return pending.data?.map(prompt => {
+    const reply = async (message: object) => {
+      await gyoza.answer(folder, { ...message, token: prompt.token, id: prompt.id })
+      await pending.refetch()
+    }
+    return <div key={prompt.token}>
+      <Request prompt={prompt} reply={reply} />
+      <Button size="sm" variant="outline" onClick={() => void reply({ stop: true })}>Stop</Button>
+    </div>
+  })
+}
+
+export function Prompts({ thread }: { thread: string }) {
+  const { prompts, run } = useThreadState(thread)
+  return prompts.map(prompt => <Request key={prompt.id} prompt={prompt} reply={async message => {
+    await gyoza.reply(run, message)
+    resolvePrompt(thread, prompt.id)
+  }} />)
+}

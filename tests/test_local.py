@@ -5,6 +5,7 @@ import io
 import json
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 
 from knowledge_factory import importer
 
@@ -49,7 +50,9 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     edit = chat.command("claude", site["path"], "run the tests", access="edit")
     box = json.loads(edit[edit.index("--settings") + 1])["sandbox"]
     assert box["enabled"] is True and "~/.local/share/uv/python" in box["filesystem"]["allowRead"]
+    assert not any("cargo" in p for p in box["filesystem"]["allowRead"])  # only a Rust project reads it
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
+    assert "--include-hook-events" in edit
     # Chrome is off unless the thread turns it on, and then full access does not skip the checks.
     browsing = chat.command("claude", site["path"], "open the page", access="full", browser=True)
     assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing and "--no-chrome" in edit
@@ -114,12 +117,50 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     # A chat is live while its file is being written, and is read again only once the file has changed.
     first, second = site["chats"]
     path = first["id"].split(":", 1)[1]
-    os.utime(path, (first["time"] - 60,) * 2)
+    os.utime(path, (first["time"] - 7200,) * 2)  # past the hour a message with no reply stays running
     assert [c["id"] for c in local.live()] == [second["id"]]
     seen = local.chat(first["id"])["time"]
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)
     assert local.chat(first["id"], seen)["turns"]
+    # Unchanged chat files are listed from the mtime/size cache; a write or a new file is read again.
+    listed = local.projects()
+    local._heads = None
+    assert local.projects() == listed
+    local._heads = {}
+    assert local.projects() == listed
+    # Another process's temporary file is left alone, and a cache that can't be saved doesn't stop listing.
+    monkeypatch.setattr(local, "HEADS", tmp_path / "cache" / "heads.json")
+    (tmp_path / "cache" / "heads.new").mkdir(parents=True)
+    local._heads = {}
+    assert local.projects() == listed and local.HEADS.is_file()
+    (tmp_path / "file").write_text("")
+    monkeypatch.setattr(local, "HEADS", tmp_path / "file" / "heads.json")
+    local._heads = {}
+    assert local.projects() == listed
+    edited_path = Path(next(c["id"] for c in site["chats"] if c["tool"] == "claude").split(":", 1)[1])
+    edited_path.write_text(json.dumps({"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "fix the footer"}}) + "\n")
+    edited = next(c for p in local.projects() for c in p["chats"] if c["id"] == f"claude:{edited_path}")
+    assert edited["title"] == "fix the footer"
+    (claude / "-site/new.jsonl").write_text(json.dumps(
+        {"type": "user", "cwd": str(tmp_path / "site"), "message": {"content": "add a search box"}}) + "\n")
+    assert "add a search box" in {c["title"] for p in local.projects() for c in p["chats"]}
+
+    # A thread of each tool can be renamed, pinned and archived, and its own file stays as it was.
+    monkeypatch.setattr(local, "MARKS", tmp_path / ".gyoza" / "threads.json")
+    for c in (first, second):
+        own = local._file(c["id"])
+        was, at_ = own.read_bytes(), own.stat().st_mtime
+        os.utime(own, (1, 1))  # a pinned thread is listed however old it is
+        assert web.allowed(["thread", c["id"], "pinned=on"])
+        assert cli.main(["thread", c["id"], "title= New  name ", "pinned=on", "archived=on"]) == 0
+        assert cli.main(["thread", c["id"], "archived="]) == 0
+        kept = next(x for p in local.projects() for x in p["chats"] if x["id"] == c["id"])
+        assert (kept["title"], kept["pinned"], "archived" in kept) == ("New name", True, False)
+        assert local.chat(c["id"])["title"] == "New name"
+        assert cli.main(["thread", c["id"], "title=", "pinned="]) == 0 and c["id"] not in local.marks()
+        assert own.read_bytes() == was
+        os.utime(own, (at_, at_))
 
     # An archive-only project is reachable from Show older and from a search inside the chat.
     archive = tmp_path / "archive"
@@ -139,3 +180,54 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+    # Knowledge checks only synced projects that still exist outside temporary and thread folders.
+    from knowledge_factory import config, hub
+
+    from gyoza import knowledge
+
+    monkeypatch.setenv("KF_PERSON", "reader")
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(local, "TEMP", (archive.resolve(),))
+    monkeypatch.setattr(local, "COPIES", board)
+    monkeypatch.setattr(knowledge, "CACHE", tmp_path / "metrics.json")
+    monkeypatch.setattr(knowledge, "_setup", lambda: (config.Org(), hub.Store("test", object()), "reader", "me"))
+    folders = [added, board, archive, tmp_path / "gone"]
+    (tmp_path / "synced.json").write_text(json.dumps(list(map(str, folders))))
+    calls = []
+
+    def pull(self, version=None):
+        calls.append(self.repo)
+        if self.repo == "test-org":
+            return hub.Snapshot("1", {"goals.md": "Live" if version else "New"})
+        if self.repo == "test-memory-person-me":
+            return hub.Snapshot("2", {"memory.json": '{"profile":{"preferences":["Short answers"]}}'})
+        return hub.Snapshot(None, {})
+
+    monkeypatch.setattr(hub.Knowledge, "pull", pull)
+    (tmp_path / "learned.jsonl").write_text(json.dumps({"scope": "org", "item": "goals.md", "evidence": ["abc123"]}) + "\n")
+    rows = knowledge.levels([])
+    assert rows[0]["files"][0]["chats"] == ["abc123"]
+    assert [r["scope"] for r in rows] == ["org", "person:me", "project:added"]
+    assert rows[0]["files"][0]["status"] == "untested"
+    assert len(calls) == 7
+    calls.clear()
+    assert knowledge.levels([]) == rows and not calls
+    knowledge._changed("org")  # what was just shared shows at once, and only that level is asked for
+    assert knowledge.levels([]) == rows and set(calls) == {"test-org", "test-memory-org"}
+    calls.clear()
+
+    # A stale view returns immediately. The worker checks memory-only levels, then rediscovers empty ones later.
+    now = knowledge.time.time()
+    monkeypatch.setattr(knowledge.time, "time", lambda: now + 90)
+    with monkeypatch.context() as patch:
+        workers = []
+        patch.setattr(knowledge.subprocess, "Popen", lambda args, **kw: workers.append(args))
+        assert knowledge.levels([]) == rows and len(workers) == 1 and not calls
+    assert knowledge.levels([], _worker=True) == rows
+    assert len(calls) == 5 and not any("project" in c for c in calls)
+    calls.clear()
+    monkeypatch.setattr(knowledge.time, "time", lambda: now + 7 * 3600)
+    assert knowledge.levels([], _worker=True) == rows and len(calls) == 7
+    added.rmdir()
+    assert knowledge.levels([], _worker=True) == rows[:2]

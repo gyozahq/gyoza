@@ -1,37 +1,36 @@
 // The Gyoza window: plain web pages in ../ui. Tickets and chats are read here; everything else goes through the `gyoza` command.
 // While it is open it runs the daytime learning and the persistent agents' turns.
 
+mod engine;
 mod images;
+mod term;
 mod threads;
 mod tickets;
 mod usage;
+mod voice;
 
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
+use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 use threads::{Chat, Project, Thread, Threads};
 use tickets::{Begun, Fields, Ticket, Tickets};
 
 /// Chat messages running now, by the id the window gave each, so Stop ends the right one.
-static RUNNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+type Input = Arc<Mutex<std::process::ChildStdin>>;
+static RUNNING: Mutex<Option<HashMap<String, (u32, Option<Input>)>>> = Mutex::new(None);
+/// The process that keeps this Mac awake while agents work, if that setting is on.
+static AWAKE: Mutex<Option<Child>> = Mutex::new(None);
 use std::{thread, time::Duration};
-
-/// Where `gyoza` is: GYOZA_BIN, else the link `gyoza setup` makes, else whatever is on PATH.
-fn bin() -> PathBuf {
-    if let Ok(p) = std::env::var("GYOZA_BIN") {
-        return PathBuf::from(p);
-    }
-    let link = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".gyoza/gyoza");
-    if link.exists() { link } else { PathBuf::from("gyoza") }
-}
 
 /// Runs one command. `input` goes to its stdin, for data too big to be an argument.
 fn run(args: &[String], input: Option<String>) -> Result<String, String> {
-    let mut child = Command::new(bin())
+    let mut child = Command::new(engine::bin()?)
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -54,6 +53,21 @@ async fn gyoza(args: Vec<String>, input: Option<String>) -> Result<String, Strin
     tauri::async_runtime::spawn_blocking(move || run(&args, input))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Gets the engine ready, which on first open unpacks the one the app carries, reporting percent done.
+#[tauri::command]
+async fn engine_open(on_event: Channel<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ready = thread::spawn(engine::bin);
+        while !ready.is_finished() {
+            let _ = on_event.send(engine::PERCENT.load(std::sync::atomic::Ordering::Relaxed));
+            thread::sleep(Duration::from_millis(100));
+        }
+        ready.join().map_err(|_| "could not set up the engine".to_string())?.map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command(async)]
@@ -113,16 +127,24 @@ async fn exec(args: Vec<String>, id: String, on_event: Channel<String>) -> Resul
     pipe("exec", args, id, on_event).await
 }
 
+/// Installs an agent's own tool or starts its own sign-in.
+#[tauri::command]
+async fn connect(args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
+    pipe("connect", args, id, on_event).await
+}
+
 async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channel<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut child = Command::new(bin())
+        let mut child = Command::new(engine::bin()?)
             .arg(sub)
             .args(&args)
+            .stdin(if sub == "chat" { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("could not start gyoza: {e}"))?;
-        RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.clone(), child.id());
+        let input = child.stdin.take().map(|pipe| Arc::new(Mutex::new(pipe)));
+        RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.clone(), (child.id(), input));
         if let Some(out) = child.stdout.take() {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let _ = on_event.send(line);
@@ -136,11 +158,50 @@ async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channe
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command(async)]
+fn reply(id: String, message: serde_json::Value) -> Result<(), String> {
+    let input = RUNNING.lock().unwrap().as_ref().and_then(|m| m.get(&id)).and_then(|entry| entry.1.clone())
+        .ok_or("This chat has ended")?;
+    let mut pipe = input.lock().unwrap();
+    writeln!(pipe, "{message}").map_err(|e| e.to_string())
+}
+
 /// Ends the running chat message; the agent keeps what it already did.
 #[tauri::command]
 fn stop(id: String) {
-    if let Some(pid) = RUNNING.lock().unwrap().as_ref().and_then(|m| m.get(&id).copied()) {
+    if let Some(pid) = RUNNING.lock().unwrap().as_ref().and_then(|m| m.get(&id).map(|entry| entry.0)) {
         let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
+/// Keeps the Mac awake while agents work, or lets it sleep again. Returns whether that succeeded.
+#[tauri::command]
+fn keep_awake(on: bool) -> Result<bool, String> {
+    let mut slot = AWAKE.lock().map_err(|e| e.to_string())?;
+    if !on {
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        return Ok(true);
+    }
+    if slot.is_some() {
+        return Ok(true);
+    }
+    let started = if cfg!(target_os = "macos") {
+        // It ends with this app, so a quit never leaves the Mac awake.
+        Command::new("caffeinate").args(["-is", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    } else {
+        Command::new("systemd-inhibit")
+            .args(["--what=idle:sleep", "--who=Gyoza", "--why=Agents working", "--mode=block", "sleep", "infinity"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    };
+    match started {
+        Ok(child) => {
+            *slot = Some(child);
+            Ok(true)
+        }
+        Err(_) => Ok(false),
     }
 }
 
@@ -183,27 +244,46 @@ fn fix_path() {
 
 fn main() {
     fix_path();
-    // one loop: due agents get their turn each minute, learning runs every 15, both after a short wait.
-    // Skipped when `gyoza setup` installed the daytime job, which already does both with the app closed.
+    // Keep thread watches independent of the slower daytime job and long agent turns.
+    thread::spawn(|| loop {
+        let _ = run(&["ci".into(), "poll".into()], None);
+        thread::sleep(Duration::from_secs(120));
+    });
+    // Check overdue turns on startup and within a minute of waking, even with an old daytime job.
+    thread::spawn(|| loop {
+        let _ = run(&["agent".into(), "turn".into(), "--dispatch".into()], None);
+        thread::sleep(Duration::from_secs(60));
+    });
     let job = PathBuf::from(std::env::var("HOME").unwrap_or_default())
         .join("Library/LaunchAgents/dev.gyoza.daytime.plist");
-    thread::spawn(move || {
-        for tick in 1u64.. {
-            thread::sleep(Duration::from_secs(60));
-            if job.exists() {
-                continue;
-            }
-            let _ = run(&["agent".into(), "turn".into()], None);
-            if tick % 15 == 0 {
-                let _ = run(&["watch".into()], None);
-            }
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(900));
+        if !job.exists() {
+            let _ = run(&["watch".into()], None);
         }
     });
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, stop, app_update])
+        .invoke_handler(tauri::generate_handler![engine_open, gyoza, tickets_list, tickets_add, tickets_set, tickets_begin, threads_projects, threads_live, threads_read, usage_report, chat, exec, connect, reply, stop, keep_awake, app_update, term::term_open, term::term_write, term::term_resize, term::term_close, voice::voice_start, voice::voice_stop])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            // A click on a thread notification brings the window forward and opens that thread.
+            let _ = app.notification().on_action(move |action| {
+                let thread = action.notification().and_then(|n| n.extra().get("thread")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if thread.is_empty() {
+                    return;
+                }
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+                let _ = handle.emit("open-thread", thread);
+            });
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Gyoza");
 }

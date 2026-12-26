@@ -1,14 +1,17 @@
 """A persistent agent's turn and a project lead's turn, end to end, with the models replaced by stand-ins."""
 
+import json
 import os
 import subprocess
+import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from gyoza import agents, chat, cli, git, lead, tickets
+from gyoza import agents, chat, cli, git, lead, pulls, team, tickets
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -31,6 +34,12 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert agents.turn("scout", lead, worker)["tasks"] == []
     assert "draft [done]" in seen[1] and "brief.md" in seen[1]  # the second turn sees the first one's work
 
+    # A message sent while a turn runs gets its own turn right after, not at the usual time.
+    agents.turn("scout", lambda *_: agents.say("scout", "And the currency.") and '{"tasks": []}', worker)
+    assert agents.due() == ["scout"]
+    agents.turn("scout", lambda *a: '{"tasks": []}', worker, scheduled=True)
+    assert agents.due() == []
+
     # A turn stopped by the plan's limit is shown, keeps the person's message, and runs again after the reset.
     reset = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
 
@@ -39,12 +48,36 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     def limited(*_):
         raise RuntimeError(f"You've hit your 5-hour limit \u00b7 resets {reset:%I:%M%p}".lower() + f" ({zone})")
 
+    monkeypatch.setattr(chat, "_account", lambda tool: "")
     agents.say("scout", "Add the tax year too.", lead=limited, worker=worker)
     state = agents.overview()[0]
     assert (state["limit"], state["next"]) == (reset.timestamp(), pytest.approx(reset.timestamp() + 60, abs=5))
     assert state["good"] and "5-hour limit" in state["error"]
+    assert agents.due() == ["scout"]  # Codex is free before Claude resets
+    chat._keep_limit("codex", chat.limit_event("codex", "Usage limit reached"))
     assert agents.due(reset.timestamp()) == [] and agents.due(reset.timestamp() + 70) == ["scout"]
+    agents.update("scout", next=0)
+    before = agents.load("scout"), agents.log("scout")
+    assert not agents.due()
+    agents.turn("scout", lead, worker, scheduled=True)
+    assert before == (agents.load("scout"), agents.log("scout"))
+    chat._keep_limit("codex", None)
+    calls = []
+    agents.turn("scout", lambda *a: calls.append((a[0], a[-1])) or '{"tasks":[{"prompt":"go"}]}',
+                lambda *a: calls.append((a[0], a[-1])) or "ok", scheduled=True)
+    assert calls == [("codex", ""), ("codex", "")]
+    assert agents.load("scout")["plan"] == "claude-code"
+    agents.update("scout", next=0)
+    agents.turn("scout", lambda *a: '{"tasks":[{"prompt":"go"}]}', limited, scheduled=True)
+    assert set(chat.limits()) == {"claude", "codex"}
+    assert agents.due() == []
+    chat.LIMITS.unlink()  # the plan works again before that, as after signing in with another account
+    assert agents.due() == ["scout"]
     assert cli.main(["agent", "model", "scout", "opus"]) == 0 and agents.overview()[0]["model"] == "opus"
+    later = []
+    for _ in range(2):
+        agents.turn("scout", lambda *a: later.append(a[2]) or '{"note": "kept", "tasks": []}', worker)
+    assert "person: Add the tax year too." in later[-1]  # still there after it was answered
     ran = []
     monkeypatch.setattr(agents, "turn", lambda name, **kw: ran.append(name) or {"note": "", "tasks": []})
     assert cli.main(["agent", "turn", "scout"]) == 0 and ran == ["scout"]  # runs by name, due or not
@@ -60,13 +93,99 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
         assert agents.overview()[0]["next"] == pytest.approx(time.time() + wait, abs=5)
 
     # Threads and workers start without the variables of Gyoza's own process, which keeps them itself.
+    # Each turn and worker records its tokens, also one the plan's limit stopped.
     monkeypatch.setenv("PYTHONPATH", "/gyoza/src")
     monkeypatch.setenv("GYOZA_BIN", "/gyoza/bin")
-    printed = ["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"']
-    monkeypatch.setattr(agents.subscription, "claude", lambda *a, **kw: {"result": subprocess.check_output(printed, text=True)})
-    assert subprocess.check_output(printed, text=True, env=chat._env()) == "[]\n"
-    assert agents._worker("claude-code", "print them", tmp_path) == "[]\n"
-    assert os.environ["PYTHONPATH"] == "/gyoza/src"
+    assert subprocess.check_output(["sh", "-c", 'echo "[$PYTHONPATH$GYOZA_BIN]"'], text=True, env=chat._env()) == "[]\n"
+    # A stand-in Claude Code. The prompts "first" and "second" wait so that their runs overlap.
+    claude = r"""#!/bin/sh
+wait_for() { for i in $(seq 200); do [ -e "$1" ] && return; sleep 0.05; done; }
+printf '%s\n' "$ENABLE_TOOL_SEARCH" "$@" > args
+error=false; out=4
+case "$2" in
+  first) wait_for "HERE/second" ;;
+  second) out=5; touch "HERE/second"; wait_for "HERE/finish" ;;
+  limit) error=true ;;
+esac
+echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": $out}, \"modelUsage\": {\"claude-sonnet-5-6\": {\"outputTokens\": $out}}}"
+"""
+    events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
+              {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
+    (tmp_path / "bin").mkdir()
+    for name, script in (("claude", claude.replace("HERE", str(tmp_path))),
+                         ("codex", "#!/bin/sh\n" + "".join(f"echo '{json.dumps(e)}'\n" for e in events))):
+        (tmp_path / "bin" / name).write_text(script)
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    ws = agents.root() / "scout" / "workspace"
+    other = agents.new("other", "Watch.") / "workspace"
+    used = lambda w: [(u["step"], u["tool"], u["model"], u["usage"]["output_tokens"])  # noqa: E731
+                      for u in map(json.loads, (w.parent / "usage.jsonl").read_text().splitlines())]
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
+    agents._lead("claude-code", "system", "plan", ws)
+    args = (ws / "args").read_text().splitlines()
+    assert args[0] == "false" and args[args.index("--tools") + 1] == "Read,Grep,Glob,ToolSearch"
+    assert args[args.index("--allowedTools") + 1] == "Read,Grep,Glob"
+    assert args[args.index("--permission-mode") + 1] == "dontAsk"
+    agents._worker("codex", "work", ws, "gpt-6.1-sol")
+    with pytest.raises(agents.subscription.SubscriptionError):
+        agents._worker("claude-code", "limit", ws)
+    args = (ws / "args").read_text().splitlines()
+    assert args[0] == "false" and "ToolSearch" not in args[args.index("--tools") + 1]
+    assert args[args.index("--permission-mode") + 1] == "acceptEdits"
+    assert args[args.index("--disallowedTools") + 1] == agents.WORKER_DENY
+    assert used(ws) == [("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2),
+                        ("worker", "claude", "claude-sonnet-5-6", 4)]
+
+    # Two runs overlap and the one started first ends first: one line each, and nothing left changed.
+    said = []
+    first = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "first", ws)))
+    second = threading.Thread(target=lambda: said.append(agents._worker("claude-code", "second", other)))
+    first.start()
+    second.start()
+    first.join()
+    (tmp_path / "finish").touch()
+    second.join()
+    assert said == ["[]", "[]"]
+    assert used(ws)[3:] == [("worker", "claude", "claude-sonnet-5-6", 4)]
+    assert used(other) == [("worker", "claude", "claude-sonnet-5-6", 5)]
+    assert agents.subscription.subprocess is subprocess and os.environ["PYTHONPATH"] == "/gyoza/src"
+
+    # The next scheduler pass can start a woken lead while a turn from the first pass is still busy.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("PYTHONPATH")
+    monkeypatch.setattr(chat, "LIMITS", tmp_path / ".gyoza/limits.json")
+    chat._keep_limit("codex", chat.limit_event("codex", "Usage limit reached"))
+    agents.new("queue", "Check tickets", project=str(tmp_path), plan="codex", model="gpt-6.1-sol")
+    agents.update("queue", next=time.time() + 3600)
+    agents.update("other", next=time.time() - 6 * 3600)
+    (tmp_path / "bin/claude").write_text(r"""#!/bin/sh
+echo started >> calls
+case "$PWD" in
+  */other/workspace) for i in $(seq 200); do [ -e release ] && break; sleep 0.05; done ;;
+esac
+echo '{"result":"{\"note\":\"ran\",\"tasks\":[],\"actions\":[]}"}'
+""")
+
+    def until(check):
+        for _ in range(150):
+            if check():
+                return
+            time.sleep(0.05)
+        pytest.fail("scheduled agent did not start or finish")
+
+    try:
+        assert cli.main(["agent", "turn", "--dispatch"]) == 0
+        until(lambda: (other / "calls").exists())
+        agents.update("other", next=0)
+        agents.wake(str(tmp_path))
+        assert cli.main(["agent", "turn"]) == 0
+        assert agents.load("queue")["good"] and agents.load("queue")["plan"] == "codex"
+        assert not agents.load("other").get("good")
+        assert (other / "calls").read_text().splitlines() == ["started"]
+    finally:
+        (other / "release").touch()
+    until(lambda: agents.load("other").get("good"))
 
 
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):
@@ -82,24 +201,423 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     run("commit", "-qm", "init", "--allow-empty")
     for title in ("Finished", "Next", "Later"):
         tickets.add(str(repo), title)
-    copy = Path(tickets.begin("APP-1")["copy"])
+    ticket = tickets.begin("APP-1")
+    copy = Path(ticket["copy"])
+    assert not tickets.finish(ticket, "Checks not run: Open Settings", "edit")
     (copy / "done.txt").write_text("work, not committed\n")
     tickets.update("APP-1", status="review", agent="claude")
     assert cli.main(["agent", "new", "app-lead", "--project", str(repo), "--runs", "1"]) == 0
 
+    # A check the reviewer could not run waits for the person: no merge, no new run, no second review.
+    asked = []
+    unrun = '{"ok": false, "ran": "pytest: 1 passed", "notes": "", "person": ["Open Settings"]}'
+    again = '{"note": "go", "actions": [{"do": "review", "ticket": "APP-1"}]}'
+    lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: 'Looks right. {"ran": "pytest"}')
+    review = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
+    assert review["status"] == "failed" and "no verdict" in review["result"]
+    assert not (repo / "done.txt").exists()
+    run("commit", "--amend", "-qm", "rewritten", "--allow-empty")  # a copy that can't merge is held before a review is paid for
+    lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]))
+    assert not asked and tickets.all_tickets()[0]["note"].startswith("Your check: This copy")
+    run("reset", "-q", "--hard", "HEAD@{1}")
+    tickets.update("APP-1", note="")
+
+    # A conflict sends the copy back before the reviewer sees the checks.
+    (repo / "done.txt").write_text("main\n")
+    run("add", "done.txt")
+    run("commit", "-qm", "Change the same file")
+    fixes = []
+    lead.turn("app-lead", lead=lambda *a: again, spawn=lambda *a: fixes.append(a), reviewer=lambda *a: asked.append(a[2]))
+    fixing = tickets.all_tickets()[0]
+    assert not asked and fixes and "done.txt" in fixing["review"] and git.conflicts(str(copy)) == ["done.txt"]
+    (copy / "done.txt").write_text("resolved\n")
+    assert not tickets.finish(fixing, "Resolved the conflict.", "edit")
+    tickets.end("APP-1", ok=True)
+
+    # Fixing review notes still leaves the person's check for the next reviewer.
+    send_back = json.dumps({**json.loads(unrun), "notes": "Fix the title."})
+    lead.turn("app-lead", lead=lambda *a: again, spawn=lambda *a: fixes.append(a), reviewer=lambda *a: send_back)
+    fixing = tickets.all_tickets()[0]
+    assert len(fixes) == 2 and fixing["review"] == "Fix the title."
+    assert not tickets.finish(fixing, "Fixed the title.", "edit")
+    tickets.end("APP-1", ok=True)
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
+    held = tickets.all_tickets()[0]
+    assert len(asked) == 1 and "No file changed" not in asked[0]
+    assert "Open Settings" in asked[0] and "unrun" not in held
+    assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and (repo / "done.txt").read_text() == "main\n"
+    agents._write("app-lead", {"kind": "person", "text": "Settings works. Review APP-1 again."})
+
     plan = ('{"note": "go", "actions": [{"do": "run", "ticket": "APP-2"}, {"do": "run", "ticket": "APP-3"},'
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
-    started, shown = [], []
-    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan, spawn=lambda *a: started.append(a),
-              reviewer=lambda *a: 'Looks right.\n{"ok": true, "ran": "pytest: 1 passed", "notes": ""}')
+    started, shown, running = [], [], threading.Event()
+
+    def slow(*a):  # the review only answers once a run has started
+        assert running.wait(5), "the run waited for the review"
+        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": "",\n  "later": ["Try Codex"]\n}\n```'
+
+    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
+              spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
+    assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
-    assert (repo / "done.txt").exists() and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
+    assert (repo / "done.txt").read_text() == "resolved\n" and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
     assert started == [("APP-2", "claude", "")]  # one run at once; the run picks the ticket's model
     # A run started from the app is known to be alive however long it takes.
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
     assert lead.alive({**tickets.all_tickets()[1], "updated": 0})
+    # A rule the person gave stays with the lead, and a review that finds no free slot is kept whole.
+    agents._write("app-lead", {"kind": "person", "text": "Always do APP-3 before APP-4."})
+    (Path(tickets.begin("APP-3")["copy"]) / "footer.txt").write_text("half a footer\n")
+    tickets.update("APP-3", status="review", agent="claude", session="s3")
+    notes = "The footer is half done. " * 40 + "To finish it, add the year."
+    lead.turn("app-lead", lead=lambda *a: '{"note": "ok, APP-3 first", "actions": [{"do": "review", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a), reviewer=lambda *a: json.dumps({"ok": False, "ran": "pytest", "notes": notes}))
+    assert len(started) == 1  # no free slot
+    for _ in range(45):
+        agents._write("app-lead", {"kind": "worker", "title": "later work", "status": "done"})
+    for _ in range(2):
+        lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or '{"note": "waiting", "actions": []}')
+    assert "person: Always do APP-3 before APP-4." in shown[-1] and "you: ok, APP-3 first" in shown[-1]
+    # The run that starts later, continuing its thread, is given all of the review.
+    tickets.update("APP-2", status="done")
+    lead.turn("app-lead", lead=lambda *a: '{"note": "go", "actions": [{"do": "run", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a))
+    sent = []
+    monkeypatch.setattr(tickets, "_cheap_to_resume", lambda *a: True)
+    monkeypatch.setattr(chat, "send", lambda tool, folder, text, *a, **kw: sent.append(text) or 0)
+    tid, tool, say = started[-1]
+    tickets.run(tid, tool, say=say)
+    assert tid == "APP-3" and notes in sent[0]
+    assert notes in tickets.begin(tid)["prompt"]  # the run above stopped without a done event
+    fixed = tickets.end(tid, ok=True)
+    assert notes not in tickets.prompt(fixed) and notes in lead._made(fixed)
+    # GitHub's pull refs live in a bare remote. Derive merged status from its actual main history.
+    hub = tmp_path / "origin.git"
+    run("init", "--bare", "-b", "main", str(hub))
+    run("remote", "add", "origin", str(hub))
+    (repo / "hello.py").write_text('print("Hello")\n')
+    (repo / "check.py").write_text('from pathlib import Path\nassert "Hello" in Path("hello.py").read_text()\n')
+    run("add", ".")
+    run("commit", "-qm", "hello")
+    run("push", "-u", "origin", "main")
+    base = run("rev-parse", "HEAD").strip()
+    rows = []
+    for n, title in enumerate(("Greet Alice", "Greet Bob", "Write instructions"), 1):
+        tid = tickets.add(str(repo), title)["id"]
+        branch = "outside/" + (tid.lower() if n == 1 else str(n))
+        run("switch", "-c", branch, "main")
+        if n == 3:
+            (repo / "README").write_text("python3 hello.py\n")
+        else:
+            (repo / "hello.py").write_text(f'print("Hello {title.split()[-1]}")\n')
+        run("add", ".")
+        run("commit", "-qm", title)
+        run("push", "origin", f"HEAD:refs/pull/{n}/head")
+        rows.append(dict(number=n, title=title if n == 3 else f"Change {n}", body=tid if n == 2 else "",
+                         draft=False, base=dict(ref="main", repo=dict(id=1)),
+                         head=dict(ref=branch, sha=run("rev-parse", "HEAD").strip(), repo=dict(id=1))))
+    run("switch", "main")
+
+    def merged(row):
+        return row["head"]["sha"] in git._git(hub, "rev-list", "main").splitlines()
+
+    def github(folder, endpoint, pages=False):
+        if pages:
+            return [[row for row in rows if not merged(row)]]
+        row = rows[int(endpoint[1:]) - 1]
+        return dict(row, merged=merged(row))
+
+    tickets.update("APP-5", review="Include the full greeting.")
+    greeting = tickets.begin("APP-5")
+    assert not tickets.finish(greeting, "Checks not run: Hear the greeting", "edit")
+    tickets.end("APP-5", ok=True)
+    monkeypatch.setattr(pulls, "_repo", lambda folder, **kw: "test/app")
+    monkeypatch.setattr(pulls, "_api", github)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert cli.main(["prs", "take", str(repo)]) == 0
+    prs = pulls.list_open(str(repo))
+    assert [p["ticket"] for p in prs] == ["APP-5", "APP-6", "APP-7"]
+    assert prs[0]["clashes"] == [{"number": 2, "files": ["hello.py"]}] and not prs[2]["clashes"]
+    with pytest.raises(SystemExit, match="covered"):
+        tickets.begin("app-5")
+    plan = '{"actions":[{"do":"run","ticket":"APP-5"},{"do":"take","prs":[1,2,3]}]}'
+    lead.turn("app-lead", lead=lambda *a: plan, spawn=lambda *a: pytest.fail("covered"))
+    assert git._git(hub, "rev-parse", "main") == base
+    assert all(t["status"] == "todo" and not t["copy"] for t in tickets.all_tickets()[-2:])
+
+    resolved = []
+
+    def resolve(tool, copy, prompt, model):
+        assert git.conflicts(copy) == ["hello.py"] and (Path(copy) / "README").exists()
+        (Path(copy) / "hello.py").write_text('print("Hello Alice and Bob")\n')
+        resolved.append(copy)
+
+    def review(tool, copy, prompt, model):
+        assert resolved[-1] == copy and "real flow" in prompt and "APP-7" in prompt
+        subprocess.run(["python3", "check.py"], cwd=copy, check=True)
+        output = subprocess.check_output(["python3", "hello.py"], cwd=copy, text=True)
+        assert output == "Hello Alice and Bob\n"
+        return json.dumps(dict(ok=True, ran="python3 check.py passed", flow="python3 hello.py: " + output))
+
+    monkeypatch.setattr(lead, "_reviewer", resolve)
+    agents.update("app-lead", push=True)
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=lambda *a: '{"ok":true,"ran":"checks passed"}')
+    assert git._git(hub, "rev-parse", "main") == base and not Path(resolved[-1]).exists()
+    assert tickets.all_tickets()[-3]["unrun"] == "Hear the greeting"
+    assert all(t["status"] == "todo" for t in tickets.all_tickets()[-2:])
+
+    # The joined review is the only review for a ticket covered by a pull request.
+    prompts = []
+    must = json.dumps(dict(ok=True, ran="check.py", flow="hello.py", person=["Hear the greeting"]))
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=lambda *a: prompts.append(a[2]) or must)
+    assert "Include the full greeting." in prompts[0] and "Hear the greeting" in prompts[0]
+    assert git._git(hub, "rev-parse", "main") == base
+    waiting = tickets.all_tickets()[-3]
+    assert waiting["note"] == "Your check: Hear the greeting" and "unrun" not in waiting
+    for t in tickets.all_tickets()[-3:]:
+        tickets.update(t["id"], note="")
+    assert not tickets.finish(greeting, "Checks not run: Check volume", "edit")
+    tickets.end("APP-5", ok=True)
+    # A contributor updates the head during review. The old verdict cannot authorize that push.
+    def moved(*args):
+        verdict = review(*args)
+        rows[0]["head"]["sha"] = base
+        return verdict
+
+    original = rows[0]["head"]["sha"]
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=moved)
+    assert "changed" in agents.log("app-lead")[-1]["result"]
+    assert tickets.all_tickets()[-3]["unrun"] == "Check volume"
+    assert git._git(hub, "rev-parse", "main") == base
+    rows[0]["head"]["sha"] = original
+    # A key written while resolving a clash stops the joined push, and the merge stays on a local branch.
+    key = "ghp_" + "a1b2c3" * 5  # built here, so this file holds no key
+
+    def leak(tool, copy, *a):
+        resolve(tool, copy, *a)
+        with (Path(copy) / "hello.py").open("a") as out:
+            out.write(f"# {key}\n")
+
+    monkeypatch.setattr(lead, "_reviewer", leak)
+    lead.turn("app-lead", lead=lambda *a: plan, reviewer=review)
+    assert git._git(hub, "rev-parse", "main") == base and run("branch", "--list", "gyoza/held-*")
+    held = tickets.all_tickets()[-1]
+    assert held["note"].startswith("Your check: Not pushed") and "hello.py:2 (key or token" in held["note"]
+    for t in tickets.all_tickets()[-3:]:
+        tickets.update(t["id"], status="todo", note="")
+    monkeypatch.setattr(lead, "_reviewer", resolve)
+    result = lead.turn("app-lead", lead=lambda *a: plan, reviewer=review)
+    assert result["tasks"] == ["Merged pull requests [3, 1, 2]"], agents.log("app-lead")[-1]
+    assert all(merged(row) for row in rows) and not pulls.list_open(str(repo))
+    assert all(t["status"] == "done" for t in tickets.all_tickets()[-3:])
+    assert run("rev-parse", "HEAD").strip() == git._git(hub, "rev-parse", "main")
+    assert git._git(hub, "show", "main:hello.py") == 'print("Hello Alice and Bob")'
+    assert "unrun" not in tickets.all_tickets()[-3]
+    assert len(resolved) == 5 and all(not Path(path).exists() for path in resolved)
+
+    # A reviewed ticket with a key merges on this computer only; a clean one is pushed.
+    password = "PASSWORD=" + "Summ3r.2024!"
+    dotted = "SG.a1:b~xyz"
+    quoted = '"a2b$c<d{e"'
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    clean = ('token = secrets.token_urlsafe(24)\ntoken = oauth2_token\npassword = os.environ["PASS2"]\n'
+             'secret="${SECRET_123}"\npassword="<PASSWORD_123>"\ntoken = process.env.TOKEN_123\n')
+    for name, text, sends in (
+        ("typed.txt", f"ok\n{password}\napi_key={dotted}\nsecret={quoted}\n", False),
+        ("leak.txt", f"ok\0data\n{key}\ngithub_pat_{'a1b2' * 20}\n{header}\n", False),
+        ("hidden.txt", f"ok\n{key}\n", False),
+        ("clean.txt", clean, True),
+    ):
+        tid = tickets.add(str(repo), name)["id"]
+        folder = Path(tickets.begin(tid)["copy"])
+        (folder / name).write_text(text)
+        if name == "hidden.txt":
+            (folder / ".gitattributes").write_text("hidden.txt -diff\n")
+        tickets.update(tid, status="review", agent="claude")
+        before = git._git(hub, "rev-parse", "main")
+        lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+                  reviewer=lambda *a: '{"ok":true,"ran":"checks passed"}')
+        now = tickets.all_tickets()[-1]
+        assert (repo / name).exists() and (git._git(hub, "rev-parse", "main") != before) == sends
+        assert now["status"] == ("done" if sends else "review")
+        if not sends:
+            for n in range(2, len(text.splitlines()) + 1):
+                assert f"{name}:{n} (key or token" in now["note"]
+            assert key not in now["note"] and password not in now["note"]
+            run("reset", "-q", "--hard", "origin/main")
+
+    # A ticket the person merged by hand is closed without a review.
+    tid = tickets.add(str(repo), "By hand")["id"]
+    now = tickets.begin(tid)
+    (Path(now["copy"]) / "hand.txt").write_text("done\n")
+    git.commit(now["copy"], f"By hand ({tid})")
+    tickets.update(tid, status="review")
+    run("merge", "-q", "--squash", now["branch"])
+    run("commit", "-qm", "squashed by hand")
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+              reviewer=lambda *a: pytest.fail("merged by hand"))
+    assert tickets.all_tickets()[-1]["status"] == "done"
+
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
+
+
+def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    agents.new("scout", "Watch the repo.")
+    seen = []
+
+    def lead(plan, system, prompt, cwd, model):
+        seen.append(prompt)
+        return '{"note": "checking", "tasks": [{"title": "watch", "prompt": "Check for new issues."}]}'
+
+    agents.turn("scout", lead, lambda *a: 'I tried.\n{"ok": false, "blocked": true, "result": "curl was refused {sandbox}"}')
+    agents.turn("scout", lead, lambda *a: "Users could not log in; that is fixed now.")
+    assert [r["status"] for r in agents.log("scout") if r["kind"] == "worker"] == ["blocked", "done"]
+    assert "watch [blocked]" in seen[1] and "curl was refused" in seen[1]
+
+    # What the sandbox stops, Gyoza does from the worker's verdict: only in a listed project, never twice.
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    opened = []
+    monkeypatch.setattr(agents.subprocess, "run", lambda cmd, **kw: opened.append(cmd))
+    tickets.add(str(tmp_path), "Old")
+    want = [{"project": str(tmp_path), "title": "Broken page", "body": "It does not load."},
+            {"project": "/elsewhere", "title": "Stray"}]
+    reply = json.dumps({"ok": True, "result": "found one", "tickets": want, "open_app": True})
+    for _ in range(2):
+        agents.turn("scout", lead, lambda *a: reply)
+    first, again = [r for r in agents.log("scout") if r["kind"] == "worker"][-2:]
+    assert [t["title"] for t in tickets.all_tickets()] == ["Old", "Broken page"]
+    assert "filed" in first["result"] and "already covers" in again["result"]
+    assert first["status"] == "blocked" and "Stray" in first["result"]
+    assert opened == [["open", "-a", "Gyoza"]] * 2
+
+
+def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "One")
+    tickets.add(str(repo), "Two")
+    agents.new("app-lead", agents.LEAD_GOAL, project=str(repo))
+    start = lambda tid: '{"note": "go", "actions": [{"do": "run", "ticket": "%s"}]}' % tid  # noqa: E731
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-1"), spawn=lambda *a: None)
+    started = next(r for r in agents.log("app-lead") if r["kind"] == "worker")
+    assert started["status"] == "running" and started["ticket"] == "APP-1"
+    tickets.end("APP-1", ok=True, agent="claude")
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-1")["status"] == "done"
+
+    lead.turn("app-lead", lead=lambda *a: start("APP-2"), spawn=lambda *a: None)
+    assert next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")["status"] == "running"
+    tickets.end("APP-2", ok=False, agent="claude")
+    ended = next(r for r in agents.log("app-lead") if r.get("ticket") == "APP-2")
+    assert ended["status"] == "failed" and "did not finish" in ended["result"]
+
+
+# Stands in for both claude and codex: notes how it was run, sends a message of its own, then answers.
+STAND_IN = """#!{python}
+import json, os, sys, time
+sys.path.insert(0, {src!r})
+from gyoza import team
+me, args = os.path.basename(sys.argv[0]), " ".join(sys.argv[1:])
+with open({log!r}, "a") as f:
+    print(json.dumps([me, os.getcwd(), args]), file=f)
+time.sleep(1)
+if me == "codex":
+    os.environ.pop(team.RUN)  # Codex does not pass it to its tool servers
+team.send(me, "claude" if me == "codex" else "codex", "a message from inside the run")
+if "break" in args:
+    sys.exit("out of order")
+answer = "answer from " + me
+if me == "codex":
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}))
+    print(json.dumps({{"type": "turn.completed"}}))
+else:
+    print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": answer}}]}}}}))
+    print(json.dumps({{"type": "result", "subtype": "success"}}))
+"""
+
+
+def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))  # for the runs, which are processes of their own
+    monkeypatch.setenv("SHELL", "/usr/bin/true")  # a login shell that adds no PATH, so no real claude or codex is found
+    bin_, project, log = tmp_path / ".local/bin", tmp_path / "project", tmp_path / "runs.jsonl"
+    bin_.mkdir(parents=True)
+    project.mkdir()
+    src = str(Path(team.__file__).parents[1])
+    for name in ("claude", "codex"):
+        (bin_ / name).write_text(STAND_IN.format(python=sys.executable, src=src, log=str(log)))
+        (bin_ / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(project)
+    team.add_cloud("grok")
+
+    def replies(name, count):
+        for _ in range(200):
+            got = [r for r in team.messages() if r["to"] == name and "reply_to" in r]
+            if len(got) >= count:
+                return got
+            time.sleep(0.1)
+        raise AssertionError((team.root() / "runs.log").read_text())
+
+    assert "starting on it now" in team.send("claude", "codex", "What year is it?")
+    assert "handled next" in team.send("claude", "codex", "And break.")
+    first, second = replies("claude", 2)
+    assert first["text"] == "answer from codex" and "out of order" in second["text"]  # in order; a failure is said
+    assert "cannot be woken" in team.send("claude", "grok", "Are you there?")
+    team.send("grok", "claude", "Change something.", folder=str(project), cloud=True)
+    assert replies("grok", 1)[0]["text"] == "answer from claude"
+
+    ran = [json.loads(ln) for ln in log.read_text().splitlines()]
+    assert [r[0] for r in ran] == ["codex", "codex", "claude"]  # replies and messages sent by a run start nothing
+    assert ran[0][1] == str(project) and "-s workspace-write" in ran[0][2]
+    assert ran[2][1] == str(team.root() / "work/grok") and "--permission-mode plan" in ran[2][2]
+    status = {r["text"]: r["status"] for r in team.messages()}
+    assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
+    inside = [r["text"] for r in team.inbox("claude")]
+    assert "a message from inside the run" in inside and "What year is it?" not in inside
+
+
+def test_a_goal_in_a_projects_chat_waits_for_go_then_runs_and_merges(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "site"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "Old idea")
+    tickets.add(str(repo), "Footer")
+    tickets.update("SITE-2", note=f"{lead.PLANNED}waits for your go")
+    name = agents.lead_of(str(repo))
+    assert agents.lead_of(str(repo)) == name
+
+    # Nothing was started, so the lead's turn asks no model and starts nothing.
+    lead.turn(name, lead=lambda *a: pytest.fail("idle"))
+    started = []
+    assert lead.go(["SITE-2"], access="ask", spawn=lambda *a: started.append(a)) == ["SITE-2: started on Claude"]
+    assert lead._access_file("SITE-2").read_text() == "ask"
+    (Path(tickets.all_tickets()[1]["copy"]) / "footer.txt").write_text("footer\n")
+    tickets.end("SITE-2", True, "claude")
+    plan = '{"note": "go", "actions": [{"do": "run", "ticket": "SITE-1"}, {"do": "review", "ticket": "SITE-2"}]}'
+    lead.turn(name, lead=lambda *a: plan, spawn=lambda *a: started.append(a),
+              reviewer=lambda *a: '{"ok": true, "ran": "cat footer.txt", "notes": ""}')
+    assert started == [("SITE-2", "claude", "")]  # the old ticket was never started by the person
+    assert [t["status"] for t in tickets.all_tickets()] == ["todo", "done"] and (repo / "footer.txt").exists()

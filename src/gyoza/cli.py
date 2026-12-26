@@ -10,10 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-from knowledge_factory import cli as kf
-
-from . import agents
-
 
 def _refresh(folder: Path, plan: str) -> str:
     """Give an agent's workspace the person's latest knowledge before it works."""
@@ -29,11 +25,44 @@ def _refresh(folder: Path, plan: str) -> str:
     return ""
 
 
+def _lead_chat(a) -> int:
+    """One message in a project's ongoing chat with its lead. The chat is kept on the lead."""
+    import io
+
+    from . import agents, chat
+
+    if a.tool == "grok":
+        raise SystemExit("A project's chat needs Claude Code or Codex.")
+    project = os.path.abspath(os.path.expanduser(a.folder))
+    name = agents.lead_of(project, a.tool)
+
+    class Keep(io.TextIOBase):
+        def write(self, s: str) -> int:
+            sys.stdout.write(s)
+            for line in s.splitlines():
+                e = json.loads(line) if line.startswith("{") else {}
+                if e.get("t") == "done" and e.get("chat"):
+                    agents.update(name, chat=e["chat"])
+                elif e.get("t") == "session" and e.get("id"):
+                    agents.update(name, session=e["id"], tool=a.tool)
+            return len(s)
+
+        def flush(self) -> None:
+            sys.stdout.flush()
+
+    return chat.send(a.tool, str(agents.root() / name / "workspace"), a.text, a.resume, out=Keep(), model=a.model,
+                     attach=a.attach, ticket=False, asked=True, project=project, interactive=a.live)
+
+
 def agent(argv: list[str]) -> int:
+    from . import agents
+
     p = argparse.ArgumentParser(prog="gyoza agent", description="persistent agents: make one, or run the ones that are due")
     p.add_argument("action", choices=["new", "turn", "say", "model", "pause", "resume", "set"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("text", nargs="?", default="", help="for say: the message; for model: the model")
+    p.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--dispatch", action="store_true", help="start due turns without waiting for them")
     p.add_argument("--goal", default="")
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
@@ -65,13 +94,26 @@ def agent(argv: list[str]) -> int:
         out = agents.say(a.name, a.text, refresh=_refresh)
         print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
         return 0
-    names = [a.name] if a.name else agents.due()
+    if a.name:
+        out = agents.turn(a.name, refresh=_refresh, scheduled=a.scheduled)
+        print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
+        return 0
+
+    import subprocess
+
+    names = agents.due()
     if not names:
         print("No agent is due.")
-    for name in names:
-        out = agents.turn(name, refresh=_refresh)
-        print(f"{name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
-    return 0
+        return 0
+    # A scheduled child must not keep the app's output pipes open.
+    stream = subprocess.DEVNULL if a.dispatch else None
+    children = [subprocess.Popen([sys.executable, "-m", "gyoza.cli", "agent", "turn", name, "--scheduled"],
+                                 stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=a.dispatch)
+                for name in names]
+    if a.dispatch:
+        return 0
+    codes = [child.wait() for child in children]
+    return int(any(codes))
 
 
 def setup_link() -> None:
@@ -83,34 +125,35 @@ def setup_link() -> None:
 
 
 def daytime(dry: bool) -> str:
-    """Every 15 minutes, even with the app closed: learn from today's chats, then give due agents their turn.
-    launchd on macOS, cron elsewhere. Keeps this shell's PATH so the job finds claude and codex."""
+    """Schedule learning and due turns independently, even with the app closed."""
     import subprocess
     from shlex import quote
-    from xml.sax.saxutils import escape
 
     exe = quote(str(Path(sys.executable).with_name("gyoza")))
     out = Path.home() / ".gyoza" / "daytime.log"
     path = os.environ.get("PATH", "")
-    job = f"{exe} watch; {exe} agent turn"
     if sys.platform == "darwin":
-        plist = Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist"
-        body = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>dev.gyoza.daytime</string>'
-                f'<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>{escape(job)}</string></array>'
-                f'<key>StartInterval</key><integer>900</integer><key>StandardOutPath</key><string>{out}</string>'
-                f'<key>StandardErrorPath</key><string>{out}</string>'
-                f'<key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(path)}</string></dict></dict></plist>\n')
-        if not dry:
-            out.parent.mkdir(parents=True, exist_ok=True)
-            plist.parent.mkdir(parents=True, exist_ok=True)
-            plist.write_text(body)
-            subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
-            subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
-        return f"{'would write' if dry else 'wrote'} {plist} (watch + agent turn every 15 minutes)"
-    line = f"*/15 * * * * PATH={quote(path)} sh -c {quote(job)} >> {out} 2>&1"
+        import plistlib
+
+        folder = Path.home() / "Library" / "LaunchAgents"
+        for label, interval, args in [("dev.gyoza.daytime", 900, ["watch"]),
+                                      ("dev.gyoza.agents", 60, ["agent", "turn", "--dispatch"])]:
+            plist = folder / f"{label}.plist"
+            body = {"Label": label, "ProgramArguments": [str(Path(sys.executable).with_name("gyoza")), *args],
+                    "StartInterval": interval, "RunAtLoad": args[0] == "agent",
+                    "StandardOutPath": str(out), "StandardErrorPath": str(out), "EnvironmentVariables": {"PATH": path}}
+            if not dry:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                folder.mkdir(parents=True, exist_ok=True)
+                plist.write_bytes(plistlib.dumps(body))
+                subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
+                subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
+        return f"{'would write' if dry else 'wrote'} jobs in {folder} (watch every 15 minutes, agent check every minute)"
+    line = (f"*/15 * * * * PATH={quote(path)} {exe} watch >> {out} 2>&1 # gyoza daytime\n"
+            f"* * * * * PATH={quote(path)} {exe} agent turn >> {out} 2>&1")
     if not dry:
         cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
-        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln)
+        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
         subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
     return f"cron: {line}"
 
@@ -179,6 +222,8 @@ def update_steps() -> list[tuple[list[str], str | None]]:
     import subprocess
     from importlib.metadata import distribution
 
+    if (Path(sys.prefix) / "app-engine").exists():
+        return []  # it came inside the app, which updates it
     uv = shutil.which("uv")
     info = json.loads(distribution("gyoza").read_text("direct_url.json") or "{}")
     if info.get("dir_info", {}).get("editable"):
@@ -199,7 +244,11 @@ def update(dry: bool) -> int:
     import subprocess
     from shlex import join
 
-    for cmd, cwd in update_steps():
+    steps = update_steps()
+    if not steps:
+        print("The engine comes with the app. Update the app to update both.")
+        return 0
+    for cmd, cwd in steps:
         print(f"{'would run' if dry else 'running'}: {join(cmd)}" + (f"  (in {cwd})" if cwd else ""), flush=True)
         if not dry and subprocess.run(cmd, cwd=cwd).returncode:
             print(f"failed: {join(cmd)}", file=sys.stderr)
@@ -238,16 +287,40 @@ def transfer(argv: list[str]) -> int:
 def _merged(result: dict, copy: str) -> dict:
     from . import tickets
 
-    if result["merged"]:
-        tickets.merged(str(Path(copy).expanduser()))
+    if result["merged"] and (note := tickets.merged(str(Path(copy).expanduser()))):
+        result["note"] = note
     return result
 
 
-def main(argv: list[str] | None = None) -> int:
-    from knowledge_factory.config import apply_env
+def _apply_env() -> None:
+    """Settings from kf.toml's [env] table, unless already set. Same as the factory, without importing it."""
+    import tomllib
 
+    home = Path.home() / ".knowledge-factory"
+    path = Path(os.environ.get("KF_CONFIG") or next(
+        (p for p in (Path("kf.toml"), home / "kf.toml") if p.exists()), "kf.toml")).expanduser()
+    if path.exists():
+        for k, v in tomllib.loads(path.read_text()).get("env", {}).items():
+            os.environ.setdefault(k, str(v))
+
+
+def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    apply_env()  # the person's settings from kf.toml, as for every kf command
+    _apply_env()  # the person's settings from kf.toml, as for every kf command
+    from . import accounts
+
+    accounts.apply()  # agents this command starts sign in as the account in use
+    if argv[:1] == ["open-url"] and len(argv) == 2:
+        import webbrowser
+        from urllib.parse import urlsplit
+
+        url = urlsplit(argv[1])
+        if url.scheme not in ("http", "https") or not url.hostname or not webbrowser.open(argv[1]):
+            raise SystemExit("Could not open that web link.")
+        return 0
+    if argv[:1] == ["ci"]:
+        from . import ci
+        return ci.main(argv[1:])
     if argv[:1] == ["open"]:
         if len(argv) not in (3, 4):
             raise SystemExit("usage: gyoza open <folder> <path> [line]")
@@ -265,12 +338,33 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["agent"]:
         return agent(argv[1:])
     if argv[:2] == ["view", "agents"]:
+        from . import agents
+
         print(json.dumps(agents.overview(), default=str))
         return 0
-    if argv[:2] == ["view", "changes"] and len(argv) == 3:
+    if argv[:2] == ["view", "review"] and len(argv) == 5:
         from . import chat
 
-        print(json.dumps(chat.changes(argv[2])))
+        print(json.dumps(chat.review(*argv[2:])))
+        return 0
+    if argv[:2] == ["view", "changes"] and len(argv) in (3, 4):
+        from . import chat
+
+        print(json.dumps(chat.changes(argv[2], commit=argv[3] if len(argv) == 4 else "")))
+        return 0
+    if argv[:1] == ["recurring"] or argv[:2] == ["view", "recurring"]:
+        from . import recurring
+
+        return recurring.main(argv)
+    if argv[:2] == ["view", "file"] and len(argv) in (4, 5):
+        from . import git
+
+        print(json.dumps(git.file_text(argv[2], argv[3], argv[4] if len(argv) == 5 else "")))
+        return 0
+    if argv[:2] == ["view", "files"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.listed(argv[2])))
         return 0
     if argv[:2] == ["view", "image"] and len(argv) == 3:
         from . import images
@@ -294,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
             team.serve_http(int(argv[2]) if len(argv) > 2 else 8807)
         elif sub == ["mcp"]:
             team.serve_local()
+        elif sub == ["run"] and len(argv) == 3:  # started by a message to a local agent
+            team.work(argv[2])
         elif sub == ["add"] and len(argv) >= 3:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
@@ -336,43 +432,80 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(chat.connectors()))
         return 0
+    if argv[:1] == ["connectors"] and len(argv) >= 2:
+        from . import chat
+
+        try:
+            if argv[1] == "add" and len(argv) == 5:
+                print(json.dumps(chat.manage_connectors("add", argv[2], argv[4], argv[3])))
+            elif argv[1] in ("remove", "on", "off") and len(argv) == 4:
+                print(json.dumps(chat.manage_connectors(argv[1], argv[2], argv[3])))
+            elif argv[1] == "login" and len(argv) == 4:
+                print(json.dumps(chat.login_connector(argv[2], argv[3])))
+            else:
+                print("usage: gyoza connectors add NAME TARGET claude|codex|both;"
+                      " remove|on|off NAME claude|codex|both; login claude|codex NAME", file=sys.stderr)
+                return 2
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        return 0
     if argv[:2] == ["view", "loads"]:
         from . import chat
 
         print(json.dumps(chat.loads()))
+        return 0
+    if argv[:2] == ["view", "commands"] and len(argv) in (3, 4):
+        from . import commands
+
+        print(json.dumps(commands.listed(argv[2], argv[3] if len(argv) > 3 else "claude")))
+        return 0
+    if argv[:2] == ["view", "setup"] and len(argv) == 3:
+        from . import setup
+
+        print(json.dumps(setup.listed(argv[2])))
         return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
 
         print(json.dumps(chat.models()))
         return 0
+    if argv[:2] == ["view", "providers"]:
+        from . import providers
+
+        print(json.dumps(providers.listed()))
+        return 0
+    if argv[:1] == ["provider"]:
+        from . import providers
+
+        if argv[1:2] == ["add"] and len(argv) >= 6:
+            print(json.dumps(providers.add(argv[2], argv[3], argv[4], *argv[5:])))
+            return 0
+        if argv[1:2] == ["remove"] and len(argv) == 3:
+            providers.remove(argv[2])
+            print(json.dumps(providers.listed()))
+            return 0
+        print("usage: gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]; gyoza provider remove NAME", file=sys.stderr)
+        return 2
     if argv[:2] == ["view", "limits"]:
         from . import chat
 
         print(json.dumps(chat.limits()))
         return 0
     if argv == ["view", "accounts"]:
-        from . import accounts
-
         print(json.dumps(accounts.overview()))
         return 0
-    if argv[:2] == ["view", "account"] and len(argv) == 4:
-        from . import accounts
-
-        print(json.dumps({"name": accounts.of_thread(argv[2], argv[3])}))
-        return 0
     if argv[:1] == ["accounts"]:
-        from . import accounts, chat
-
         if argv[1:2] == ["add"] and len(argv) == 4:
             print(json.dumps(accounts.add(argv[2], argv[3])))
+        elif argv[1:2] == ["use"] and len(argv) == 4:
+            accounts.switch(argv[2], argv[3])
+            print(json.dumps(accounts.current(argv[2])))
         elif argv[1:2] == ["remove"] and len(argv) == 4:
             accounts.remove(argv[2], argv[3])
             print(json.dumps(accounts.names(argv[2])))
-        elif argv[1:2] == ["limit"] and len(argv) in (4, 5):
-            print(chat.set_limit(argv[2], argv[3], float(argv[4]) if len(argv) > 4 else 10))
         else:
-            print("gyoza accounts add|remove claude|codex <name>, or limit claude|codex <name> [minutes, 0 clears]", file=sys.stderr)
+            print("gyoza accounts add|use|remove claude|codex <name>", file=sys.stderr)
             return 2
         return 0
     if argv[:2] == ["view", "people"]:
@@ -384,6 +517,24 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        return 0
+    if argv[:2] == ["view", "places"]:
+        from . import knowledge
+
+        print(json.dumps(knowledge.places()))
+        return 0
+    if argv[:2] == ["teach", "share"] and len(argv) == 4:
+        from . import knowledge
+
+        print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        return 0
+    if argv in (["view", "learning"], ["learning", "on"]):
+        from . import knowledge
+
+        if argv[0] == "view":
+            print(json.dumps({"on": bool(os.environ.get("KF_PERSON"))}))
+        else:  # the key comes on stdin, so it is never in a process list
+            print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
@@ -421,25 +572,68 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
         return 0
+    if argv[:2] == ["view", "markdown"] and len(argv) == 3:
+        from . import local
+
+        print(json.dumps(local.markdown(argv[2]), default=str))
+        return 0
+    if argv[:1] == ["thread"]:
+        from . import local
+
+        if len(argv) < 3 or not all("=" in a for a in argv[2:]):
+            print("usage: gyoza thread <id> title=<name> pinned=on archived=on (an empty value undoes it)", file=sys.stderr)
+            return 2
+        try:
+            print(json.dumps(local.mark(argv[1], **dict(a.split("=", 1) for a in argv[2:]))))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
+        return 0
     if argv[:1] == ["tickets"]:
         from . import tickets as tk
 
         sub, rest = (argv[1] if len(argv) > 1 else "list"), argv[2:]
+        if sub in ("prompts", "reply") and len(rest) == 1:
+            from . import live
+
+            print(json.dumps(live.requests(rest[0], json.load(sys.stdin) if sub == "reply" else None)))
+            return 0
         if sub == "run":
             p = argparse.ArgumentParser(prog="gyoza tickets run")
-            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex"])
-            p.add_argument("--access", default="edit", choices=["plan", "edit", "full"]); p.add_argument("--model", default="")
+            p.add_argument("--background", action="store_true")
+            p.add_argument("id"); p.add_argument("tool", choices=["claude", "codex", "grok"])
+            p.add_argument("--access", default="edit", choices=["plan", "ask", "edit", "full"]); p.add_argument("--model", default="")
             p.add_argument("--say", default="", help="send a note to the agent")
-            p.add_argument("--without", default="connectors", help='start a Claude thread without: rules,connectors ("" loads everything)')
+            p.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
             a = p.parse_args(rest)
-            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","))
+            if a.tool == "grok" and a.access == "ask":
+                p.error("Ask first requires Claude Code or Codex")
+            return tk.run(a.id, a.tool, a.access, a.model, say=a.say, without=a.without.split(","), background=a.background)
+        if sub == "list" and "--short" in rest:  # one line per open ticket
+            for t in tk.all_tickets(next((x for x in rest if x != "--short"), "")):
+                if t["status"] != "done":
+                    print(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |"))
+            return 0
+        if sub == "go" and rest:
+            from . import lead
+
+            say = next((x[6:] for x in rest if x.startswith("--say=")), "")
+            access = next((x[9:] for x in rest if x.startswith("--access=")), "")
+            print(json.dumps(lead.go([x for x in rest if not x.startswith(("--say=", "--access="))], say, access=access)))
+            return 0
+        if sub in ("share", "sync", "people") and rest:
+            from . import shared
+
+            print(json.dumps(shared.share(rest[0], rest[1:] != ["off"]) if sub == "share"
+                             else shared.sync(rest[0]) if sub == "sync" else shared.view(rest[0])))
+            return 0
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
+              "delete": lambda: tk.delete(rest[0]),
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] | add <folder> <title> [details] | set <id> key=value ... | begin <id> | end <id> key=value ... | run <id> claude|codex [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | delete <id> | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | go <id> ... [--say=<text>] | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
@@ -455,32 +649,83 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv[:1] == ["exec"] and len(argv) == 3:
         from . import run
+        from .git import copy_lock
 
-        return run.run(argv[1], argv[2])
+        with copy_lock(argv[1]):
+            return run.run(argv[1], argv[2])
+    if argv[:1] == ["connect"]:
+        from . import connect
+
+        return connect.step(*[*argv[1:3], "", ""][:2])
     if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
         from . import knowledge
 
         msg = knowledge.remember(argv[2]) if argv[1] == "remember" else knowledge.wrong(argv[2], argv[3] if len(argv) > 3 else "")
         print(json.dumps({"text": msg}))
         return 0
+    if argv == ["git", "copies"]:
+        from . import git
+
+        print(json.dumps(git.copies()))
+        return 0
+    if argv[:2] == ["git", "remove"]:
+        from . import git
+
+        if len(argv) != 3 and not (len(argv) == 5 and argv[3] == "--confirm"):
+            raise SystemExit("usage: gyoza git remove FOLDER [--confirm CODE]")
+        print(json.dumps(git.remove(argv[2], seen=argv[4] if len(argv) == 5 else "")))
+        return 0
+    if argv[:1] == ["prs"]:
+        from . import pulls
+
+        return pulls.command(argv[1:])
+    if argv[:2] == ["git", "copy"] and len(argv) >= 3:
+        from . import git
+
+        rest, start = argv[2:], ""
+        if "--from" in rest:
+            i = rest.index("--from")
+            if i + 1 >= len(rest):
+                raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+            start, rest = rest[i + 1], rest[:i] + rest[i + 2:]
+        if not rest or len(rest) > 2:
+            raise SystemExit("usage: gyoza git copy FOLDER [NAME] [--from BRANCH]")
+        print(json.dumps(git.isolate(rest[0], rest[1] if len(rest) > 1 else "", start)))
+        return 0
+    if argv[:2] == ["git", "setup"] and len(argv) >= 3:
+        from . import git
+
+        print(json.dumps(git.setup_command(argv[2], " ".join(argv[3:]) if len(argv) > 3 else None)))
+        return 0
+    if argv[:2] == ["git", "branches"] and len(argv) == 3:
+        from . import git
+
+        print(json.dumps(git.branches(argv[2])))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
-        do = {"copy": lambda: git.isolate(argv[2], argv[3] if len(argv) > 3 else ""),
+        do = {"selected": lambda: git.selected(argv[2], argv[3], argv[4], json.loads(argv[5]), argv[6]),
+              "pr-status": lambda: git.pull_status(argv[2]),
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
+              "credit": lambda: {"on": git.credit(argv[2], argv[3] if len(argv) > 3 else "")},
               "pr": lambda: git.pull_request(argv[2], " ".join(argv[3:])),
-              "merge": lambda: _merged(git.merge_back(argv[2]), argv[2]),
+              "merge": lambda: _merged(git.merge_back(argv[2], manual=True), argv[2]),
               "update": lambda: git.update(argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|undo|commit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|setup|branches|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
     if argv[:2] == ["project", "add"] and len(argv) == 3:
-        print(json.dumps({"path": str(add_project(argv[2]))}))
+        from . import agents
+
+        path = str(add_project(argv[2]))
+        agents.lead_of(path)
+        print(json.dumps({"path": path}))
         return 0
     if argv == ["attach-image"]:
         from . import chat
@@ -491,37 +736,69 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Could not save the image: {e}", file=sys.stderr)
             return 1
         return 0
-    if argv[:1] == ["chat"]:
-        from . import chat
+    if argv == ["ask-tools"]:
+        from . import ask
 
-        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code or Codex in a folder")
-        c.add_argument("tool", choices=["claude", "codex"])
+        ask.server().run()
+        return 0
+    if argv[:1] == ["chat"]:
+        from . import ask, chat
+        from .git import copy_lock
+
+        c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
+        c.add_argument("tool", choices=["claude", "codex", "grok"])
         c.add_argument("folder")
         c.add_argument("text")
         c.add_argument("--resume", default="", help="the session id to continue")
+        c.add_argument("--fork", action="store_true", help="start a new thread from the resumed session")
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
-        c.add_argument("--access", default="edit", choices=["plan", "edit", "full"], help="plan, edit files, or full access")
+        c.add_argument("--access", default="edit", choices=["plan", "ask", "edit", "full"])
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
+        c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
+        c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
+        c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
+        c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
+        c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         a = c.parse_args(argv[1:])
+        if a.through and (not a.fork or not a.live or a.tool == "grok" or a.lead or a.ask):
+            c.error("--through needs a live Claude or Codex fork")
+        if a.access == "ask" and a.tool == "grok":
+            c.error("Ask first requires Claude Code or Codex")
+        if a.lead:
+            return _lead_chat(a)
+        if a.ask and a.tool == "grok":
+            c.error("--ask requires Claude Code or Codex")
+        if a.fork and not a.resume:
+            c.error("--fork needs --resume")
+        if a.ask:
+            ask.FOLDER.mkdir(parents=True, exist_ok=True)
+            return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
         folder = Path(a.folder).expanduser()
-        try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
-            note = _refresh(folder, "codex" if a.tool == "codex" else "claude-code")
-            print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
-        except Exception as e:  # noqa: BLE001
-            print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
-        return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                         without=a.without.split(","), browser=a.browser)
+        with copy_lock(folder):
+            if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
+                try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
+                    note = _refresh(folder, "codex" if a.tool in ("codex", "grok") else "claude-code")
+                    print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
+            off = None if a.off is None else [x for x in a.off.split(",") if x]
+            return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
+                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:
             setup_link()
+        from knowledge_factory import cli as kf
+
         code = kf.main(argv)
         if code == 0:
             print(daytime(dry))
         return code
+    from knowledge_factory import cli as kf
+
     return kf.main(argv)
 
 

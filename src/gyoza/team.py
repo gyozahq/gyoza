@@ -1,19 +1,28 @@
 """One team across every agent the person uses: Claude Code and Codex on this Mac, cloud agents
 (such as Grok Bot) that connect over MCP with a key, and the always-on agents. Each can see who is on
 the team, message another, read its inbox, and read and add to the same knowledge.
+
+A message to Claude Code or Codex on this Mac starts a run for it, and what the run says last is the reply.
+Each agent has one such run at a time, and a run started by a message starts no other.
 """
 
 from __future__ import annotations
 
+import fcntl
+import io
 import json
 import os
+import re
 import secrets
+import subprocess
+import sys
 import time
 from pathlib import Path
 
-from . import agents
+from . import agents, chat
 
 LOCAL = {"claude": "Claude Code on this Mac", "codex": "Codex on this Mac"}
+RUN = "TEAM_MESSAGE_RUN"  # set for a message run; not named GYOZA_*, which agents are not given
 
 
 def root() -> Path:
@@ -59,12 +68,59 @@ def link(name: str) -> str:
     return f"{address()}?key={key}"
 
 
+def _rows(name: str) -> list[dict]:
+    """A member's messages, oldest first. A line still being written is left for the next read."""
+    p = root() / f"{name}.jsonl"
+    return [json.loads(ln) for ln in p.read_text().split("\n")[:-1] if ln.strip()] if p.exists() else []
+
+
+def _post(to: str, row: dict) -> None:
+    with (root() / f"{to}.jsonl").open("a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def _read_to(name: str) -> int:
+    p = root() / f"{name}.read"
+    return int(p.read_text() or 0) if p.exists() else 0
+
+
+def _running(name: str) -> bool:
+    """Whether a message run for this agent is going on now."""
+    with (root() / f"{name}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
+def _waiting(name: str) -> list[dict]:
+    """Messages for a local agent that a run has still to answer, oldest first."""
+    answered = {r.get("reply_to") for f in root().glob("*.jsonl") for r in _rows(f.stem)}
+    return [r for r in _rows(name) if r.get("run") and r["id"] not in answered]
+
+
 def messages(limit: int = 50) -> list[dict]:
-    """Every message between members, newest last."""
+    """Every message between members, newest last, each with its status: working, unread, replied or none."""
     rows = []
     for f in root().glob("*.jsonl"):
-        rows += [{**json.loads(ln), "to": f.stem} for ln in f.read_text().splitlines() if ln.strip()]
-    return sorted(rows, key=lambda r: r["at"])[-limit:]
+        read = _read_to(f.stem)
+        rows += [{**r, "to": f.stem, "new": i >= read} for i, r in enumerate(_rows(f.stem))]
+    rows.sort(key=lambda r: r["at"])
+    answered = {r["reply_to"] for r in rows if "reply_to" in r}
+    working = {f.read_text() for f in root().glob("*.working") if _running(f.stem)}
+    for i, r in enumerate(rows):
+        new = r.pop("new")
+        later = any(x["from"] == r["to"] and x["to"] == r["from"] for x in rows[i + 1:])
+        if r.get("id") in answered:
+            r["status"] = "replied"
+        elif r.get("id") in working:
+            r["status"] = "working"
+        elif r.get("run") or new:
+            r["status"] = "unread"
+        else:  # read, and perhaps answered with a message of its own
+            r["status"] = "replied" if later and "reply_to" not in r else ""
+    return rows[-limit:]
 
 
 def members() -> list[dict]:
@@ -77,27 +133,111 @@ def members() -> list[dict]:
     return out
 
 
-def send(sender: str, to: str, text: str) -> str:
-    names = {m["name"] for m in members()}
-    if to not in names:
-        return f"No one called {to}. On the team: {', '.join(sorted(names))}."
-    row = {"at": time.time(), "from": sender, "text": text.strip()}
-    if to in {c["name"] for c in agents._all()}:
+def _in_message_run() -> bool:
+    """Whether a message run started this process. Shell commands inherit the marker; tool servers that
+    are not given it, as with Codex, are still in the run's process session."""
+    return RUN in os.environ or str(os.getsid(0)) in {f.read_text() for f in root().glob("*.pid")}
+
+
+def _work_folder(sender: str) -> Path:
+    d = root() / "work" / re.sub(r"[^\w-]", "-", sender)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _start(name: str) -> None:
+    """Starts the agent's message runs as a process of their own, so the sender does not wait."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # set inside Claude Code, which would refuse to start
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    with (root() / "runs.log").open("a") as log:
+        subprocess.Popen([sys.executable, "-m", "gyoza.cli", "team", "run", name], cwd=root(), env=env,
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+
+def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False) -> str:
+    """Delivers a message. To a local agent it also starts a run, with the access the sender gets:
+    edit for the person and local agents, read only for a cloud member, who cannot choose the folder."""
+    team = {m["name"]: m["where"] for m in members()}
+    if to not in team:
+        return f"No one called {to}. On the team: {', '.join(sorted(team))}."
+    row = {"id": secrets.token_hex(8), "at": time.time(), "from": sender, "text": text.strip()}
+    sent = time.strftime("%d %b %H:%M", time.localtime(row["at"]))
+    if team[to] == "always-on agent":
         agents._write(to, {"kind": "person", "from": sender, "text": row["text"]})  # read on its next turn
+        return f"Sent to {to}. It reads it on its next turn."
+    if team[to] == "cloud":
+        _post(to, row)
+        return f"Sent to {to} at {sent}. It is unread until {to} next checks its inbox; it cannot be woken from here."
+    if to not in LOCAL:
+        _post(to, row)
+        return f"Sent to {to}."
+    if _in_message_run():
+        _post(to, row)
+        return f"Sent to {to} at {sent}. It waits unread in the inbox: a run started by a message starts no other."
+    local = not cloud and sender in LOCAL
+    if local or (sender == "you" and not cloud):
+        here = Path.cwd()
+        default = here if local and here not in (Path.home(), Path("/")) else _work_folder(sender)
+        where, access = (here / Path(folder).expanduser() if folder else default), "edit"
+        if not where.is_dir():
+            return f"Not sent: no such folder: {folder}"
     else:
-        with (root() / f"{to}.jsonl").open("a") as f:
-            f.write(json.dumps(row) + "\n")
-    return f"Sent to {to}."
+        where, access = _work_folder(sender), "plan"
+    busy = bool(_waiting(to))
+    _post(to, {**row, "run": {"folder": str(where), "access": access}})
+    _start(to)
+    when = f"{to} is busy with an earlier message, so this one is handled next" if busy else f"{to} is starting on it now"
+    return f"Sent to {to}: {when}. The reply will be in your inbox."
+
+
+def _run(name: str, row: dict) -> str:
+    """One run for one message. Returns the reply: the agent's last words, or what went wrong."""
+    access = row["run"]["access"]
+    who = LOCAL.get(row["from"], "the person" if row["from"] == "you" else row["from"])
+    prompt = (f"Message from {who}, sent through the Gyoza team:\n\n{row['text']}\n\n"
+              + ("You can read but not change anything. " if access == "plan" else "")
+              + "Do what it asks, or answer it. Your final answer is sent back as the reply, so do not reply with send_message.")
+    out = io.StringIO()
+    try:
+        chat.send(name, row["run"]["folder"], prompt, out=out, access=access, ticket=False)
+    except Exception as e:  # the sender still gets a reply, and later messages are still handled
+        return f"The run failed: {e}"
+    events = [json.loads(ln) for ln in out.getvalue().splitlines()]
+    said = next((e["text"] for e in reversed(events) if e["t"] == "text"), "")
+    done = next((e for e in reversed(events) if e["t"] == "done"), {})
+    if done.get("ok"):
+        return said or "The run finished without a written answer."
+    error = done.get("limit") or next((e["text"] for e in reversed(events) if e["t"] in ("error", "limit")), "no reason given")
+    return f"The run failed: {error}" + (f"\n\nLast words before it stopped:\n{said}" if said else "")
+
+
+def work(name: str) -> None:
+    """Handles the agent's waiting messages one at a time, oldest first, and replies to each."""
+    with (root() / f"{name}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pid, now = root() / f"{name}.pid", root() / f"{name}.working"
+        pid.write_text(str(os.getpid()))  # also the session id, as this process starts its own session
+        os.environ[RUN] = name
+        try:
+            while waiting := _waiting(name):
+                row = waiting[0]
+                if now.exists() and now.read_text() == row["id"]:  # its run ended without a reply, e.g. a restart
+                    reply = "The run stopped before it finished. Send the message again if it is still needed."
+                else:
+                    now.write_text(row["id"])
+                    reply = _run(name, row)
+                _post(row["from"], {"id": secrets.token_hex(8), "at": time.time(), "from": name,
+                                    "text": reply, "reply_to": row["id"]})
+        finally:
+            pid.unlink(missing_ok=True)
 
 
 def inbox(name: str, peek: bool = False) -> list[dict]:
-    """Messages not read yet. Reading marks them read unless `peek`."""
-    p, seen = root() / f"{name}.jsonl", root() / f"{name}.read"
-    rows = [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if p.exists() else []
-    done = int(seen.read_text() or 0) if seen.exists() else 0
+    """Messages not read yet, leaving out those a run delivers. Reading marks them read unless `peek`."""
+    rows, done = _rows(name), _read_to(name)
     if not peek:
-        seen.write_text(str(len(rows)))
-    return rows[done:]
+        (root() / f"{name}.read").write_text(str(len(rows)))
+    return [r for r in rows[done:] if not r.get("run")]
 
 
 HUMAN_ONLY = ("approve_knowledge", "approve_test", "pull_knowledge")  # a yes from the person, or a write on this Mac
@@ -122,9 +262,11 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
                          for m in members())
 
     @s.tool(name="send_message", description="Send a message or a task to another member by name "
-            "(from list_team). They read it when they next check their inbox.")
-    def send_message(to: str, text: str) -> str:
-        return send(me, to, text)
+            "(from list_team). Claude Code and Codex on this Mac start on it right away and their reply arrives "
+            "in your inbox; others read it when they next check theirs. `folder` is where a local agent "
+            "should work, if not your current folder.")
+    def send_message(to: str, text: str, folder: str = "") -> str:
+        return send(me, to, text, folder, cloud)
 
     @s.tool(name="check_inbox", description="Messages sent to you that you have not read yet. Check at "
             "the start of work and when asked to.")

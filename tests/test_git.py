@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import accounts, chat, cli, git, tickets
+from gyoza import accounts, chat,cli, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -28,13 +29,25 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     run("commit", "-qm", "Earlier work", "--allow-empty")
 
     monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    (tmp_path / "tickets.json").write_text("{broken")
+    with pytest.raises(SystemExit, match="Could not read the tickets file"):
+        tickets.add(str(repo), "Fix the title")
+    assert (tmp_path / "tickets.json").read_text() == "{broken"
+    (tmp_path / "tickets.json").unlink()
     t = tickets.add(str(repo), "Fix the title")
     copy = tickets.begin(t["id"])
     w = tmp_path / "copies" / "app" / "app-1-fix-the-title"
     assert t["id"] == "APP-1" and copy["copy"] == str(w) and copy["branch"] == "gyoza/app-1-fix-the-title" and copy["status"] == "doing"
 
+    assert chat.changes(str(w))["commits"] == []  # a new copy has no work of its own yet
+
     snap = git.checkpoint(str(w))["id"]
     (w / "a.txt").write_text("bad\n")
+    second = git.checkpoint(str(w))["id"]
+    (w / "stray.txt").write_text("x\n")
+    assert git._git(w, "rev-parse", f"refs/gyoza/checkpoints/{snap}") == snap
+    git.rewind(str(w), second)
+    assert (w / "a.txt").read_text() == "bad\n" and not (w / "stray.txt").exists()
     (w / "stray.txt").write_text("x\n")
     git.rewind(str(w), snap)
     assert (w / "a.txt").read_text() == "one\n" and not (w / "stray.txt").exists()
@@ -44,6 +57,14 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     git.undo(str(w), "junk.txt")
     assert not (w / "junk.txt").exists()
 
+    run("mv", "a.txt", "b.txt", cwd=w)
+    git.undo(str(w), "b.txt")
+    assert (w / "a.txt").exists() and not (w / "b.txt").exists()
+    run("rm", "-qf", "a.txt", cwd=w)
+    git.undo(str(w), "a.txt")
+    assert (w / "a.txt").read_text() == "one\n"
+    (w / "a.txt").write_text("two\n")
+
     monkeypatch.setenv("GYOZA_EDITOR", "true")
     assert cli.main(["open", str(w), "a.txt", "2"]) == 0
     with pytest.raises(SystemExit, match="outside the folder"):
@@ -51,31 +72,125 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     # Committed work shows since the branch the copy was made from, beside files that are not committed.
     git.commit(str(w), "Change a")
+    assert git._git(w, "log", "-1", "--format=%an%n%B").splitlines() == ["t", "Change a", "", git.COAUTHOR]
     (w / "new file.txt").write_text("x\n")
     seen = chat.changes(str(w))
     assert seen["branch"] == copy["branch"] and seen["base"] == "work" and [c["title"] for c in seen["commits"]] == ["Change a"]
-    assert {f["path"]: f["committed"] for f in seen["files"]} == {"a.txt": True, "new file.txt": False}
-    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"]
+    assert seen["commits"][0]["author"] == "t" and seen["commits"][0]["time"] > 0 and seen["ahead"] == 1
+    assert {f["path"]: (f["committed"], f["status"]) for f in seen["files"]} == {"a.txt": (True, "M"), "new file.txt": (False, "A")}
+    assert "+two" in seen["diff"] and "new file.txt" in seen["diff"] and "+x" in seen["pending"] and "+two" not in seen["pending"]
     git.undo(str(w), "new file.txt")
 
     (repo / "a.txt").write_text("three\n")
     run("commit", "-qam", "Change a too")
+    tickets.end(t["id"], ok=True)
     capsys.readouterr()
     assert cli.main(["git", "merge", str(w)]) == 0  # both changed the same line: nothing moves in the project
     assert json.loads(capsys.readouterr().out)["conflicts"] == ["a.txt"]
     assert (repo / "a.txt").read_text() == "three\n" and not (repo / ".git" / "MERGE_HEAD").exists()
-    assert w.exists() and tickets.all_tickets()[0]["status"] == "doing"
+    assert w.exists() and tickets.all_tickets()[0]["status"] == "review"
 
     assert git.update(str(w)) == {"from": "work", "conflicts": ["a.txt"]}
     assert chat.changes(str(w))["conflicts"] == ["a.txt"]
     with pytest.raises(SystemExit, match="Still in conflict: a.txt"):
         git.commit(str(w), "Too early")
     (w / "a.txt").write_text("two and three\n")
+    run("config", "gyoza.coauthor", "false")
     head = git.commit(str(w), "Resolve a")["commit"]
+    assert git.COAUTHOR not in git._git(w, "log", "-1", "--format=%B")
+    # An agent that has just finished leaves a freshly written chat file, which doesn't hold up a merge.
+    monkeypatch.setattr(local, "COPIES", git.ROOT)
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    thread = tmp_path / "claude" / "project" / "thread.jsonl"
+    thread.parent.mkdir(parents=True)
+    thread.write_text(json.dumps({"type": "user", "cwd": str(w), "message": {"content": "Resolve it"}}))
     assert cli.main(["git", "merge", str(w)]) == 0
     assert git._git(repo, "rev-parse", "--short", "HEAD") == head  # a plain fast-forward
     assert tickets.all_tickets()[0]["status"] == "done"
     assert (repo / "a.txt").read_text() == "two and three\n" and not w.exists()
+    good = (tmp_path / "tickets.json").read_text()
+    (tmp_path / "tickets.json").write_text("not json")  # the merge still reports, and says the ticket was left
+    assert "not marked done" in cli._merged(dict(merged=True), str(w))["note"]
+    (tmp_path / "tickets.json").write_text(good)
+
+    # Removing old copies is independent of merging them or changing the main checkout.
+    clean, dirty, ahead = [Path(git.isolate(str(repo), name)["path"]) for name in ("clean", "dirty", "ahead")]
+    (dirty / "a.txt").write_text("edited")
+    (dirty / "draft.txt").write_text("draft")
+    run("add", "a.txt", cwd=dirty)
+    run("commit", "--allow-empty", "-qm", "Only in this copy", cwd=ahead)
+    (repo / "keep.txt").write_text("main checkout only")
+    (repo / "a.txt").write_text("main checkout edit")
+    before = run("status", "--porcelain").stdout
+    thread.write_text(json.dumps({"type": "user", "cwd": str(dirty), "message": {"content": "Edit the draft"}}))
+    capsys.readouterr()
+    assert cli.main(["git", "copies"]) == 0
+    listed = {r["path"]: r for r in json.loads(capsys.readouterr().out)}
+    assert set(listed) == {str(p) for p in (clean, dirty, ahead)}
+    assert listed[str(clean)]["files"] == listed[str(clean)]["commits"] == []
+    assert listed[str(ahead)]["branch"] == "gyoza/ahead" and listed[str(ahead)]["size"] > 0
+    assert listed[str(dirty)]["threads"] == ["Edit the draft"] and listed[str(dirty)]["running"]
+    for path in (repo, clean.parent, clean / "subfolder"):
+        with pytest.raises(SystemExit, match="Gyoza copy"):
+            git.remove(str(path), seen="x")
+    for flag in ([], ["--confirm", "x"]):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "remove", str(dirty), *flag])
+    os.utime(thread, (1, 1))
+
+    def during_chat(*args, **kwargs):
+        with pytest.raises(SystemExit, match="in progress"):
+            cli.main(["git", "merge", str(clean)])
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(clean), seen="x")
+        assert lead._ready({"copy": str(clean)})[1][0] == "waiting"  # no review is paid for
+        return 0
+
+    with monkeypatch.context() as m:
+        m.setattr(cli, "_refresh", lambda *args: "")
+        m.setattr(chat, "send", during_chat)
+        assert cli.main(["chat", "codex", str(clean), "Start a thread"]) == 0
+    tickets.update(t["id"], copy=str(clean), status="doing")
+    with pytest.raises(SystemExit, match="in progress"):
+        git.remove(str(clean), seen="x")
+    tickets.update(t["id"], status="review")
+    (repo / ".git" / "info" / "exclude").write_text(".venv/\n*.pyc\nCargo.lock\ngen/\n")  # build output is not work
+    for made in (".venv/lib.py", "pkg/__pycache__/x.pyc", "src-tauri/Cargo.lock", "src-tauri/gen/schema.json"):
+        (clean / made).parent.mkdir(parents=True, exist_ok=True)
+        (clean / made).write_text("x\n")
+    assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
+    capsys.readouterr()
+    assert cli.main(["exec", str(clean), "true"]) == 0 and "no such folder" in capsys.readouterr().out
+    assert cli.main(["chat", "codex", str(clean), "Still there?"]) == 1 and not clean.exists()
+    assert not tickets.all_tickets()[0]["copy"]
+    for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):
+        args = ["git", "remove", str(path)]
+        assert web.allowed(args)
+        with pytest.raises(SystemExit, match=loss) as warned:
+            cli.main(args)
+        confirm = lambda e: ["--confirm", re.search(r"\[confirm (\w+)\]$", str(e.value))[1]]  # noqa: E731
+        assert web.allowed([*args, *confirm(warned)])
+        # Work added after a warning is named in a new one, even inside a new folder or a file already listed.
+        for name, text in (("new/late.txt", "one"), ("new/later.txt", "two"), ("new/later.txt", "three")):
+            (path / name).parent.mkdir(exist_ok=True)
+            (path / name).write_text(text)
+            with pytest.raises(SystemExit, match=name) as again:
+                cli.main([*args, *confirm(warned)])
+            warned = again
+        assert path.exists() and cli.main([*args, *confirm(warned)]) == 0 and not path.exists()
+
+    def installing(path):
+        with pytest.raises(SystemExit, match="in progress"):
+            git.remove(str(path))
+
+    with monkeypatch.context() as m:
+        m.setattr(git, "prepare", installing)
+        git.remove(git.isolate(str(repo), "setting up")["path"])
+    assert web.allowed(["git", "copies"]) and not web.allowed(["git", "remove", str(repo), "--force"])
+    assert run("status", "--porcelain").stdout == before and (repo / "keep.txt").read_text() == "main checkout only"
+    assert (repo / "a.txt").read_text() == "main checkout edit" and git._git(repo, "rev-parse", "--short", "HEAD") == head
+    assert not git._git(repo, "branch", "--list", "gyoza/*")
 
     # Runs started at the same moment all keep their ticket, and the file stays valid.
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(Path(tickets.__file__).parents[1])}
@@ -85,8 +200,115 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     saved = json.loads((tmp_path / "home" / ".gyoza" / "tickets.json").read_text())
     assert {t["id"] for t in saved["items"]} == {f"APP-{n}" for n in range(1, 21)}
 
+    # Copies of one repo made at the same moment all succeed.
+    copying = "import sys; from gyoza import git; git.isolate(sys.argv[1], 'same')"
+    procs = [subprocess.Popen([sys.executable, "-c", copying, str(repo)], env=env) for _ in range(4)]
+    assert [p.wait() for p in procs] == [0] * 4
+    assert len(list((tmp_path / "home" / ".gyoza" / "worktrees").glob("*/*/.git"))) == 4
 
-def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch):
+
+def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypatch):
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "Ada")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "old.txt").write_text("keep\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "work")
+    (repo / "a.txt").write_text("two\n")
+    run("commit", "-qam", "Change a")
+    run("mv", "old.txt", "renamed.txt")
+    (repo / "fresh.txt").write_text("x\n")
+
+    seen = chat.changes(str(repo))
+    assert {f["path"]: f for f in seen["files"] if not f["committed"]}["renamed.txt"]["from"] == "old.txt"
+    assert {f["path"]: f["status"] for f in seen["files"] if not f["committed"]} == {"renamed.txt": "R", "fresh.txt": "A"}
+    one = chat.changes(str(repo), commit=seen["commits"][0]["id"])
+    assert [f["path"] for f in one["files"]] == ["a.txt"] and "+two" in one["diff"] and "fresh.txt" not in one["diff"]
+    assert git.file_text(str(repo), "a.txt")["text"] == "two\n"
+    assert git.file_text(str(repo), "a.txt", "HEAD")["text"] == "two\n"
+
+    run("checkout", "-q", "main")
+    (repo / "a.txt").write_text("three\n")
+    run("commit", "-qam", "On main")
+    run("checkout", "-q", "work")
+    seen = chat.changes(str(repo))
+    assert seen["ahead"] == 1 and seen["behind"] == 1 and seen["base"] == "main"
+    run("stash", "-u", "-m", "test")
+    run("checkout", "-q", "main")
+    seen = chat.changes(str(repo))
+    assert seen["commits"] == [] and [c["title"] for c in seen["history"]] == ["On main", "init"]
+
+    folder = str(repo)
+    run("checkout", "-qb", "review")
+    lines = [f"line {i}\n" for i in range(40)]
+    path = repo / "blocks.txt"
+    path.write_text("".join(lines))
+    run("add", "blocks.txt")
+    run("commit", "-qm", "Blocks")
+    lines[20] = "staged by hand\n"
+    path.write_text("".join(lines))
+    run("add", "blocks.txt")
+    before = git.checkpoint(folder)["id"]
+    lines[1] = "selected\n"
+    lines[38] = "undo this\n"
+    path.write_text("".join(lines))
+    (repo / "math_ops.py").write_text('def add(a, b):\n    """Return the sum."""\n    return a - b\n')
+    after = git.checkpoint(folder)["id"]
+    last = chat.changes(folder, commit=f"turn:{before}:{after}")
+    assert "staged by hand" not in last["diff"] and "+selected" in last["diff"] and "+def add" in last["diff"]
+    version = chat.changes(folder)["version"]
+    git.selected(folder, "commit", version, {"blocks.txt": [0]}, "One block")
+    assert run("show", "HEAD:blocks.txt").stdout.decode().splitlines()[1::19] == ["selected", "line 20", "line 39"]
+    with pytest.raises(SystemExit, match="moved"):
+        git.selected(folder, "undo", version, {"blocks.txt": [1]})
+    git.selected(folder, "undo", chat.changes(folder)["version"], {"blocks.txt": [1]})
+    assert run("status", "--porcelain").stdout == b"M  blocks.txt\n?? math_ops.py\n"
+    assert b"+staged by hand" in run("diff", "--cached").stdout and not run("diff").stdout
+
+    # Exercise both CLI formats, with no network or account required.
+    original = subprocess.run
+    def reviewer(args, **kw):
+        if args[0] == "claude":
+            assert "+    return a - b" in kw["input"]
+            assert args[args.index("--tools") + 1] == ""
+            return subprocess.CompletedProcess(args, 0, 'One bug.\n```json\n[{"file":"math_ops.py","line":3,"summary":"Subtracts"}]\n```', "")
+        if args[0] == "codex":
+            assert "--base" in args and "read-only" in args
+            return subprocess.CompletedProcess(args, 0, f"- [P1] Subtracts — {repo}/math_ops.py:3-3\n  Should add.", "")
+        if args[:3] == ["gh", "pr", "view"]:
+            pr = dict(number=7, title="Add", state="OPEN", url="https://example.org/7", comments=[], reviews=[],
+                      statusCheckRollup=[dict(name="test", conclusion="FAILURE")])
+            return subprocess.CompletedProcess(args, 0, json.dumps(pr), "")
+        if args[:2] == ["gh", "api"]:
+            comment = dict(path="math_ops.py", line=3, body="Use addition", html_url="https://example.org/7#review")
+            return subprocess.CompletedProcess(args, 0, json.dumps([[comment]]), "")
+        return original(args, **kw)
+
+    run("remote", "add", "origin", "https://github.com/example/project.git")
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", reviewer)
+        m.setattr(git.shutil, "which", lambda name: name)
+        status = run("status", "--porcelain").stdout
+        for tool, scope in [("claude", "pending"), ("codex", "branch")]:
+            finding, = chat.review(folder, tool, scope)["findings"]
+            assert finding["file"] == "math_ops.py" and finding["line"] == 3
+            assert run("status", "--porcelain").stdout == status
+        for _ in range(2):
+            pr = git.pull_status(folder)
+            assert pr["checks"][0]["state"] == "FAILURE" and pr["comments"][0]["text"] == "math_ops.py:3 Use addition"
+        with pytest.raises(SystemExit):
+            cli.main(["open-url", "file:///etc/hosts"])
+
+    git.selected(folder, "commit", chat.changes(folder)["version"], {"math_ops.py": None}, "File")
+    assert run("status", "--porcelain").stdout == b"M  blocks.txt\n"
+
+
+def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):
     repo, bins = tmp_path / "app", tmp_path / "bin"
     repo.mkdir()
     bins.mkdir()
@@ -103,12 +325,12 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         """A stand-in CLI that keeps the message it was given, does some work and prints these events."""
         lines = "\n".join(json.dumps(e) for e in events)
         first, rest = lines.partition("\n")[::2]  # the session id comes first, then the work
-        (bins / tool).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
+        (bins / tool).write_text(f"#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
         (bins / tool).chmod(0o755)
 
-    def run(tool, say=""):
+    def run(tool, say="", access="edit"):
         out = io.StringIO()
-        tickets.run("APP-1", tool, out=out, say=say)
+        tickets.run("APP-1", tool, out=out, say=say, access=access)
         t = tickets.all_tickets()[0]
         return [json.loads(x) for x in out.getvalue().splitlines()], t, (tmp_path / f"{tool}.args").read_text()
 
@@ -137,16 +359,87 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     assert t["status"] == "todo" and t["note"].startswith("Codex: limit reached, resets ")  # no work yet
     assert chat.limits()["codex"]["text"] == t["note"]
 
+    tickets.update("APP-1", review="Use the sample title.")
     agent("codex", *stopped, code=1, work="echo x > title.txt")
-    assert run("codex")[1]["status"] == "review"
+    assert run("codex")[1]["status"] == "todo"
 
+    # A successful CLI exit can still leave the ticket waiting for the person.
+    def message(text):
+        return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+
+    agent("codex", stopped[0], message("Here is the plan."), {"type": "turn.completed"})
+    _, planned, _ = run("codex", access="plan")
+    assert "Use the sample title." in tickets.prompt(planned)
+
+    need = "Not done: I could not run the tests because the code does not compile yet.\nChecks not run: Open Settings."
+    agent("codex", stopped[0], message(need), {"type": "turn.completed"}, work="echo partial > title.txt")
+    events, t, asked = run("codex")
+    assert "Use the sample title." in asked
+    assert "Do not commit" in asked and "Gyoza commits" in asked and "another copy" in asked
+    assert not events[-1]["ok"] and t["runs"][-1]["failed"] and not t["runs"][-1]["limit"]
+    assert t["status"] == "todo" and t["note"] == "Your check: " + need
+    copy = Path(t["copy"])
+    assert git._git(copy, "status", "--porcelain") == "?? title.txt"
+    assert git._git(copy, "rev-parse", "HEAD") == git._git(repo, "rev-parse", "HEAD")
+
+    git._git(repo, "config", "user.name", "t")
+    git._git(repo, "config", "user.email", "t@t")
+    gap = "Open Settings. " + "Check the title. " * 36 + "Try the narrow layout."
+    agent("codex", stopped[0], message("Finished. 31 passed, 0 failed.\nChecks not run: " + gap), {"type": "turn.completed"},
+          work="echo ready > title.txt")
+    events, t, asked = run("codex", "Sample provided")
+    assert "Use the sample title." in asked and "Checks not run:" in asked
+    assert events[-1]["ok"] and not t["runs"][-1]["failed"] and t["status"] == "review"
+    assert git._git(copy, "show", "HEAD:title.txt") == "ready" and not git._git(copy, "status", "--porcelain")
+    assert t["note"] == ("Checks not run: " + gap)[:600] and gap in lead._made(t)
+
+    agent("codex", stopped[0], message(need), message("Finished."), {"type": "turn.completed"},
+          work="echo finished > title.txt")
+    _, t, asked = run("codex", "Finish the title")
+    assert "Use the sample title." not in asked
+    assert "resume\ncx\n" in asked and "Do not commit" in asked
+    assert t["status"] == "review" and t["copy"] == str(copy)
+    assert t["note"] == ("Checks not run: " + gap)[:600] and gap in lead._made(t)
+    assert not git._git(copy, "status", "--porcelain")
+    assert git._git(copy, "show", "HEAD:title.txt") == "finished"
+    assert git._git(copy, "log", "-1", "--format=%s") == "Fix the title (APP-1)"
+    assert git._git(repo, "log", "-1", "--format=%s") == "init"
+
+    agent("codex", stopped[0], message("**Checks not run**: Record audio"), {"type": "turn.completed"})
+    _, t, _ = run("codex", "Check audio too")
+    assert gap in lead._made(t) and "Record audio" in lead._made(t)
+    tickets.update("APP-1", review="Use blue", reviewed_checks=t["unrun"])
+    assert not tickets.finish(t, "Checks not run: none", "edit")
     agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
-    _, t, asked = run("claude", "Use blue")
+    _, t, asked = run("claude")
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
     assert {a: x["session"] for a, x in t["threads"].items()} == {"codex": "cx", "claude": "cl"}
     assert "Fix the title" in asked and "Codex already worked" in asked and "title.txt" in asked and "Use blue" in asked
-    assert "--resume" not in asked and "--model\nsonnet\n" in asked  # the cheap model unless the ticket says
+    assert "--resume" not in asked and "--model\nopus\n" in asked  # sent back by the review: the stronger model
+    assert "--model\nsonnet\n" in run("claude")[2]  # its notes are fixed: the default again
+    tickets.update("APP-1", model="haiku")
+    assert "--model\nhaiku\n" in run("claude")[2]  # the person's own pick wins
     tickets.update("APP-1", model="opus")
+
+    # A limit leaves the chosen account as it was. Only a switch makes the next run use another one.
+    monkeypatch.setattr(accounts, "ROOT", tmp_path / "accounts")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "main-claude"))
+    (accounts.ROOT / "claude" / "work").mkdir(parents=True)
+
+    def ask():
+        out = io.StringIO()
+        agent("claude", {"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your 5-hour limit"},
+              work=f"echo \"$CLAUDE_CONFIG_DIR\" > '{tmp_path}/folder'", code=1)
+        chat.send("claude", str(repo), "go", out=out)
+        return (tmp_path / "folder").read_text().strip()
+
+    assert ask() == ask() == str(tmp_path / "main-claude")
+    assert accounts.current("claude") == "main" and "claude" in chat.limits()
+    assert cli.main(["accounts", "use", "claude", "work"]) == 0 and "claude" not in chat.limits()
+    assert ask() == str(accounts.ROOT / "claude" / "work") and chat.limit_of("claude", "main")
+    assert cli.main(["accounts", "use", "claude", "main"]) == 0
+    chat._keep_limit("claude", None)
+    chat._keep_limit("claude", None, "work")
 
     agent("codex", {"type": "thread.started", "thread_id": "cx"}, {"type": "turn.completed"})
     _, t, asked = run("codex", "Your turn")
@@ -161,7 +454,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     events, t, asked = run("claude")
     assert [e["t"] for e in events] == ["limit", "done"] and events[0]["resets"] == soon
     assert "--model\nopus\n" in asked
-    assert "--resume\ncl\n" in asked and t["status"] == "review" and t["note"] == chat.limits()["claude"]["text"]
+    assert "--resume\ncl\n" in asked and t["status"] == "todo" and t["note"] == chat.limits()["claude"]["text"]
     assert t["runs"][-1]["limit"] and t["runs"][-1]["failed"]  # the usage page counts these
 
     # An expired session that has grown large costs more to resume than a new thread with a summary.
@@ -171,10 +464,15 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
           {"type": "result", "subtype": "success", "usage": {"cache_creation_input_tokens": 7, "output_tokens": 2}},
           work=f"sleep 1; cp '{tickets.FILE}' '{seen}'")
     _, t, asked = run("claude")
-    assert "--strict-mcp-config" in asked  # a new ticket thread starts without outside connectors
+    assert "--strict-mcp-config" not in asked and "claudeMdExcludes" not in asked  # a ticket thread loads the whole setup
     assert "--resume" not in asked and "Fix the title" in asked and "An earlier run" not in asked and "Title is half done" in asked
     assert json.loads(seen.read_text())["items"][0]["session"] == "new"  # kept while the run is still going
+    assert [x["session"] for x in t["history"] if x["agent"] == "claude"] == ["cl", "new"]  # the earlier thread is kept
+    assert t["threads"]["claude"]["session"] == "new"  # resume still uses the newest
     assert t["runs"][-1] | {"at": 0, "ms": 0} == {"at": 0, "ms": 0, "agent": "claude", "resumed": False, "failed": False, "limit": False, "in": 7, "cache_write": 7, "cached": 0, "out": 2}
+
+    capsys.readouterr()
+    assert cli.main(["tickets", "list", str(repo), "--short"]) == 0 and capsys.readouterr().out == "APP-1 | review | Fix the title\n"
 
     # A thread started without the person's rules and connectors says so, and a resume starts the same way.
     agent("claude", {"type": "system", "subtype": "init", "session_id": "lean"},
@@ -188,60 +486,48 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         assert "claudeMdExcludes" in asked and "--strict-mcp-config" in asked
 
 
-def test_a_message_moves_to_the_next_account_when_one_hits_its_limit(tmp_path, monkeypatch):
-    bins = tmp_path / "bin"
-    bins.mkdir()
-    monkeypatch.setattr(chat, "LIMITS", tmp_path / "limits.json")
-    monkeypatch.setattr(accounts, "ROOT", tmp_path / "accounts")
-    monkeypatch.setattr(accounts, "THREADS", tmp_path / "threads.json")
-    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
-    (accounts.ROOT / "claude" / "work").mkdir(parents=True)
+def test_copy_starts_from_a_branch_and_brings_listed_ignored_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (repo / "a.txt").write_text("main\n")
+    (repo / ".gitignore").write_text(".env\nsecret.cfg\nleak\n")
+    (repo / ".worktreeinclude").write_text(".env\nleak\n")
+    run("add", "a.txt", ".gitignore", ".worktreeinclude")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "feature")
+    (repo / "a.txt").write_text("feature\n")
+    run("commit", "-qam", "On feature")
+    run("checkout", "-q", "main")
+    (repo / ".env").write_text("TOKEN=1\n")
+    (repo / "secret.cfg").write_text("no\n")
+    (repo / "leak").symlink_to("/etc/passwd")
+    git.setup_command(str(repo), "printf 'ready\\n' > setup.out && cat setup.out")
+    assert git.branches(str(repo)) == {"branches": ["feature", "main"], "current": "main"}
 
-    def claude(main_says, other_says="ok"):
-        """A stand-in CLI that answers by the account folder it was run with, and logs each call."""
-        def lines(say):
-            start = {"type": "system", "subtype": "init", "session_id": "s1"}
-            if say == "lost":
-                return "echo 'No conversation found' >&2; exit 1"
-            text = "You've hit your 5-hour limit" if say == "limit" else "done"
-            reply = {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}} | ({"error": "rate_limit"} if say == "limit" else {})
-            end = {"type": "result", "subtype": "success", "is_error": say == "limit"}
-            return "cat <<'END'\n" + "\n".join(json.dumps(e) for e in (start, reply, end)) + "\nEND"
+    made = git.isolate(str(repo), "from-feature", "feature")
+    copy = Path(made["path"])
+    assert made["base"] == "feature" and (copy / "a.txt").read_text() == "feature\n"
+    assert (copy / ".env").read_text() == "TOKEN=1\n" and not (copy / "secret.cfg").exists()
+    assert not (copy / "leak").exists() and (copy / "setup.out").read_text() == "ready\n"
+    assert made["setup"] == "ready"
+    with pytest.raises(SystemExit, match="started from feature.*main does not"):  # it would bring feature's commit along
+        cli.main(["git", "merge", str(copy)])
+    again = git.isolate(str(repo), "rewritten")["path"]
+    run("commit", "--amend", "-qm", "init again")
+    with pytest.raises(SystemExit, match="main was rewritten.*git rebase --onto main"):
+        cli.main(["git", "merge", again])
 
-        resumed = f'case "$*" in *--resume*)\n{lines(other_says)}\n;;\n*)\n{lines("ok")}\n;;\nesac'
-        (bins / "claude").write_text(f"#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR:-main}} $*\" >> '{tmp_path}/calls'\n"
-                                     f"if [ -z \"$CLAUDE_CONFIG_DIR\" ]; then\n{lines(main_says)}\nelse\n{resumed}\nfi\n")
-        (bins / "claude").chmod(0o755)
-
-    def send(resume=""):
-        out, calls = io.StringIO(), tmp_path / "calls"
-        calls.write_text("")
-        chat.send("claude", str(tmp_path), "Fix it", resume, out=out)
-        return [json.loads(x) for x in out.getvalue().splitlines()], calls.read_text()
-
-    claude("limit")
-    events, calls = send()
-    assert [e["t"] for e in events] == ["account", "session", "account", "session", "text", "done"]
-    assert events[2]["name"] == "work" and events[-1]["ok"] and events[-1]["account"] == "work"
-    assert calls.splitlines()[1].startswith(str(accounts.ROOT / "claude" / "work")) and "--resume s1" in calls
-    assert (accounts.ROOT / "claude" / "work" / "projects").is_symlink()
-    assert chat.limit_of("claude", "main") and chat.limits() == {}  # one account is still free
-    assert accounts.of_thread("claude", "s1") == "work"
-
-    # A thread that another account cannot continue starts again there with a summary.
-    chat.set_limit("claude", "main", 0)
-    accounts.keep_thread("claude", "s1", "main")
-    claude("limit", other_says="lost")
-    events, calls = send("s1")
-    assert events[-1]["ok"] and "carries on an earlier thread" in calls and not [e for e in events if e["t"] == "error"]
-
-    # A thread started without connectors is not handed the main account's.
-    monkeypatch.setattr(accounts, "connector_args", lambda tool, name: ["--main-connectors"])
-    monkeypatch.setattr(chat, "SKIPPED", tmp_path / "skipped.json")
-    monkeypatch.setattr(chat, "OWN_MCP", tmp_path / "own-mcp.json")
-    claude("ok")
-    for without, handed in (([], True), (["connectors"], False)):
-        calls = tmp_path / "calls"
-        calls.write_text("")
-        chat.send("claude", str(tmp_path), "go", out=io.StringIO(), without=without)
-        assert ("--main-connectors" in calls.read_text()) is handed
+    git.setup_command(str(repo), "echo boom && exit 2")
+    with pytest.raises(SystemExit, match="boom"):
+        git.isolate(str(repo), "fails")
+    assert not (tmp_path / "copies" / "app" / "fails").exists()
+    with pytest.raises(SystemExit, match="boom"):
+        cli.main(["git", "copy", str(repo), "cli", "--from", "feature"])
+    assert not (tmp_path / "copies" / "app" / "cli").exists()
+    assert web.allowed(["git", "copy", str(repo), "n", "--from", "feature"])
+    assert web.allowed(["git", "setup", str(repo), "true"]) and web.allowed(["git", "branches", str(repo)])

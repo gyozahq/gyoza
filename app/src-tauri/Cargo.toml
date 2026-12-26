@@ -6,13 +6,15 @@ rust-version = "1.89"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 regex = "1"
 base64 = "0.22"
+libc = "0.2"
 sha2 = "0.10"
 time = { version = "0.3", features = ["parsing"] }
 tauri-plugin-updater = "2"

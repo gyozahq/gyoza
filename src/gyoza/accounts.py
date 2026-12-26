@@ -1,6 +1,7 @@
-"""Several accounts per agent. "main" is the sign-in the tool already has. Every other account is a
-folder under ~/.gyoza/accounts/<tool>/<name> that holds its own login, made by the tool's own login
-command. Chats, settings and instructions in it link to the main folder. Gyoza never reads tokens.
+"""Several accounts per agent, one of them in use. "main" is the sign-in the tool already has. Every
+other account is a folder under ~/.gyoza/accounts/<tool>/<name> that holds its own login, made by the
+tool's own login command. Chats, settings and instructions in it link to the main folder. Only the
+person changes which account is in use. Gyoza never reads tokens.
 """
 
 from __future__ import annotations
@@ -10,11 +11,9 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "accounts"
-THREADS = Path.home() / ".gyoza" / "thread-accounts.json"  # which account each thread ran on last
 MAIN = "main"
 TOOLS = ("claude", "codex")
 FOLDER_VAR = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
@@ -26,11 +25,18 @@ SHARED = {"claude": ("settings.json", "CLAUDE.md", "rules", "skills", "agents", 
           "codex": ("config.toml", "AGENTS.md", "rules", "skills", "prompts", "plugins")}
 LOGIN = {"claude": ["claude", "auth", "login"], "codex": ["codex", "login"]}
 LOGOUT = {"claude": ["claude", "auth", "logout"], "codex": ["codex", "logout"]}
+ALL_MAIN = dict.fromkeys(TOOLS, MAIN)
+
+
+def _main_setting(env, tool: str) -> str:
+    """The person's own value of the folder variable, also inside a run that was given an account's folder."""
+    value = env.get(FOLDER_VAR[tool], "")
+    return env.get(f"MAIN_{FOLDER_VAR[tool]}", "") if value.startswith(f"{ROOT}{os.sep}") else value
 
 
 def home(tool: str) -> Path:
     """The tool's own folder, where the main account lives."""
-    return Path(os.environ.get(FOLDER_VAR[tool]) or Path.home() / f".{tool}")
+    return Path(_main_setting(os.environ, tool) or Path.home() / f".{tool}")
 
 
 def folder(tool: str, name: str) -> Path:
@@ -38,9 +44,31 @@ def folder(tool: str, name: str) -> Path:
 
 
 def names(tool: str) -> list[str]:
-    """The main account first, then the added ones, in the order they are tried."""
-    added = sorted(p.name for p in (ROOT / tool).glob("*") if p.is_dir())
-    return [MAIN, *added]
+    """The main account first, then the added ones."""
+    return [MAIN, *sorted(p.name for p in (ROOT / tool).glob("*") if p.is_dir())]
+
+
+def _chosen() -> dict:
+    try:
+        return json.loads((ROOT / "current.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def current(tool: str) -> str:
+    """The account in use."""
+    name = _chosen().get(tool, MAIN)
+    return name if name in names(tool) else MAIN
+
+
+def switch(tool: str, name: str) -> None:
+    """Every run started from now on uses this account."""
+    if tool not in TOOLS or name not in names(tool):
+        raise SystemExit(f"No {tool} account {name}.")
+    ROOT.mkdir(parents=True, exist_ok=True)
+    tmp = ROOT / "current.tmp"
+    tmp.write_text(json.dumps(_chosen() | {tool: name}))
+    tmp.replace(ROOT / "current.json")
 
 
 def _link(tool: str, name: str) -> None:
@@ -52,12 +80,33 @@ def _link(tool: str, name: str) -> None:
             (own / item).symlink_to(main / item)
 
 
-def use(env: dict, tool: str, name: str) -> dict:
-    """The environment that makes the tool sign in as this account."""
-    if name == MAIN:
-        return env
-    _link(tool, name)
-    return {k: v for k, v in env.items() if k not in OVERRIDES[tool]} | {FOLDER_VAR[tool]: str(folder(tool, name))}
+def use(env: dict, picked: dict | None = None) -> dict:
+    """A copy of the environment that signs each tool in as the account in use, or as `picked` says."""
+    env = dict(env)
+    for tool in TOOLS:
+        var, own = FOLDER_VAR[tool], _main_setting(env, tool)
+        name = (picked or {}).get(tool) or current(tool)
+        env.pop(var, None)
+        if name == MAIN:
+            if own:
+                env[var] = own
+            continue
+        _link(tool, name)
+        for key in OVERRIDES[tool]:
+            env.pop(key, None)
+        env |= {var: str(folder(tool, name)), f"MAIN_{var}": own}
+    return env
+
+
+def apply() -> None:
+    """Sets the folder variables of this process, for code that reads them itself."""
+    env = use(dict(os.environ))
+    for var in FOLDER_VAR.values():
+        for name in (var, f"MAIN_{var}"):
+            if name in env:
+                os.environ[name] = env[name]
+            else:
+                os.environ.pop(name, None)
 
 
 def connector_args(tool: str, name: str) -> list[str]:
@@ -65,7 +114,7 @@ def connector_args(tool: str, name: str) -> list[str]:
     pointed at the main file's connectors. Codex's are in config.toml, which is linked."""
     if tool != "claude" or name == MAIN:
         return []
-    set_dir = os.environ.get(FOLDER_VAR[tool])
+    set_dir = _main_setting(os.environ, tool)
     path = (Path(set_dir) if set_dir else Path.home()) / ".claude.json"
     try:
         has = bool(json.loads(path.read_text()).get("mcpServers"))
@@ -86,7 +135,7 @@ def status(tool: str, name: str) -> tuple[bool, str]:
     """Whether the account is signed in, and who it is, as the tool's status command says."""
     from .chat import _env
 
-    env = use(_env(), tool, name)
+    env = use(_env(), {tool: name})  # `use` replaces the account `_env` had set
     if tool == "codex":
         r = _call(env, ["codex", "login", "status"])
         said = r.stdout + r.stderr
@@ -107,7 +156,7 @@ def add(tool: str, name: str) -> dict:
     own = folder(tool, name)
     new = not own.exists()
     own.mkdir(parents=True, exist_ok=True)
-    r = _call(use(_env(), tool, name), LOGIN[tool], timeout=600)
+    r = _call(use(_env(), {tool: name}), LOGIN[tool], timeout=600)
     signed_in, who = status(tool, name)
     if not signed_in:
         if new:
@@ -123,35 +172,12 @@ def remove(tool: str, name: str) -> None:
 
     if tool not in TOOLS or name == MAIN or name not in names(tool):
         raise SystemExit(f"No account {name} to remove.")
-    _call(use(_env(), tool, name), LOGOUT[tool])
+    _call(use(_env(), {tool: name}), LOGOUT[tool])
     shutil.rmtree(folder(tool, name))
 
 
-def _threads() -> dict:
-    try:
-        return json.loads(THREADS.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def of_thread(tool: str, session: str) -> str:
-    """The account a thread ran on last, or "" if it is new or that account was removed."""
-    name = _threads().get(f"{tool}:{session}", "")
-    return name if name in names(tool) else ""
-
-
-def keep_thread(tool: str, session: str, name: str) -> None:
-    if not session or (len(names(tool)) == 1):
-        return
-    d = _threads() | {f"{tool}:{session}": name}
-    THREADS.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=THREADS.parent, delete=False) as tmp:
-        tmp.write(json.dumps(d))
-    os.replace(tmp.name, THREADS)
-
-
 def overview() -> dict:
-    """Each agent's accounts with their state, for Settings."""
+    """Each agent's accounts with their state and which one is in use, for Settings."""
     from . import chat
 
     out = {}
@@ -161,6 +187,6 @@ def overview() -> dict:
             signed_in, who = status(tool, name)
             limit = chat.limit_of(tool, name)
             state = "signed out" if not signed_in else "limited" if limit else "ready"
-            until = f" until {chat.clock(limit['resets'])}" if limit and limit["resets"] else ""
-            out[tool].append({"name": name, "who": who, "state": state, "text": state + (until if state == "limited" else "")})
+            out[tool].append({"name": name, "who": who, "state": state,
+                              "resets": limit["resets"] if limit else 0, "current": name == current(tool)})
     return out

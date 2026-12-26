@@ -746,7 +746,7 @@ wheels = [
 [[package]]
 name = "knowledge-factory"
 version = "0.1.0"
-source = { git = "https://github.com/gyozahq/knowledge-factory#700ce3ff657ad125f1cc22a1391d2514ddf45281" }
+source = { git = "https://github.com/gyozahq/knowledge-factory#7e097df4e303a3c8dc52baae04eb643e18438edf" }
 dependencies = [
     { name = "deepagents" },
     { name = "langchain" },

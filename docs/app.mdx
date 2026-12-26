@@ -6,53 +6,105 @@ Code, in `app/ui/`: `index.html` (frame), `app.js`, `settings.js`, `style.css`, 
 
 ## Sidebar
 
-- **New thread**, **Home**, **Threads**, **What it learned**, **Knowledge & memory**, **Agents**, **Connectors**.
-- Messages and approvals waiting for you.
-- Agents with last good and next turn. Projects with their latest 5 threads.
-- Bottom left: your name, plans, settings, usage, agent messages, updates.
+- **Home**, **Knowledge**, **Memory**, **Learning**, search.
+- Your projects, each with its threads inside. Threads that need you and pinned ones are listed first.
+- Settings, light or dark, updates.
 
-Keys: `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘,` settings, `⌘[` `⌘]` back and forward.
+Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
+
+## Split the screen
+
+Every pane’s top bar has one **Split screen** button. Its menu has **Split right** (`⌘D`), **Split down** (`⌘⇧D`), **Fill** (`⌘⌥Enter`) and **Close** (`⌘⌥W`). The keys also work from Home and other pages: they open the screen of the project the page is about, or the project picked on Home.
+
+The new half shows large choices: **Terminal** (Mac app only), one for each installed agent (Claude, Codex, Grok Build), **Changes** and **Files**. Under them are up to five recent threads, then persistent agents and saved layouts. Press `Esc` to close the half.
+
+Typing in Search matches the starts of words, best match first. To keep the current layout, split a screen that has at least two panes, type a name that matches nothing and pick **Save layout**.
+
+The first row names the project the new pane opens in. Pick it to choose another, so two projects can sit side by side. Each pane’s top bar then shows its project.
+
+Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
+
+Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
+
+Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show the sidebar.
 
 ## Screens
 
-- **Home:** pick a project, type, send.
-- **Project:** message box, [tickets](/tickets), all threads.
+- **Home:** one box. Say anything; work on a project moves to that project's chat, and Gyoza asks if it can't tell which one. Under it, what needs you, each with why.
+- **Project:** four tabs.
+  - **Chat:** one ongoing [conversation with Gyoza](#a-projects-chat).
+  - **Threads:** start one yourself on any plan, and all the project's threads.
+  - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
+  - **Scheduled:** [agents](/persistent-agents) that repeat on a timer.
 - **New project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
 - **[Thread](/threads-and-projects):** the chat.
 - **Threads:** all threads, searchable by title or project. A second tab lists shared ones.
-- **[Ticket](/tickets):** title, details, status, agent, model, Start.
-- **Knowledge & memory:** per level, tabs for Knowledge, Memory and Chats. **Drop** removes an untested item. **Export all levels** saves plain files.
-- **What it learned:** waiting approvals, changes (14 days), problems noticed, runs.
+- **[Ticket](/tickets):** title, details, status, agent, model, Start. Each thread the ticket has had opens from here.
+- **Knowledge:** the files in their real folders (`goals.md`, `domain/`, `skills/NAME/SKILL.md`), with full file names, filtered by who they apply to. A file lists the threads it was learned from, when Gyoza recorded them. Memory has its own page. The open file stays in the address. Markdown is shown rendered, with a switch to the raw source. A skill's `name` and `description` read as fields. Memory is listed by kind, with a switch to the raw JSON. Each file shows whether it is in use or being tried, how long it is, and which agents load it. **Learned** is a history of files changed. **Waiting for you** shows the added and removed lines above Approve and Not now. **Drop** removes an untested item. **Export everything** saves plain files.
 - **Agents, New agent, agent page:** [state, model, log, run a turn](/persistent-agents).
 - **Agent messages:** members, unread counts, send.
-- **Connectors:** per plan, what is connected and how to add more. **Check again** rereads.
+- **Connectors:** per plan, what is connected. **Add** puts a connector on Claude Code, Codex or both. **Sign in**, **Turn off** and **Remove** sit on the row. A failure shows next to that action. **Check again** rereads.
 
 ## Message box
 
-- `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and the button stops it.
-- **Model menu:** access, thinking level, model, and on a new Claude thread what to [leave out](/token-use).
-- **Accounts:** with more than one account for an agent, the menu button shows which one the thread uses. A message that hits a limit goes to the next free account.
+- `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and **Stop** ends the run. For Claude Code and Codex, **Steer now** sends a text correction during the current run. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
+- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
+- Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
 - **Browser:** a switch in the model menu lets a Claude thread [use Chrome](/browser-use).
 - **Own copy:** work on a separate branch.
-- **Files:** clip button, drop on the window, or paste.
+- **Voice:** the microphone button or `⌘⇧S` starts listening; press again (or `Esc`) to stop. Words appear in the box as you speak, after what is already typed, and are only sent when you send them. Typing or sending also stops it. Apple's speech recognition runs on the Mac, so no audio leaves it and it costs no tokens; if the Mac cannot do your first system language on its own, it says so. The first use asks for Speech Recognition and the microphone, once each; if refused, the button says where to turn it on. Mac app only.
+- **Files:** clip button, drop on the window, or paste. Type `@` and part of a name to pick a file or folder in the project; arrows, Enter or Tab choose, Esc closes. The path is written into the message and a file is attached.
 - **Image paste:** saved as PNG in `~/.gyoza/attachments/`. The agent may read that image's folder. A paste that also has text pastes the text.
+
+## A project's chat
+
+Say a goal, bug, idea or question. A question is answered from the code. For work, Gyoza reads the code and files a plan: the tickets, why they are split or kept together, and Claude or Codex for each. Nothing starts until you press **Start** or say to go ahead. **Edit** changes a part first.
+
+Under the conversation, the work shows live:
+
+- Select **Ask first** before starting the plan to review actions that need permission. Answer questions and approvals on the running ticket or open its thread.
+- A finished one has the review's verdict, the changed files, **Merge**, and a box to send it back.
+- A ticket that stopped or asks something has a box to answer in.
+
+The chat answers while work runs. It can read the project's code and use Gyoza's own tools (`src/gyoza/ask.py`): it cannot change files or push.
+
+## Home's box
+
+Ask about everything, or say what to do: "What is every agent doing?", "What do you remember about how I write?". `⌘I` goes there from any page. It runs on your own plan with only the app's tools: it cannot change files, run commands, push, delete or approve knowledge.
 
 ## In a thread
 
+- When Claude Code or Codex asks a question, choose an option or type an answer. With **Ask first**, you can allow one action, remember it in this thread, or deny it. These requests also appear in the project chat.
+- **Edit and resend** starts again from a message in a new thread. You can also restore the files if Gyoza took a [checkpoint](/threads-and-projects#safety).
+
 - **Worked** folds the tool calls. Images open full size; click again for real size.
+- A helper the agent started is its own fold: its task, its steps, its result, and whether it is still running.
+- `⌘F` (or `Ctrl+F`) finds text in the open thread, including turns not yet drawn and folded tool calls. Enter and Shift+Enter move between matches. Esc closes the find bar.
+- **Copy** under a reply copies that reply's Markdown.
+- **Save** in the thread header writes the thread as a Markdown file.
 - File names open in your editor: `GYOZA_EDITOR`, else Cursor, VS Code, the Mac default. Command: `gyoza open FOLDER PATH [LINE]`.
 - **Remember** and **That was wrong** under a reply feed [learning](/self-improvement).
 - **Learned** shows what Gyoza took from this chat.
 - [Tokens and cost](/token-use) show under each reply and for the whole thread. Thread and ticket rows show them too.
 - **Run this plan** after a Plan reply switches to Edit files.
-- A notification says when a run over 15 seconds ends while you are elsewhere.
+- A thread that finished, failed, or is waiting for an answer since you last opened it is marked in Home, the sidebar and the thread lists. Opening it clears the mark.
+- A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed.
+- A run that stopped at a plan limit is **Waiting**, not **Failed**.
+- A ticket's thread stops asking for you once the ticket is done or has been run again.
+- A Claude chat that Codex imported is listed once: the side you carried on, or the original. If you carried on both, both are listed.
+- A notification says when a thread finishes, fails, or needs an answer while you are elsewhere. Clicking it opens that thread. Settings can silence each of those notices.
 
 ## Changes panel
 
-- One diff of the branch since it left its base, plus uncommitted and new files.
-- **Undo** puts one uncommitted file back.
+- Uncommitted files first, with the commit box above them. Below, the history: the branch's own commits, or the folder's earlier ones when it has none, each with short hash, message, author and time. Opening a commit shows only that commit's files and diff.
+- Each file shows its Git letter (`M`, `A`, `D`, `R`) and, for a rename, the old and new names. Many files show as a folder tree.
+- The top bar names the branch, its base, and how many commits it is ahead and behind.
+- The diff has old and new line numbers, hunk headers, `+` and `-`, code colours, and changed words inside a line. Unchanged stretches can be opened. Unified or side-by-side is remembered.
+- The panel can open to full width, with next and previous file.
+- **Undo** puts one uncommitted file back, including a removed file, and a renamed one under its old name.
 - Click a diff line to write a note; send all notes to the agent.
 - **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
+- In the thread, files a turn edited show as one list with `+` and `-` counts. A file still in the folder opens in this panel.
 
 ## Run panel
 
@@ -60,9 +112,8 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 
 ## Settings
 
-- **General:** update button, keys. Theme and text size do nothing yet.
-- **You:** your name, plans and models, Grok Bot link, connectors.
-- **Accounts:** add or remove Claude and Codex accounts. Each shows ready, signed out or limited until a time.
+- **General:** theme, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
+- **You:** your name, plans and models, custom Codex providers, Grok Bot link, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. Gyoza never stores the key.
 - **Learning:** sources, agents that feed it, last run.
 - **Knowledge levels:** item counts, sharing defaults.
 - **Workspace:** members, invites, sharing defaults.
@@ -72,8 +123,25 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 ## While open
 
 - **Update** runs `gyoza update`, then installs a newer app. Checked every 6 hours.
-- Without the background job, the app runs agent turns (every minute, when due) and learning (every 15).
+- The app checks for due agent turns at startup and every minute. It runs learning every 15 minutes unless the background job does it.
+- The project list refreshes every 4 seconds while a chat is live, otherwise every 15 seconds. A hidden window does not keep polling.
 
 ## In a browser
 
-`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. Token and cost numbers, run panel, file picker, drop, notifications and app update need the Mac app.
+`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. Token and cost numbers, run panel, file picker, drop, voice input, keeping the Mac awake, and app update need the Mac app. Browser notices work when the browser allows them.
+
+## Install and first open
+
+The Mac app carries its engine. The first open after an install or an update unpacks it into `~/.gyoza/engine` and shows progress. If you already have a `gyoza` command (`~/.gyoza/gyoza`, or on your PATH), the app uses yours. No terminal, email or key is needed: connect a plan, add a folder, send a message.
+
+The app is not notarized by Apple yet, so macOS blocks the first open of a downloaded copy. Open **System Settings › Privacy & Security** and choose **Open Anyway**.
+
+## Learning
+
+Chats, tickets and agents work without it. **Settings › General › Learning** turns it on with your email and a free LangSmith API key; it does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed.
+
+## Connect a plan
+
+With no plan connected, Home shows Claude Code, Codex and Grok Build. **Install** runs that company's own installer, after showing you the command. **Sign in** starts the tool's own sign-in and opens its page in your browser. Gyoza never sees or keeps the login. The same buttons are in **Settings, Plans and connections**. Claude can also use API billing.
+
+**Add account**, in the same place, signs a second Claude Code or Codex account in to its own folder. **Use** makes it the account for every new run: chats, tickets, leads and agents. Each account keeps its own limit. When the account in use reaches its limit, the thread offers the others to switch to. Gyoza never switches by itself.

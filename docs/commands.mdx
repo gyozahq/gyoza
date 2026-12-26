@@ -7,14 +7,22 @@ title: Commands
 ## Chats and projects
 
 ```bash
-gyoza chat claude|codex FOLDER TEXT   # --resume ID --model M --effort E --access plan|edit|full
+gyoza chat claude|codex FOLDER TEXT   # --resume ID --fork --model M --effort E --access plan|ask|edit|full
+                                      # Codex also takes --model provider/model for a custom provider
                                       # --attach FILE (repeat) --without rules,connectors --browser (Claude)
+                                      # --fork with --resume starts a new thread from that session
+                                      # --live reads newline-delimited JSON replies on stdin
+                                      # --through ID with --live --resume ID --fork keeps history through that reply
+                                      # --off NAME,NAME  (leave those connectors off for this thread)
 gyoza project add FOLDER|GIT_URL
 gyoza search TEXT                     # inside chats, 60 days
+gyoza view markdown ID                # one thread as Markdown
 gyoza open FOLDER PATH [LINE]
 gyoza scripts FOLDER                  # a project's commands
 gyoza exec FOLDER COMMAND
 gyoza attach-image                    # base64 PNG on stdin
+gyoza view commands FOLDER claude|codex  # `/` list: Gyoza actions, then that agent's skills and commands
+gyoza view setup FOLDER                  # instruction files, skills, subagents and hooks Claude and Codex load
 gyoza web                             # --port N --no-open
 ```
 
@@ -22,37 +30,52 @@ gyoza web                             # --port N --no-open
 
 ```bash
 gyoza accounts add claude|codex NAME             # opens the tool's own sign-in
+gyoza accounts use claude|codex NAME             # every new run uses this account
 gyoza accounts remove claude|codex NAME
-gyoza accounts limit claude|codex NAME [MINUTES] # pretend it hit its limit, 0 clears
 ```
 
-The first account is called `main`. Added ones live in `~/.gyoza/accounts/`.
+The first account is called `main`. Added ones live in `~/.gyoza/accounts/`. Gyoza never switches accounts by itself.
 
 ## Git
 
 ```bash
-gyoza git copy FOLDER [NAME]     # own worktree
+gyoza git copy FOLDER [NAME] [--from BRANCH]  # own worktree
+gyoza git branches FOLDER            # local branches
+gyoza git setup FOLDER [COMMAND]     # command run in each new copy; empty clears
+gyoza git copies                     # list copies across projects
+gyoza git remove FOLDER [--confirm CODE]  # CODE ends the warning the first try printed
 gyoza git checkpoint FOLDER
 gyoza git rewind FOLDER ID
 gyoza git undo FOLDER PATH
 gyoza git commit FOLDER MESSAGE
+gyoza git credit FOLDER [on|off]  # name Gyoza as co-author, in every project
 gyoza git update FOLDER          # bring in the latest
 gyoza git merge FOLDER
 gyoza git pr FOLDER [TITLE]
+gyoza git pr-status FOLDER
+gyoza git selected FOLDER commit|undo VERSION PICKS MESSAGE
+gyoza view review FOLDER claude|codex pending|branch
+```
+
+## Threads
+
+```bash
+gyoza thread ID key=value            # title, pinned=on, archived=on; empty undoes
 ```
 
 ## Tickets
 
 ```bash
-gyoza tickets list [FOLDER]
+gyoza tickets list [FOLDER]          # --short: one line per open ticket
 gyoza tickets add FOLDER TITLE [DETAILS]
 gyoza tickets set ID key=value
+gyoza tickets delete ID              # not while it runs
 gyoza tickets begin ID               # copy and mark doing
-gyoza tickets end ID key=value       # record a run: ok, agent, chat, session, limit
+gyoza tickets end ID key=value       # record a run: ok, agent, chat, session, limit, access
 gyoza tickets run ID claude|codex    # --access --model --say --without
 ```
 
-`tickets run` starts a new Claude thread without outside connectors. `--without ""` loads everything.
+`tickets list --short` prints the id, status, title and note of each open ticket. `tickets run` loads your whole setup; `--without rules,connectors` leaves those out of a new Claude thread.
 
 ## Agents and messages
 
@@ -61,7 +84,8 @@ gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --mo
 gyoza agent new NAME --project DIR   # that project's lead: --runs N --push on|off
 gyoza agent set NAME                 # --runs N --push on|off
 gyoza agent pause|resume NAME
-gyoza agent turn [NAME]
+gyoza agent turn [NAME]              # without a name, run due agents in parallel
+gyoza agent turn --dispatch          # start due agents and return immediately
 gyoza agent say NAME TEXT
 gyoza agent model NAME MODEL
 gyoza team                           # members
@@ -105,6 +129,10 @@ gyoza import DIR     # --dry-run
 gyoza update         # --dry-run
 gyoza flag-server
 gyoza curator-server --state FILE
+gyoza view recurring               # what keeps going wrong
+gyoza recurring on|off             # run review by raven-1
+gyoza recurring read CHAT          # read one thread now
+gyoza recurring file PROBLEM PROJECT
 ```
 
 `gyoza import` replaces the factory's chat import. For past chats:
@@ -115,9 +143,23 @@ kf import claude|codex    # --days --folder --person --project --send
 
 ## Views (JSON for the app)
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `models`, `limits`, `accounts`, `account TOOL SESSION`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+For `git selected`, use the version from `view changes` and a JSON object mapping paths to zero-based block numbers or `null` for a whole file. For example, `'{"a.txt":[0],"b.txt":null}'` selects the first block in a.txt and all of b.txt. Pass an empty message for undo.
 
-No command prints tokens or cost; see [token use](/token-use). `view limits` is when a plan resets, once every account for it is at its limit. `view activity` is the weekly numbers.
+```bash
+gyoza view providers
+gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]
+gyoza provider remove NAME
+```
+
+`ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.
+
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `activity`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`.
+`view setup` lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. It prints names, event and matcher names, and paths of files that exist. Settings values, environment variables and keys are left out.
+
+`gyoza connectors add NAME TARGET claude|codex|both`, `remove|on|off NAME claude|codex|both`, `login claude|codex NAME`. TARGET is a web address or a command. These run the tool's own `mcp` commands and print no keys.
+`view files` lists the project's files and folders: tracked files and untracked files that `.gitignore` does not hide. `.git/` is left out. Outside a repo, hidden folders and `node_modules` are left out too.
+
+No command prints tokens or cost; see [token use](/token-use). `view limits` is when the account in use resets. `view accounts` lists each account, its state and which one is in use. `view activity` is the weekly numbers.
 
 ## Environment
 

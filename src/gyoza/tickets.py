@@ -8,6 +8,8 @@ import fcntl
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,16 +19,20 @@ from pathlib import Path
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
 DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
+STRONGER_MODEL = {"claude": "opus"}  # used after a review sends a ticket back; others stay on their default
 CLAUDE_MODELS = ("claude", "opus", "sonnet", "haiku", "fable")
 WARM = 3600  # seconds Claude Code keeps a session's cache
 SMALL = 80_000  # tokens: a colder session up to this size reloads for about what a new one costs
 
 
 def _load() -> dict:
+    """No file means no tickets. A file that can't be read is an error, so it is never saved over."""
     try:
         return json.loads(FILE.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {"counts": {}, "items": []}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Could not read the tickets file: {e}")
 
 
 @contextmanager
@@ -71,32 +77,63 @@ def add(project: str, title: str, body: str = "") -> dict:
     return t
 
 
-def update(tid: str, **fields) -> dict:
+def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
     if fields.get("status") and fields["status"] not in STATES:
         raise SystemExit(f"Status is one of {', '.join(STATES)}.")
     with _change() as d:
         t = _find(d, tid)
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model")}, updated=time.time())
+        if "review" in fields:
+            t.pop("review_answered", None)
+        # A merge or a hold for the person clears only the checks that reviewer saw.
+        if reviewed_checks and reviewed_checks == t.get("unrun"):
+            del t["unrun"]
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
     return t
 
 
+def delete(tid: str) -> dict:
+    """Removes a ticket that is not running. Its threads and its copy of the repo stay."""
+    from .lead import alive
+
+    with _change() as d:
+        t = _find(d, tid)
+        # A run's process counts even if the status was changed by hand while it goes.
+        if alive(t) or (t.get("pid") and alive({**t, "status": "doing"})):
+            raise SystemExit(f"{t['id']} is running. Stop it first.")
+        d["items"].remove(t)
+        if t.get("uid"):  # a shared ticket: the next sync removes it for everyone
+            d.setdefault("gone", []).append(t["uid"])
+    return {"deleted": t["id"]}
+
+
+def _review(t: dict) -> str:
+    if t.get("review_answered"):
+        return ""
+    return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
+
+
 def prompt(t: dict) -> str:
-    return f"{t['id']}: {t['title']}\n\n{t['body']}".strip()
+    return "\n\n".join(x for x in (f"{t['id']}: {t['title']}\n\n{t['body']}".strip(), _review(t)) if x)
 
 
 def model_for(t: dict, tool: str) -> str:
-    """The ticket's model if it is one of this agent's, else the agent's default for tickets."""
-    model = t.get("model", "")
-    if model and model.startswith(CLAUDE_MODELS) == (tool == "claude"):
+    """The person's pick if it is one of this agent's. Else the agent's default for tickets, or its
+    stronger model while a review's notes are open on the ticket."""
+    model = t.get("model") or ""
+    owner = "claude" if model.startswith(CLAUDE_MODELS) else "grok" if model.startswith("grok") else "codex"
+    if model and owner == tool:
         return model
-    return DEFAULT_MODEL.get(tool, "")
+    return (_review(t) and STRONGER_MODEL.get(tool)) or DEFAULT_MODEL.get(tool, "")
 
 
 def begin(tid: str) -> dict:
     """Gives the ticket its own copy of the repo (once) and marks it doing."""
-    from . import git
+    from . import git, pulls
 
     t = _find(_load(), tid)
+    for pr in pulls.list_open(t["project"], clashes=False):
+        if pr["ticket"] == t["id"]:
+            raise SystemExit(f"{tid} is covered by open pull request #{pr['number']}.")
     if not t["copy"] or not Path(t["copy"]).exists():
         c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
@@ -105,28 +142,138 @@ def begin(tid: str) -> dict:
     return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
 
 
+def history(t: dict) -> list[dict]:
+    """Every thread this ticket has had, oldest first: [{"agent", "session", "chat"}]."""
+    out, seen = [], set()
+
+    def add(agent: str, session: str = "", chat: str = "") -> None:
+        agent, session, chat = agent or "", session or "", chat or ""
+        key = chat or (f"{agent}:{session}" if session else "")
+        if not key:
+            return
+        if key in seen or (session and f"{agent}:{session}" in seen):
+            for item in out:
+                if item["agent"] == agent and ((session and item["session"] == session) or (chat and item["chat"] == chat)):
+                    item["session"], item["chat"] = session or item["session"], chat or item["chat"]
+                    if item["chat"]:
+                        seen.add(item["chat"])
+                    if item["session"]:
+                        seen.add(f"{agent}:{item['session']}")
+                    return
+            return
+        seen.add(key)
+        if session:
+            seen.add(f"{agent}:{session}")
+        out.append({"agent": agent, "session": session, "chat": chat})
+
+    for item in t.get("history") or []:
+        if isinstance(item, dict):
+            add(item.get("agent", ""), item.get("session", ""), item.get("chat", ""))
+    raw = t.get("threads") or {}
+    if isinstance(raw, dict):
+        for agent, entry in raw.items():
+            for x in entry if isinstance(entry, list) else [entry]:
+                if isinstance(x, dict):
+                    add(agent, x.get("session", ""), x.get("chat", ""))
+    chat_id, agent = t.get("chat") or "", (t.get("chat") or "").partition(":")[0] or t.get("agent", "")
+    if (chat_id or t.get("session")) and not any(x["agent"] == agent for x in out):
+        add(agent, t.get("session", ""), chat_id)
+    return out
+
+
 def _threads(t: dict) -> dict:
-    """The ticket's thread with each agent that worked on it: {agent: {"session", "chat"}}."""
-    threads = dict(t.get("threads") or {})
-    if t["chat"] or t.get("session"):
-        threads.setdefault(t["chat"].partition(":")[0] or t["agent"], {"session": t.get("session", ""), "chat": t["chat"]})
+    """The newest thread with each agent that worked on it: {agent: {"session", "chat"}}."""
+    threads = {}
+    for item in history(t):
+        if item["agent"]:
+            threads[item["agent"]] = {"session": item["session"], "chat": item["chat"]}
     return threads
 
 
-def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "") -> dict:
-    """Records how a run ended. A failed run leaves a note, and only a ticket without any work goes back to todo."""
+def _remember(t: dict, agent: str, session: str = "", chat: str = "") -> dict:
+    """Adds this thread, or fills in the newest one with the same agent when it is the same session or chat."""
+    items = history(t)
+    last = next((x for x in reversed(items) if x["agent"] == agent), None)
+    same = bool(last) and (
+        (session and session == last["session"]) or (chat and chat == last["chat"])
+        or (session and not last["session"] and (not last["chat"] or not chat or chat == last["chat"]))
+        or (chat and not last["chat"] and (not last["session"] or not session or session == last["session"]))
+    )
+    if same:
+        last["session"], last["chat"] = session or last["session"], chat or last["chat"]
+    elif session or chat:
+        items.append({"agent": agent, "session": session or "", "chat": chat or ""})
+    t["history"] = items
+    t["threads"] = _threads({"history": items})
+    return t["threads"]
+
+
+RUN_RULES = """Work in this ticket's copy. Do not commit, ask for permission to commit, or make another copy.
+Gyoza commits your changes here when you finish successfully.
+If the work is finished but you cannot run a check, list the steps under "Checks not run:" for review.
+Only if the work itself is unfinished or blocked, start your final reply with "Not done:" and say what you need from the person."""
+
+
+UNRUN = "Checks not run:"
+STOP = re.compile(r"(?im)^[ \t*#_-]*(not done|blocked)[*_ ]*(?:[:.!—-]|$)")
+
+
+def active(copy: str) -> dict | None:
+    """The open ticket that owns this folder, if any."""
+    return next((t for t in all_tickets() if t["copy"] == copy and t["status"] != "done"), None)
+
+
+def finish(t: dict, reply: str, access: str) -> str:
+    """Check the agent's final reply and save successful edits before review."""
     from . import git
 
+    if STOP.search(reply):
+        return "Your check: " + reply.strip()
+    if access == "plan":
+        return ""
+    copy = t["copy"]
+    try:
+        with git.copy_lock(copy):
+            git._copy_repo(Path(copy).resolve())
+            if git._git(copy, "branch", "--show-current") != t["branch"]:
+                return "Your check: The copy is no longer on the ticket branch."
+            if git._git(copy, "status", "--porcelain") or git._merging(copy):
+                git.commit(copy, f"{t['title']} ({t['id']})")
+    except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
+        return f"Your check: Could not commit the ticket copy. {e}"
+    marker = re.search(r"(?im)^[ \t*#_-]*Checks not run[*_ ]*:", reply)
+    checks = reply[marker.end():].strip("* \n") if marker else ""
+    if checks and checks.casefold().rstrip(".") != "none":
+        # The app clears the visible note on a follow-up. Keep the full steps until review.
+        with _change() as d:
+            current = _find(d, t["id"])
+            previous = current.get("unrun", "")
+            current["unrun"] = f"{previous}\n{checks}" if previous else checks
+    return ""
+
+
+def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "",
+        access: str = "edit") -> dict:
+    """A stopped run keeps its copy and a note for the person."""
     with _change() as d:
         t = _find(d, tid)
         agent, threads = agent or t["agent"], _threads(t)
         if chat or session:
             old = threads.get(agent, {"session": "", "chat": ""})
             kept = old["session"] if chat in ("", old["chat"]) else ""
-            threads[agent] = {"session": session or kept, "chat": chat or old["chat"]}
-        worked = ok or (Path(t["copy"] or "/none").is_dir() and git.work(t["copy"]))
-        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, updated=time.time(), pid=0,
-                 status="review" if worked else "todo", note="" if ok else limit or f"{agent.title()}: did not finish")
+            threads = _remember(t, agent, session or kept, chat or old["chat"])
+        else:
+            t["history"], t["threads"] = history(t), threads
+        if ok and access != "plan" and t.get("review"):
+            t["review_answered"] = True
+        note = t.get("note", "")
+        if ok:
+            note = f"{UNRUN} {t['unrun']}"[:600] if t.get("unrun") else ""
+        else:
+            note = limit or note or f"{agent.title()}: did not finish"
+        t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
+                 updated=time.time(), pid=0, status="review" if ok else "todo",
+                 note=note)
     return t
 
 
@@ -140,10 +287,9 @@ def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
         return
     with _change() as d:
         if t := mine(d):
-            threads = _threads(t)
-            threads[tool] = {"session": session, "chat": chat.saved(tool, session)}
+            threads = _remember(t, tool, session, chat.saved(tool, session))
             # pid is this run's process while it goes, so a long run is not taken for a stopped one.
-            t.update(threads[tool], agent=tool, threads=threads, pid=0 if run else os.getpid(), updated=time.time())
+            t.update(threads[tool], agent=tool, threads=threads, history=t["history"], pid=0 if run else os.getpid(), updated=time.time())
             if run:
                 t.setdefault("runs", []).append(run)
 
@@ -188,12 +334,17 @@ def _cheap_to_resume(tool: str, session: str) -> bool:
     return time.time() - at < WARM or size <= SMALL
 
 
-def merged(copy: str) -> None:
-    """Called after a copy is merged back: its tickets are done."""
-    with _change() as d:
-        for t in d["items"]:
-            if t["copy"] == copy:
-                t.update(status="done", updated=time.time())
+def merged(copy: str) -> str:
+    """Called after a copy is merged back: its tickets are done. The merge has already happened, so a
+    failure here is returned as a note, not raised."""
+    try:
+        with _change() as d:
+            for t in d["items"]:
+                if t["copy"] == copy:
+                    t.update(status="done", updated=time.time())
+    except (OSError, SystemExit) as e:
+        return f"The ticket was not marked done. {e}"
+    return ""
 
 
 def _old_session(chat_id: str) -> str:
@@ -208,7 +359,7 @@ def _old_session(chat_id: str) -> str:
                     continue
                 if tool == "codex" and event.get("type") == "session_meta":
                     return event["payload"]["id"]
-                if tool == "claude" and event.get("sessionId"):
+                if tool in ("claude", "grok") and event.get("sessionId"):
                     return event["sessionId"]
     except OSError:
         pass
@@ -216,11 +367,11 @@ def _old_session(chat_id: str) -> str:
 
 
 def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "",
-        without: list[str] | None = None) -> int:
+        without: list[str] | None = None, background: bool = False) -> int:
     """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
     `gyoza chat`. It resumes the stored session when that is the cheaper way. A new thread on a ticket
     with earlier work, by another agent or the same one, gets the ticket and the work so far.
-    A new Claude thread starts without outside connectors unless `without` says otherwise."""
+    A new Claude thread loads the person's whole setup unless `without` names something to leave out."""
     from . import chat
 
     t = _find(_load(), tid)
@@ -232,9 +383,10 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         resume = ""
     t = begin(tid)
     worked = bool(threads)
-    first = _handover(t, tool) if takes_over or (worked and not resume) else "" if resume else t["prompt"]
+    first = _handover(t, tool) if takes_over or (worked and not resume) else _review(t) if resume else t["prompt"]
     with _change() as d:
-        _find(d, tid).update(mine, agent=tool, threads=threads, pid=os.getpid(), **({"model": model} if model else {}))
+        found = _find(d, tid)
+        found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(), **({"model": model} if model else {}))
 
     class Tee(io.TextIOBase):
         last: dict = {}
@@ -259,7 +411,12 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
-                     without=["connectors"] if without is None else without)
+                     without=without, background=background)
     last = stream.last
-    end(tid, last.get("ok", False), tool, last.get("chat", ""), stream.session, last.get("limit", ""))
-    return code
+    ok = not code and last.get("ok", False)
+    end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""), access=access)
+    if ok or last.get("limit"):  # a quick failure waits for the lead's usual turn, so it can't loop
+        from . import agents
+
+        agents.wake(t["project"])
+    return 0 if ok else 1
