@@ -736,18 +736,28 @@ def checkpoint(folder: str) -> dict:
         if run("add", "-A").returncode:
             return {"id": ""}
         tree = run("write-tree").stdout.strip()
+        # Keep snapshots reachable when Git prunes loose objects.
+        if not tree or run("update-ref", f"refs/gyoza/checkpoints/{tree}", tree).returncode:
+            return {"id": ""}
     return {"id": tree}
 
 
 def rewind(folder: str, snapshot: str) -> dict:
     """Put the folder's files back to a checkpoint: changed files restored, files made since removed."""
     f = Path(folder).expanduser()
-    keep = set(_git(f, "ls-tree", "-r", "--name-only", snapshot).splitlines())
-    now = set(_git(f, "ls-files", "-co", "--exclude-standard").splitlines())
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", snapshot) or _git(f, "cat-file", "-t", snapshot) != "tree":
+        raise SystemExit("Invalid checkpoint")
+
+    def paths(*args):
+        raw = subprocess.check_output(["git", "-C", str(f), *args, "-z"])
+        return set(os.fsdecode(raw).split("\0")) - {""}
+
+    keep = paths("ls-tree", "-r", "--name-only", snapshot)
+    now = paths("ls-files", "-co", "--exclude-standard")
     for extra in now - keep:
-        p = (f / extra).resolve()
-        if f.resolve() in p.parents:
-            p.unlink(missing_ok=True)
+        p = f / extra
+        if p.parent.resolve().is_relative_to(f.resolve()) and (p.is_symlink() or p.is_file()):
+            p.unlink()
     if keep:
         _git(f, "restore", f"--source={snapshot}", "--worktree", "--", ".")
     return {"restored": len(keep), "removed": len(now - keep)}

@@ -50,7 +50,7 @@ export function useStartTicket() {
     const begun = await gyoza.beginTicket(ticket.id)
     queries.invalidateQueries({ queryKey: ["tickets"] })
     navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), {
-      state: { text: begun.prompt, tool, model: ticketModel(ticket.model, tool), access: "edit", folder: begun.copy },
+      state: { text: begun.prompt, tool, model: ticketModel(ticket.model, tool), access: tool !== "grok" && localStorage.getItem("pick:access") === "ask" ? "ask" : "edit", folder: begun.copy },
     })
   }
 }

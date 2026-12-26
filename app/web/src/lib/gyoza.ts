@@ -16,7 +16,7 @@ export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[]; connector?: string }
-export type Turn = { time: string; request: string; cwd: string; steps: Step[]; ms?: number }
+export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
@@ -34,6 +34,7 @@ export type Provider = { id: string; name: string; base_url: string; env_key: st
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type TicketThread = { agent: string; session?: string; chat: string }
 export type Ticket = {
+  session?: string
   id: string; title: string; body: string; project: string; status: "todo" | "doing" | "review" | "done"
   agent: string; model: string; copy: string; branch: string; chat: string; note: string; created: number; updated: number
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
@@ -102,7 +103,11 @@ export type Usage = {
   unpriced: string[]
 }
 export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
+export type Prompt = { t: "approval"; id: string; name: string; text: string } | { t: "question"; id: string; questions: { id: string; text: string; options: { label: string; description?: string }[]; multi: boolean; secret: boolean }[] }
 export type Event =
+  | Prompt
+  | { t: "delta" | "steered"; text: string }
+  | { t: "resolved"; id: string }
   | Step
   | { t: "session"; id: string }
   | { t: "knowledge" | "setup" | "error"; text: string }
@@ -254,6 +259,7 @@ export const gyoza = {
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
   /** Runs a tool's own installer or sign-in, which opens the browser. */
   connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
+  reply: (id: string, message: object) => bridge().invoke("reply", { id, message }),
   stop: (id: string) => bridge().invoke("stop", { id }),
   /** Speech to text on this Mac. `words` are names to expect. */
   listen(words: string[], on: (e: Heard) => void) {
@@ -328,11 +334,11 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; lead?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
-      o.tool, o.folder, o.text, "--access", o.access, ...flag("--resume", o.resume), ...(o.fork ? ["--fork"] : []),
+      o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
       ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
@@ -342,7 +348,9 @@ export const gyoza = {
   ask: (o: { run: string; tool: Tool; text: string; resume: string; files: string[] }, on: (e: Event) => void) =>
     stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f])], on),
   /** Starts, continues or sends back tickets; `say` reaches their agents. */
-  go: (ids: string[], say = "") => run<string[]>("tickets", "go", ...ids, ...(say ? [`--say=${say}`] : [])),
+  prompts: (folder: string) => run<(Prompt & { token: string })[]>("tickets", "prompts", folder),
+  answer: (folder: string, response: object) => bridge().invoke("gyoza", { args: ["tickets", "reply", folder], input: JSON.stringify(response) }),
+  go: (ids: string[], say = "", access = "") => run<string[]>("tickets", "go", ...ids, ...(access ? [`--access=${access}`] : []), ...(say ? [`--say=${say}`] : [])),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),
   openUrl: (url: string) => text("open-url", url),
   selected: (folder: string, action: "commit" | "undo", version: string, picks: Map<string, number[] | null>, message: string) =>

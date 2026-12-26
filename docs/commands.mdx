@@ -7,10 +7,12 @@ title: Commands
 ## Chats and projects
 
 ```bash
-gyoza chat claude|codex FOLDER TEXT   # --resume ID --fork --model M --effort E --access plan|edit|full
+gyoza chat claude|codex FOLDER TEXT   # --resume ID --fork --model M --effort E --access plan|ask|edit|full
                                       # Codex also takes --model provider/model for a custom provider
                                       # --attach FILE (repeat) --without rules,connectors --browser (Claude)
                                       # --fork with --resume starts a new thread from that session
+                                      # --live reads newline-delimited JSON replies on stdin
+                                      # --through ID with --live --resume ID --fork keeps history through that reply
                                       # --off NAME,NAME  (leave those connectors off for this thread)
 gyoza project add FOLDER|GIT_URL
 gyoza search TEXT                     # inside chats, 60 days

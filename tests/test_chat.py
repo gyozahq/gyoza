@@ -223,3 +223,161 @@ def test_fork_leaves_the_original_thread_untouched(tmp_path, monkeypatch):
     assert original.read_text() == before
     done = json.loads(out.getvalue().splitlines()[-1])
     assert done["chat"].endswith("forked.jsonl") and Path(done["chat"].partition(":")[2]).is_file()
+
+    # Drive both CLI wire formats through real pipes. Each stand-in waits for the
+    # window before it writes, so a denial or Stop can be checked on disk.
+    import sys
+
+    agent = r'''#!/usr/bin/env python3
+import json, signal, sys, time
+from pathlib import Path
+
+signal.alarm(10)
+claude = sys.argv[0].endswith("claude")
+def emit(**d):
+    print(json.dumps(d), flush=True)
+def read():
+    return json.loads(input())
+def request(n, name, data):
+    if claude:
+        emit(type="control_request", request_id=str(n), request=dict(subtype="can_use_tool", tool_name=name, input=data))
+        if n == 6:
+            assert read()["message"]["content"] == "leave blue.txt alone"
+        response = read()["response"]
+        assert response["request_id"] == str(n)
+        answer = response["response"]
+        return answer.get("updatedInput") if answer["behavior"] == "allow" else None
+    if name == "Edit":
+        change = {"path":"blue.txt", "kind":{"type":"update"}, "diff":"@@ -1 +1 @@\n-chosen\n+new"}
+        emit(method="item/started", params={"item":{"type":"fileChange","id":str(n),"changes":[change]}})
+        kind = "fileChange/requestApproval"
+    else:
+        kind = "tool/requestUserInput" if name == "AskUserQuestion" else "commandExecution/requestApproval"
+    emit(method="item/" + kind, id=n, params=dict(itemId=str(n), **data))
+    reply = read()
+    assert reply["id"] == n
+    result = reply["result"]
+    return result if result.get("decision") != "decline" else None
+
+if claude:
+    assert "--include-partial-messages" in sys.argv and "--permission-prompt-tool" in sys.argv
+    assert sys.argv[sys.argv.index("--resume-session-at")+1] == "previous"
+    assert read()["message"]["content"] == "try again"
+    emit(type="system", subtype="init", session_id="fork")
+else:
+    emit(id=read()["id"], result={})
+    assert read()["method"] == "initialized"
+    start = read()
+    assert start["method"] == "thread/fork" and start["params"]["lastTurnId"] == "previous"
+    assert start["params"]["approvalsReviewer"] == "user"
+    emit(id=start["id"], result={"thread":{"id":"fork"}})
+    turn = read()
+    assert turn["params"]["input"][0]["text"] == "try again"
+    emit(id=turn["id"], result={"turn":{"id":"now"}})
+answer = request(1, "AskUserQuestion", {"questions":[{"question":"Name?", "options":[{"label":"blue.txt"},{"label":"red.txt"}]}]})
+name = answer["answers"]["Name?"]
+Path(name if claude else name["answers"][0]).write_text("chosen")
+for i in range(2, 6):
+    if request(i, "Bash", {"command":"echo ok >> allowed"}):
+        with open("allowed","a") as f:
+            f.write("ok\n")
+    if i == 2:
+        assert not Path("allowed").exists()
+assert not request(6, "Edit", {"file_path":"blue.txt","old_string":"chosen","new_string":"new"})
+if claude:
+    emit(type="stream_event", event={"delta":{"type":"text_delta","text":"Working"}})
+    words = read()["message"]["content"]
+else:
+    prompt = dict(type="agentMessage", id="colour", delivery="async", text="Colour?",
+                  questions=[{"title":"Colour?", "options":["Red","Blue"]}])
+    emit(method="item/completed", params={"item":prompt})
+    emit(method="item/started", params={"item":{"type":"sleep","id":"pause","durationMs":3600000}})
+    reply = read()
+    assert reply["method"] == "turn/steer" and reply["params"]["expectedTurnId"] == "now"
+    assert reply["params"]["input"] == [{"type":"text","text":"Blue"}]
+    emit(id=reply["id"], result={})
+    emit(method="item/agentMessage/delta", params={"delta":"Working"})
+    steer = read()
+    assert steer["method"] == "turn/steer" and steer["params"]["expectedTurnId"] == "now"
+    words = steer["params"]["input"][0]["text"]
+    emit(id=steer["id"], result={})
+assert words == "write it in b.txt instead"
+time.sleep(.2)
+if claude:
+    emit(type="assistant", message={"content":[{"type":"text","text":"Working now"}]})
+    emit(type="result", subtype="success", result="Working now", usage={"output_tokens":2})
+    time.sleep(.05)
+    emit(type="assistant", message={"content":[{"type":"text","text":"SWITCHED"}]})
+    emit(type="result", subtype="success", result="SWITCHED", usage={"output_tokens":1})
+    # The correction during Edit was already absorbed. No third result.
+    assert sys.stdin.readline() == ""
+else:
+    emit(method="item/completed", params={"item":{"type":"agentMessage","text":"Working now"}})
+    emit(method="turn/completed", params={"turn":{"status":"completed"}})
+Path("b.txt").write_text("steered")
+'''
+    for tool in ("claude", "codex"):
+        exe = bins / tool
+        exe.write_text(agent)
+        exe.chmod(0o755)
+        scratch = folder / tool
+        scratch.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=scratch, check=True)
+        env = {**os.environ, "HOME": str(scratch), "PYTHONPATH": str(Path(chat.__file__).parents[1])}
+        driver = """import os, sys
+from gyoza import chat, live
+live.FOLLOW_UP_SECONDS = .5
+chat._env = lambda: dict(os.environ, PATH=sys.argv[1]+os.pathsep+os.environ["PATH"])
+sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', fork=True, through='previous', ticket=False))
+"""
+        for stop in (True, False):
+            p = subprocess.Popen([sys.executable, "-c", driver, str(bins), tool], env=env, cwd=scratch,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            decisions = iter(["deny", "once", "thread", "deny"])
+            events = []
+            try:
+                for line in p.stdout:
+                    e = json.loads(line)
+                    events.append(e["t"])
+                    if e["t"] == "question" and e["questions"][0]["text"] == "Colour?":
+                        q = e["questions"][0]
+                        assert q["options"] == [{"label":"Red"}, {"label":"Blue"}]
+                        print(json.dumps({"id": e["id"], "answers": {q["id"]: "Blue"}}), file=p.stdin, flush=True)
+                    elif e["t"] == "question":
+                        assert e["questions"][0]["options"][0]["label"] == "blue.txt"
+                        print(json.dumps({"id": e["id"], "answers": {"Name?": "blue.txt"}}), file=p.stdin, flush=True)
+                    if e["t"] == "approval":
+                        if e["id"] == "6":
+                            assert "blue.txt" in e["text"] and "-chosen\n+new" in e["text"]
+                            if tool == "claude":
+                                print(json.dumps({"steer": "leave blue.txt alone"}), file=p.stdin, flush=True)
+                        else:
+                            assert "echo ok" in e["text"]
+                        if stop:
+                            p.terminate()
+                            break
+                        print(json.dumps({"id": e["id"], "decision": next(decisions)}), file=p.stdin, flush=True)
+                    if e["t"] == "delta":
+                        print(json.dumps({"steer": "write it in b.txt instead"}), file=p.stdin, flush=True)
+                    if e["t"] == "text":
+                        last_text = e["text"]
+                code = p.wait(timeout=5)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+            assert (scratch / "blue.txt").read_text() == "chosen"
+            if stop:
+                assert code != 0 and not (scratch / "allowed").exists()
+            else:
+                expected = ["session", "question", *(["approval"] * 4)]
+                if tool == "codex":
+                    expected += ["question", "steered"]
+                else:
+                    expected.append("steered")
+                expected += ["delta", "steered", "text"]
+                if tool == "claude":
+                    expected.append("text")
+                    assert last_text == "SWITCHED" and e["tokens"]["out"] == 3
+                assert code == 0 and events == expected + ["done"]
+                assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
+                assert (scratch / "b.txt").read_text() == "steered"

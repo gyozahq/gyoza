@@ -85,11 +85,16 @@ Gyoza runs [headless sessions](https://docs.x.ai/build/cli/headless-scripting) a
 
 ## Access levels
 
-No level asks for approval mid-run.
+With **Ask first**, Claude Code or Codex pauses when an action needs your permission. Review the command or file change in the thread. **Allow once** covers this request. **Allow for this thread** remembers the same action with the same inputs for this session. **Deny** tells the agent to skip it. **Stop** ends the run even while it waits. Your existing tool rules can already allow or block some actions.
+
+When the agent asks a question, select an option or type your own answer and press **Send answer**. This also wakes Codex when it pauses to wait for an answer.
+
+Replies appear as the agent writes them. **Steer now** sends a correction during the run. Claude may use it during a tool step or finish the current reply and answer it in a follow-up. Press Enter to queue a message for after the run instead.
 
 | Level | Claude Code | Codex | Grok Build sandbox |
 | --- | --- | --- | --- |
 | Plan | plan mode | read-only | `read-only` |
+| Ask first | default permission mode | read-only with approval for untrusted actions | unavailable |
 | Edit files (default) | sandbox, stays in the folder | workspace-write | `workspace` |
 | Full access | no checks | no sandbox | `off` with automatic approval |
 
@@ -97,7 +102,8 @@ No level asks for approval mid-run.
 
 - **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch. A new thread can start that copy from a chosen branch. Ignored files listed in `.worktreeinclude` at the repo root are copied in; other ignored files and symlinks that point outside the repo are left out. A project's copy setup command, if set, runs in the new copy; its output is shown, and a failure stops the thread.
 - **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Ignored packages, caches and build output, such as `.venv`, `node_modules`, `__pycache__`, `target`, `Cargo.lock`, `src-tauri/gen` and `.DS_Store`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
-- **Rewind to here:** restores files to before that message and deletes files made since. Click twice. Git repos only; commits and ignored files stay.
+- **Edit and resend** opens a new Claude or Codex thread with the conversation up to the selected message. Replace the message and send it. Editing the first message starts fresh. Later messages need a saved boundary from the agent. The original thread stays available.
+- **Restore files** also puts the Git working tree back to its state before the message, including removing files created since. Leave it off to keep the files as they are. **Rewind to here** restores only files. Commits and ignored files stay. Gyoza keeps snapshots under local Git refs and remembers their message in the app on this device. Messages without a checkpoint have no file restore option.
 - **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.
 
 ## Code

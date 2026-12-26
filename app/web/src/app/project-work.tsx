@@ -1,3 +1,5 @@
+import { threadKey } from "@/app/thread-store"
+import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleIcon } from "lucide-react"
 import { useState } from "react"
@@ -85,6 +87,8 @@ function Running({ ticket, chat }: { ticket: Ticket; chat: string }) {
         <span className="truncate">{stopped ? "No news for a while" : step ? describe(step).title : "Starting"}</span>
       </p>
     }>
+      <TicketPrompts folder={ticket.copy} />
+      {(ticket.session || chat) && <Prompts thread={ticket.session || threadKey(chat)} />}
       {stopped && <Button size="sm" variant="outline" className="self-start" disabled={act.isPending} onClick={() => act.mutate(() => gyoza.go([ticket.id]))}>Continue</Button>}
       <Problem act={act} />
     </Card>
@@ -153,6 +157,7 @@ function Done({ ticket, chat }: { ticket: Ticket; chat: string }) {
 function Plan({ parts }: { parts: Ticket[] }) {
   const act = useAct()
   const [open, setOpen] = useState("")
+  const [ask, choose] = useState(localStorage.getItem("pick:access") === "ask")
   const editing = parts.find((t) => t.id === open)
   return (
     <Section title="The plan">
@@ -171,7 +176,8 @@ function Plan({ parts }: { parts: Ticket[] }) {
           </Item>
         ))}
       </Rows>
-      <Button size="sm" className="self-start" disabled={act.isPending} onClick={() => act.mutate(() => gyoza.go(parts.map((t) => t.id)))}>
+      <label className="text-sm"><input type="checkbox" checked={ask} onChange={e => choose(e.target.checked)} /> Ask first</label>
+      <Button size="sm" className="self-start" disabled={act.isPending} onClick={() => act.mutate(() => gyoza.go(parts.map((t) => t.id), "", ask ? "ask" : "edit"))}>
         {act.isPending ? "Starting…" : "Start"}
       </Button>
       <Problem act={act} />

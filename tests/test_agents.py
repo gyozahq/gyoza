@@ -497,7 +497,8 @@ def test_a_goal_in_a_projects_chat_waits_for_go_then_runs_and_merges(monkeypatch
     # Nothing was started, so the lead's turn asks no model and starts nothing.
     lead.turn(name, lead=lambda *a: pytest.fail("idle"))
     started = []
-    assert lead.go(["SITE-2"], spawn=lambda *a: started.append(a)) == ["SITE-2: started on Claude"]
+    assert lead.go(["SITE-2"], access="ask", spawn=lambda *a: started.append(a)) == ["SITE-2: started on Claude"]
+    assert lead._access_file("SITE-2").read_text() == "ask"
     (Path(tickets.all_tickets()[1]["copy"]) / "footer.txt").write_text("footer\n")
     tickets.end("SITE-2", True, "claude")
     plan = '{"note": "go", "actions": [{"do": "run", "ticket": "SITE-1"}, {"do": "review", "ticket": "SITE-2"}]}'

@@ -1401,9 +1401,12 @@ async function chat(id) {
     return [steps.filter((_, k) => k !== last), steps[last]];
   };
   const one = (t, i) => {
+    const cp = localStorage.getItem(`checkpoint:${id}:${t.time}:${folder}`);
     const on = liveAt(i), [work, said] = split(t, on);
     const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens - t.out)} in · ${kilo(t.cached)} cached · ${kilo(t.out)} out`, t.usd && `${money(t.usd)} at API prices`].filter(Boolean).join(" · ");
-    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div></div>
+    return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div>
+      ${cp ? `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${esc(cp)}">Rewind to here</button>` : ""}
+      ${folder && tool !== "grok" && t.request && (!i || t.through) ? '<button type="button" class="copy edit-message">Edit and resend</button>' : ""}</div>
       ${(at[i] || []).map((m) => `<div class="noticed"><span class="k">${esc(m.kind)}</span>${esc(m.wanted)}</div>`).join("")}
       ${on || said || work.length ? `<div class="reply">
       ${on || work.length ? `<details class="worked ${on ? "live" : ""}" ${on ? "open" : ""}><summary>${CHEV}<span class="wl">${workLabel(work, t.ms, on)}</span></summary><div class="calls">${on ? stepsHtml(work, t.cwd || p?.path) : ""}</div></details>` : ""}
@@ -1423,6 +1426,12 @@ async function chat(id) {
   };
   box.addEventListener("toggle", (e) => e.target.classList?.contains("worked") && e.target.open && fill(e.target), true);
   box.addEventListener("click", (e) => {
+    const edit = e.target.closest?.(".edit-message");
+    if (edit && !$("composer")?.thread?.run) {
+      const index = +edit.closest("section").dataset.i;
+      editMessage(edit, id, folder, c.turns[index], index);
+      return;
+    }
     const b = e.target.closest?.(".reply-copy");
     if (!b) return;
     const i = +b.closest("section")?.dataset.i;
@@ -1516,14 +1525,23 @@ async function chat(id) {
     if (threadFind?.q) threadFind.paint();
   };
   // Follows the chat file while this page is open: often while it grows, now and then while it is quiet.
+  const waiting = { folder, panels: new Map() };
   const busy = () => box === $("composer")?.thread?.run?.box;
   const watch = async () => {
     if (!box.isConnected) return;
     if (!document.hidden && !busy()) {
+      if (folder && isCopy(folder)) {
+        const prompts = await json(["tickets", "prompts", folder]).catch(() => []);
+        if (!box.isConnected) return;
+        for (const [token, panel] of waiting.panels) {
+          if (!prompts.some(p => p.token === token)) { panel.remove(); waiting.panels.delete(token); }
+        }
+        for (const prompt of prompts) if (!waiting.panels.has(prompt.token)) showRequest(waiting, prompt, box);
+      }
       const next = await th("read", { id, since: c.time }).catch(() => null);
       if (next?.time && box.isConnected && !busy()) update(next.same ? c : next);
     }
-    setTimeout(watch, live ? 2000 : 10000);
+    setTimeout(watch, live || waiting.panels.size ? 2000 : 10000);
   };
   setTimeout(watch, 2000);
   if (folder) setBrowser($("composer"), localStorage.getItem(`browser:${sessionOf(id)}`) || "", sessionOf(id));
@@ -1538,8 +1556,33 @@ async function chat(id) {
   }, folder);
 }
 
+function editMessage(edit, id, folder, turn, index) {
+  const section = edit.closest("section");
+  const cp = section.querySelector(".rewind")?.dataset.id;
+  const form = document.createElement("form");
+  form.className = "prompt";
+  form.innerHTML = `<textarea aria-label="Edited message"></textarea>
+    ${cp ? '<label><input type="checkbox"> Restore files and remove files created since this message</label>' : ""}
+    <button class="act">Send in new thread</button><button type="button" class="act">Cancel</button>`;
+  edit.hidden = true;
+  edit.after(form);
+  form.querySelector("textarea").value = turn.request;
+  form.querySelector("button[type=button]").onclick = () => { form.remove(); edit.hidden = false; };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = form.querySelector("textarea").value.trim();
+    if (!text || $("composer")?.thread?.run) return;
+    form.querySelector("button").disabled = true;
+    try {
+      if (form.querySelector("input")?.checked) await json(["git", "rewind", folder, cp]);
+      history.pushState(null, "", `#/fork/${encodeURIComponent(id)}`);
+      await forkChat(id, "", { text, index, through: turn.through });
+    } catch (err) { form.append(String(err)); form.querySelector("button").disabled = false; }
+  };
+}
+
 // A fork shows the original conversation; the next message starts a new session and leaves the original alone.
-async function forkChat(id, copy) {
+async function forkChat(id, copy, edited) {
   const pi = (data.projects || []).findIndex((p) => p.chats.some((c) => c.id === id));
   const p = data.projects?.[pi], meta = p?.chats.find((c) => c.id === id);
   crumb(p ? `<a href="#/projects/${pi}">${esc(p.name)}</a>` : "Chat", "Fork");
@@ -1553,7 +1596,8 @@ async function forkChat(id, copy) {
   const tool = c.tool || "claude";
   if (!folder) folder = c.turns[0].cwd;
   if (folder) acts(folder);
-  page(`<p class="sub">This fork keeps the conversation so far. The original thread stays as it is.</p>
+  if (edited) c.turns = c.turns.slice(0, edited.index);
+  page(`<p class="sub">This fork keeps the conversation shown below. The original thread stays as it is.</p>
     <div id="turns">${c.turns.map((t) => `<section><div class="msg"><div>${esc(t.request)}</div></div>
       <div class="reply">${(t.steps || []).filter((s) => s.t === "text").map((s) => md(s.text, t.cwd || folder)).join("")}</div></section>`).join("")}</div>
     ${folder ? composer(false, tool) : ""}`);
@@ -1561,8 +1605,9 @@ async function forkChat(id, copy) {
   let forked = "";
   const box = $("turns");
   wire(async (text, _, f) => {
-    const resume = forked || sessionOf(id);
-    const e = await runTurn(tool, folder, text, resume, box, f, !forked);
+    const resume = forked || (edited && !edited.index ? "" : sessionOf(id));
+    f.through = !forked && edited?.through;
+    const e = await runTurn(tool, folder, text, resume, box, f, !!resume && !forked);
     if (e?.chat) {
       forked = sessionOf(e.chat);
       threadStates.set(forked, f.thread);
@@ -1572,6 +1617,10 @@ async function forkChat(id, copy) {
       box.insertAdjacentHTML("beforeend", `<div class="err">${esc(e?.limit || "Could not fork this thread")}</div>`);
     }
   }, folder);
+  if (edited) {
+    $("say").value = edited.text;
+    $("composer").requestSubmit();
+  }
 }
 
 // ---------- Home: start a thread in any project ----------
@@ -1662,7 +1711,7 @@ const loads = () => (loadsP ||= json(["view", "loads"]).catch(() => null));
 const skips = () => (localStorage.getItem("pick:without") || "").split(",").filter(Boolean);
 let limits = {}; // tool -> { resets, text } for the plans at their usage limit
 const readLimits = async () => { try { limits = await json(["view", "limits"]); } catch {} };
-const ACCESS = [["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
+const ACCESS = [["ask", "Ask first", "Review actions that need permission"], ["plan", "Plan", "Reads and proposes; changes nothing"], ["edit", "Edit files", "Changes files in this folder"], ["full", "Full access", "Can run anything, inside or outside the folder"]];
 const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high"], grok: [] };
 const cap = (x) => (x === "xhigh" ? "Extra high" : x[0].toUpperCase() + x.slice(1));
 const DOWN = `<svg class="dn" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1682,13 +1731,13 @@ async function fillModels(f, folder = "") {
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
     const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : acc === "ask" ? "Ask first" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
-    pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
+    pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.filter(([k]) => tool !== "grok" || k !== "ask").map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
-      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Runs in auto mode.">${n}</button>`).join("")}</div>` : "")
+      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Uses the thread’s permission checks.">${n}</button>`).join("")}</div>` : "")
       + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
         ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
@@ -1700,6 +1749,7 @@ async function fillModels(f, folder = "") {
     if (!ticket && !ms.some((x) => x.id === model)) model = ms[0]?.id || "";
     Object.assign(f.elements.tool, { value: tool }); f.elements.model.value = model; f.elements.effort.value = EFFORTS[tool].includes(effort) ? effort : "";
     // A ticket's model is not the person's usual pick, so that one is left as it was.
+    if (tool === "grok" && f.elements.access.value === "ask") f.elements.access.value = "edit";
     f.thread.pick = { model, effort: f.elements.effort.value, access: f.elements.access.value };
     if (remember) {
       localStorage.setItem(`pick:${tool}`, JSON.stringify({ model: ticket ? kept(tool).model : model, effort: f.elements.effort.value }));
@@ -1854,7 +1904,55 @@ async function doneNotice(title, body) {
     if (ok) await n.invoke("plugin:notification|notify", { options: { title, body } });
   } catch {}
 }
-// Sends one message and fills a new section of `box` as events arrive. Resolves with the final event.
+function showRequest(run, e, box) {
+  const panel = document.createElement("fieldset");
+  panel.className = "sysnote prompt";
+  const key = e.token || e.id;
+  run.panels.set(key, panel);
+  const reply = async (message) => {
+    panel.disabled = true;
+    try {
+      if (e.token) await kf(["tickets", "reply", run.folder], JSON.stringify({ id: e.id, token: e.token, ...message }));
+      else await window.__TAURI__.core.invoke("reply", { id: run.id, message: { id: e.id, ...message } });
+      run.panels.delete(key);
+      panel.remove();
+    } catch (err) { panel.disabled = false; panel.append(String(err)); }
+  };
+  const button = (label, click) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "act"; b.textContent = label; b.onclick = click;
+    panel.append(b);
+  };
+  if (e.t === "approval") {
+    panel.innerHTML = `<b>${esc(e.name)}</b><pre>${esc(e.text)}</pre>`;
+    button("Allow once", () => reply({ decision: "once" }));
+    button("Allow for this thread", () => reply({ decision: "thread" }));
+    button("Deny", () => reply({ decision: "deny" }));
+  }
+  if (e.t === "question") {
+    const fields = e.questions.map((q) => {
+      const input = document.createElement("input");
+      input.type = q.secret ? "password" : "text";
+      input.placeholder = "Type an answer";
+      panel.insertAdjacentHTML("beforeend", `<p>${esc(q.text)}</p>`);
+      for (const o of q.options) button([o.label, o.description].filter(Boolean).join(" · "), () => {
+        const values = input.value.split(", ").filter(Boolean);
+        input.value = !q.multi ? o.label : (values.includes(o.label) ? values.filter(x => x !== o.label) : [...values, o.label]).join(", ");
+      });
+      panel.append(input);
+      return [q.id, input];
+    });
+    button("Send answer", () => {
+      const empty = fields.find(([, input]) => !input.value.trim());
+      if (empty) return empty[1].focus();
+      reply({ answers: Object.fromEntries(fields.map(([id, input]) => [id, input.value])) });
+    });
+  }
+  if (e.token) button("Stop", () => reply({ stop: true }));
+  if ($("composer")?.thread?.run === run) $("composer").before(panel);
+  else box.append(panel);
+}
+
 function stream(tool, folder, text, resume, box, f, fork) {
   const { thread } = f, { run, pick } = thread;
   run.box = box;
@@ -1867,7 +1965,7 @@ function stream(tool, folder, text, resume, box, f, fork) {
   const s = box.lastElementChild, fold = s.querySelector(".worked"), calls = s.querySelector(".calls"), out = s.querySelector(".out"), wl = s.querySelector(".wl");
   const follow = () => { if (box.isConnected && main.scrollHeight - main.scrollTop - main.clientHeight < 240) main.scrollTop = main.scrollHeight; };
   const steps = [], t0 = Date.now();
-  let said = "";
+  let said = "", partial = "";
   // A text followed by more work moves into the fold.
   const park = () => { if (said) calls.insertAdjacentHTML("beforeend", `<div class="note-r">${md(said, folder)}</div>`); said = ""; out.innerHTML = ""; };
   const draw = () => { calls.innerHTML = stepsHtml(steps, folder); wl.textContent = workLabel(steps, 0, true); };
@@ -1883,7 +1981,9 @@ function stream(tool, folder, text, resume, box, f, fork) {
       let e;
       try { e = JSON.parse(line); } catch { return; }
       e.images?.forEach((p) => pics.delete(p)); // the file was just written, so an older picture of it is out of date
-      if (e.t === "knowledge") {
+      if (e.t === "question" || e.t === "approval") showRequest(run, e, s);
+      else if (e.t === "resolved") { run.panels.get(e.id)?.remove(); run.panels.delete(e.id); }
+      else if (e.t === "knowledge") {
         const k = e.text.match(/skills: (.*)$/), count = k && k[1] !== "none" ? k[1].split(", ").length : 0;
         const ok = e.text.startsWith("Updated");
         fold.insertAdjacentHTML("beforebegin", `<div class="kn" title="${esc(e.text)}"><span class="s ${ok ? "ok" : ""}"></span>${ok ? `Started with what Gyoza knows${count ? `: ${count} skill${count === 1 ? "" : "s"} and your standing notes` : ""}` : esc(e.text)}</div>`);
@@ -1910,18 +2010,27 @@ function stream(tool, folder, text, resume, box, f, fork) {
           Object.assign(step, { out: e.text, error: e.error, images: [...(step.images || []), ...(e.images || [])] });
           draw();
         }
+      } else if (e.t === "steered") {
+        fold.insertAdjacentHTML("beforebegin", `<div class="msg">${esc(e.text)}</div>`);
+      } else if (e.t === "delta") {
+        if (!partial) park();
+        partial += e.text;
+        out.textContent = partial;
       } else if (e.t === "text") {
         if (e.parent_tool_use_id) {
           into(e, { t: "text", text: e.text, images: e.images });
           draw();
         } else {
           park();
+          partial = "";
           said = e.text;
           out.innerHTML = md(said, folder) + thumbs(e.images);
         }
       } else if (e.t === "error" || e.t === "limit") {
         out.insertAdjacentHTML("beforeend", `<div class="err">${esc(e.text)}</div>`);
       } else if (e.t === "done") {
+        run.panels.forEach(panel => panel.remove());
+        run.panels.clear();
         const ms = e.ms || Date.now() - t0;
         fold.classList.remove("live");
         if (calls.innerHTML) { wl.textContent = workLabel(steps, ms); fold.open = false; } else fold.hidden = true;
@@ -1956,9 +2065,27 @@ function stream(tool, folder, text, resume, box, f, fork) {
 
     try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, "--live", ...(f.through ? ["--through", f.through] : []), ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
     } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
     if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
+    if (result?.chat) {
+      const saved = await th("read", { id: result.chat, since: 0 }).catch(() => null);
+      const index = saved?.turns.findIndex(t => Date.parse(t.time) >= t0 && t.request.startsWith(text)) ?? -1;
+      if (index >= 0) {
+        if (cp.id) {
+          try { localStorage.setItem(`checkpoint:${result.chat}:${saved.turns[index].time}:${folder}`, cp.id); }
+          catch { s.querySelector(".foot").append(" The checkpoint could not be saved for reopening."); }
+        }
+        if (tool !== "grok" && (!index || saved.turns[index].through)) {
+          const edit = document.createElement("button");
+          edit.type = "button"; edit.className = "copy"; edit.textContent = "Edit and resend";
+          edit.onclick = () => {
+            if (!thread.run) editMessage(edit, result.chat, folder, saved.turns[index], index);
+          };
+          s.querySelector(".msg").append(edit);
+        }
+      }
+    }
     return result;
   })();
 }
@@ -1969,6 +2096,7 @@ function wire(go, folder = "") {
   const session = f.dataset.session;
   const thread = f.thread = threadStates.get(session) || { draft: "", queue: [], attached: [], run: null };
   if (session) threadStates.set(session, thread);
+  thread.run?.panels.forEach(panel => f.before(panel));
   const here = () => (typeof folder === "function" ? folder() : folder);
   f.ready = fillModels(f, here());
   const grow = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
@@ -2021,7 +2149,20 @@ function wire(go, folder = "") {
   const { queue } = thread;
   f.insertAdjacentHTML("afterbegin", `<div class="queue" hidden></div>`);
   const qbox = f.querySelector(".queue");
+  const steer = document.createElement("button");
+  steer.type = "button"; steer.className = "act"; steer.textContent = "Steer now";
+  b.before(steer);
+  steer.onclick = async () => {
+    const text = t.value.trim();
+    if (!text || !thread.run || f.attached.length) return;
+    try {
+      await window.__TAURI__.core.invoke("reply", { id: thread.run.id, message: { steer: text } });
+      if (t.value.trim() === text) { thread.draft = t.value = ""; grow(); }
+    } catch (err) { qbox.hidden = false; qbox.textContent = String(err); }
+  };
   const drawQueue = f.drawRun = () => {
+    steer.hidden = !thread.run || f.elements.tool.value === "grok";
+    steer.title = "Change course now. Enter queues a message for later.";
     b.classList.toggle("stop", !!thread.run);
     b.innerHTML = thread.run ? STOPI : ARROW;
     b.title = b.ariaLabel = thread.run ? "Stop" : "Send";
@@ -2089,7 +2230,7 @@ function wire(go, folder = "") {
     if (thread.run) { queue.push(message); redraw(); return; }
     let next = message;
     while (next) {
-      const run = thread.run = { id: crypto.randomUUID() };
+      const run = thread.run = { id: crypto.randomUUID(), panels: new Map() };
       redraw();
       try {
         await f.ready;

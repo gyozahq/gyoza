@@ -270,7 +270,7 @@ def server():
     return s
 
 
-def flags(tool: str, project: str = "") -> list[str]:
+def flags(tool: str, project: str = "", interactive: bool = False) -> list[str]:
     """What the CLI call gets on top of the message: these tools, these rules, and nothing else. The tools read
     the person's settings from their own file, so no key is put on a command line."""
     env = {"PYTHONPATH": str(Path(__file__).parents[1]), **({"GYOZA_PROJECT": project} if project else {})}
@@ -280,9 +280,11 @@ def flags(tool: str, project: str = "") -> list[str]:
     if tool == "codex":
         at = f"mcp_servers.{NAME}"
         shell = [] if project else ["--disable", "shell_tool"]  # the read-only sandbox lets it read the code
-        return ["--ignore-user-config", *shell, "-c", f"developer_instructions={json.dumps(rules)}", "-c", f"{at}.command={json.dumps(run['command'])}",
+        restrict = ["--disable", "plugins", "--disable", "hooks"] if interactive else ["--ignore-user-config"]
+        return [*restrict, *shell, "-c", f"developer_instructions={json.dumps(rules)}", "-c", f"{at}.command={json.dumps(run['command'])}",
                 "-c", f"{at}.args={json.dumps(run['args'])}", "-c", f'{at}.default_tools_approval_mode="approve"',
                 *(x for k, v in run["env"].items() for x in ("-c", f"{at}.env.{k}={json.dumps(v)}"))]
-    return ["--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": {NAME: run}}), "--tools", read,
+    tools = ",".join(filter(None, [read, "AskUserQuestion" if interactive else ""]))
+    return ["--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": {NAME: run}}), "--tools", tools,
             "--allowedTools", f"mcp__{NAME}" + (f",{read}" if read else ""), *(["--add-dir", project] if project else []),
-            "--permission-mode", "dontAsk", "--setting-sources", "", "--system-prompt", rules]
+            "--permission-mode", "default" if interactive else "dontAsk", "--setting-sources", "", "--system-prompt", rules]

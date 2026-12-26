@@ -43,6 +43,11 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
 
     snap = git.checkpoint(str(w))["id"]
     (w / "a.txt").write_text("bad\n")
+    second = git.checkpoint(str(w))["id"]
+    (w / "stray.txt").write_text("x\n")
+    assert git._git(w, "rev-parse", f"refs/gyoza/checkpoints/{snap}") == snap
+    git.rewind(str(w), second)
+    assert (w / "a.txt").read_text() == "bad\n" and not (w / "stray.txt").exists()
     (w / "stray.txt").write_text("x\n")
     git.rewind(str(w), snap)
     assert (w / "a.txt").read_text() == "one\n" and not (w / "stray.txt").exists()

@@ -28,6 +28,7 @@ export type { Message }
 
 const ACCESS = {
   plan: ["Plan", "Reads and proposes; changes nothing", EyeIcon],
+  ask: ["Ask first", "Review commands and file changes that need permission", EyeIcon],
   edit: ["Edit files", "Changes files in this folder", PencilIcon],
   full: ["Full access", "Can run anything, inside or outside the folder", UnlockIcon],
 } as const
@@ -125,7 +126,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
   const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
-  const access: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
+  const pickedAccess: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
   const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
@@ -134,6 +135,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const keep = state.session || key
   const off = state.settings.off ?? (kept(`off:${keep}`) ?? kept(`off:${key}`))?.split(",").filter(Boolean) ?? []
   const listed = (connectors.data ?? []).filter((c) => (tool === "codex" ? c.codex : tool === "claude" ? c.claude : false))
+  const access = tool === "grok" && pickedAccess === "ask" ? "edit" : pickedAccess
   const [accessName, , AccessIcon] = ACCESS[access]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
@@ -189,8 +191,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       return true
     }
     if (name === "access") {
-      const level = ({ plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
-      if (!level) { fail("Access is plan, edit, or full."); return "fail" as const }
+      const level = ({ ask: "ask", "ask first": "ask", plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
+      if (level === "ask" && tool === "grok") { fail("Ask first needs Claude Code or Codex."); return "fail" as const }
+      if (!level) { fail("Access is plan, ask, edit, or full."); return "fail" as const }
       localStorage.setItem("pick:access", level)
       choose({ access: level })
       return true
@@ -359,7 +362,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72">
               <DropdownMenuGroup>
-                {Object.entries(ACCESS).map(([value, [name, about, Icon]]) => (
+                {Object.entries(ACCESS).filter(([k]) => tool !== "grok" || k !== "ask").map(([value, [name, about, Icon]]) => (
                   <DropdownMenuItem key={value} onClick={() => {
                     localStorage.setItem("pick:access", value)
                     choose({ access: value as Access })
@@ -446,6 +449,14 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           )}
           </>}
           <span className="ml-auto flex gap-1">
+            {state.run && state.tool !== "grok" && ready && !state.files.length && (
+              <InputGroupButton size="sm" disabled={state.stopping} onClick={async () => {
+                const steer = state.draft.trim()
+                update(key, { draft: "", lastSent: steer })
+                try { await gyoza.reply(state.run, { steer }) }
+                catch (e) { update(key, { draft: steer, error: String(e) }) }
+              }}>Steer now</InputGroupButton>
+            )}
             <VoiceButton box={key} folder={folder} active={active} />
             {state.run && (
               <InputGroupButton size="icon-sm" variant={ready ? "ghost" : "default"} className="rounded-full" disabled={state.stopping} onClick={() => stop(key)} aria-label="Stop">
@@ -454,7 +465,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             )}
             {(!state.run || ready) && (
               <InputGroupButton size="icon-sm" variant="default" className="rounded-full bg-yuzu text-black hover:bg-yuzu/85 transition-opacity aria-disabled:opacity-30" aria-disabled={!ready} onClick={send}
-                aria-label={state.run ? "Send when it finishes" : "Send"}>
+                title={state.run ? "Send when it finishes" : "Send"} aria-label={state.run ? "Send when it finishes" : "Send"}>
                 <ArrowUpIcon />
               </InputGroupButton>
             )}
