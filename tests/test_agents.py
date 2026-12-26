@@ -34,6 +34,12 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert agents.turn("scout", lead, worker)["tasks"] == []
     assert "draft [done]" in seen[1] and "brief.md" in seen[1]  # the second turn sees the first one's work
 
+    # A message sent while a turn runs gets its own turn right after, not at the usual time.
+    agents.turn("scout", lambda *_: agents.say("scout", "And the currency.") and '{"tasks": []}', worker)
+    assert agents.due() == ["scout"]
+    agents.turn("scout", lambda *a: '{"tasks": []}', worker, scheduled=True)
+    assert agents.due() == []
+
     # A turn stopped by the plan's limit is shown, keeps the person's message, and runs again after the reset.
     reset = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
 

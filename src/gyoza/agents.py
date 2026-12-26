@@ -123,7 +123,7 @@ def update(name: str, **fields) -> dict:
     with _log_lock(name):
         cfg = load(name)
         if "good" in fields and cfg.get("next") == 0:
-            fields.pop("next", None)  # a ticket finished during this turn
+            fields.pop("next", None)  # a ticket finished or a message came during this turn
         cfg.update(fields)
         path.with_suffix(".tmp").write_text(json.dumps(cfg, indent=2))
         path.with_suffix(".tmp").replace(path)
@@ -430,7 +430,9 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False
     load(name)
     with _one_turn(name) as free:
         if not free:
-            return {"note": "A turn is already running; it reads new messages next time.", "tasks": []}
+            if not scheduled:  # it takes another turn as soon as this one ends
+                update(name, next=0)
+            return {"note": "A turn is already running; the next one starts right after it.", "tasks": []}
         cfg = load(name)
         if scheduled and not _ready(cfg, time.time()):
             return {"note": "No turn due.", "tasks": []}
