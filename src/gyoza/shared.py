@@ -2,7 +2,8 @@
 
 The tickets are one JSON file on a ref of their own, so no branch or commit of the project changes. A sync takes
 in what others changed field by field, then sends what changed here. Notes, threads, folders and agents stay on
-this Mac. Off until the person turns it on for a project."""
+this Mac. A deleted ticket stays in the shared file as a mark, so it goes for everyone.
+Off until the person turns it on for a project."""
 
 from __future__ import annotations
 
@@ -59,7 +60,8 @@ def _theirs(project: str) -> tuple[str, dict]:
         return "", {}
     git._git(project, "fetch", "-q", "--no-tags", "origin", at)
     found = json.loads(git._git(project, "show", f"{at}:{FILE}"))
-    return at, {uid: t for uid, t in found.items() if isinstance(t, dict) and t.get("status") in tickets.STATES}
+    return at, {uid: t for uid, t in found.items()
+                if isinstance(t, dict) and (t.get("deleted") or t.get("status") in tickets.STATES)}
 
 
 def _merge(base: dict, mine: dict, theirs: dict) -> dict:
@@ -76,12 +78,21 @@ def _merge(base: dict, mine: dict, theirs: dict) -> dict:
 def _take(d: dict, project: str, theirs: dict, name: str) -> dict:
     """Puts what others changed into the local tickets, and returns every shared ticket as it is now."""
     base, now = d["shared"][project], {}
+    gone = set(d.get("gone", [])) | {uid for uid, t in theirs.items() if t.get("deleted")}
+    if gone:
+        from .lead import alive
+
+        d["gone"] = sorted(gone)
+        # One that a run here is working on leaves once that has finished.
+        d["items"] = [t for t in d["items"] if t.get("uid") not in gone or alive(t)]
     here = [t for t in d["items"] if t["project"] == project]
     for t in here:
         t.setdefault("uid", uuid.uuid4().hex)
         t.setdefault("by", name)
     known = {t["uid"]: t for t in here}
     for uid, new in theirs.items():
+        if uid in gone:
+            continue
         if t := known.get(uid):
             merged = _merge(base.get(uid, {}), t, new)
             if any(merged[f] != t.get(f, "") for f in FIELDS):
@@ -99,11 +110,12 @@ def _take(d: dict, project: str, theirs: dict, name: str) -> dict:
         code, _, n = new["id"].rpartition("-")
         if n.isdigit():
             d["counts"][code] = max(d["counts"].get(code, 0), int(n))
-    return now | {t["uid"]: {f: t.get(f, "") for f in FIELDS} for t in d["items"] if t["project"] == project and t.get("uid")}
+    now |= {t["uid"]: {f: t.get(f, "") for f in FIELDS} for t in d["items"] if t["project"] == project and t.get("uid")}
+    return now | {uid: {"deleted": True} for uid in gone if uid in base or uid in theirs}
 
 
 def _next(d: dict, project: str, theirs: dict) -> str:
-    code, taken = tickets._code(project), {t["id"] for t in [*d["items"], *theirs.values()]}
+    code, taken = tickets._code(project), {t["id"] for t in [*d["items"], *theirs.values()] if "id" in t}
     n = d["counts"].get(code, 0) + 1
     while f"{code}-{n}" in taken:
         n += 1

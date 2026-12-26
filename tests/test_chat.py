@@ -159,6 +159,33 @@ def test_a_limit_stays_on_the_run_after_a_later_success_result(tmp_path, monkeyp
         assert "claude" in chat.limits()
 
 
+    # Codex can fail without turn.completed. A resumed run only owns the increase in totals.
+    monkeypatch.setattr(chat.importer, "CODEX_ROOT", tmp_path / "sessions")
+    path = chat.importer.CODEX_ROOT / "2026/01/01/rollout-abc.jsonl"
+    path.parent.mkdir(parents=True)
+
+    def count(n):
+        total = {"input_tokens": n * 100, "cached_input_tokens": n * 60, "output_tokens": n * 3}
+        return json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": total}}})
+
+    exe = bins / "codex"
+    exe.touch(mode=0o755)
+    for resume, n, message in [("", 2, "Usage limit reached"), ("abc", 4, "disconnected")]:
+        exe.write_text(f"""#!/bin/sh
+echo '{{"type":"thread.started","thread_id":"abc"}}'
+echo '{count(n)}' >> "{path}"
+echo '{count(n)}' >> "{path}"
+echo '{{"type":"turn.failed","error":{{"message":"{message}"}}}}'
+exit 1
+""")
+        out = io.StringIO()
+        assert chat.send("codex", tickets.all_tickets()[0]["copy"], "go", resume, out=out) == 1
+        done = json.loads(out.getvalue().splitlines()[-1])
+        run = tickets.all_tickets()[0]["runs"][-1]
+        assert run["failed"] and run["limit"] == (not resume)
+        assert done["tokens"] == {"in": 200, "cached": 120, "out": 6}
+        assert (run["in"], run["cached"], run["out"]) == (200, 120, 6)
+
     # Example error on the Grok Build stream.
     exe = bins / "grok"
     exe.write_text("""#!/bin/sh

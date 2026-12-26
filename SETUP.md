@@ -35,7 +35,7 @@ Add `--endpoint` only for a regional address: the sign-in address with `api.` in
 
 This connects Claude Code, Codex and OpenCode (tracing and the knowledge factory's tools), and schedules two jobs:
 - every night: `gyoza run`, which tests and keeps the day's lessons;
-- every 15 minutes: `gyoza watch` (learns from today's chats) then `gyoza agent turn` (persistent agents). These run with the app closed.
+- `gyoza watch` learns from today's chats every 15 minutes. A separate job checks for due agents every minute and at login on macOS. Both work with the app closed.
 
 ## 5. Check it worked
 

@@ -42,11 +42,28 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     def limited(*_):
         raise RuntimeError(f"You've hit your 5-hour limit \u00b7 resets {reset:%I:%M%p}".lower() + f" ({zone})")
 
+    monkeypatch.setattr(chat, "_account", lambda tool: "")
     agents.say("scout", "Add the tax year too.", lead=limited, worker=worker)
     state = agents.overview()[0]
     assert (state["limit"], state["next"]) == (reset.timestamp(), pytest.approx(reset.timestamp() + 60, abs=5))
     assert state["good"] and "5-hour limit" in state["error"]
+    assert agents.due() == ["scout"]  # Codex is free before Claude resets
+    chat._keep_limit("codex", chat.limit_event("codex", "Usage limit reached"))
     assert agents.due(reset.timestamp()) == [] and agents.due(reset.timestamp() + 70) == ["scout"]
+    agents.update("scout", next=0)
+    before = agents.load("scout"), agents.log("scout")
+    assert not agents.due()
+    agents.turn("scout", lead, worker, scheduled=True)
+    assert before == (agents.load("scout"), agents.log("scout"))
+    chat._keep_limit("codex", None)
+    calls = []
+    agents.turn("scout", lambda *a: calls.append((a[0], a[-1])) or '{"tasks":[{"prompt":"go"}]}',
+                lambda *a: calls.append((a[0], a[-1])) or "ok", scheduled=True)
+    assert calls == [("codex", ""), ("codex", "")]
+    assert agents.load("scout")["plan"] == "claude-code"
+    agents.update("scout", next=0)
+    agents.turn("scout", lambda *a: '{"tasks":[{"prompt":"go"}]}', limited, scheduled=True)
+    assert set(chat.limits()) == {"claude", "codex"}
     assert agents.due() == []
     chat.LIMITS.unlink()  # the plan works again before that, as after signing in with another account
     assert agents.due() == ["scout"]
@@ -117,6 +134,42 @@ echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\":
     assert used(ws)[3:] == [("worker", "claude", "claude-sonnet-5-6", 4)]
     assert used(other) == [("worker", "claude", "claude-sonnet-5-6", 5)]
     assert agents.subscription.subprocess is subprocess and os.environ["PYTHONPATH"] == "/gyoza/src"
+
+    # The next scheduler pass can start a woken lead while a turn from the first pass is still busy.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("PYTHONPATH")
+    monkeypatch.setattr(chat, "LIMITS", tmp_path / ".gyoza/limits.json")
+    chat._keep_limit("codex", chat.limit_event("codex", "Usage limit reached"))
+    agents.new("queue", "Check tickets", project=str(tmp_path), plan="codex", model="gpt-6.1-sol")
+    agents.update("queue", next=time.time() + 3600)
+    agents.update("other", next=time.time() - 6 * 3600)
+    (tmp_path / "bin/claude").write_text(r"""#!/bin/sh
+echo started >> calls
+case "$PWD" in
+  */other/workspace) for i in $(seq 200); do [ -e release ] && break; sleep 0.05; done ;;
+esac
+echo '{"result":"{\"note\":\"ran\",\"tasks\":[],\"actions\":[]}"}'
+""")
+
+    def until(check):
+        for _ in range(150):
+            if check():
+                return
+            time.sleep(0.05)
+        pytest.fail("scheduled agent did not start or finish")
+
+    try:
+        assert cli.main(["agent", "turn", "--dispatch"]) == 0
+        until(lambda: (other / "calls").exists())
+        agents.update("other", next=0)
+        agents.wake(str(tmp_path))
+        assert cli.main(["agent", "turn"]) == 0
+        assert agents.load("queue")["good"] and agents.load("queue")["plan"] == "codex"
+        assert not agents.load("other").get("good")
+        assert (other / "calls").read_text().splitlines() == ["started"]
+    finally:
+        (other / "release").touch()
+    until(lambda: agents.load("other").get("good"))
 
 
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):

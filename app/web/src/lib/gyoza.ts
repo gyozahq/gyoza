@@ -200,6 +200,7 @@ export const gyoza = {
   tickets,
   setTicket,
   addTicket: (folder: string, title: string) => bridge().invoke("tickets_add", { folder, title, body: "" }) as Promise<Ticket>,
+  deleteTicket: (id: string) => run<{ deleted: string }>("tickets", "delete", id),
   /** Who a project's tickets can go to, and whether they are shared through its repo. */
   people: (folder: string) => run<People>("tickets", "people", folder),
   shareTickets: (folder: string, on: boolean) => run<People>("tickets", "share", folder, ...(on ? [] : ["off"])),

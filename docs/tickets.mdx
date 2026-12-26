@@ -19,7 +19,7 @@ stateDiagram-v2
 - If the agent reports **Not done:** or **Blocked:** in its final reply, the ticket shows what it needs under **Your check**. The lead waits for you. Reply in the thread to continue.
 - The page saves as you edit. A ticket lists every thread it has had, including earlier ones with the same agent. Each thread opens from the ticket.
 - Rows show total tokens, cost at list price and run time.
-- A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run.
+- A run keeps the tokens and time of every result the agent reports. A later notice with no tokens does not replace them, and a plan limit stays on the run. If Codex fails without reporting usage, Gyoza reads the latest token totals from the saved chat and subtracts any usage from before the run.
 
 ## Give and share
 
@@ -29,6 +29,10 @@ stateDiagram-v2
 - Changes go both ways every 30 seconds while the project is open, or with `gyoza tickets sync <folder>`. Two people can change one ticket at once: each field is merged, and if both rewrote the details, both texts are kept.
 - A project's lead never starts a ticket a teammate wrote. You read it and press Start.
 - It lives on the remote as `refs/gyoza/tickets`, outside your branches. On a public repo anyone can read it. To delete it: `git push origin :refs/gyoza/tickets`.
+
+## Delete
+
+Open a ticket, press **Delete** and confirm. You can also ask Gyoza's chat or a project's lead to delete it. It leaves every list and can't be brought back. Its threads and its copy of the project stay. A running ticket has to be stopped first. Deleting a shared ticket removes it for everyone at the next sync.
 
 ## Copy
 

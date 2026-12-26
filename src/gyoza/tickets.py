@@ -85,6 +85,21 @@ def update(tid: str, **fields) -> dict:
     return t
 
 
+def delete(tid: str) -> dict:
+    """Removes a ticket that is not running. Its threads and its copy of the repo stay."""
+    from .lead import alive
+
+    with _change() as d:
+        t = _find(d, tid)
+        # A run's process counts even if the status was changed by hand while it goes.
+        if alive(t) or (t.get("pid") and alive({**t, "status": "doing"})):
+            raise SystemExit(f"{t['id']} is running. Stop it first.")
+        d["items"].remove(t)
+        if t.get("uid"):  # a shared ticket: the next sync removes it for everyone
+            d.setdefault("gone", []).append(t["uid"])
+    return {"deleted": t["id"]}
+
+
 def _review(t: dict) -> str:
     return f"The last review asked for this:\n{t['review']}" if t.get("review") else ""
 
