@@ -19,6 +19,8 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents.
 - `lead.py`: a project lead's turn.
+- `private.py`: the check for keys, home folder paths and your email before a push.
+- `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
 - `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
@@ -29,9 +31,11 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 ## Rust, `app/src-tauri/src/`
 
 - `main.rs`: window, commands below, background loop.
+- `engine.rs`: uses the person's `gyoza`, else unpacks the engine the app carries (packed by `app/engine.sh`) into `~/.gyoza/engine`.
 - `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
 - `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
+- `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
 - `usage.rs`: tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top. No Python twin.
 
@@ -39,21 +43,23 @@ Change twins together.
 
 ## App commands (`main.rs`)
 
+- `engine_open`: get the engine ready, with progress.
 - `gyoza`: run any `gyoza` command.
 - `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
 - `threads_projects`, `threads_live`, `threads_read`.
 - `usage_report`: tokens and cost between two times, for one project or agent, or all.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `stop`: end one.
+- `voice_start`, `voice_stop`: listen for the message box.
 - `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell.
 - `app_update`: check for or install a new app.
 - `keep_awake`: keep the Mac awake while agents work, or let it sleep.
 
 ## `app/web/`
 
-The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
-`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
+`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
 
 ## `app/ui/app.js`
 

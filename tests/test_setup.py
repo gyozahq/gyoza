@@ -1,15 +1,17 @@
-"""`gyoza setup` schedules the daytime job, so learning and agent turns go on with the app closed."""
+"""`gyoza setup` and turning learning on in the app both schedule the daytime job, so learning and agent turns
+go on with the app closed."""
 
+import io
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from gyoza import cli
+from gyoza import cli, web
 
 
-def test_setup_schedules_watch_and_agent_turns_every_15_minutes(monkeypatch, tmp_path):
+def test_setup_schedules_watch_and_agent_turns_every_15_minutes(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "platform", "darwin")
     calls = []
@@ -18,6 +20,16 @@ def test_setup_schedules_watch_and_agent_turns_every_15_minutes(monkeypatch, tmp
     body = (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").read_text()
     assert "<integer>900</integer>" in body and "watch;" in body and "agent turn" in body
     assert ["launchctl", "load", str(tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist")] in calls
+
+    # Turning learning on from the app or the browser installs the same job, and names each step that failed.
+    (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").unlink()
+    monkeypatch.setenv("KF_CONFIG", str(tmp_path / "kf.toml"))
+    monkeypatch.setattr("langsmith.Client", lambda **_: type("Ok", (), {"list_projects": lambda self, **_: []})())
+    monkeypatch.setattr("knowledge_factory.setup.setup", lambda *_, **__: ["$ claude plugin install x", "  (failed: no git)"])
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"email": "a@b.co", "key": "k"}'))
+    assert web.allowed(["learning", "on"]) and cli.main(["learning", "on"]) == 0
+    assert "claude plugin install x (failed: no git)" in capsys.readouterr().out
+    assert (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists()
 
 
 def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(tmp_path, monkeypatch):

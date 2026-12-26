@@ -4,8 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { HashRouter } from "react-router"
 
 import App from "@/App"
+import { FirstOpen } from "@/app/first-open"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { gyoza } from "@/lib/gyoza"
+import { applyTextSize } from "@/lib/text-size"
 import "@/index.css"
 
 const dark = matchMedia("(prefers-color-scheme: dark)")
@@ -19,6 +21,7 @@ if ("__TAURI_INTERNALS__" in window && navigator.platform.startsWith("Mac")) {
 }
 dark.addEventListener("change", theme)
 theme()
+applyTextSize()
 
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
 
@@ -30,7 +33,7 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queries}>
       <TooltipProvider>
         <HashRouter>
-          <App />
+          <FirstOpen><App /></FirstOpen>
         </HashRouter>
       </TooltipProvider>
     </QueryClientProvider>

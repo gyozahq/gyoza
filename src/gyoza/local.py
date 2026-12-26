@@ -537,8 +537,9 @@ def markdown(chat_id: str) -> dict:
 OUT = 4000  # characters of one tool's input text or output kept for the chat view
 
 
-def trim(v, n: int = OUT):
+def trim(v, n: int | None = None):
     """A tool input or output made safe and small enough to show: secrets removed, long text cut."""
+    n = n or OUT
     if isinstance(v, str):
         return (v[: len(v) - len(v.lstrip())] + importer.clean(v[: n * 2]))[:n]  # keeps indentation
     if isinstance(v, dict):

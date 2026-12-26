@@ -12,6 +12,7 @@ import { Rows } from "@/app/page"
 import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
 import { SlashList, useSlash, type Slash } from "@/app/slash"
 import { ticketModel } from "@/app/tickets/ticket"
+import { VoiceButton } from "@/app/voice"
 import { addFiles, drain, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
@@ -261,7 +262,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         <InputGroupTextarea
           ref={box}
           autoFocus={active}
-          className="max-h-56 min-h-12 px-4 pt-3.5 text-[15px]"
+          className="max-h-56 min-h-12 px-4 pt-3.5 text-[0.9375rem]"
           placeholder={placeholder}
           value={state.draft}
           onChange={(e) => { update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false) }}
@@ -412,6 +413,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           )}
           </>}
           <span className="ml-auto flex gap-1">
+            <VoiceButton box={key} folder={folder} active={active} />
             {state.run && (
               <InputGroupButton size="icon-sm" variant={ready ? "ghost" : "default"} className="rounded-full" disabled={state.stopping} onClick={() => stop(key)} aria-label="Stop">
                 <SquareIcon className="size-3 fill-current" />

@@ -1290,7 +1290,8 @@ mod tests {
         let (site, copy) = (home.join("site"), home.join(".gyoza/worktrees/site/fix"));
         fs::create_dir_all(&site).unwrap();
         let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&site).args(args).output().unwrap().status.success());
-        git(&["init", "-q"]);
+        // Not named .git: an agent's sandbox refuses to write a .git/config.
+        git(&["init", "-q", "--separate-git-dir", ".gitdata"]);
         git(&["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "first"]);
         git(&["worktree", "add", "-q", copy.to_str().unwrap()]);
         write(site.join("AGENTS.md"), KNOWLEDGE);

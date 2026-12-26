@@ -108,6 +108,7 @@ export type Event =
   | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
   | { t: "done"; ok: boolean; chat?: string; limit?: string }
+export type Heard = { t: "words" | "problem"; text: string } | { t: "end" }
 export type FileChange = { path: string; status: string; committed: boolean; from?: string }
 export type Commit = { id: string; title: string; author: string; time: number }
 export type Changes = {
@@ -126,6 +127,12 @@ export type Copy = { path: string } & (
   | { error: string }
   | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
 )
+
+export type Recurring = {
+  on: boolean; key: boolean; days: number
+  rows: { key: string; label: string; project: string; runs: number; filed: string
+    examples: { chat: string; title: string; ticket: string; at: number; turn: number | null; step: number | null; quote: string }[] }[]
+}
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
@@ -146,6 +153,15 @@ function stream<E>(command: "chat" | "exec" | "connect", id: string, args: strin
 }
 
 export const gyoza = {
+  /** Resolves when the engine is ready; the first open unpacks it and reports percent done. */
+  engineOpen(on: (percent: number) => void) {
+    const channel = new (bridge().Channel)()
+    channel.onmessage = (p) => on(Number(p))
+    return bridge().invoke("engine_open", { onEvent: channel }) as Promise<void>
+  },
+  learningState: () => run<{ on: boolean }>("view", "learning"),
+  turnOnLearning: async (email: string, key: string, endpoint: string) =>
+    JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
@@ -200,6 +216,9 @@ export const gyoza = {
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
+  recurring: () => run<Recurring>("view", "recurring"),
+  setRecurring: (on: boolean) => run<Recurring>("recurring", on ? "on" : "off"),
+  fileRecurring: (problem: string, project: string) => run<Ticket>("recurring", "file", problem, project),
   /** The wider levels knowledge can be shared into. */
   places: () => run<Places>("view", "places"),
   shareKnowledge: (path: string, to: string) => run<{ text: string }>("teach", "share", path, to),
@@ -227,6 +246,13 @@ export const gyoza = {
   /** Runs a tool's own installer or sign-in, which opens the browser. */
   connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
   stop: (id: string) => bridge().invoke("stop", { id }),
+  /** Speech to text on this Mac. `words` are names to expect. */
+  listen(words: string[], on: (e: Heard) => void) {
+    const channel = new (bridge().Channel)()
+    channel.onmessage = (line) => on(JSON.parse(line) as Heard)
+    return bridge().invoke("voice_start", { words, onEvent: channel })
+  },
+  stopListening: () => bridge().invoke("voice_stop"),
   /** What a new Claude thread loads that it can start without. */
   loads: () => run<{ rules: { files: number; kb: number } }>("view", "loads"),
   commands: (folder: string, tool: Tool) => run<{ name: string; about: string; kind: string; insert: string }[]>("view", "commands", folder || ".", tool),

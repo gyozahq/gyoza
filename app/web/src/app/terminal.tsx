@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import { openShell } from "@/lib/gyoza"
+import { textSize, watchTextSize } from "@/lib/text-size"
 
 // Terminal colours that read on each theme. The background is see-through so the pane's glass shows.
 const LIGHT = {
@@ -21,7 +22,8 @@ export default function TerminalPane({ folder }: { folder: string }) {
   const host = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = host.current!
-    const term = new Terminal({ fontSize: 13, cursorBlink: true, allowTransparency: true, theme: theme() })
+    const fontSize = () => (13 * textSize()) / 16
+    const term = new Terminal({ fontSize: fontSize(), cursorBlink: true, allowTransparency: true, theme: theme() })
     const themes = new MutationObserver(() => { term.options.theme = theme() })
     themes.observe(document.documentElement, { attributeFilter: ["class"] })
     const fit = new FitAddon()
@@ -41,9 +43,14 @@ export default function TerminalPane({ folder }: { folder: string }) {
       if (el.closest("[data-current]")) term.focus()
     })
     observer.observe(el)
+    const unwatch = watchTextSize(() => {
+      term.options.fontSize = fontSize()
+      if (el.clientWidth && el.clientHeight) fit.fit()
+    })
     return () => {
       observer.disconnect()
       themes.disconnect()
+      unwatch()
       shell?.close()
       term.dispose()
     }

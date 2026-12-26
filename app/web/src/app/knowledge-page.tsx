@@ -8,6 +8,7 @@ import { Find } from "@/app/knowledge/filter"
 import { levelOf, LEVELS, Levels, NewTeam, type LevelId } from "@/app/knowledge/levels"
 import { Loaded, Nothing } from "@/app/knowledge/parts"
 import { Tree } from "@/app/knowledge/tree"
+import { LearningOff } from "@/app/learning-setup"
 import { Page } from "@/app/page"
 import { Button } from "@/components/ui/button"
 
@@ -30,6 +31,7 @@ export function KnowledgePage() {
 
   return (
     <Page wide title="Knowledge" about="How your agents do things: your goals, what they know about each domain, and the skills they follow." action={<Export />}>
+      <LearningOff />
       <Loaded view={levels} what="your knowledge">
         {all.length ? (
           <>
@@ -53,7 +55,7 @@ export function KnowledgePage() {
             </div>}
             <NewTeam open={naming} onOpenChange={setNaming} />
           </>
-        ) : <Nothing title="No knowledge yet" about="Run gyoza setup in a terminal, then chat as usual." />}
+        ) : <Nothing title="No knowledge yet" about="Chat as usual, and what your agents learn shows up here." />}
       </Loaded>
     </Page>
   )
