@@ -314,7 +314,8 @@ def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subproces
 def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
     cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
            "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
-    done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false")
+    env = {"ENABLE_TOOL_SEARCH": "true"} if step == "lead" and "ENABLE_TOOL_SEARCH" not in os.environ else {}
+    done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false", **env)
     try:
         out = json.loads(done.stdout)
     except json.JSONDecodeError:
@@ -364,7 +365,7 @@ def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "") -> st
     if plan == "codex":
         return _codex(prompt, cwd, model, "lead", 1800, "read-only", system)
     read = "Read,Grep,Glob"
-    return _claude(prompt, cwd, model, "lead", 1800, ["--tools", read, "--allowedTools", read,
+    return _claude(prompt, cwd, model, "lead", 1800, ["--tools", read + ",ToolSearch", "--allowedTools", read,
                                                       "--permission-mode", "dontAsk", "--system-prompt", system])
 
 

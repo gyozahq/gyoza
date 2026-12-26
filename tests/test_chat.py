@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from gyoza import chat, git, grok, local, tickets
+from gyoza import chat, git, grok, lead, local, tickets
 
 
 def _ticket(tmp_path, monkeypatch):
@@ -27,7 +27,7 @@ def _ticket(tmp_path, monkeypatch):
 
 def _claude(bins, *events, code=0):
     lines = "\n".join(json.dumps(e) for e in events)
-    (bins / "claude").write_text(f"#!/bin/sh\ncat <<'END'\n{lines}\nEND\nexit {code}\n")
+    (bins / "claude").write_text(f"#!/bin/sh\necho \"$ENABLE_TOOL_SEARCH\" > \"$0.search\"\ncat <<'END'\n{lines}\nEND\nexit {code}\n")
     (bins / "claude").chmod(0o755)
 
 
@@ -46,7 +46,12 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
              "usage": {"input_tokens": 100_000, "output_tokens": 2_000}},
             {"type": "result", "subtype": "success", "duration_ms": 500, "modelUsage": {"claude-opus-5-6": {}},
              "usage": {"input_tokens": 50_000, "output_tokens": 1_000}})
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
+    folder = tickets.all_tickets()[0]["copy"]
+    lead._reviewer("claude", folder, "Review")
+    assert (bins / "claude.search").read_text().strip() == "false"
     done, run = _run()
+    assert (bins / "claude.search").read_text().strip() == "false"
     assert done["tokens"]["in"] == 150_000 and done["tokens"]["out"] == 3_000
     assert done["ms"] == 1_500 and done["value_usd"] == 0.66
     assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500

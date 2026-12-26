@@ -122,7 +122,7 @@ def _spawn(tid: str, tool: str, say: str) -> None:
 def _reviewer(tool: str, copy: str, prompt: str, model: str = "") -> str:
     """Run a fresh agent in the copy for conflict resolution or review."""
     out = io.StringIO()
-    code = chat.send(tool, copy, prompt, out=out, model=model, ticket=False)
+    code = chat.send(tool, copy, prompt, out=out, model=model, ticket=False, reviewer=True)
     events = [json.loads(line) for line in out.getvalue().splitlines() if line.startswith("{")]
     text = "\n".join(e.get("text", "") for e in events if e.get("t") in ("text", "error"))
     if code or any(e.get("t") == "done" and not e.get("ok") for e in events):
