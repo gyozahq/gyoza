@@ -337,6 +337,25 @@ impl Threads {
         out
     }
 
+    /// Ids of Codex threads copied from a Claude chat that is still on this machine.
+    pub(crate) fn copied(&self) -> HashSet<String> {
+        let saved = fs::read_to_string(self.codex.with_file_name("external_agent_session_imports.json")).unwrap_or_default();
+        let (mut left, mut ids) = (vec![serde_json::from_str(&saved).unwrap_or(Value::Null)], HashSet::new());
+        while let Some(v) = left.pop() {
+            if let (Some(id), Some(source)) = (v["imported_thread_id"].as_str(), v["source_path"].as_str()) {
+                if Path::new(source).is_file() {
+                    ids.insert(id.to_string());
+                }
+            }
+            match v {
+                Value::Array(a) => left.extend(a),
+                Value::Object(o) => left.extend(o.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        ids
+    }
+
     /// A folder the person works in: it still exists and is not a temporary or agent folder.
     pub(crate) fn is_project(&self, folder: &Path) -> bool {
         let own = [self.home.join(".gyoza"), self.home.join(".knowledge-factory")];
@@ -376,6 +395,12 @@ impl Threads {
             .collect();
         (moments, taught)
     }
+}
+
+/// Whether a Codex file is one of these copies; its name ends with the thread id.
+pub(crate) fn is_copied(path: &Path, copied: &HashSet<String>) -> bool {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    copied.contains(stem.get(stem.len().saturating_sub(36)..).unwrap_or(&stem))
 }
 
 /// Stops work that is over from asking for the person: a thread in the copy of a ticket that is
@@ -1405,6 +1430,20 @@ mod tests {
         assert_eq!(listed, python(&["projects"]));
         let row = list(&listed[0]["chats"]).iter().find(|c| c["id"] == json!(id)).unwrap();
         assert_eq!((&row["title"], &row["cwd"]), (&json!("add a footer"), &json!(copy)));
+
+        // Codex copies of a Claude chat: what came from Claude is not counted again, what Codex ran is.
+        let spent = |n: u64| event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": n, "output_tokens": 1}}}));
+        let before = crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"].as_u64().unwrap();
+        let (unused, resumed) = (codex.join("rollout-unused.jsonl"), codex.join("rollout-resumed.jsonl"));
+        write(unused.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(500)]));
+        write(resumed.clone(), lines(&[json!({"type": "session_meta", "payload": {"cwd": site}}), said("user", "copied"), spent(600),
+            json!({"type": "turn_context", "payload": {"model": "gpt-5"}}), said("user", "go on"), spent(40)]));
+        write(home.join(".codex/external_agent_session_imports.json"), json!({"records": [
+            {"source_path": claude, "imported_thread_id": "rollout-unused"}, {"source_path": claude, "imported_thread_id": "rollout-resumed"}]}).to_string());
+        assert_eq!(crate::usage::report(&threads, 0.0, f64::MAX, "", "codex").unwrap()["all"]["total"], before + 41);
+        for path in [&unused, &resumed] {
+            fs::remove_file(path).unwrap();
+        }
 
         // A done ticket's failure is over, and a chat Codex imported is not listed a second time.
         let failed = home.join(".claude/projects/-site/over.jsonl");

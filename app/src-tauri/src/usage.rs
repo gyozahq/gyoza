@@ -436,7 +436,10 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
     let mut calls: Vec<(&str, String, &str, Call)> = Vec::new(); // agent, chat, folder, call
     let (mut codex_plan, mut claude_plan) = (None::<(f64, Value)>, None::<(f64, Value)>);
     let mut starts: BTreeMap<&str, (i64, i64, BTreeMap<&'static str, usize>)> = BTreeMap::new();
+    let copied = threads.copied();
     for (kind, path, f) in &read {
+        // In a copy of a Claude chat, only what Codex ran itself is new; a model is named from its first turn on.
+        let copy = *kind == "codex" && threads::is_copied(path, &copied);
         let newest = if *kind == "codex" { &mut codex_plan } else { &mut claude_plan };
         if f.plan.as_ref().is_some_and(|p| newest.as_ref().is_none_or(|n| p.0 > n.0)) {
             newest.clone_from(&f.plan);
@@ -451,13 +454,13 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
             continue;
         }
         // Grok reports a whole turn, so its first call cannot be measured separately.
-        if let Some(s) = f.start.as_ref().filter(|s| *kind != "grok" && s.at >= since && s.at < until) {
+        if let Some(s) = f.start.as_ref().filter(|s| *kind != "grok" && !copy && s.at >= since && s.at < until) {
             let all = starts.entry(kind).or_default();
             (all.0, all.1) = (all.0 + 1, all.1 + s.tokens);
             s.parts.iter().for_each(|(k, n)| *all.2.entry(k).or_default() += n);
         }
         let chat = format!("{kind}:{}", chat_of(path).0.display());
-        for c in f.calls.iter().filter(|c| c.at >= since && c.at < until) {
+        for c in f.calls.iter().filter(|c| c.at >= since && c.at < until && !(copy && c.model.is_empty())) {
             // A resumed or forked session repeats earlier calls in its new file.
             if let Some(&i) = seen.get(&c.key) {
                 if c.t.output > calls[i].3.t.output {
