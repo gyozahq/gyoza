@@ -7,7 +7,11 @@ Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step)
 - `app/ui/`: the app. `index.html`, one `app.js` (pages are functions routed by `location.hash`), `style.css`, `settings.css`.
 - `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
   `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
+  `usage.rs` counts tokens and cost from the chat files; its list prices are at the top.
   `threads.rs` and `images.rs` read chats the way `local.py` and `images.py` do, which the command line still uses: change both together.
+
+Read the code map in `docs/code.mdx` first, then search for the function name instead of reading whole files. Update the map when a function moves.
+`gyoza tickets list [folder] --short` reads the queue in one line per open ticket.
 
 Rules:
 - Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.

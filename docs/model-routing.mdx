@@ -1,31 +1,33 @@
 ---
 title: Model routing
-description: Which model each kind of work uses.
 ---
 
-There is no automatic routing. Each kind of work has its own setting.
+One thing routes automatically: a ticket with no model picked moves to a stronger model after its review sends it back.
 
 | Work | Model |
 | --- | --- |
-| App thread | The one you pick, with a thinking level. The pick is remembered per tool |
-| `gyoza chat` | `--model` and `--effort`, else the tool's default |
-| Ticket | The ticket's model, else `sonnet` for Claude and Codex's default |
-| Persistent agent | Its plan's default. No model is passed |
-| Curator, tests, judge | `KF_MODEL` (setup sets your agent's plan, for example `claude-code`). `gyoza run --judge` changes the judge |
-| Chat reader | `KF_READER_MODEL`, else the run's model |
+| App thread | your pick, remembered per tool |
+| `gyoza chat` | `--model`, `--effort`, else tool default |
+| Ticket | its model, else Claude `sonnet` (`opus` after a review sends it back), or the Codex or Grok Build CLI default |
+| Persistent agent | its model, else the same as tickets |
+| Curator and tests | `KF_MODEL` (setup sets your plan, e.g. `claude-code`); `gyoza run --judge` for the judge |
+| Chat reader | `KF_READER_MODEL`, else `KF_MODEL` |
 | Memory folding | `KF_DREAM_MODEL`, else `KF_MODEL` |
-| Screening chats first (optional) | `raven-1`, when `OPENROUTER_API_KEY` is set |
+| Screening (optional) | `raven-1`, with `OPENROUTER_API_KEY` |
 
-`KF_MODEL` also accepts `claude-code:sonnet` style names, or a provider's model that uses an API key.
+`KF_MODEL` also takes `claude-code:sonnet`, or an API provider's model.
 
-## Where it lives
+Grok Build appears when `grok` is on PATH. Gyoza checks availability with `grok models` and offers the CLI default. Use `--model` on the command line to override it.
 
-- `src/gyoza/tickets.py`: `model_for`. `app/ui/app.js`: `TICKET_MODEL` and the model menu.
-- `src/gyoza/chat.py`: `models` and `command`.
-- knowledge-factory `src/knowledge_factory/models.py` and `loop.py`.
+Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels.
 
-## How to check it
+Custom OpenAI-compatible providers are listed in Settings and as `Codex on <provider>/<model>`. Gyoza stores the provider name, base URL, model ids and the environment variable that holds the key. It never stores the key. A Codex run on that model passes `model_providers`, `model_provider` and `-m` to the CLI. A plain model id, with no provider in front, always runs on your own plan. The endpoint must speak the OpenAI Responses API.
 
 ```bash
-uv run gyoza view models   # plans you are signed in to and their models
+gyoza provider add Particle https://api.particle.example/v1 PARTICLE_API_KEY particle-1
+gyoza chat codex . "Hi" --model particle/particle-1
 ```
+
+Code: `src/gyoza/tickets.py` (`model_for`), `chat.py` (`models`, `command`), `providers.py`.
+
+Check: `uv run gyoza view models`.

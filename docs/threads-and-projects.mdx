@@ -1,44 +1,113 @@
 ---
 title: Threads and projects
-description: How your chats are found, grouped, run and undone.
 ---
 
-## How it works
+- A **thread** is one chat. Gyoza reads Claude Code and Codex chats directly and saves the Grok Build threads you start here.
+- A turn started with a slash command is shown as that command, for example `/code-review the header`.
+- **Connectors** in the message box lists this agent's connectors, all on. Turn one off to leave it out of later turns in this thread. An MCP tool call shows the connector that ran it.
+- A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
+- A chat in a ticket's copy counts under the original repo.
+- Temporary and Gyoza folders are left out, except ticket and thread copies.
+- **My threads** shows the last 60 days. **Show older** adds all dates, including projects with only older threads. In one project's list, it adds that project's older threads.
+- `⌘K` and 3 or more characters searches what was said, across all dates.
+- A chat written in the last 30 seconds shows **live**.
+- Listing projects reads each chat file again only after that file’s size or modified time changes.
+- A thread that finished, failed, or is waiting for an answer since you last opened it is marked **Finished**, **Failed** or **Waiting**. Opening the thread clears the mark.
+- When a hook blocks or fails during a run, the thread names that hook. Hook output is not shown.
+- A run stopped by a plan limit shows **Waiting**. A finished or re-run ticket's earlier threads are not marked.
+- A Claude chat that Codex imported is listed once. Usage counts only what Codex ran on it.
 
-- A **thread** is one Claude Code or Codex chat. Gyoza reads the files those tools already write. It keeps no second copy of the chat.
-- A **project** is a folder. It appears when it has a chat from the last 60 days, has a ticket, or you added it. A chat in a ticket's copy counts under the original repo.
-- Temporary folders and Gyoza's own folders are left out, except ticket and thread copies.
-- A chat file written in the last 30 seconds shows as **live**.
+## Rename, pin, archive
 
-### Sending a message
+Use **⋯** on a thread's row or in its header.
 
-`gyoza chat` runs the real `claude` or `codex` command in the folder. First it writes your current knowledge into the folder (see [knowledge factory](/knowledge-factory)). Then it streams the reply.
+- **Rename** changes the name Gyoza shows. Save it empty to get the first message back.
+- **Pin to top** lists it first, even when it is older than 60 days.
+- **Archive** takes it out of the thread lists and the `⌘K` names. Find it under **Threads → Archived** and choose **Bring back**. Searching what was said still finds it.
+- These are kept in `~/.gyoza/threads.json`. The Claude Code and Codex chat files are never changed, so those tools show their own names.
+- From a terminal: `gyoza thread <id> title="New name" pinned=on archived=on`. An empty value undoes one.
+- **Save** in the thread header writes the thread as Markdown: each request, the tools that ran, and the reply. From a terminal: `gyoza view markdown <id>`.
 
-You pick how much the thread may do:
+## Fork
 
-| Access | Claude Code | Codex |
-| --- | --- | --- |
-| Plan | plan mode | read-only |
-| Edit files (default) | accepts edits, commands run in a sandbox | workspace-write |
-| Full access | no permission checks | no sandbox |
+**Fork** on an open thread, or in its **⋯** menu, starts a new thread that carries the conversation so far. The original thread stays as it is. **Fork in a new copy** (or **New copy**) puts the fork in its own worktree of the repo. The next message you send is what creates the new thread.
 
-### Safety nets
+From a terminal: `gyoza chat claude|codex|grok FOLDER TEXT --resume ID --fork`.
 
-- **Own copy:** a new thread can work in a separate git copy of the repo, on its own branch.
-- **Rewind:** before each message from the app, Gyoza takes a snapshot of the folder. "Rewind to here" puts the files back.
-- **Plan limits:** when a tool says its usage limit is reached, the app shows it and remembers the reset time in `~/.gyoza/limits.json`.
+## Watch CI in a thread
 
-## Where it lives
+In a project with a GitHub `origin`, sign in with `gh auth login` using an account that can read Actions runs and logs. Press `⌘I` and ask Gyoza on Home to tell the thread, by its name, when CI fails. It watches the default branch and confirms with its name. Ask it to stop the same way.
 
-- `app/src-tauri/src/threads.rs`: the app's reader for projects and chats.
-- `src/gyoza/local.py`: the same for the command line and `gyoza web`. Change both together.
-- `src/gyoza/chat.py`: sending a message, access levels, limits.
-- `src/gyoza/git.py`: copies, snapshots and rewind.
+While the desktop app is open, Gyoza checks the latest 100 completed runs every two minutes. It uses the GitHub CLI on your Mac. No team tunnel or webhook is needed. An active thread waits until a later check.
 
-## How to check it
+The first failure of each workflow after setup sends the thread’s agent the run link, commit, failed jobs and excerpts from their logs. These become part of the chat. The agent reports the likely cause, failing test and error, whether it looks flaky and a suggested fix. Ask separately for changes. Further failures of that workflow stay quiet until it passes again.
+
+From a terminal, use the thread ID from `gyoza view projects`.
+
+```bash
+gyoza ci on "<thread-id>"
+gyoza view chat "<thread-id>"
+gyoza ci poll
+gyoza ci off "<thread-id>"
+```
+
+The chat’s `watching` field shows the current watch. The poll command checks all watched threads once and prints any errors.
+
+## A message, to merge
+
+```mermaid
+flowchart TD
+  A[Send] --> B[Snapshot folder]
+  B --> C[Write knowledge into folder]
+  C --> D[Run claude, codex or grok]
+  D --> E[Review Changes]
+  E --> F[Commit]
+  F --> G{Own copy?}
+  G -- yes --> H[Merge into project]
+  G -- no --> I[Done]
+```
+
+## Changes
+
+Choose **Uncommitted** for the working tree or **Whole branch** for changes since the branch left its base, including current edits. **Last turn** compares the snapshots taken before and after the most recent completed turn in this window.
+
+Choose **Review**, then pick the scope and Claude or Codex. The reviewer can be different from the thread's agent. Claude receives the diff with tools disabled. Codex runs its review in a read-only sandbox. **Fix** sends one finding to the thread's agent. **Dismiss** drops it. You can still click a line to write your own note.
+
+In **Uncommitted**, check files or individual blocks in modified text files. **Commit selected** keeps unrelated staged changes in the index. **Undo selected** restores only the selection, deleting selected new files. If staged and unstaged edits overlap within a block, resolve the overlap in Git first. With nothing selected, **Commit all** includes every change.
+
+For a GitHub branch with a pull request, Changes uses the signed-in GitHub CLI to refresh its state, checks and comments when you reopen the panel and every minute. Send a failed check or a comment to the thread for follow-up. Web links in the panel and replies open in your browser.
+
+## Grok Build
+
+Install it and sign in from **Settings, Plans and connections**, then choose **Grok Build** in a new thread or ticket. Gyoza uses the CLI login or inherited environment. It never passes a key as an argument.
+
+Gyoza runs [headless sessions](https://docs.x.ai/build/cli/headless-scripting) and saves the messages, tool activity and token totals under `~/.gyoza/grok/` when the stream ends. Reopening a thread resumes its Grok session. Sessions started outside Gyoza stay in the CLI.
+
+## Access levels
+
+No level asks for approval mid-run.
+
+| Level | Claude Code | Codex | Grok Build sandbox |
+| --- | --- | --- | --- |
+| Plan | plan mode | read-only | `read-only` |
+| Edit files (default) | sandbox, stays in the folder | workspace-write | `workspace` |
+| Full access | no checks | no sandbox | `off` with automatic approval |
+
+## Safety
+
+- **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch. A new thread can start that copy from a chosen branch. Ignored files listed in `.worktreeinclude` at the repo root are copied in; other ignored files and symlinks that point outside the repo are left out. A project's copy setup command, if set, runs in the new copy; its output is shown, and a failure stops the thread.
+- **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Ignored packages, caches and build output, such as `.venv`, `node_modules`, `__pycache__`, `target`, `Cargo.lock`, `src-tauri/gen` and `.DS_Store`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
+- **Rewind to here:** restores files to before that message and deletes files made since. Click twice. Git repos only; commits and ignored files stay.
+- **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.
+
+## Code
+
+`chat.py`, `git.py`, `local.py`, `images.py`; app: `threads.rs`, `images.rs`.
+
+## Check it
 
 ```bash
 uv run gyoza view projects
+uv run gyoza view projects --all
 uv run gyoza chat claude . "Say hello" --access plan   # uses your plan
-uv run pytest -q tests/test_local.py
 ```

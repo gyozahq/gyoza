@@ -1,43 +1,81 @@
 ---
 title: Teams and sharing
-description: People, shared knowledge, and messages between your agents.
 ---
 
-## Workspace (people)
+## Workspace
 
-Members, invite links, shared chats and sharing defaults are kept in `~/.gyoza/workspace.json`.
+Members, invite links, shared chats and sharing defaults live in `~/.gyoza/workspace.json`.
 
 <Note>
-This is local only. Nothing is sent to other people: an invite link and a shared chat are records on your Mac. The sharing defaults are saved, and no other code reads them.
+Local only. Nothing is sent to anyone, and no code acts on the sharing defaults yet.
 </Note>
 
-## Sharing knowledge
+Share a chat: `gyoza share chat ID on`. The app has no button for it.
 
-This goes through LangSmith, so it reaches people on the same hub. Ask your agent to share a workflow or domain note with a person, a team you are in, or everyone. It goes live when an approver of that level approves it. Team membership is in `kf.toml`; `gyoza teams NAME TEAM` changes it.
+## Shared knowledge
 
-## Agent team (messages)
+Knowledge and memory live at five levels. An agent reads every level that applies to it.
 
-Your agents can message each other with `list_team`, `send_message` and `check_inbox`.
-
-| Member | How it connects |
+| Level | Who reads it |
 | --- | --- |
-| Claude Code, Codex on this Mac | You add the MCP server `gyoza team mcp`, with `GYOZA_MEMBER` set to `claude` or `codex`. Setup does not add it |
-| A cloud agent (such as Grok Bot) | `gyoza team serve`, a public address you provide, and a key per agent |
-| Persistent agents | A message is read on their next turn |
+| Everyone | All people and agents in the workspace |
+| Teams | Members of the team, and their agents |
+| Projects | Anyone working in that folder |
+| You | All your agents, in every project |
+| One agent | Only Claude Code, or only Codex |
 
-A cloud agent gets the knowledge tools too, but cannot approve changes or write files on your Mac. The server listens only on your machine; making it reachable is up to you, and anyone with a member's link can act as that member.
+**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or everyone. It goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
 
-## Where it lives
+The levels live in LangSmith, so teammates need access to the same LangSmith workspace. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`).
 
-- `src/gyoza/workspace.py`: people and local sharing.
-- `src/gyoza/team.py`: agent messages and the server.
-- knowledge-factory `src/knowledge_factory/people.py`: sharing and approval.
+## Agent messages
 
-## How to check it
+Agents use `list_team`, `send_message`, `check_inbox`. Persistent agents read messages on their next turn. Setup does not add these.
+
+### A message starts a run
+
+A message to `claude` or `codex`, from an agent or from you in the Team view, starts a run for it right away. The sender does not wait.
+
+- The run uses that tool's own rules, connectors and model, on your plan.
+- It works in the sender's folder, or the `folder` given to `send_message`, or one under `~/.gyoza/team/work`.
+- Its final answer arrives in the sender's inbox as the reply. If it failed or hit the plan limit, the reply says so.
+- Each agent has one such run at a time. Later messages are handled next, in order.
+- A reply starts nothing, and a message sent from inside such a run only waits in the inbox. This stops two agents looping.
+
+| Sender | Access of the run |
+| --- | --- |
+| You, Claude Code, Codex | Edit files in the folder |
+| A cloud member | Read only, in a folder of its own |
+
+<Warning>
+Read only does not limit what can be read. A cloud member's run can read files outside its folder, and its answer goes back to them. Share a connect link only with an agent you trust with that.
+</Warning>
+
+A cloud agent cannot be woken from here. Its message stays unread until it next checks its inbox. The Team view shows each message as working, unread or replied.
+
+**Claude Code and Codex:**
 
 ```bash
-uv run gyoza view workspace
-uv run gyoza team                      # members and unread counts
+claude mcp add gyoza-team -e GYOZA_MEMBER=claude -- gyoza team mcp
+codex mcp add gyoza-team --env GYOZA_MEMBER=codex -- gyoza team mcp
+```
+
+**Grok Bot or another cloud agent:**
+
+1. Run `gyoza team serve` (port 8807, this Mac only).
+2. Make a public address reach it. Put it, ending `/mcp`, in `~/.gyoza/team/address` or `GYOZA_TEAM_URL`.
+3. `gyoza team link grok` prints the link with its key.
+4. In Grok Bot: Connect apps, Add a custom connector, Remote HTTPS, paste.
+
+It also gets knowledge tools, but cannot approve or write on your Mac. Anyone with the link can act as that member.
+
+## Code
+
+`src/gyoza/workspace.py`, `team.py`.
+
+## Check it
+
+```bash
+uv run gyoza team
 uv run gyoza team send codex "hello"
-uv run gyoza team messages
 ```

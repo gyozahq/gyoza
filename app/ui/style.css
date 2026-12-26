@@ -287,6 +287,7 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .ppick select { position: absolute; inset: 0; opacity: 0; }
 .mpick .mark { width: 12px; height: 12px; }
 .mpick .me { color: var(--dim); }
+.mpick .me.on { color: var(--yuzu); }
 .send { margin-left: auto; height: 32px; min-width: 32px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--yuzu); color: #0a0a0a; flex: none; }
 .send svg { width: 15px; height: 15px; }
 .send:hover { background: #e6ff70; }
@@ -304,6 +305,10 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .mpop .ef { padding: 4px 9px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .mpop .ef:hover { color: var(--text); }
 .mpop .ef.on { background: var(--yuzu); color: #0a0a0a; box-shadow: none; }
+.mpop.pick { left: 10px; right: 10px; width: auto; max-height: 240px; }
+.mpop.pick.below { bottom: auto; top: calc(100% + 8px); }
+.mpop.pick .mo { padding-left: 10px; font: 12px var(--mono); }
+.mpop.pick .mg { text-transform: none; letter-spacing: 0; font: 12px var(--font); }
 
 /* ---------- Reading a chat ---------- */
 #turns { padding-top: 26px; }
@@ -320,6 +325,14 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .reply { margin: 0 0 6px; }
 .reply > .md, .out .md { color: var(--text); }
 .reply .foot, .foot { margin-top: 12px; color: var(--dim); }
+.reply-act { margin-top: 8px; }
+.reply-act .copy { font: 11px var(--mono); color: var(--dim); }
+.reply-act .copy:hover { color: var(--text); }
+.findbar { display: inline-flex; align-items: center; gap: 4px; }
+.findbar input { width: 160px; height: 26px; padding: 0 8px; background: none; border: 1px solid var(--line-2); color: var(--text); font: 12.5px var(--font); outline: 0; }
+.find-n { font: 11px var(--mono); color: var(--dim); min-width: 4.5em; }
+mark.hit { background: rgba(255,255,255,.16); color: inherit; }
+mark.hit.on { background: rgba(255,255,255,.28); }
 .note-r { color: var(--text-2); font-size: 13.5px; margin: 10px 0; }
 .worked { margin: 0 0 14px; font-size: 13px; }
 .worked > summary, .task > summary { display: flex; align-items: center; gap: 8px; color: var(--dim-text); }
@@ -328,6 +341,7 @@ main.home .page { max-width: none; height: 100%; padding: 0 44px 46px; }
 .worked.live .wl::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; background: var(--yuzu); animation: blink 1s steps(2) infinite; }
 .task { margin-top: 8px; }
 .task .st { color: var(--dim); font: 10px var(--mono); }
+.task .st.bad { color: var(--red); }
 .task .body { margin: 10px 0 6px 18px; padding: 14px 16px; border: 1px solid var(--line); }
 .smsg .note { font-size: 14px; }
 .smsg .note.failed { color: var(--dim-text); }
@@ -549,6 +563,18 @@ svg.chart rect { rx: 0; }
 table.wk { width: 100%; border-collapse: collapse; margin-top: 22px; font-size: 13px; }
 table.wk th { text-align: left; padding: 0 0 8px; font: 500 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
 table.wk td { padding: 9px 0; border-top: 1px solid var(--line); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ubar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 18px; }
+.ubar .brk { flex-basis: 100%; height: 0; }
+.ubar .ptabs { gap: 14px; border: 0; }
+.ubar .ptab { padding: 6px 0 7px; text-transform: none; font: 13px var(--font); letter-spacing: 0; }
+.uhead { display: flex; align-items: baseline; gap: 14px; margin-top: 28px; color: var(--dim-text); }
+.uhead b { font: 300 40px/1.05 var(--font); letter-spacing: -.04em; color: var(--text); }
+.stack { display: flex; height: 14px; margin-top: 10px; gap: 1px; }
+.stack i { min-width: 0; }
+.legend.wrap { flex-wrap: wrap; }
+table.wk th + th, table.wk td + td { padding-left: 14px; }
+table.wk .key { display: inline-block; width: 8px; height: 8px; margin-right: 8px; }
+table.wk svg { width: 12px; height: 12px; vertical-align: -1px; }
 .warn { display: flex; align-items: center; gap: 10px; margin: 20px 0 6px; padding: 11px 14px; border: 1px solid var(--line-2); font-size: 13px; }
 .warn .s { width: 7px; height: 7px; background: var(--red); flex: none; }
 
@@ -578,6 +604,8 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .owncopy { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); background: none; color: var(--dim-text); font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
 .owncopy svg { width: 13px; height: 13px; } .owncopy.on { color: var(--text); border-color: rgba(255,255,255,.35); }
 .owncopy.on svg { color: var(--yuzu); } .owncopy[disabled] { opacity: .5; cursor: default; }
+.ownfrom { height: 28px; max-width: 140px; padding: 0 8px; border: 1px solid var(--line-2); background: none; color: var(--text); font: 12px var(--font); }
+.ownfrom[hidden] { display: none; } .ownfrom[disabled] { opacity: .5; }
 .sysnote { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; font-size: 12.5px; color: var(--dim-text); } .sysnote svg { width: 13px; height: 13px; }
 .ch-do { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .ch-do input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; background: none; border: 1px solid var(--line-2); color: var(--text); font: 13px var(--font); outline: 0; }
@@ -621,3 +649,10 @@ main.home .composer { background: rgba(22,22,22,.62); }
 .sw-row .k { width: 104px; flex: none; font: 10.5px var(--mono); color: var(--dim-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sw-row .t .about { display: block; font-size: 12px; color: var(--dim-text); overflow: hidden; text-overflow: ellipsis; }
 .sw-row .when { font: 11px var(--mono); color: var(--dim-text); } .sw-wait { padding: 10px 16px; font-size: 12.5px; color: var(--dim-text); }
+
+/* A row's thread menu button shows on hover or keyboard focus. */
+.tlr .tmore, .chat-row .tmore { visibility: hidden; }
+.pt .tmore { display: none; height: 22px; padding: 0 6px; margin-right: -6px; }
+.tlr:hover .tmore, .tlr:focus-within .tmore, .chat-row:hover .tmore, .chat-row:focus-within .tmore { visibility: visible; }
+.pt:hover .tmore, .pt:focus-within .tmore { display: inline-flex; }
+@media (hover: none) { .tlr .tmore, .chat-row .tmore { visibility: visible; } .pt .tmore { display: inline-flex; } }

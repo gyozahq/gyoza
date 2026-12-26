@@ -6,10 +6,11 @@
   "appearance": { "default": "dark", "strict": true },
   "navigation": {
     "groups": [
-      { "group": "Start", "pages": ["index"] },
-      { "group": "Work", "pages": ["threads-and-projects", "tickets", "persistent-agents"] },
+      { "group": "Start", "pages": ["index", "app"] },
+      { "group": "Work", "pages": ["threads-and-projects", "tickets", "persistent-agents", "browser-use"] },
       { "group": "Learning", "pages": ["knowledge-factory", "memory", "self-improvement"] },
-      { "group": "Running it", "pages": ["model-routing", "token-use", "teams-and-sharing", "connectors"] }
+      { "group": "Running it", "pages": ["model-routing", "token-use", "teams-and-sharing", "connectors"] },
+      { "group": "Reference", "pages": ["commands", "code"] }
     ]
   }
 }

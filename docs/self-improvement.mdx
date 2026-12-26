@@ -1,47 +1,44 @@
 ---
-title: Self-improvement loop
-description: How runs become knowledge, and where tickets come in.
+title: Learning loop
 ---
 
-## Runs to knowledge
-
 ```mermaid
-flowchart LR
-  A[Chats] --> B[Curator writes]
+flowchart TD
+  A[Chats] --> B[Curator writes lesson]
+  F[That was wrong / flag_knowledge] --> B
   B --> C[Night test]
-  C --> D[You approve]
-  D --> A
+  C -- worse --> X[Rolled back]
+  C -- better or tie --> D[You approve]
+  D --> E[Agents load it]
+  E --> A
 ```
 
-1. **Chats** reach the factory from LangSmith traces. If tracing is dropping chats, it reads the chat files on your Mac.
-2. **Every 15 minutes,** `gyoza watch` looks for new problems and writes the lesson, untested.
-3. **Every night,** `gyoza run` reviews the day, tests changes and folds memory.
-4. **You approve** what should go live. See [knowledge factory](/knowledge-factory).
+- Chats come from LangSmith traces, or local files if tracing drops them.
+- Every 15 minutes `gyoza watch` writes untested lessons.
+- Nightly `gyoza run` reviews, tests and folds memory.
+- Token limits: nightly 200,000 (or half of what it read, if less), watch 150,000.
 
-Two direct inputs: **That was wrong** under a reply, and an agent's `flag_knowledge` tool. Both record a flag for the curator.
+No run files a ticket by itself. You, a project's lead or an agent with a shell adds it.
 
-## Spending limits
+## What keeps going wrong
 
-| Run | Default limit |
-| --- | --- |
-| Nightly review and tests | 200,000 tokens, or half of what it read if that is less |
-| Daytime watch | 150,000 tokens per run |
+Off until you turn on **Run review** in Settings, Privacy. Then, when a ticket or thread run started from Gyoza ends, `raven-1` (`langchain/raven-1:free` on OpenRouter) reads the whole thread in the background and answers set questions: a repeated failing step, a refused command, missing packages or files, re-read files, unasked changes, done without a check, a plan limit, a misread task, a correction.
 
-## Runs to tickets
+- Needs `OPENROUTER_API_KEY` under `[env]` in `kf.toml`. Without it nothing is sent.
+- The thread is sent to OpenRouter, with keys, tokens and email addresses that are recognised removed.
+- A thread counts once, however many times it runs or is imported by another tool.
+- Learning shows each problem per project over 30 days, linked to the quoted message, with a button that files a ticket.
+- A project's lead gets the problems seen in two or more runs.
+- Runs you stop, review runs and chats started in a terminal are not read.
 
-Nothing in this code files a ticket from a run. A ticket is created when you add it, in the app or with `gyoza tickets add`, or when an agent with a shell runs that command for you. See [tickets](/tickets).
-
-## Where it lives
-
-- knowledge-factory `src/knowledge_factory/`: `loop.py`, `traces.py`, `flags.py`.
-- `src/gyoza/cli.py`: `daytime`. `src/gyoza/knowledge.py`: `wrong`.
-
-## How to check it
+## Check it
 
 ```bash
 uv run gyoza watch          # uses your plan
-uv run gyoza view curator   # what changed, what was noticed, recent runs
-uv run gyoza metrics        # problems per conversation, week by week
+uv run gyoza view curator
+uv run gyoza metrics        # problems per chat, by week
 ```
 
-Logs are `watch.log` and `nightly.log` in `~/.knowledge-factory/`, and `~/.gyoza/daytime.log`. To bring in past chats from a clone: `uv run kf import claude --days 14` shows them, and `--send` uploads them.
+Logs: `watch.log`, `nightly.log` in `~/.knowledge-factory/`.
+
+Past chats: `uv run kf import claude --days 14` previews, `--send` uploads.

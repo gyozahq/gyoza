@@ -1,0 +1,347 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { useLocation, useNavigate } from "react-router"
+
+import { lookAt } from "@/app/attention"
+import { Attachments } from "@/app/attachments"
+import { Composer, type Message as Sent } from "@/app/composer"
+import { recent, threadPath, useForkThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
+import { usePaneFocus } from "@/app/pane-focus"
+import { usePointedAt } from "@/app/pointed-at"
+import { ThreadFind } from "@/app/thread-find"
+import { markFor, merge, send, sessionOf, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { Stage } from "@/app/thread-stage"
+import { Story } from "@/app/thread-story"
+import { ChangesButton } from "@/app/thread-panel"
+import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/find"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Bubble, BubbleContent } from "@/components/ui/bubble"
+import { Button } from "@/components/ui/button"
+import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
+import { Message, MessageContent } from "@/components/ui/message"
+import {
+  MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
+} from "@/components/ui/message-scroller"
+import { Skeleton } from "@/components/ui/skeleton"
+import { chatTitle, gyoza, isCopy, isLive, type Chat, type Tool } from "@/lib/gyoza"
+import { cn } from "@/lib/utils"
+
+/** What a turn was started by: a person's words, or the harness itself. */
+export function Request({ text, files = [] }: { text: string; files?: string[] }) {
+  if (/^<(task-notification|system-reminder)/.test(text.trim())) {
+    return (
+      <Marker>
+        <MarkerIcon><BellIcon /></MarkerIcon>
+        <MarkerContent>{text.match(/<summary>([^<]*)/)?.[1] ?? "Background work finished"}</MarkerContent>
+      </Marker>
+    )
+  }
+  return (
+    <Message align="end">
+      <MessageContent>
+        <Attachments files={files} className="justify-end" />
+        <Bubble variant="secondary" align="end">
+          <BubbleContent className="whitespace-pre-wrap">{text}</BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
+  )
+}
+
+/** Puts the folder's files back to how they were before a message was sent. */
+function Rewind({ folder, id }: { folder: string; id: string }) {
+  const [result, setResult] = useState("")
+  if (result) return <p className="self-end text-xs text-muted-foreground">{result}</p>
+  const rewind = () =>
+    gyoza.rewind(folder, id).then(
+      (r) => setResult(`Rewound: ${r.restored} ${r.restored === 1 ? "file" : "files"} restored, ${r.removed} removed`),
+      (x) => setResult(String(x).replace(/^Error: /, "")),
+    )
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={<Button variant="ghost" size="xs" className="-mt-2 self-end text-muted-foreground" />}>
+        <RotateCcwIcon /> Rewind to here
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Undo every file change since this message?</AlertDialogTitle>
+          <AlertDialogDescription>Changed files are put back and files made since are removed. The conversation stays.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={rewind}>Rewind</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function CopyReply({ text }: { text: string }) {
+  const [note, setNote] = useState("")
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNote("Copied")
+      setTimeout(() => setNote(""), 1200)
+    } catch { setNote("Could not copy") }
+  }
+  return (
+    <p className="flex items-center gap-2 text-xs text-muted-foreground" data-copy-reply="">
+      <Button type="button" variant="ghost" size="xs" onClick={() => void copy()}>Copy</Button>
+      {note && <span>{note}</span>}
+    </p>
+  )
+}
+
+/** What was asked, under the title. Long requests fold. */
+function Ask({ text, files = [] }: { text: string; files?: string[] }) {
+  const [all, setAll] = useState(false)
+  return (
+    <div className="flex flex-col gap-3">
+      <Attachments files={files} />
+      {text && <button type="button" onClick={() => setAll(!all)} className={cn("max-w-prose text-left text-base leading-relaxed whitespace-pre-wrap text-muted-foreground select-text", !all && "line-clamp-3")}>{all ? text : text.replace(/\s+/g, " ")}</button>}
+    </div>
+  )
+}
+
+function TurnView({ turn, first, title, newest, running, rewind, folder, tool, onFile, onOpen, hit }: {
+  turn: SentTurn; first: boolean; title: string; newest: boolean; running?: boolean; rewind?: { folder: string; id: string }; folder: string; tool?: Tool
+  onFile: (path: string) => void; onOpen: (step: number) => void; hit?: Hit
+}) {
+  const reply = replyMarkdown(turn)
+  const [line, ...rest] = turn.request.trim().split("\n")
+  const same = chatTitle(line) === title // the title already says it
+  return (
+    <div className="flex flex-col gap-5">
+      {first ? (
+        <header className="mb-2 flex flex-col gap-3">
+          <h1 className="line-clamp-3 text-4xl leading-[1.12] font-semibold tracking-[-0.03em] text-balance">{title.replace(/^[A-Z]+-\d+: /, "")}</h1>
+          <Ask text={same && title.length < 110 ? rest.join("\n").trim() : turn.request.trim()} files={turn.files} />
+        </header>
+      ) : turn.request && <Request text={turn.request} files={turn.files} />}
+      {rewind && <Rewind key={rewind.id} folder={rewind.folder} id={rewind.id} />}
+      {turn.notes?.map((note, n) => <Marker key={n}><MarkerContent>{note}</MarkerContent></Marker>)}
+      <Story turn={turn} tool={tool} newest={newest} running={running} folder={folder} hit={hit} onFile={onFile} onOpen={onOpen}>
+        {reply && !running && <div className="mt-3 -ml-2"><CopyReply text={reply} /></div>}
+      </Story>
+    </div>
+  )
+}
+
+export type Start = (Sent & { folder: string }) | { folder: string; forkFrom: string; tool?: Tool }
+
+export function ThreadView({ id, start, top, openPath, panel, review, savedAs, fallback }: {
+  id: string
+  start?: Start
+  top: React.ReactNode
+  openPath: (path: string) => void
+  panel: boolean
+  review: (toggle: boolean) => void
+  savedAs: (path: string) => void
+  fallback: string
+}) {
+  const active = usePaneFocus()
+  const saved = id.startsWith("new:") ? "" : id
+  const key = threadKey(id)
+  const state = useThreadState(key)
+  const source = saved || state.forkFrom || (start && "forkFrom" in start ? start.forkFrom : "")
+  const thread = useThread(source)
+  const projects = useProjects()
+  const queries = useQueryClient()
+  const navigate = useNavigate()
+  const plans = usePlans()
+  const limits = useLimits()
+  const began = useRef(false)
+  const [find, setFind] = useState(false)
+  const [query, setQuery] = useState("")
+  const [at, setAt] = useState(0)
+  const [saveNote, setSaveNote] = useState("")
+  const [stage, setStage] = useState<{ turn: number; step: number } | null>(null)
+  const board = useRef<HTMLDivElement>(null)
+
+  const chat = recent(projects.data).find((c) => c.id === saved)
+  const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || fallback
+  const tool: Tool | undefined = state.tool ?? start?.tool ?? thread.data?.tool ?? chat?.tool
+
+  const submit = (m: Sent) => {
+    if (saved && !state.session) update(key, { session: key }) // a saved thread is resumed, not started again
+    if (!saved && state.forkFrom && !state.session) update(key, { session: sessionOf(state.forkFrom) })
+    void send(key, m, folder, queries)
+  }
+
+  useEffect(() => {
+    if (!start || saved || began.current || state.turns.length) return
+    began.current = true
+    history.replaceState({ ...history.state, usr: null }, "") // a reload must not send it twice
+    if ("forkFrom" in start) {
+      update(key, { forkFrom: start.forkFrom, folder: start.folder, tool: start.tool, session: sessionOf(start.forkFrom) })
+      return
+    }
+    const { folder: where, ...message } = start
+    update(key, { settings: message })
+    void send(key, message, where, queries)
+  })
+
+  // Once a new thread is saved, its address becomes the saved chat's.
+  useEffect(() => {
+    if (!saved && state.chat && !state.run) savedAs(threadPath({ id: state.chat }))
+  }, [saved, state.chat, state.run, savedAs])
+
+  const running = !!state.run
+  const busy = running || (!!saved && !state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  useEffect(() => {
+    if (active && saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
+  }, [active, saved, thread.data?.time, chat?.time])
+  const turns = merge(thread.data?.turns ?? [], state)
+  const hits = find ? matches(turns, query) : []
+  const hit = hits[at]
+  const closeFind = () => { setFind(false); setQuery(""); setAt(0) }
+  const stepFind = (dir: number) => { if (hits.length) setAt((n) => (n + dir + hits.length) % hits.length) }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (active && (e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  useEffect(() => {
+    const root = board.current
+    if (!active) return
+    clearHits()
+    if (!root) return
+    if (!find || !query.trim() || !hit) return
+    const turnEl = root.querySelector(`[data-turn="${hit.turn}"]`) as HTMLElement | null
+    turnEl?.scrollIntoView({ block: "center" })
+    // Waits a moment, so a folded step that holds the match has opened.
+    const paint = () => markHits(root, query, turnEl, hits.slice(0, at).filter((h) => h.turn === hit.turn).length)?.scrollIntoView({ block: "center" })
+    const t = window.setTimeout(paint, 40)
+    return () => { window.clearTimeout(t); clearHits() }
+  }, [active, find, query, at, hit?.turn, hit?.step, hit?.where, turns.length])
+
+  const save = async () => {
+    if (!saved) return
+    setSaveNote("")
+    try {
+      const { markdown, name } = await gyoza.markdown(saved)
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }))
+      a.download = name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      setSaveNote("Saved")
+      setTimeout(() => setSaveNote(""), 1200)
+    } catch { setSaveNote("Could not save") }
+  }
+  const pointed = usePointedAt(saved ? threadPath({ id: saved }) : "", useLocation(), board, turns)
+  // A saved thread opens at the top of its newest answer.
+  const placed = useRef(false)
+  useEffect(() => {
+    if (placed.current || !turns.length) return
+    placed.current = true
+    if (busy || pointed) return
+    const t = window.setTimeout(() => board.current?.querySelector(`[data-turn="${turns.length - 1}"]`)?.scrollIntoView({ block: "start" }), 60)
+    return () => window.clearTimeout(t)
+  }, [turns.length, busy])
+  const { limit, plan } = state
+  const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])
+
+  // A thread cannot change its agent, so the message and anything queued start a new one.
+  const moveTo = (to: Tool) => {
+    const next = `new:${crypto.randomUUID()}`
+    const moved = [limit!.message, ...state.queue].map((m) => ({ ...m, tool: to, model: "", effort: "", own: false }))
+    update(key, { queue: [], limit: undefined })
+    update(next, { settings: { tool: to, access: moved[0].access } })
+    moved.forEach((m) => void send(next, m, folder, queries))
+    navigate(threadPath({ id: next }))
+  }
+
+  const toggle = () => review(true)
+  const started = start && "text" in start ? start.text : ""
+  const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
+  const composer = (
+    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+      onReview={() => { setStage(null); review(false) }} />
+  )
+  if (stage && turns[stage.turn] && !find)
+    return <>{top}<Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} /></>
+  return (
+    <div className="@container/thread flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1">
+        {top}
+        {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
+        {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
+        {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
+        {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
+      </div>
+      {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
+      <MessageScrollerProvider defaultScrollPosition="last-anchor" autoScroll>
+        <MessageScroller className="flex-1">
+          <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
+            <div ref={board}>
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
+              {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
+              {turns.map((t, n) => (
+                <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
+                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} rewind={running ? undefined : markFor(t, state.marks)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
+                </MessageScrollerItem>
+              ))}
+              {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
+              {limit && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
+                  <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
+                  {other && <Button size="sm" onClick={() => moveTo(other.tool)}>Try with {other.name} in a new thread</Button>}
+                </div>
+              )}
+              {plan && !running && (
+                <Button size="sm" className="self-start" onClick={() => {
+                  update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })
+                  submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
+                }}>Run this plan</Button>
+              )}
+            </MessageScrollerContent>
+            </div>
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
+      <div className="mx-auto w-full max-w-[51rem] px-6 pb-5">
+        {composer}
+      </div>
+    </div>
+  )
+}
+
+/** Starts a copy of this thread in the same folder, or in a new worktree. */
+function ForkButtons({ chat, folder }: { chat: Chat; folder: string }) {
+  const fork = useForkThread()
+  const [note, setNote] = useState("")
+  const go = async (own: boolean) => {
+    setNote("")
+    let where = folder || chat.cwd
+    if (own) {
+      try {
+        where = (await gyoza.copy(where, "fork")).path
+      } catch (x) {
+        setNote(String(x).replace(/^Error: /, "") || "Could not make a copy")
+        return
+      }
+    }
+    fork(chat, where)
+  }
+  return (
+    <>
+      <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void go(false)}>
+        <GitForkIcon /> Fork
+      </Button>
+      {!isCopy(folder || chat.cwd) && (
+        <Button variant="ghost" size="sm" className="@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>
+      )}
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </>
+  )
+}

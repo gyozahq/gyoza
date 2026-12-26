@@ -12,7 +12,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-UI = Path(__file__).resolve().parents[2] / "app" / "ui"
+APP = Path(__file__).resolve().parents[2] / "app"
+UI = APP / "web" / "dist" if (APP / "web" / "dist").is_dir() else APP / "ui"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 
@@ -27,15 +28,16 @@ SHIM = """<script>(() => {
   const own = {
     tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
     tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
-    threads_projects: () => ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
+    threads_projects: ({ older }) => older ? ["view", "projects", "--all"] : ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
   };
   async function invoke(cmd, opts = {}) {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
     const { args, input, onEvent, id } = opts;
     if (cmd === "stop") return call("/stop", [id || ""]);
-    const r = await call(cmd === "chat" ? "/chat" : "/api", cmd === "chat" ? [id || "", ...args] : { args, input });
+    const live = cmd === "chat" || cmd === "connect";
+    const r = await call(live ? "/" + cmd : "/api", live ? [id || "", ...args] : { args, input });
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
-    if (cmd !== "chat") return r.text();
+    if (!live) return r.text();
     const read = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -56,18 +58,30 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"])
+    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
+            or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
-            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"])
+            or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
+                            ["agent", "resume"], ["agent", "set"])
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
             or (args[:2] == ["team", "send"] and len(args) >= 4)
-            or args[:1] == ["workspace"] or (args[:1] == ["share"] and len(args) >= 4)
+            or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 4)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
-            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"], ["end"], ["route"], ["escalate"]))
-            or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong"))
-            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "undo", "commit", "pr", "merge", "update", "checkpoint", "rewind")))
+            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["share"], ["sync"], ["people"]))
+            or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
+            or args in (["recurring", "on"], ["recurring", "off"]) or (args[:2] == ["recurring", "file"] and len(args) == 4)
+            or (args[:2] == ["provider", "add"] and len(args) >= 6)
+            or (args[:2] == ["provider", "remove"] and len(args) == 3)
+            or args == ["git", "copies"]
+            or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
+            or (args[:2] == ["git", "branches"] and len(args) == 3)
+            or (args[:2] == ["git", "setup"] and len(args) >= 3)
+            or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind"))
+            or (args[:1] == ["connectors"] and (
+                (args[1:2] == ["add"] and len(args) == 5) or (args[1:2] in (["remove"], ["on"], ["off"]) and len(args) == 4)
+                or (args[1:2] == ["login"] and len(args) == 4))))
 
 
 def gyoza(args: list[str], **kw) -> subprocess.Popen:
@@ -99,7 +113,7 @@ def handler(token: str, port: int):
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
-                body = body.replace(b'<script src="app.js">', SHIM.encode() + b'  <script src="app.js">', 1)
+                body = body.replace(b"<head>", b"<head>" + SHIM.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
@@ -119,16 +133,18 @@ def handler(token: str, port: int):
                     return self.send(200, out)
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
-                return self.chat(args[0], args[1:])
+                return self.stream(args[0], ["chat", *args[1:]])
+            if self.path == "/connect" and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
+                return self.stream(args[0], ["connect", *args[1:]])
             if self.path == "/stop" and isinstance(args, list) and args:
                 if RUNNING.get(args[0]):
                     RUNNING[args[0]].terminate()
                 return self.send(200, b"")
             self.send(403, b"command not allowed")
 
-        def chat(self, run: str, args: list[str]):
-            """Passes each line `gyoza chat` prints to the page as it arrives."""
-            p = gyoza(["chat", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        def stream(self, run: str, args: list[str]):
+            """Passes each line a command prints to the page as it arrives."""
+            p = gyoza(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             RUNNING[run] = p
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")

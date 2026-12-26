@@ -30,6 +30,9 @@ pub struct Ticket {
     pub session: String,
     pub note: String,
     pub model: String,
+    /// The person it is given to, by name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
     pub created: f64,
     pub updated: f64,
     #[serde(flatten)]
@@ -50,6 +53,7 @@ pub struct Fields {
     session: Option<String>,
     note: Option<String>,
     model: Option<String>,
+    who: Option<String>,
 }
 
 /// A ticket's own copy of the repo, as `gyoza git copy` prints it.
@@ -73,6 +77,13 @@ struct Data {
     items: Vec<Ticket>,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+impl Ticket {
+    /// A field only the Python side writes, such as `runs`.
+    pub fn other(&self, name: &str) -> &Value {
+        self.other.get(name).unwrap_or(&Value::Null)
+    }
 }
 
 impl Data {
@@ -173,6 +184,7 @@ impl Tickets {
                 (&mut t.session, fields.session),
                 (&mut t.note, fields.note),
                 (&mut t.model, fields.model),
+                (&mut t.who, fields.who),
             ] {
                 if let Some(new) = new {
                     *old = new;
@@ -193,6 +205,11 @@ impl Tickets {
             fields.copy = Some(made.path);
             fields.branch = Some(made.branch);
         }
+        self.change(|d| {
+            // A process id left by an earlier command line run.
+            d.items.iter_mut().filter(|x| x.id == t.id).for_each(|x| drop(x.other.remove("pid")));
+            Ok(())
+        })?;
         let ticket = self.set(id, fields)?;
         Ok(Begun { prompt: prompt(&ticket), ticket })
     }
@@ -211,7 +228,11 @@ impl Tickets {
 }
 
 fn prompt(t: &Ticket) -> String {
-    format!("{}: {}\n\n{}", t.id, t.title, t.body).trim().into()
+    let text: String = format!("{}: {}\n\n{}", t.id, t.title, t.body).trim().into();
+    match t.other("review").as_str() {
+        Some(review) if !review.is_empty() => format!("{text}\n\nThe last review asked for this:\n{review}"),
+        _ => text,
+    }
 }
 
 /// A short project code for ticket ids, e.g. GYOZA-3.
@@ -245,7 +266,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("gyoza-tickets-{}", std::process::id()));
         let file = home.join(".gyoza/tickets.json");
         fs::create_dir_all(home.join(".gyoza")).unwrap();
-        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "later": 7}]}"#).unwrap();
+        fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "review": "Add the year.", "later": 7}]}"#).unwrap();
         let python = |code: &str| {
             let mut c = Command::new("python3");
             c.args(["-c", &format!("import json; from gyoza import tickets as t; {code}")])
@@ -268,7 +289,7 @@ mod tests {
 
         let copy = home.to_string_lossy().into_owned();
         let made = |_: &str, name: &str| Ok(RepoCopy { path: copy.clone(), branch: name.into() });
-        assert_eq!(tickets.begin("app-1", made).unwrap().prompt, "APP-1: Old");
+        assert_eq!(tickets.begin("app-1", made).unwrap().prompt, "APP-1: Old\n\nThe last review asked for this:\nAdd the year.");
         tickets.begin("APP-1", |_, _| Err("it already has a copy".into())).unwrap();
         assert!(tickets.set("APP-1", Fields { status: Some("lost".into()), ..Fields::default() }).is_err());
         tickets.merged(&copy).unwrap();

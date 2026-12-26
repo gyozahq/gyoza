@@ -1,38 +1,47 @@
 ---
 title: Token use
-description: What a call loads and where usage is recorded.
 ---
 
-## What each call loads
+## Loaded per call
 
-| Call | Loads |
-| --- | --- |
-| Thread (app, `gyoza chat`, ticket) | Everything the tool loads by itself: its system prompt and tools, your instruction files and rules, hooks, skills list, connectors. Plus Gyoza's knowledge block and skills. A resumed session also carries its history |
-| Persistent agent lead and workers | A limited tool set, project settings only, the workspace's files |
-| Factory calls on your plan | A clean setup: only the tools that step needs |
+- **Threads and tickets:** all the tool loads (prompt, tools, rules, hooks, skills, connectors) plus Gyoza's knowledge. Resumed sessions add their history.
+- **Agent lead and workers:** fewer tools, project settings only.
+- **Factory runs:** only the tools the step needs.
 
-## Trimming
+## Trimmed start
 
-Threads load everything. There is no switch in this version to leave your rules or connectors out.
+A new Claude thread can start without your `~/.claude/rules`, or without connectors other than `knowledge-factory` and `gyoza-team`. Project files, hooks and skills always load. A resumed thread keeps its choice.
 
-The saving Gyoza does make is in [ticket runs](/tickets): it resumes a session only when that is cheaper than starting a new one with a summary.
+A thread can also leave individual connectors off. They start on. Later turns in that thread keep those connectors' tools denied; everything else loads as usual.
 
-## Records
+Model menu, **Thread loads**, or `--without rules,connectors`.
 
-- **Each ticket run:** agent, whether it resumed, time, and tokens in, written to cache, read from cache and out. Saved on the ticket in `~/.gyoza/tickets.json` and shown on its row. Codex does not report cache writes.
-- **Each reply:** tokens in and out under the message.
-- **Factory runs:** the report ends with tokens spent, split by step. It goes to `~/.knowledge-factory/nightly.log` for scheduled runs.
-- **Usage page:** chats per day, and weekly conversations and tokens from LangSmith.
+Nothing is left out by default. Ticket runs load your whole setup: the app follows your **Thread loads** choice, and `gyoza tickets run` takes `--without`.
 
-## Where it lives
+## Usage numbers
 
-- `src/gyoza/chat.py`: `send` and `context`.
-- `src/gyoza/tickets.py`: `note` and `_cheap_to_resume`.
-- knowledge-factory `src/knowledge_factory/loop.py` and `metrics.py`.
+Tokens come from the chat files on your Mac. Gyoza estimates cost at API list prices where available. Grok Build reports token totals at the end of each run. Gyoza has no list price for it.
 
-## How to check it
+- **Under a reply:** time, new input, cached input, output, cost. Cost is that reply's own tokens at list price, including a resumed reply. A reply you just ran also shows tokens before any work.
+- **Thread:** a total under the chat, helper agents included.
+- **Thread and ticket rows:** total tokens and cost. Ticket rows add run time.
 
-```bash
-uv run gyoza tickets list .   # look at "runs" on a ticket that has run
-uv run gyoza metrics
-```
+## Settings, Usage
+
+Pick a project, an agent and 24 hours, 7, 30 or 90 days.
+
+- **Cost** and **Tokens:** totals by agent, by hour or day, by token type, and what the cache saved.
+- Top tickets and largest threads.
+- **By agent:** what each persistent agent's turns and workers used. They keep no chat, so they are counted but not listed as threads.
+- Tokens lost to plan limits and merge clashes.
+- Ticket runs: new, resumed, stopped or failed, with tokens per run. A run adds up every result the agent reports.
+- What a new session loads before its first reply.
+- **Limits:** Codex shows how much of each plan window is used. Claude Code only shows when one is full.
+
+Grok Bot has no token counts. A model with no list price is named and left out of cost.
+
+Below that: weekly chats, problems and tokens from LangSmith. Factory runs also total their tokens at the end of `nightly.log`.
+
+Code: `app/src-tauri/src/usage.rs`, `app/web/src/app/settings/usage.tsx`.
+
+Check: `cargo test` in `app/src-tauri`.

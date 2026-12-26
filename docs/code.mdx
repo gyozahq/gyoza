@@ -1,0 +1,100 @@
+---
+title: Code map
+---
+
+The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+
+## Python, `src/gyoza/`
+
+- `cli.py`: routes commands, background job, update. Chat listing does not import the knowledge factory CLI or agents.
+- `providers.py`: custom OpenAI-compatible Codex providers. Stores names, base URLs, model ids and the environment variable that holds the key.
+- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors (list, add, sign in, on, off, remove), and which connectors a thread leaves off. `reply_cost` prices one reply from its tokens. `mcp_connector` names the connector on an MCP tool call. `--fork` starts a new session from a resumed one.
+- `ci.py`: thread watches, GitHub Actions polling and read-only failure reports.
+- `grok.py`: detects the optional CLI and translates its stream into local thread records.
+- `local.py`: finds and reads chats, search, Markdown export of one thread. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to.
+- `commands.py`: the `/` list for one agent in one folder.
+- `setup.py`: instruction files, skills, subagents and hooks Claude Code and Codex load for one project. Names and paths only.
+- `images.py`: images in chats.
+- `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
+- `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch.
+- `tickets.py`: tickets and resuming.
+- `agents.py`: persistent agents, and the lead each project gets on its own.
+- `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
+- `private.py`: the check for keys, home folder paths and your email before a push.
+- `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
+- `team.py`: agent messages and server.
+- `workspace.py`: members and sharing.
+- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
+- `run.py`: project commands.
+- `web.py`: the app in a browser; allows only listed commands.
+- `__init__.py`: empty package file.
+
+## Rust, `app/src-tauri/src/`
+
+- `main.rs`: window, commands below, background loop.
+- `engine.rs`: uses the person's `gyoza`, else unpacks the engine the app carries (packed by `app/engine.sh`) into `~/.gyoza/engine`.
+- `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
+- `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
+- `images.rs`: twin of `images.py`.
+- `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
+- `tickets.rs`: twin of `tickets.py`, same file and lock.
+- `usage.rs`: tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top. No Python twin.
+
+Change twins together.
+
+## App commands (`main.rs`)
+
+- `engine_open`: get the engine ready, with progress.
+- `gyoza`: run any `gyoza` command.
+- `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
+- `threads_projects`, `threads_live`, `threads_read`.
+- `usage_report`: tokens and cost between two times, for one project or agent, or all.
+- `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
+- `stop`: end one.
+- `voice_start`, `voice_stop`: listen for the message box.
+- `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell.
+- `app_update`: check for or install a new app.
+- `keep_awake`: keep the Mac awake while agents work, or let it sleep.
+
+## `app/web/`
+
+The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. Home's box is `home-page.tsx` with `ask.tsx`. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+
+`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
+
+## `app/ui/app.js`
+
+One file, split by `// ----------` comments. Search for a function name.
+
+| Section comment | Main functions |
+|---|---|
+| (top of file) | `kf`, `tk`, `th`, `json`, `redraw`, `agentState` |
+| Markdown | `md`, `fileLink` |
+| Sidebar | `loadSide`, `loadAgents`, `markLive`, `drawSide`, `drawMe`, `page`, `crumb` |
+| Knowledge factory | `levels`, `drawLevels`, `loadKnowledge`, `curatorPage` |
+| Team | `teamPage` |
+| Connections | `connections` |
+| Connectors | `connectorsPage`, `connectorList` |
+| Agents: every agent | `agentsPage` |
+| Usage | `usageReport`, `usedBy`, `usageHtml`, `usagePage`, `activity` |
+| Agents | `agent`, `newAgent` |
+| Projects and chats | `project`, `lead` |
+| Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
+| Reading a chat | `act`, `row`, `stepsHtml`, `chat`, `threadMatches`, `copyReply` |
+| Home | `home` |
+| Talking to Claude Code or Codex | `fillModels` (model menu, access, Thread loads), `triggerAt`, `matchPath`, `rankItems`, `drawAutocomplete`, `composer`, `stream`, `wire`, `startChat`, `newProject` |
+| Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
+| Run | `showRun` |
+| Empty state | `empty` |
+| Threads | `threadsPage` |
+| Router | `route` |
+| Updates | `checkApp`, `runUpdate`, `switcher` (Cmd+K) |
+| Gyoza agents react | pointer, poke and doze animations |
+
+## Check it
+
+```bash
+uv run pytest -q tests
+cd app/src-tauri && cargo test
+node --check app/ui/app.js
+```
