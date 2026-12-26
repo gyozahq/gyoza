@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { matches, replyMarkdown } from "./src/lib/find.ts"
+import { matches, rank, replyMarkdown } from "./src/lib/find.ts"
 import type { Turn } from "./src/lib/gyoza.ts"
 
 const turn = (request: string, reply: string, tool?: string): Turn => ({
@@ -30,4 +30,8 @@ test("finds text that lives only in a collapsed tool call", () => {
 
 test("copy uses the original reply Markdown", () => {
   assert.equal(replyMarkdown(turn("Hi", "The first file is **README**.")), "The first file is **README**.")
+})
+
+test("typing matches the starts of words, best first", () => {
+  assert.deepEqual(["Codex", "Saved draft", "Draft the page"].map((label) => rank("d", label)), [-1, 1, 0])
 })

@@ -46,6 +46,7 @@ def test_a_thread_is_finished_failed_waiting_or_live(monkeypatch, tmp_path):
         ("failed", 7200, [ask, tool("Bash")]),
         ("waiting", 60, [{**ask, "permissionMode": "plan"}, tool("ExitPlanMode")]),
         ("failed", 60, [ask, {**say("API Error: overloaded"), "error": "server_error"}]),
+        ("waiting", 60, [ask, {**say("You've hit your session limit"), "error": "rate_limit"}]),
         ("done", 60, [ask, say("Done."), ended]),
         ("failed", 60, [ask, {"type": "result", "subtype": "error", "is_error": True}]),
         ("waiting", 60, [ask, say("The top one or the side one?"), ended]),

@@ -102,7 +102,7 @@ function notice(chat: Chat, need: Need) {
   if (!prefs[need] || told.has(`${chat.id}:${chat.time}:${need}`)) return
   if (document.hasFocus() && openId(location.hash.replace(/^#/, "") || "/") === chat.id) return
   told.add(`${chat.id}:${chat.time}:${need}`)
-  const title = need === "waiting" ? "A thread needs an answer" : need === "failed" ? "A thread failed" : "A thread finished"
+  const title = need === "waiting" ? "A thread is waiting" : need === "failed" ? "A thread failed" : "A thread finished"
   void gyoza.notify(title, chatTitle(chat.title), chat.id)
 }
 
