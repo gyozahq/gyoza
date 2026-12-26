@@ -159,15 +159,22 @@ def _dirty(copy: str) -> bool:
     return bool(git._git(copy, "status", "--porcelain")) or git._merging(copy)
 
 
+def _review_context(t: dict) -> str:
+    """Steps for the reviewer, whether reviewing a copy or joined pull requests."""
+    text = ""
+    if t.get("review_answered"):
+        text += f"\n\nVerify the fixes requested by the last review:\n{t['review']}"
+    if t.get("unrun"):
+        text += f"\n\nTry these checks and sort any you still cannot run into person or later:\n{t['unrun']}"
+    return text
+
+
 def _made(t: dict) -> str:
     """What the ticket produced that a reviewer can't read from its copy: its agent's last reply and,
     when no file changed, the project's tickets."""
     said = tickets._last_reply(t) if t["chat"] else ""
     text = f"What its agent said last:\n{said}" if said else ""
-    if t.get("review_answered"):
-        text += f"\n\nVerify the fixes requested by the last review:\n{t['review']}"
-    if t.get("unrun"):
-        text += f"\n\nTry these checks and sort any you still cannot run into person or later:\n{t['unrun']}"
+    text += _review_context(t)
     if _files(t):
         return text
     rows = [f"{x['id']} [{x['status']}] {x['title']}"
@@ -187,7 +194,7 @@ def _try_later(extras: list[str]) -> str:
 
 
 def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None,
-            reviewed_checks: str = "") -> tuple[str, str, str]:
+            reviewed_checks: str = "", *, joined: dict[str, str] | None = None) -> tuple[str, str, str]:
     """How a review went. Only a must check holds the merge; try later checks are added to `extras`.
     A joined review, which has no ticket id, needs separate evidence of the real flow."""
     got = agents.verdict(said, final=True)
@@ -201,9 +208,10 @@ def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None
     if got["ok"] is not True and (notes or not person):
         return "sent back", f"{notes}\n\n{checks}\n\nRan: {ran}", notes
     if person:
-        if tid:
-            note = HELD + " | ".join(x for x in ("; ".join(person), _try_later(extras)) if x)
-            tickets.update(tid, note=note[:600], reviewed_checks=reviewed_checks)
+        note = HELD + " | ".join(x for x in ("; ".join(person), _try_later(extras)) if x)
+        affected = {tid: reviewed_checks} if tid else joined or {}
+        for ticket_id, outstanding in affected.items():
+            tickets.update(ticket_id, note=note[:600], reviewed_checks=outstanding)
         return "waiting", "\n\n".join(x for x in (checks, _try_later(extras), f"Ran: {ran}") if x), ""
     if not tid:
         flow = got.get("flow")

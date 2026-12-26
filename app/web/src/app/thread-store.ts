@@ -204,7 +204,7 @@ async function turn(e: Entry, message: Message) {
   }
   const ok = !!done && done.ok !== false
   change((t) => ({ ...t, ms }))
-  if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
+  if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, access, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
   set(e, { run: "", stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   for (const name of ["projects", "limits", "thread", "tickets", "agents"]) void e.queries?.invalidateQueries({ queryKey: [name] })
   return limited

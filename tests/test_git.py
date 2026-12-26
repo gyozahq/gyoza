@@ -323,9 +323,9 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
         (bins / tool).write_text(f"#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nprintf '%s\\n' \"$@\" > '{tmp_path}/{tool}.args'\ncat <<'END'\n{first}\nEND\n{work}\ncat <<'END'\n{rest}\nEND\nexit {code}\n")
         (bins / tool).chmod(0o755)
 
-    def run(tool, say=""):
+    def run(tool, say="", access="edit"):
         out = io.StringIO()
-        tickets.run("APP-1", tool, out=out, say=say)
+        tickets.run("APP-1", tool, out=out, say=say, access=access)
         t = tickets.all_tickets()[0]
         return [json.loads(x) for x in out.getvalue().splitlines()], t, (tmp_path / f"{tool}.args").read_text()
 
@@ -361,6 +361,10 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     # A successful CLI exit can still leave the ticket waiting for the person.
     def message(text):
         return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+
+    agent("codex", stopped[0], message("Here is the plan."), {"type": "turn.completed"})
+    _, planned, _ = run("codex", access="plan")
+    assert "Use the sample title." in tickets.prompt(planned)
 
     need = "Not done: I could not run the tests because the code does not compile yet.\nChecks not run: Open Settings."
     agent("codex", stopped[0], message(need), {"type": "turn.completed"}, work="echo partial > title.txt")
@@ -400,6 +404,7 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     _, t, _ = run("codex", "Check audio too")
     assert gap in lead._made(t) and "Record audio" in lead._made(t)
     tickets.update("APP-1", review="Use blue", reviewed_checks=t["unrun"])
+    assert not tickets.finish(t, "Checks not run: none", "edit")
     agent("claude", {"type": "system", "subtype": "init", "session_id": "cl"}, {"type": "result", "subtype": "success"})
     _, t, asked = run("claude")
     assert t["status"] == "review" and t["note"] == "" and t["agent"] == "claude"
