@@ -35,6 +35,7 @@ Actions:
   Runs start before the reviews. If a run touches the same files as a ticket you review this turn, add
   "after": "ID" (that ticket) and it starts only once that one has merged.
 - {"do": "extend", "ticket": "ID", "body": "..."}: add to an open ticket's text.
+- {"do": "delete", "ticket": "ID"}: remove a ticket, only when the person's new message asks for it.
 - {"do": "file", "title": "...", "body": "..."}: a new ticket for a real problem you can see in what follows.
   The body says what is wrong, where, and how to prove it fixed.
 Tickets that change the same files clash when merged, and a clash costs a second run. From each ticket's text
@@ -287,6 +288,8 @@ def _merge(t: dict, head: str, said: str, tool: str, model: str, push: bool, rev
         status, ran, notes = verdict(said, copy, t["id"], extras)
     if status != "passed":
         return status, ran, notes
+    if all(x["id"] != t["id"] for x in tickets.all_tickets()):
+        return "waiting", "Not merged: the ticket was deleted.", ""
     result = git.merge_back(copy)
     if result["conflicts"]:
         notes = f"Merging into {result['into']} conflicts in {', '.join(result['conflicts'])}. Merge it in, resolve the conflicts and run the tests."
@@ -360,7 +363,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         agents._write(name, row)
 
     known = {t["id"]: t for t in queue}
-    order = {"extend": 0, "file": 0, "run": 1, "take": 2, "review": 2}  # runs don't wait for a review
+    order = {"delete": 0, "extend": 0, "file": 0, "run": 1, "take": 2, "review": 2}  # runs don't wait for a review
     todo = sorted((a for a in actions if a.get("do") in order), key=lambda a: order[a["do"]])
     under = {a.get("ticket") for a in todo if a["do"] == "review"}
     later, picked, started, took = [], [], set(), False
@@ -408,7 +411,15 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         if t and do in ("review", "run") and t.get("note", "").startswith(HELD) and not said:
             continue  # waits for the person
         try:
-            if do == "take" and not took and not picked:
+            if do == "delete" and said:
+                if t:
+                    tickets.delete(t["id"])
+                    del known[t["id"]]
+                    log(f"Deleted {t['id']}: {t['title']}", "done", "", start)
+                else:
+                    log(f"Delete {a.get('ticket', '')}", "waiting", "Not deleted: it is not in this lead's queue. "
+                        "A teammate's ticket, or one given to someone else, can be deleted in the app.", start)
+            elif do == "take" and not took and not picked:
                 if not cfg.get("push"):
                     log("Take pull requests", "waiting", "Push is off.", start)
                     continue

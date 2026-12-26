@@ -601,10 +601,11 @@ def main(argv: list[str] | None = None) -> int:
         do = {"list": lambda: tk.all_tickets(rest[0] if rest else ""),
               "add": lambda: tk.add(rest[0], rest[1], rest[2] if len(rest) > 2 else ""),
               "set": lambda: tk.update(rest[0], **dict(x.split("=", 1) for x in rest[1:])),
+              "delete": lambda: tk.delete(rest[0]),
               "begin": lambda: tk.begin(rest[0]),
               "end": lambda: tk.end(rest[0], **dict(x.split("=", 1) for x in rest[1:]))}.get(sub)
         if not do:
-            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | go <id> ... [--say=<text>] | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
+            print("gyoza tickets list [folder] [--short] | add <folder> <title> [details] | set <id> key=value ... | delete <id> | share <folder> [off] | sync <folder> | people <folder> | begin <id> | end <id> key=value ... | go <id> ... [--say=<text>] | run <id> claude|codex|grok [--say <text>]", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

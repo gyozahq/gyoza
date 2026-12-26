@@ -31,6 +31,10 @@ stateDiagram-v2
 - A project's lead never starts a ticket a teammate wrote. You read it and press Start.
 - It lives on the remote as `refs/gyoza/tickets`, outside your branches. On a public repo anyone can read it. To delete it: `git push origin :refs/gyoza/tickets`.
 
+## Delete
+
+Open a ticket, press **Delete** and confirm. You can also ask Gyoza's chat or a project's lead to delete it. It leaves every list and can't be brought back. Its threads and its copy of the project stay. A running ticket has to be stopped first. Deleting a shared ticket removes it for everyone at the next sync.
+
 ## Copy
 
 **Start** makes a worktree from the current commit, once. Ignored files listed in the repo's `.worktreeinclude` are copied in, and the project's copy setup command runs if one is set. A project with `uv.lock` gets its packages installed, and a Rust project gets its crates downloaded, since the Edit files sandbox has no network. In a Rust project, a Claude thread in Edit files can also read `~/.rustup` and the `bin`, `registry` and `git` folders of `~/.cargo`.

@@ -69,7 +69,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["team", "send"] and len(args) >= 4)
             or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 4)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
-            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["begin"], ["end"], ["go"], ["share"], ["sync"], ["people"]))
+            or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["share"], ["sync"], ["people"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
             or args in (["recurring", "on"], ["recurring", "off"]) or (args[:2] == ["recurring", "file"] and len(args) == 4)
             or (args[:2] == ["provider", "add"] and len(args) >= 6)

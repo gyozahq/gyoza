@@ -8,6 +8,7 @@ import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { usePeople } from "@/app/tickets/sharing"
 import { STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -75,6 +76,18 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
     },
   })
 
+  const [asking, setAsking] = useState(false)
+  const remove = useMutation({
+    mutationFn: async () => {
+      await queue.current.catch(() => {})
+      await gyoza.deleteTicket(ticket.id)
+    },
+    onSuccess: async () => {
+      onClose()
+      await Promise.all([queries.invalidateQueries({ queryKey: ["tickets"] }), queries.invalidateQueries({ queryKey: ["sync", ticket.project] })])
+    },
+  })
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open) { saveText(); onClose() } }}>
       <DialogContent className="sm:max-w-xl">
@@ -111,12 +124,29 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <p className="text-sm text-destructive">{run.isError ? "Gyoza could not start this ticket. Its project needs to be a git repo." : "Gyoza could not save that change."}</p>
         )}
         <DialogFooter>
+          <Button variant="ghost" className="text-destructive sm:mr-auto" onClick={() => { remove.reset(); setAsking(true) }}>Delete</Button>
           {thread ? (
             <Button onClick={() => { saveText(); navigate(threadPath({ id: thread })) }}>Open thread</Button>
           ) : ticket.status !== "done" && (
             <Button disabled={run.isPending || !title.trim()} onClick={() => run.mutate()}>{run.isPending ? "Starting…" : "Start"}</Button>
           )}
         </DialogFooter>
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this ticket?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {ticket.id} leaves every list{people?.on ? ", for everyone who shares these tickets" : ""}. This can't be undone. Its threads and its copy of the project stay.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {remove.isError && <p className="text-sm text-destructive">{String(remove.error).replace(/^Error: /, "")}</p>}
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" disabled={remove.isPending} onClick={(e) => { e.preventDefault(); remove.mutate() }}>
+                {remove.isPending ? "Deleting…" : "Delete"}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   )
