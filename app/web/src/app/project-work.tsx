@@ -180,23 +180,29 @@ function Plan({ parts }: { parts: Ticket[] }) {
   )
 }
 
+const RECENT = 2 // finished tickets shown before the rest fold away
+
 /** The project's work as it stands, shown under the conversation. */
 export function Work({ folder }: { folder: string }) {
   const tickets = useTicketList(folder).data ?? []
   const lead = useAgents().data?.find((a) => a.project === folder)
   const threadOf = useTicketThread()
+  const [all, setAll] = useState(false)
   const oldest = (a: Ticket, b: Ticket) => a.created - b.created
   const mine = tickets.filter((t) => !t.from).sort(oldest)
   const plan = mine.filter((t) => t.status === "todo" && t.note?.startsWith(PLANNED))
   const live = mine.filter((t) => t.status === "doing" || t.status === "review" || (t.status === "todo" && t.note && !t.note.startsWith(PLANNED)))
-  const done = mine.filter((t) => t.status === "done" && t.copy && Date.now() / 1000 - t.updated < 86400)
+  const done = mine.filter((t) => t.status === "done" && t.copy && Date.now() / 1000 - t.updated < 86400).sort((a, b) => a.updated - b.updated)
   const verdict = (id: string) => {
     const row = lead?.log.findLast((r) => r.kind === "worker" && r.title.startsWith(`Review ${id}:`))
     return row?.kind === "worker" ? row.result : ""
   }
   return (
     <>
-      {done.map((t) => <Done key={t.id} ticket={t} chat={threadOf(t)} />)}
+      {!all && done.length > RECENT && (
+        <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => setAll(true)}>{done.length - RECENT} more finished today</Button>
+      )}
+      {(all ? done : done.slice(-RECENT)).map((t) => <Done key={t.id} ticket={t} chat={threadOf(t)} />)}
       {live.map((t) =>
         t.status === "doing" ? <Running key={t.id} ticket={t} chat={threadOf(t)} />
           : t.status === "review" ? <Review key={t.id} ticket={t} chat={threadOf(t)} verdict={verdict(t.id)} />
