@@ -14,6 +14,7 @@ Prints one JSON event per line while the agent works:
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -451,14 +452,15 @@ def _saved_limits() -> dict:
         return {}
 
 
-def limits() -> dict:
+def limits(now: float | None = None) -> dict:
     """The plans at their limit now, by tool. One without a known reset time stays until a run works again.
     A limit belongs to the account that hit it, so signing in with another one ends it."""
+    now = time.time() if now is None else now
     out = {}
     for tool, v in _saved_limits().items():
-        if v["resets"] and v["resets"] <= time.time():
+        if v["resets"] and v["resets"] <= now:
             continue
-        if (hit := v.pop("account", "")) and (now := _account(tool)) and now != hit:
+        if (hit := v.pop("account", "")) and (account := _account(tool)) and account != hit:
             continue
         out[tool] = v
     return out
@@ -466,13 +468,24 @@ def limits() -> dict:
 
 def _keep_limit(tool: str, ev: dict | None) -> None:
     """Remembers a plan's limit, or forgets it after a run that worked."""
-    d = _saved_limits()
-    if ev or tool in d:
+    if not ev and tool not in _saved_limits():
+        return
+    account = _account(tool) if ev else ""
+    LIMITS.parent.mkdir(parents=True, exist_ok=True)
+    with LIMITS.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = _saved_limits()
         d.pop(tool, None)
         if ev:
-            d[tool] = {"resets": ev["resets"], "text": ev["text"], "account": _account(tool)}
-        LIMITS.parent.mkdir(parents=True, exist_ok=True)
-        LIMITS.write_text(json.dumps(d))
+            d[tool] = {"resets": ev["resets"], "text": ev["text"], "account": account}
+        tmp = LIMITS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d))
+        tmp.replace(LIMITS)
+
+
+def available_tool(want: str, held: dict) -> str:
+    """Prefer the requested plan, then the other plan. Empty when both are limited."""
+    return next((x for x in (want, "codex" if want == "claude" else "claude") if x not in held), "")
 
 
 def _under(ev: dict, parent) -> dict:
@@ -661,6 +674,33 @@ def saved(tool: str, session: str) -> str:
     return f"{tool}:{hits[0]}" if hits else ""
 
 
+def _codex_usage(chat: str, offset: int) -> dict:
+    """Subtract the last count before this run from the final count. Codex repeats totals."""
+    before, total = {}, {}
+    if not chat:
+        return total
+    try:
+        with Path(chat.removeprefix("codex:")).open("rb") as lines:
+            for line in lines:
+                if b'"token_count"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                    p = event.get("payload") or {}
+                    if event.get("type") == "event_msg" and p.get("type") == "token_count":
+                        u = (p.get("info") or {}).get("total_token_usage")
+                        if u:
+                            total = {"in": int(u["input_tokens"]), "cached": int(u.get("cached_input_tokens", 0)),
+                                     "out": int(u["output_tokens"])}
+                            if lines.tell() <= offset:
+                                before = total
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return {k: max(0, v - before.get(k, 0)) for k, v in total.items()}
+
+
 def _add_done(done: dict | None, ev: dict) -> dict:
     """Adds one result to the run. Tokens, time and cost add up, and a failure stays."""
     if done is None:
@@ -766,6 +806,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     reply = ""
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
+    offset = 0
+    if tool == "codex" and resume and (prior := saved(tool, resume)):
+        try:
+            offset = Path(prior.removeprefix("codex:")).stat().st_size
+        except OSError:
+            pass
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report, fork, off, project)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
@@ -836,7 +882,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     done = done or {"t": "done", "ok": code == 0 and not limit and not owner, "tokens": {}, "value_usd": None}
     if tool == "grok":
         done.pop("ms", None)
-    if owner and (code or error):
+    if (owner or tool == "codex") and (code or error):
         done["ok"] = False
     if limit:
         done["ok"] = False
@@ -850,6 +896,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if tool == "codex" and not done["ok"] and not any(done["tokens"].values()):
+        done["tokens"] = _codex_usage(done["chat"], offset)
     if report and (not reply or not done["ok"] or not done["chat"]):
         code, done["ok"] = 1, False
     done["start"], done["without"] = started, without

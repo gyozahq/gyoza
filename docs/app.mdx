@@ -120,7 +120,7 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 ## While open
 
 - **Update** runs `gyoza update`, then installs a newer app. Checked every 6 hours.
-- Without the background job, the app runs agent turns (every minute, when due) and learning (every 15).
+- The app checks for due agent turns at startup and every minute. It runs learning every 15 minutes unless the background job does it.
 - The project list refreshes every 4 seconds while a chat is live, otherwise every 15 seconds. A hidden window does not keep polling.
 
 ## In a browser
@@ -135,7 +135,7 @@ The app is not notarized by Apple yet, so macOS blocks the first open of a downl
 
 ## Learning
 
-Chats, tickets and agents work without it. **Settings › General › Learning** turns it on with your email and a free LangSmith API key; it does what `gyoza setup --nightly` does, including the background job that learns and runs agent turns every 15 minutes with the app closed.
+Chats, tickets and agents work without it. **Settings › General › Learning** turns it on with your email and a free LangSmith API key; it does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed.
 
 ## Connect a plan
 
