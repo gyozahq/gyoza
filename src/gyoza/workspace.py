@@ -8,6 +8,7 @@ from __future__ import annotations
 import getpass
 import json
 import pwd
+import re
 import secrets
 import time
 from pathlib import Path
@@ -109,12 +110,14 @@ def sharing(kind: str, value: str) -> dict:
     return save(ws)
 
 
-def share_chat(chat: str, on: bool, title: str = "") -> dict:
-    """Shares one chat with the workspace, or takes it back."""
+def share_chat(chat: str, to: str, title: str = "") -> dict:
+    """Sets who sees one chat: `org`, `team:<name>`, or `off` for only the person."""
+    if to not in ("org", "off") and not re.fullmatch(r"team:[a-z0-9][a-z0-9-]{0,40}", to):
+        raise SystemExit("A chat can be shared with org or team:<name>, or off.")
     ws = load()
     chats = [c for c in ws.setdefault("shared", {"chats": []})["chats"] if c["id"] != chat]
-    if on:
-        chats.append({"id": chat, "title": title, "by": ws["me"]["name"], "at": int(time.time())})
+    if to != "off":
+        chats.append({"id": chat, "with": to, "title": title, "by": ws["me"]["name"], "at": int(time.time())})
     ws["shared"]["chats"] = chats
     return save(ws)
 

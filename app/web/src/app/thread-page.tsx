@@ -4,6 +4,7 @@ import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
+import { ChatAccess } from "@/app/access"
 import { lookAt } from "@/app/attention"
 import { called } from "@/app/ask-store"
 import { Attachments } from "@/app/attachments"
@@ -338,6 +339,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
       <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1">
         {!isCopy(folder) && <span className="flex h-12 items-center pl-3 text-sm">{own}</span>}
         {top}
+        {!find && saved && chat && !isCopy(folder) && <ChatAccess chat={chat} />}
         {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
         {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}

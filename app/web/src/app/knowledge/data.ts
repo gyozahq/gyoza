@@ -27,11 +27,14 @@ export const useLevels = () => useKept("levels", gyoza.levels)
 export const useLearning = () => useKept("learning", gyoza.learning)
 export const useWaiting = () => useKept("waiting", gyoza.waiting)
 
+/** "product-design" as people read it. */
+export const teamName = (slug: string) => (slug[0]?.toUpperCase() ?? "") + slug.slice(1).replace(/-/g, " ")
+
 /** Where something applies, in plain words. */
 export function whereName(scope: string) {
   const [kind, name = ""] = scope.split(/:(.*)/)
-  if (kind === "org") return "Everyone"
-  if (kind === "team") return `Team ${name}`
+  if (kind === "org") return "Organization"
+  if (kind === "team") return teamName(name)
   if (kind === "project") return name
   if (kind === "person") return "You"
   return name.endsWith("claude-code") ? "Claude Code" : name.endsWith("codex") ? "Codex" : "One agent"

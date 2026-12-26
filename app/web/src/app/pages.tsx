@@ -8,6 +8,7 @@ import { LearningPage } from "@/app/learning-page"
 import { MemoryPage } from "@/app/memory-page"
 import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
+import { TeamPage } from "@/app/team-page"
 import { ThreadsPage } from "@/app/threads-page"
 
 /** Every page but a chat. A pane passes its own address as `at`. */
@@ -20,6 +21,7 @@ export function Pages({ at }: { at?: string }) {
       <Route path="/knowledge" element={<KnowledgePage />} />
       <Route path="/memory" element={<MemoryPage />} />
       <Route path="/learning" element={<LearningPage />} />
+      <Route path="/team/:id" element={<TeamPage />} />
       <Route path="/agents" element={<AgentsPage />} />
       <Route path="/agent/:name" element={<AgentPage />} />
       <Route path="/settings/:section?" element={<SettingsPage />} />

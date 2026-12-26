@@ -14,7 +14,7 @@ import { gyoza } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 export const LEVELS = [
-  { id: "org", name: "Everyone", about: "All people and agents in your workspace", empty: "Share a skill or domain here and everyone's agents follow it.", Icon: Building2Icon },
+  { id: "org", name: "Organization", about: "All your people and their agents", empty: "Share a skill or domain here and everyone's agents follow it.", Icon: Building2Icon },
   { id: "team", name: "Teams", about: "People you work with, and their agents", empty: "Make a team, then share a skill or domain with it.", Icon: UsersIcon },
   { id: "project", name: "Projects", about: "Anyone working in that folder", empty: "Gyoza adds to a project as people work in it.", Icon: FolderIcon },
   { id: "person", name: "You", about: "All your agents, in every project", empty: "Chat as usual and Gyoza fills this in.", Icon: UserIcon },
@@ -23,7 +23,7 @@ export const LEVELS = [
 export type LevelId = (typeof LEVELS)[number]["id"]
 export const levelOf = (scope: string) => scope.split(":")[0] as LevelId
 
-const usePlaces = () => useQuery({ queryKey: ["places"], queryFn: gyoza.places, staleTime: 60_000 })
+export const usePlaces = () => useQuery({ queryKey: ["places"], queryFn: gyoza.places, staleTime: 60_000 })
 
 /** The levels from widest to narrowest, with how much each holds. An agent reads all that apply to it. */
 export function Levels({ counts, value, onChange }: { counts: (id: LevelId) => number; value: string; onChange: (id: LevelId | "") => void }) {
@@ -90,7 +90,7 @@ export function ShareFile({ file }: { file: TreeFile }) {
       <AlertDialog open={!!to} onOpenChange={(open) => { if (!open) close() }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{share.isSuccess ? "Shared" : `Share ${file.name} with ${to === "org" ? "everyone" : whereName(to)}?`}</AlertDialogTitle>
+            <AlertDialogTitle>{share.isSuccess ? "Shared" : `Share ${file.name} with ${to === "org" ? "the organization" : whereName(to)}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {share.isSuccess ? share.data.text.replace(/\b(org|team:[\w-]+)\b/g, whereName)
                 : `A copy goes there, and yours stays. ${place?.yes || place?.nobody ? "You approve for this level, so their agents follow it right away." : "Their agents follow it once someone who approves for that level says yes."}${file.status === "untested" ? " It is still being tried, so read it first." : ""}`}

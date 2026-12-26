@@ -10,7 +10,9 @@ Members, invite links, shared chats and sharing defaults live in `~/.gyoza/works
 Local only. Nothing is sent to anyone, and no code acts on the sharing defaults yet.
 </Note>
 
-Share a chat: `gyoza share chat ID on`. The app has no button for it.
+The sidebar lists the organization and your teams. Each has a page with its people, its knowledge and the chats shared with it.
+
+The button at the top of a chat says who can see it: only you, one of your teams, or the organization. The same from a terminal: `gyoza share chat ID org|team:NAME|off`.
 
 ## Shared knowledge
 
@@ -18,13 +20,13 @@ Knowledge and memory live at five levels. An agent reads every level that applie
 
 | Level | Who reads it |
 | --- | --- |
-| Everyone | All people and agents in the workspace |
+| Organization | All people and agents in the workspace |
 | Teams | Members of the team, and their agents |
 | Projects | Anyone working in that folder |
 | You | All your agents, in every project |
 | One agent | Only Claude Code, or only Codex |
 
-**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or everyone. It goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
+**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or the organization. It goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
 
 The levels live in LangSmith, so teammates need access to the same LangSmith workspace. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`).
 

@@ -79,7 +79,7 @@ export type Waiting = {
 }
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
-export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
+export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
 export type Member = { name: string; where: string; seen?: number; unread?: number }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
@@ -190,6 +190,10 @@ export const gyoza = {
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
+  /** Sets who sees a chat: `org`, `team:<name>`, or `off` for only you. */
+  shareChat: (id: string, to: string, title: string) => run<unknown>("share", "chat", id, to, title),
+  /** Everyone in a team, and which teams each is in. */
+  teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
     return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as

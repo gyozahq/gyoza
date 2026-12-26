@@ -416,8 +416,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(ws.view()))
         elif argv == ["view", "shared"]:
             print(json.dumps(ws.shared()))
-        elif argv[:2] == ["share", "chat"] and len(argv) >= 4 and argv[3] in ("on", "off"):
-            ws.share_chat(argv[2], argv[3] == "on", " ".join(argv[4:]))
+        elif argv[:2] == ["share", "chat"] and len(argv) >= 4:
+            ws.share_chat(argv[2], argv[3], " ".join(argv[4:]))
             print(json.dumps(ws.shared()))
         elif argv[1:2] == ["invite"]:
             print(json.dumps(ws.invite()))
@@ -430,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(ws.view()))
         else:
             print("usage: gyoza workspace invite|rename <name>|me <name>|revoke <code>|remove <member>|sharing <chats|skills|knowledge> <value>;"
-                  " gyoza share chat <id> on|off [title]; gyoza view workspace|shared", file=sys.stderr)
+                  " gyoza share chat <id> org|team:<name>|off [title]; gyoza view workspace|shared", file=sys.stderr)
             return 2
         return 0
     if argv[:2] == ["view", "connectors"]:

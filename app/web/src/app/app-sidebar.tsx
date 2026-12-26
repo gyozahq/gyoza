@@ -1,13 +1,15 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, BrainIcon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SproutIcon, SquarePenIcon, SunIcon } from "lucide-react"
+import { BookOpenIcon, BrainIcon, Building2Icon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SproutIcon, SquarePenIcon, SunIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { DragLink } from "@/app/dock"
+import { AccessIcon, useAccess } from "@/app/access"
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords } from "@/app/attention"
 import { isLoose, projectName, projectPath, recent, threadPath, useProjects } from "@/app/data"
-import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
+import { countWaiting, teamName, useNotNow, useWaiting, whereName } from "@/app/knowledge/data"
+import { NewTeam, usePlaces } from "@/app/knowledge/levels"
 import { Mark, ToolLogo } from "@/app/marks"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
@@ -83,13 +85,17 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
 /** One chat, with the project it belongs to. */
 function ChatItem({ chat, project, openChat }: { chat: Chat; project: string; openChat: string }) {
   const need = needOf(chat, openChat)
+  const access = useAccess()(chat.id)
   return (
     <SidebarMenuItem className="group/thread">
       <SidebarMenuButton isActive={chat.id === openChat} className="h-auto py-1.5 pr-8" render={<DragLink to={threadPath(chat)} />}>
         {isLive(chat) ? <Spinner /> : <ToolLogo tool={chat.tool} />}
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{chatTitle(chat.title)}</span>
-          <span className={cn("truncate text-xs", need ? needClass(need) : "text-muted-foreground")}>{need ? needWords(need) : `${projectName(project)} · ${ago(chat.time)}`}</span>
+          <span className={cn("flex items-center gap-1 text-xs", need ? needClass(need) : "text-muted-foreground")}>
+            {access && <span title={`Shared with ${whereName(access)}`} className="flex shrink-0 items-center gap-1"><AccessIcon to={access} className="size-3!" />{whereName(access)} ·</span>}
+            <span className="truncate">{need ? needWords(need) : access ? projectName(project) : `${projectName(project)} · ${ago(chat.time)}`}</span>
+          </span>
         </span>
       </SidebarMenuButton>
       <ThreadMenu chat={chat} trigger={<button type="button" className="absolute top-3 right-2 text-muted-foreground opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100" aria-label="Chat actions">⋯</button>} />
@@ -106,6 +112,34 @@ function ProjectItem({ project, at, chats }: { project: Project; at: string; cha
       </SidebarMenuButton>
       <Panes project={project.path} chats={chats} />
     </SidebarMenuItem>
+  )
+}
+
+/** The organization and the person's teams in it. */
+function Organization({ at }: { at: string }) {
+  const workspace = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, staleTime: 60_000 })
+  const places = usePlaces().data
+  const [naming, setNaming] = useState(false)
+  return (
+    <Group name="Organization" action={places?.person && (
+      <SidebarGroupAction className="top-2.5" onClick={() => setNaming(true)} aria-label="New team"><PlusIcon /></SidebarGroupAction>
+    )}>
+      <SidebarMenuItem>
+        <SidebarMenuButton isActive={at === "/team/org"} render={<Link to="/team/org" />}>
+          <Building2Icon className="text-muted-foreground" /> <span>{workspace.data?.name ?? "Organization"}</span>
+        </SidebarMenuButton>
+        {!!places?.teams.length && (
+          <SidebarMenuSub>
+            {places.teams.map((t) => (
+              <SidebarMenuSubItem key={t}>
+                <SidebarMenuSubButton isActive={at === `/team/${t}`} render={<Link to={`/team/${t}`} />}><UsersIcon /> <span>{teamName(t)}</span></SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            ))}
+          </SidebarMenuSub>
+        )}
+      </SidebarMenuItem>
+      <NewTeam open={naming} onOpenChange={setNaming} />
+    </Group>
   )
 }
 
@@ -174,6 +208,7 @@ export function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
 
+        <Organization at={at} />
         <Group name="Chats" to="/threads">
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {listed.map((c) => <ChatItem key={c.id} chat={c} project={home.get(c.id)!} openChat={openChat} />)}
