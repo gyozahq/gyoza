@@ -17,8 +17,8 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `git.py`: copies, rewind, merge, pull request status, selected files and blocks, commit history, one file's text, and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch.
 - `tickets.py`: tickets and resuming.
-- `agents.py`: persistent agents.
-- `lead.py`: a project lead's turn.
+- `agents.py`: persistent agents, and the lead each project gets on its own.
+- `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
 - `team.py`: agent messages and server.
 - `workspace.py`: members and sharing.
 - `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
@@ -51,7 +51,7 @@ Change twins together.
 
 ## `app/web/`
 
-The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. Home's box is `home-page.tsx` with `ask.tsx`. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell.
 

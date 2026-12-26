@@ -88,6 +88,19 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
     return d
 
 
+def lead_of(project: str, tool: str = "claude") -> str:
+    """The name of the project's lead, made if it has none. One made this way is marked `auto`:
+    it only works on tickets the person has started."""
+    project = os.path.abspath(Path(project).expanduser())
+    if name := next((c["name"] for c in _all() if c.get("project") == project), ""):
+        return name
+    slug = re.sub(r"[^a-z0-9]+", "-", Path(project).name.lower()).strip("-")[:30] or "project"
+    name = next(n for i in range(1, 100) if not (root() / (n := f"{slug}-lead{'' if i == 1 else i}")).exists())
+    new(name, LEAD_GOAL, 30, "codex" if tool == "codex" else "claude-code", project=project)
+    update(name, auto=True)
+    return name
+
+
 @contextmanager
 def _one_turn(name: str):
     """Holds the agent's turn lock. Gives False when a turn is already running."""

@@ -37,7 +37,7 @@ const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: s
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
-export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, plain, children }: {
+export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, words, children }: {
   placeholder: string
   thread?: string // which thread this box belongs to; other pages are told apart by their address
   tool?: Tool // a thread stays with the agent it started with
@@ -45,7 +45,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   chat?: string // saved chat id, for /rename
   onSend: (m: Message) => void
   onReview?: () => void
-  plain?: boolean // only the words: no files, model or access to pick
+  words?: boolean // words and files only: no model or access to pick
   children?: React.ReactNode
 }) {
   const active = usePaneFocus()
@@ -303,10 +303,10 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         <InputGroupAddon align="block-end" className="flex-wrap gap-1 px-2.5 pb-2.5">
           {children}
           {attach.input}
-          {!plain && <>
           <InputGroupButton size="icon-sm" variant="ghost" onClick={attach.pick} aria-label="Attach files" title="Attach files, or drop or paste them">
             <PaperclipIcon />
           </InputGroupButton>
+          {!words && <>
           <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
               <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />

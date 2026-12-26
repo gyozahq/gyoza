@@ -415,3 +415,33 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
     inside = [r["text"] for r in team.inbox("claude")]
     assert "a message from inside the run" in inside and "What year is it?" not in inside
+
+
+def test_a_goal_in_a_projects_chat_waits_for_go_then_runs_and_merges(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    repo = tmp_path / "site"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "Old idea")
+    tickets.add(str(repo), "Footer")
+    tickets.update("SITE-2", note=f"{lead.PLANNED}waits for your go")
+    name = agents.lead_of(str(repo))
+    assert agents.lead_of(str(repo)) == name
+
+    # Nothing was started, so the lead's turn asks no model and starts nothing.
+    lead.turn(name, lead=lambda *a: pytest.fail("idle"))
+    started = []
+    assert lead.go(["SITE-2"], spawn=lambda *a: started.append(a)) == ["SITE-2: started on Claude"]
+    (Path(tickets.all_tickets()[1]["copy"]) / "footer.txt").write_text("footer\n")
+    tickets.end("SITE-2", True, "claude")
+    plan = '{"note": "go", "actions": [{"do": "run", "ticket": "SITE-1"}, {"do": "review", "ticket": "SITE-2"}]}'
+    lead.turn(name, lead=lambda *a: plan, spawn=lambda *a: started.append(a),
+              reviewer=lambda *a: '{"ok": true, "ran": "cat footer.txt", "notes": ""}')
+    assert started == [("SITE-2", "claude", "")]  # the old ticket was never started by the person
+    assert [t["status"] for t in tickets.all_tickets()] == ["todo", "done"] and (repo / "footer.txt").exists()

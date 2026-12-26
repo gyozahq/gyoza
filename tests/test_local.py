@@ -204,7 +204,9 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
         return hub.Snapshot(None, {})
 
     monkeypatch.setattr(hub.Knowledge, "pull", pull)
+    (tmp_path / "learned.jsonl").write_text(json.dumps({"scope": "org", "item": "goals.md", "evidence": ["abc123"]}) + "\n")
     rows = knowledge.levels([])
+    assert rows[0]["files"][0]["chats"] == ["abc123"]
     assert [r["scope"] for r in rows] == ["org", "person:me", "project:added"]
     assert rows[0]["files"][0]["status"] == "untested"
     assert len(calls) == 7

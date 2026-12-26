@@ -151,17 +151,35 @@ def _folders() -> list[str]:
     return sorted(str(p) for p in folders if p.is_dir() and not any(p.is_relative_to(root) for root in skip))
 
 
+def _sources(scope: str) -> dict[str, list[str]]:
+    """Per file of a level, the chats it was learned from, newest first."""
+    from knowledge_factory.config import HOME
+
+    log = HOME / "learned.jsonl"
+    out: dict[str, list[str]] = {}
+    for line in reversed(log.read_text().splitlines() if log.exists() else []):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("scope") == scope:
+            seen = out.setdefault(d.get("item", ""), [])
+            seen += [c for c in d.get("evidence") or [] if c not in seen]
+    return out
+
+
 def _level(scope, latest, prod, mem):
     from knowledge_factory.views import _about
 
     label = _label(scope)
-    files = []
+    files, sources = [], _sources(scope)
     for path, content in sorted(latest.files.items()):
         if path.startswith("proposals/"):
             continue
         tested = prod is None or prod.files.get(path) == content
         files.append(_file(scope, {"path": path, "status": "production" if tested else "untested",
-                                   "about": "" if prod is None else _about(path, content), "content": content}))
+                                   "about": "" if prod is None else _about(path, content), "content": content,
+                                   "chats": sources.get(path, [])}))
     mem = {"profile": mem.get("profile") or {}, **{k: mem.get(k) or [] for k in ("facts", "episodes", "notes")}}
     raw = json.dumps(mem, indent=1)
     return {"scope": scope, "label": label, "files": files, "memory": mem, "memory_md": memory_md(label, mem),
