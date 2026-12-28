@@ -43,6 +43,21 @@ Pick a project, an agent and 24 hours, 7, 30 or 90 days.
 
 Grok Bot has no token counts. A model with no list price is named and left out of cost.
 
+## Send at reset
+
+When a thread stops at a plan limit, **Send at reset** holds the message, and anything queued after it, until that plan resets. A ticket whose run hit the limit has the same button in its dialog. The reset time is the one the limit message gave. The minute loop (the app's, or `gyoza host`) starts each held item once, as `gyoza chat` or `gyoza tickets run`, and writes its output to `~/.gyoza/later/<id>.log`. An item without a known reset waits until the plan works again. Home lists what waits under **Sends at reset**, each with **Cancel**.
+
+Held items are kept in `~/.gyoza/later.json`. From the command line: `gyoza later list`, `gyoza later add chat tool=claude folder=<path> text=<message> [resume= model= effort= access= attach=]`, `gyoza later add ticket ticket=<id> tool=codex`, `gyoza later cancel <id>`.
+
+## Budgets
+
+A ticket or an agent can have a budget: a ceiling in tokens (input, cache and output together) or in list-price dollars. Nothing has one until you set it, so your own threads are never stopped for what they use.
+
+- **Ticket:** set it in the ticket's dialog. It counts every run on the ticket. A run that would start over it does not start; a running one stops once the reply so far reaches it. The ticket's note says `Your check: Budget reached`, it shows in **Needs you**, and its project's lead leaves it alone. Raising or clearing the budget clears the note.
+- **Agent:** set it in the agent's settings, on the Mac. It counts the agent's calls from when it was first set; raising it keeps that start. Reaching it pauses the agent before its next turn or worker and shows in **Needs you**. A raised budget with room left resumes it.
+
+From the command line: `gyoza budget ticket <id> tokens=200000 usd=5`, `gyoza budget agent <name> tokens=1000000`; no values clears it. `gyoza view budget ticket|agent <name>` shows the budget and what is used.
+
 Below that: weekly chats, problems and tokens from LangSmith. Factory runs also total their tokens at the end of `nightly.log`.
 
 Code: `app/src-tauri/src/usage.rs`, `src/gyoza/usage.py`, `app/web/src/app/settings/usage.tsx`. The token split on each chat turn lives in `src/gyoza/local.py` and `app/src-tauri/src/threads.rs`. Change both together.

@@ -4,6 +4,7 @@ import { useRef, useState } from "react"
 import { useNavigate } from "react-router"
 
 import { threadPath, usePlans } from "@/app/data"
+import { BudgetFields, ticketSpent } from "@/app/budget"
 import { ToolLogo } from "@/app/marks"
 import { Attachments } from "@/app/attachments"
 import { Rows } from "@/app/page"
@@ -78,6 +79,13 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
     },
   })
 
+  // A run the plan's limit stopped can start again on its own once the plan resets.
+  const limited = /: limit reached/.test(ticket.note)
+  const hold = useMutation({
+    mutationFn: () => gyoza.sendAtReset("ticket", { ticket: ticket.id, tool, model: ticket.model }),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["later"] }),
+  })
+
   const [asking, setAsking] = useState(false)
   const remove = useMutation({
     mutationFn: async () => {
@@ -109,6 +117,14 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
         </div>
         <p className="text-sm text-muted-foreground">{modelReason(ticket, tool)}</p>
         {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
+        {limited && ticket.status === "todo" && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" variant="outline" disabled={hold.isPending || hold.isSuccess} onClick={() => hold.mutate()}>Send at reset</Button>
+            {hold.isSuccess && <span className="text-sm text-muted-foreground">Starts on its own when the plan resets.</span>}
+            {hold.isError && <span className="text-sm text-destructive">{String(hold.error).replace(/^Error: /, "")}</span>}
+          </div>
+        )}
+        <BudgetFields key={ticket.id} kind="ticket" who={ticket.id} budget={ticket.budget} spent={ticketSpent(ticket.runs)} disabled={!!ticket.from} />
         {pictures.length > 0 && <Attachments files={pictures} />}
         {threads.length > 0 && (
           <Rows>

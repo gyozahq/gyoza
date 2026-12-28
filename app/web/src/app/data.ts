@@ -51,7 +51,7 @@ export function agentState(a: Agent): { text: string; tone: "busy" | "wait" | "q
   const at = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
   if (a.doing) return { text: a.doing, tone: "busy" }
   if (a.limit * 1000 > Date.now()) return { text: `At its limit until ${at(a.limit)}`, tone: "wait" }
-  if (a.paused) return { text: "Paused", tone: "quiet" }
+  if (a.paused) return a.error?.startsWith("Your check: Budget reached") ? { text: "Budget reached", tone: "wait" } : { text: "Paused", tone: "quiet" }
   if (a.error) return { text: "Last turn failed", tone: "wait" }
   return { text: a.next * 1000 > Date.now() ? `Next turn at ${at(a.next)}` : "Turn is due", tone: "quiet" }
 }

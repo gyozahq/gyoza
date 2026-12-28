@@ -827,6 +827,19 @@ def _live_tokens(calls: dict, model: str, context: int) -> dict:
             "window": window_of(model), "model": model, "by_model": by_model}
 
 
+def _capped(ticket: dict, tokens: dict) -> str:
+    """The budget note once a ticket's earlier runs and this reply so far reach its budget."""
+    from . import budget
+
+    if not ticket.get("budget"):
+        return ""
+    by_model = tokens.get("by_model") or {}
+    usd = sum(reply_cost(m, {"input_tokens": c.get("input", 0), "cache_creation_input_tokens": c.get("cache_write", 0),
+                             "cache_read_input_tokens": c.get("cache_read", 0), "output_tokens": c.get("output", 0)}) or 0
+              for m, c in by_model.items())
+    return budget.over(ticket["budget"], budget.ticket_spent(ticket, {"in": tokens.get("in", 0), "out": tokens.get("out", 0), "usd": usd}))
+
+
 def _sum_tokens(a: dict, b: dict) -> dict:
     """Adds two token splits. Counts add up, and the later event keeps the context and model."""
     out = {}
@@ -927,7 +940,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone.
     `handover` continues that thread on this tool with its summary, and links the two threads to each other."""
-    from . import git, look, tickets
+    from . import budget, git, look, tickets
 
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -968,6 +981,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         env |= _project_env(folder)
     owner = tickets.active(folder) if ticket and git.is_copy(folder) else None
     reply = ""
+    capped = ""
+    if owner and (capped := budget.over(owner.get("budget"), budget.ticket_spent(owner))):
+        tickets.update(owner["id"], note=capped)
+        print(json.dumps({"t": "error", "text": capped}), file=out, flush=True)
+        return 1
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
     offset = 0
@@ -1036,6 +1054,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             print(json.dumps(d), file=out, flush=True)
             if d["t"] == "error":
                 error = d["text"]
+            if d["t"] == "usage" and owner and not capped and (capped := _capped(owner, d.get("tokens") or {})):
+                p.terminate()
             continue
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
@@ -1054,6 +1074,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 live_calls[key] = (call, msg.get("model") or last_model)
                 tokens = _live_tokens(live_calls, last_model, n or last_ctx)
                 print(json.dumps({"t": "usage", "tokens": tokens}, ensure_ascii=False), file=out, flush=True)
+                if owner and not capped and (capped := _capped(owner, tokens)):
+                    p.terminate()
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
@@ -1091,6 +1113,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if interactive:
         code = 0 if done and done["ok"] else 1
     RUNNING.discard(p)
+    if capped:  # the ticket's budget stopped this run; the note asks the person in Needs you
+        code, error = code or 1, capped
+        tickets.update(owner["id"], note=capped)
+        print(json.dumps({"t": "error", "text": capped}), file=out, flush=True)
     if owner and shots:
         try:
             tickets.add_pictures(owner["id"], shots)
@@ -1116,6 +1142,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         _keep_limit(tool, limit, account)
     elif done["ok"]:
         _keep_limit(tool, None, account)
+    if capped:
+        done["ok"] = False
     if owner and done["ok"] and (reason := tickets.finish(owner, reply, access)):
         done["ok"] = False
         tickets.update(owner["id"], note=reason)
@@ -1157,7 +1185,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             pass
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume) and not fork, "ms": done["ms"],
-                                      "failed": not done["ok"], "limit": bool(limit),
+                                      "failed": not done["ok"], "limit": bool(limit), **({"usd": done["value_usd"]} if done.get("value_usd") else {}),
                                       **{k: used.get(k, 0) for k in ("in", "cache_write", "cached", "out")}})
         from . import recurring
 
