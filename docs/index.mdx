@@ -15,7 +15,7 @@ Gyoza runs on your machines and uses your plans. It resells nothing and sends no
 - [Automations](/persistent-agents#automations): agents that run on a schedule, when CI fails or from a webhook.
 - [Devices and push](/devices): use Gyoza from your phone or another computer, with notifications.
 - [Always-on host](/host): keep Gyoza and its agents running on a Linux server or Mac mini.
-- [Vault](/vault): secrets your agents get, kept in the Keychain and replaced before text is saved or sent.
+- [Vault](/vault): secrets your agents get, kept in the Keychain on a Mac and replaced before text is saved or sent.
 - [Teams](/teams-and-sharing): share knowledge and chats through a private git repo.
 - [Learning](/self-improvement): memory that learns from your corrections, tested and approved before it goes live.
 - [Your tools](/your-tools): what Gyoza adds to Claude Code, Codex and Grok Build, and what it leaves alone.
@@ -28,7 +28,7 @@ Paste this into Claude Code or Codex:
 Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
 
-For the Mac app, download the `.dmg` from the latest release (Apple Silicon only for now), [open it](/app#install-and-first-open) and [connect a plan](/app#connect-a-plan). The app is not notarized by Apple yet, so macOS blocks the first open.
+The Mac download is coming. The app is Apple Silicon only for now, and it is not notarized by Apple yet, so macOS blocks the first open. See [install and first open](/app#install-and-first-open).
 
 ## Learning
 
@@ -51,5 +51,5 @@ Build the Mac app: `cd app/web && npm ci`, then `cd ../src-tauri && npx @tauri-a
 ## Check it
 
 ```bash
-uv run gyoza setup --dry-run --email you@example.com --nightly
+uv run gyoza setup --local --dry-run --nightly
 ```

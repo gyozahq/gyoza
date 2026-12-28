@@ -24,7 +24,7 @@ The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token count
 - `tickets.py`: tickets, resuming, and the screenshots kept on each ticket.
 - `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket. A lead loads only the connectors picked for it, on Claude Code and Codex.
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
-- `devices.py`: paired devices, the pairing code and keys, names from the browser's user agent, renaming, Tailscale lookup, the device server, and `mac_only` for commands kept on the Mac, including agent model and settings. `_up` counts the port as running only when Gyoza's device server answers on it.
+- `devices.py`: paired devices, the pairing code and keys, names from the browser's user agent, renaming, Tailscale lookup, the device server with HTTPS on the Tailscale address, push subscriptions, and `mac_only` for commands kept on the Mac, including agent model and settings. `_up` counts the port as running only when Gyoza's device server answers on it.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
 - `private.py`: the check for keys, vault values, home folder paths and your email before a push.
 - `vault.py`: secrets per project in the macOS Keychain, or a 0600 file without one. `env` gives them to agent runs, `redact` and `redact_file` replace them with `[NAME]` before text is saved or sent.
@@ -35,7 +35,6 @@ The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token count
 - `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers, turning learning on and off, and sharing a skill or domain (saying to turn on learning first when it is off).
 - `run.py`: project commands.
 - `web.py`: the app in a browser; serves `app/web/dist` or a plain page with the build command when the screens are missing, allows only listed commands, caps request size (small before a device pairs), and receives per-agent webhooks at `/hook/TOKEN`. Its device server also takes a device's push subscription.
-- `devices.py`: paired phones and computers, their keys and push subscriptions, the device server, and HTTPS on the Tailscale address with the Mac's own certificate.
 - `push.py`: Web Push with VAPID keys, RFC 8291 payloads, and the needs list, including waiting permission prompts, and sends each new item once to every device that allowed notifications. A permission prompt's notice links to its card (`/needs?prompt=TOKEN`) and carries its folder, token and id for the Allow and Deny buttons.
 - `__init__.py`: empty package file.
 

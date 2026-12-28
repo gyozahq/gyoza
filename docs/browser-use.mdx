@@ -6,7 +6,7 @@ A Claude thread can open pages in your Chrome, read them, click and type. It fol
 
 ## Use
 
-- **Model menu → Browser:** **As in Claude** (default), **On** or **Off**. Kept per thread.
+- On a Claude thread, open **More options** (the sliders button under the message box) and pick under **Browser**: **As in Claude** (default), **On** or **Off**. Kept per thread.
 - As in Claude passes neither `--chrome` nor `--no-chrome`, so Claude's own setting decides. On shows a **Browser on** chip and Off shows **Browser off**.
 - Actions show as steps, with screenshots when Claude takes them.
 - The stop button ends the run. What was done in the browser stays done.
@@ -35,4 +35,4 @@ Browser connectors you added to an agent yourself are not affected by the switch
 
 ## Code
 
-`chat.py` (`command`); `live.py` (`exchange`, `pending`); `composer.tsx` (the model menu's browser choice); `thread-store.ts` (`readBrowser`).
+`chat.py` (`command`); `live.py` (`exchange`, `pending`); `composer.tsx` (the Browser choice under More options); `thread-store.ts` (`readBrowser`).
