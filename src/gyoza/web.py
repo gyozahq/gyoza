@@ -31,6 +31,7 @@ h1 { font-size: 24px; margin: 0 } p { margin: 0; opacity: .7 } pre { font: 14px 
 # Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
   window.__GYOZA_PAIRED__ = __PAIRED__;
+  window.__GYOZA_HOST_SIGNIN__ = __HOST_SIGNIN__;
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
@@ -165,7 +166,7 @@ def gyoza(args: list[str], **kw) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-m", "gyoza.cli", *args], **kw)
 
 
-def handler(known, host_ok, device: bool = False):
+def handler(known, host_ok, device: bool = False, host_signin: bool = False):
     """`known` says whether a key may use this server. A `device` is a paired phone or computer: it cannot do
     what is kept for the Mac, and an answer goes on when its screen locks."""
     from . import devices
@@ -197,7 +198,7 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
-                shim = SHIM.replace("__PAIRED__", "true" if device else "false")
+                shim = SHIM.replace("__PAIRED__", "true" if device else "false").replace("__HOST_SIGNIN__", "true" if host_signin else "false")
                 body = body.replace(b"<head>", b"<head>" + shim.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
@@ -270,8 +271,10 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
                 return self.stream(args[0], ["chat", *args[1:]])
-            if self.path == "/connect" and not device and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
-                return self.stream(args[0], ["connect", *args[1:]])
+            if (self.path == "/connect" and isinstance(args, list) and len(args) == 3
+                    and all(isinstance(a, str) for a in args)
+                    and (not device or (host_signin and args[1:] in (["codex", "login"], ["grok", "login"])))):
+                return self.stream(args[0], ["connect", *args[1:], *(["--remote"] if device else [])])
             if self.path == "/reply" and isinstance(args, list) and len(args) == 2 and isinstance(args[0], str) and isinstance(args[1], dict):
                 p = RUNNING.get(args[0])
                 if p and p.stdin:

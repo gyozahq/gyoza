@@ -48,7 +48,10 @@ gyoza devices remove ID
 gyoza accounts add claude|codex NAME             # opens the tool's own sign-in
 gyoza accounts use claude|codex NAME             # every new run uses this account
 gyoza accounts remove claude|codex NAME
+gyoza connect claude|codex|grok install|login|key  # the tool's own installer, sign-in or API key on stdin
 ```
+
+`gyoza connect` prints each output line as an event, and for a sign-in also a `signin` event with the address and, when the tool shows one, the one-time code. `--remote` picks the one-time-code login for Codex, for a browser on another computer.
 
 The first account is called `main`. Added ones live in `~/.gyoza/accounts/`. Gyoza never switches accounts by itself.
 

@@ -488,7 +488,7 @@ def models() -> list[dict]:
     except json.JSONDecodeError:
         ms = []
     extra = providers.codex_models() if here("codex") else []
-    signed = "Logged in" in status
+    signed = "Logged in" in status or "API key configured" in status
     listed = [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
                "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms]
     out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": signed,

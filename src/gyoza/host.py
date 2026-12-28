@@ -203,9 +203,11 @@ def loop(stop: threading.Event, once: bool = False, interval: float = INTERVAL) 
 
 def start_server(port: int | None = None):
     """The device server on the usual port, or the one given."""
-    from . import devices
+    from . import devices, web
 
-    return devices.make_server(devices.PORT if port is None else port)
+    server = devices.make_server(devices.PORT if port is None else port)
+    server.RequestHandlerClass = web.handler(devices.known, web.local_network(server.server_port), device=True, host_signin=True)
+    return server
 
 
 def _start_tls(stop: threading.Event, extra: list) -> None:
@@ -221,6 +223,9 @@ def _start_tls(stop: threading.Event, extra: list) -> None:
             if not getattr(devices, "TLS_ON", False):
                 made = make(devices.known)
                 if made is not None:
+                    from . import web
+
+                    made.RequestHandlerClass = web.handler(devices.known, web.local_network(devices.TLS_PORT), device=True, host_signin=True)
                     devices.TLS_ON = True
                     extra.append(made)
                     threading.Thread(target=made.serve_forever, daemon=True).start()

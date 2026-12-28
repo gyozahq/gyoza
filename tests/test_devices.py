@@ -148,6 +148,7 @@ def test_host_runs_one_dispatch_and_serves_a_paired_device_headless(tmp_path, mo
         assert url.startswith(f"http://127.0.0.1:{port}/pair#")
         page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
         assert "host screens" in page
+        assert "window.__GYOZA_HOST_SIGNIN__ = true" in page
         pair = urllib.request.Request(
             f"http://127.0.0.1:{port}/pair", json.dumps([url.split("#", 1)[1], "iPhone"]).encode(),
             {"X-Gyoza-Token": "pair", "Host": f"127.0.0.1:{port}", "Content-Type": "application/json"})
