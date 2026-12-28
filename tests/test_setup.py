@@ -42,6 +42,19 @@ def test_setup_schedules_watch_and_agent_turns_independently(monkeypatch, tmp_pa
     assert "claude plugin install x (failed: no git)" in capsys.readouterr().out
     assert (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists()
 
+    # Turning learning off removes its settings and the jobs that learn; agent checks stay.
+    (tmp_path / "kf.toml").write_text('[env]\nKF_PERSON = "ana"\nKF_STORE = "local"\n')
+    nightly = tmp_path / "Library/LaunchAgents/com.knowledge-factory.nightly.plist"
+    nightly.write_text("nightly")
+    calls.clear()
+    assert web.allowed(["learning", "off"]) and cli.main(["learning", "off"]) == 0
+    assert "Learning is off." in capsys.readouterr().out
+    saved = (tmp_path / "kf.toml").read_text()
+    assert "KF_PERSON" not in saved and 'KF_STORE = "local"' in saved
+    assert not (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists() and not nightly.exists()
+    assert (tmp_path / "Library/LaunchAgents/dev.gyoza.agents.plist").exists()
+    assert ["launchctl", "unload", str(nightly)] in calls
+
 
 def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(tmp_path, monkeypatch):
     import tomllib

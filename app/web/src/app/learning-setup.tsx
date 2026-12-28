@@ -8,7 +8,22 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 
-export const useLearningOn = () => useQuery({ queryKey: ["learning-on"], queryFn: gyoza.learningState })
+export const useLearningOn = (enabled = true) => useQuery({ queryKey: ["learning-on"], queryFn: gyoza.learningState, enabled })
+
+/** Turns learning on with the defaults, or stops its scheduled runs. */
+export function useLearningToggle(enabled = true) {
+  const queries = useQueryClient()
+  const state = useLearningOn(enabled)
+  const turn = useMutation({
+    mutationFn: async (on: boolean) => {
+      if (on) return await gyoza.turnOnLearning()
+      await gyoza.turnOffLearning()
+      return []
+    },
+    onSuccess: () => void queries.invalidateQueries(),
+  })
+  return { state, on: !!state.data?.on, turn }
+}
 
 /** One button to start, and LangSmith for people who want it. */
 function TurnOn() {
@@ -51,11 +66,17 @@ export function LearningOff() {
 }
 
 export function LearningSettings() {
-  const state = useLearningOn()
+  const { state, turn } = useLearningToggle()
   if (!state.data) return null
   return (
     <Section title="Learning">
-      {state.data.on ? <p className="text-sm text-muted-foreground">Learning is on. What Gyoza learns is kept {state.data.local ? "on this Mac" : "in your LangSmith account"}.</p> : <TurnOn />}
+      {state.data.on ? (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-muted-foreground">Learning is on. What Gyoza learns is kept {state.data.local ? "on this Mac" : "in your LangSmith account"}.</p>
+          <Button size="sm" variant="outline" disabled={turn.isPending} onClick={() => turn.mutate(false)}>{turn.isPending && <Spinner />} Turn off learning</Button>
+          {turn.isError && <p role="alert" className="text-sm text-destructive">{String(turn.error).replace(/^Error: /, "")}</p>}
+        </div>
+      ) : <TurnOn />}
     </Section>
   )
 }

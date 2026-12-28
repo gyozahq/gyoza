@@ -12,7 +12,9 @@ Code, in `app/web/src/`: React, TypeScript, Tailwind and shadcn/ui. The screens 
 - **Projects**, each with its latest chats inside.
 - **Settings**, light or dark, updates.
 
-Keys: `⌘/` lists every shortcut, `⌘N` new thread, `⌘K` jump to any page, project or thread (3+ letters search inside chats), `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
+Keys: `⌘/` lists every shortcut, `⌘N` new chat, `⌘K` opens Search, `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
+
+Search runs every action, not only pages and threads. Type to start a new chat or a new agent (also from a template), add a project, pair a phone on the Mac, open Needs you or a settings tab, open or watch the current thread's pull request, hand the thread to another tool, start or stop learning, or switch light and dark. A row shows its keys when it has them. On a paired phone, actions that only run on the Mac are hidden. Typing 3 or more letters also searches inside chats.
 
 ## Split the screen
 
@@ -132,7 +134,7 @@ The app is not notarized by Apple yet, so macOS blocks the first open of a downl
 
 ## Learning
 
-Chats, tickets and agents work without it. **Turn on learning** on Memory, Knowledge or Learning turns it on. What it learns stays on this Mac, or in your LangSmith account if you give a key. It does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed.
+Chats, tickets and agents work without it. **Turn on learning** on Memory, Knowledge or Learning turns it on. What it learns stays on this Mac, or in your LangSmith account if you give a key. It does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed. **Turn off learning** in Settings › General, or **Stop learning** in Search, stops the jobs that learn and removes the learning settings. What was already learned stays.
 
 ## Connect a plan
 

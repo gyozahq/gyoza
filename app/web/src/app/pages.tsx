@@ -14,23 +14,30 @@ import { SharedPage } from "@/app/shared-page"
 import { TeamPage } from "@/app/team-page"
 import { ThreadsPage } from "@/app/threads-page"
 
+const ROUTES = [
+  ["/", HomePage],
+  ["/project/:path", ProjectPage],
+  ["/threads", ThreadsPage],
+  ["/knowledge", KnowledgePage],
+  ["/memory", MemoryPage],
+  ["/needs", NeedsPage],
+  ["/learning", LearningPage],
+  ["/personal/:name", PersonalPage],
+  ["/shared/:id", SharedPage],
+  ["/team/:id", TeamPage],
+  ["/agents", AgentsPage],
+  ["/agent/:name", AgentPage],
+  ["/settings/:section?", SettingsPage],
+] as const
+
+/** The app's page paths, so Search offers only pages the router has. */
+export const PAGE_PATHS = ROUTES.map(([path]) => path)
+
 /** Every page but a chat. A pane passes its own address as `at`. */
 export function Pages({ at }: { at?: string }) {
   return (
     <Routes location={at}>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/project/:path" element={<ProjectPage />} />
-      <Route path="/threads" element={<ThreadsPage />} />
-      <Route path="/knowledge" element={<KnowledgePage />} />
-      <Route path="/memory" element={<MemoryPage />} />
-      <Route path="/needs" element={<NeedsPage />} />
-      <Route path="/learning" element={<LearningPage />} />
-      <Route path="/personal/:name" element={<PersonalPage />} />
-      <Route path="/shared/:id" element={<SharedPage />} />
-      <Route path="/team/:id" element={<TeamPage />} />
-      <Route path="/agents" element={<AgentsPage />} />
-      <Route path="/agent/:name" element={<AgentPage />} />
-      <Route path="/settings/:section?" element={<SettingsPage />} />
+      {ROUTES.map(([path, Page]) => <Route key={path} path={path} element={<Page />} />)}
       <Route path="*" element={<HomePage />} />
     </Routes>
   )

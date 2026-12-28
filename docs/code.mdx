@@ -26,7 +26,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server; a cloud agent the person links also reads their coding threads and tickets unless turned off.
 - `workspace.py`: members and sharing.
-- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers.
+- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers, turning learning on and off.
 - `run.py`: project commands.
 - `web.py`: the app in a browser; allows only listed commands, and receives per-agent webhooks at `/hook/TOKEN`.
 - `__init__.py`: empty package file.
@@ -61,7 +61,7 @@ Change twins together.
 
 ## `app/web/`
 
-The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request watch switch, file diffs, the plain-text file editor, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. `thread-store.ts` holds live replies and pending requests. `prompts.tsx` presents them in threads, project chats and running tickets. Home's box is `home-page.tsx` with `ask.tsx`. The Needs you list is `needs.tsx`, in full on `needs-page.tsx`; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request status and watch in `src/app/pull.ts`, file diffs, the plain-text file editor, block selection and inline findings in `src/app/diff.tsx`. `src/app/search.tsx` is the ⌘K search; `src/app/palette.ts` lists its actions, pages and settings tabs and filters them for the words typed and for a paired phone. `src/app/slash.tsx` is the `/` list in the message box. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size); `src/lib/theme.ts` sets and switches light and dark. A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. `thread-store.ts` holds live replies and pending requests, and finds the thread in the focused pane. `prompts.tsx` presents them in threads, project chats and running tickets. Home's box is `home-page.tsx` with `ask.tsx`. The Needs you list is `needs.tsx`, in full on `needs-page.tsx`; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
 

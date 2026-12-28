@@ -5,6 +5,7 @@ import {
 } from "lucide-react"
 import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 
+import { usePrWatch, usePullStatus } from "@/app/pull"
 import { threadKey, useThreadState } from "@/app/thread-store"
 import { WebLink } from "@/app/web-link"
 import { Diff, Editor, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
@@ -310,18 +311,12 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
 
 function PullStatus({ thread, folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { thread: string; branch: string }) {
   const queries = useQueryClient()
-  const { data, error } = useQuery({
-    queryKey: ["pull", folder, branch], queryFn: () => gyoza.pullStatus(folder), refetchInterval: 60000, retry: false,
-  })
-  const watch = useQuery({
-    queryKey: ["pr-watch", thread], queryFn: () => gyoza.prWatch(thread), refetchInterval: 60000, retry: false,
-  })
+  const { data, error } = usePullStatus(folder, branch)
+  const watch = usePrWatch(thread)
   const [problem, setProblem] = useState("")
   const turn = (on: boolean) => {
     setProblem("")
-    gyoza.prWatch(thread, on)
-      .then(() => void queries.invalidateQueries({ queryKey: ["pr-watch", thread] }))
-      .catch((e) => setProblem(sentence(e)))
+    void watch.turn(on).catch((e) => setProblem(sentence(e)))
   }
   // The minute refresh also checks the watch: new failures and comments go to the thread's agent.
   useEffect(() => {
