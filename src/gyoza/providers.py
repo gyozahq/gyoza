@@ -122,13 +122,17 @@ def codex_models() -> list[dict]:
 
 
 def with_key(env: dict, model: str) -> dict:
-    """Copies the provider's key from the login shell when the app did not inherit it."""
+    """Fills in the provider's key when the app did not inherit it: from the vault, else from the login shell."""
+    from . import vault
+
     found = resolve(model)
     if not found:
         return env
     name = found[0]["env_key"]
     if env.get(name) or not ENV.match(name):
         return env
+    if kept := vault.get(name):
+        return {**env, name: kept}
     shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
     try:
         value = subprocess.run([shell, "-lc", f'printf %s "${{{name}}}"'],

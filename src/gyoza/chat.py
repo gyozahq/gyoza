@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, jail, live, mainchat, providers
+from . import accounts, ask, grok, images, jail, live, mainchat, providers, vault
 from .local import handover as handover_text, hook_lines, split_setup, trim, update_mark
 
 SHORT = 600  # characters of an error message shown live
@@ -296,6 +296,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     interactive = interactive or access == "ask"
     if not interactive:
         text = _prompt(text, attach)
+    if text.startswith("-"):  # a message is never read as one of the tool's options
+        text = " " + text
     if tool == "grok":
         if access == "ask":
             raise ValueError("Ask first requires Claude Code or Codex")
@@ -320,7 +322,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
-        codex_box = "read-only" if asked else codex_box
+        codex_box = "read-only" if asked or report else codex_box
         if interactive:
             head = ["codex", "app-server", "--enable", "default_mode_request_user_input"]
             if asked:
@@ -839,7 +841,7 @@ def _records(lines):
         try:
             record = json.loads(line)
             if isinstance(record, dict):
-                yield record
+                yield vault.redact(record)  # what the agent says never carries a vault value
         except json.JSONDecodeError:
             continue
 
@@ -889,7 +891,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if tool == "grok" or asked or report:
         off = []
     account = accounts.current(tool)
-    env = _env()
+    env = _env() | ({} if locked else vault.env(folder))  # a locked run gets no vault value but Claude's token
     if tool in accounts.TOOLS:  # the account this run's limit is filed under
         env = accounts.use(env, {tool: account})
     if tool == "claude" and reviewer:
@@ -938,7 +940,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     if locked:
-        cmd = jail.wrap(tool, cmd, folder, env)
+        cmd, env = jail.prepare(tool, cmd, env)
+        cmd = jail.wrap(tool, cmd, folder, env) if isinstance(cmd, list) else cmd
         if isinstance(cmd, str):
             print(json.dumps({"t": "error", "text": cmd}), file=out, flush=True)
             return 1
@@ -1031,6 +1034,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if done["chat"]:
+        vault.redact_file(done["chat"].partition(":")[2])
     if handover and done["ok"] and done["chat"]:
         update_mark(handover, {"handed_to": done["chat"]})
         update_mark(done["chat"], {"handed_from": handover})

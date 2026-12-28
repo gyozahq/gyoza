@@ -253,6 +253,10 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         with pytest.raises(SystemExit, match="own working tree"):
             git.write_file(str(folder), path, "bad\n")
     assert outside.read_text() == "keep\n"
+    with monkeypatch.context() as m:  # a home folder kept in git, such as one for shell settings, is not a project
+        m.setattr(Path, "home", lambda: repo)
+        with pytest.raises(SystemExit, match="own working tree"):
+            git.write_file(str(repo), "a.txt", "bad\n")
     (repo / "escape").unlink()
     (repo / "linkdir").unlink()
 

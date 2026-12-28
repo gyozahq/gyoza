@@ -93,7 +93,7 @@ gyoza tickets run ID claude|codex    # --access --model --say --without
 
 ```bash
 gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR
-gyoza agent new NAME --project DIR   # that project's lead: --runs N --push on|off
+gyoza agent new NAME --project DIR   # attach to a project: one is its lead, others are automations; --runs N --push on|off
 gyoza agent set NAME                 # --runs N --push on|off --on ci|webhook|daily --at HH:MM --action turn|ticket --off ci|webhook|daily|all
 gyoza agent pause|resume NAME
 gyoza agent turn [NAME]              # without a name, run due agents in parallel
@@ -164,6 +164,9 @@ For `git selected`, use the version from `view changes` and a JSON object mappin
 gyoza view providers
 gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]
 gyoza provider remove NAME
+gyoza vault list [FOLDER]
+gyoza vault set NAME [--project FOLDER] < value
+gyoza vault remove NAME [--project FOLDER]
 ```
 
 `ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.

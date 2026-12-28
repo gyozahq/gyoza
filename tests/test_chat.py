@@ -490,3 +490,79 @@ def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_pa
     mainchat.wake(now)
     assert sent == [("claude", "/work", "run the tests", session)]
     assert next(w["next"] for w in mainchat.wakes() if w["id"] == "wake-1") == 1000 + 4 * 86400
+
+
+def test_vault_values_reach_a_run_and_never_the_saved_text(tmp_path, monkeypatch, capsys):
+    from knowledge_factory import importer
+
+    from gyoza import cli, devices, private, vault, web
+
+    bins = _ticket(tmp_path, monkeypatch)
+    repo, store, root = tmp_path / "app", tmp_path / "keychain", tmp_path / "projects"
+    store.mkdir()
+    # A stand-in Keychain: one file per account, named by its checksum.
+    (bins / "security").write_text(f"""#!/bin/sh
+cmd=$1; shift
+while [ $# -gt 0 ]; do
+  case $1 in -s) [ "$2" = gyoza-vault ] || exit 3; shift;; -a) acct=$2; shift;; -w) [ $# -gt 1 ] && pw=$2 && shift;; esac
+  shift
+done
+f="{store}/$(printf %s "$acct" | cksum | cut -d' ' -f1)"
+case $cmd in
+  add-generic-password) printf %s "$pw" > "$f";;
+  find-generic-password) [ -f "$f" ] || exit 44; cat "$f"; echo;;
+  delete-generic-password) rm "$f";;
+esac
+""")
+    (bins / "security").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bins}:{os.environ['PATH']}")
+    monkeypatch.setattr(vault, "FILE", tmp_path / "vault.json")
+    monkeypatch.setattr(importer, "ROOT", root)
+    url, token = "postgres://tester:hunter22@db.example/test", "shared-token-123456"
+    monkeypatch.setattr("sys.stdin", io.StringIO(url + "\n"))
+    assert cli.main(["vault", "set", "TEST_DATABASE_URL", "--project", str(repo)]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO(token))
+    assert cli.main(["vault", "set", "SHARED_TOKEN"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["kept"] == "keychain"
+    assert url not in vault.FILE.read_text() and token not in vault.FILE.read_text()
+    assert oct(vault.FILE.stat().st_mode & 0o777) == "0o600"
+
+    # The list holds names and scopes, never values; the Mac keeps changes to itself.
+    assert cli.main(["vault", "list", str(repo)]) == 0
+    listed = capsys.readouterr().out
+    assert url not in listed and token not in listed
+    assert json.loads(listed)["names"] == [{"name": "SHARED_TOKEN", "scope": "all"},
+                                           {"name": "TEST_DATABASE_URL", "scope": str(repo.resolve())}]
+    assert web.allowed(["vault", "list"]) and not web.allowed(["vault", "set", "X"])
+    assert devices.mac_only(["vault", "set", "X"]) and devices.mac_only(["vault", "remove", "X"])
+    assert not devices.mac_only(["vault", "list"])
+
+    # A ticket run in the project's copy gets both values, and nothing it saves keeps them.
+    (bins / "claude").write_text(f"""#!/bin/sh
+echo "$TEST_DATABASE_URL $SHARED_TOKEN" > "$0.env"
+mkdir -p '{root}/-app'
+echo '{{"type":"user","message":{{"content":"connect to '$TEST_DATABASE_URL'"}}}}' > '{root}/-app/cl.jsonl'
+echo '{{"type":"system","subtype":"init","session_id":"cl"}}'
+echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Used '$TEST_DATABASE_URL'"}}]}}}}'
+echo '{{"type":"result","subtype":"success","duration_ms":1,"usage":{{"input_tokens":1,"output_tokens":1}}}}'
+""")
+    (bins / "claude").chmod(0o755)
+    out = io.StringIO()
+    tickets.run("APP-1", "claude", out=out)
+    assert (bins / "claude.env").read_text().split() == [url, token]
+    assert url not in out.getvalue() and "Used [TEST_DATABASE_URL]" in out.getvalue()
+    saved = (root / "-app/cl.jsonl").read_text()
+    assert url not in saved and "[TEST_DATABASE_URL]" in saved
+    assert url not in tickets.FILE.read_text()
+    assert vault.redact({"note": f"failed on {url}"}) == {"note": "failed on [TEST_DATABASE_URL]"}
+
+    # A commit holding a value is flagged before a push.
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    (repo / "settings.py").write_text(f"DATABASE = {url!r}\n")
+    for args in (["add", "settings.py"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "settings"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    assert any("vault value TEST_DATABASE_URL" in hit for hit in private.found(repo, base=base))
+
+    assert cli.main(["vault", "remove", "TEST_DATABASE_URL", "--project", str(repo)]) == 0
+    assert json.loads(capsys.readouterr().out) == [{"name": "SHARED_TOKEN", "scope": "all"}]
+    assert vault.env(str(repo)) == {"SHARED_TOKEN": token} and len(list(store.iterdir())) == 1

@@ -4,6 +4,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router"
 
 import { AgentSetup } from "@/app/agent-setup"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
+import { Automations } from "@/app/automations"
 import { Composer } from "@/app/composer"
 import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@/app/data"
 import { AgentMark } from "@/app/marks"
@@ -52,7 +53,7 @@ function CopySetup({ folder }: { folder: string }) {
 /** How the to-do list gets worked: pause it, and whether merged work is pushed. */
 function Running({ folder }: { folder: string }) {
   const queries = useQueryClient()
-  const lead = useAgents().data?.find((a) => a.project === folder)
+  const lead = useAgents().data?.find((a) => a.project === folder && a.lead)
   const act = useMutation({
     mutationFn: (what: () => Promise<unknown>) => what(),
     onSettled: () => queries.invalidateQueries({ queryKey: ["agents"] }),
@@ -108,7 +109,7 @@ function Scheduled() {
   )
 }
 
-const TABS = [["chats", "Chats"], ["todo", "To-do"], ["scheduled", "Scheduled"]] as const
+const TABS = [["chats", "Chats"], ["todo", "To-do"], ["automations", "Automations"], ["scheduled", "Scheduled"]] as const
 
 export function ProjectPage() {
   const path = decodeURIComponent(useParams().path!)
@@ -131,7 +132,7 @@ export function ProjectPage() {
         <TabsList>{TABS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
       </Tabs>
       <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
-          <div className={cn("mx-auto flex w-full flex-col gap-8 pt-8 pb-12", tab === "todo" ? "max-w-6xl" : "max-w-2xl")}>
+          <div className={cn("mx-auto flex w-full flex-col gap-8 pt-8 pb-12", tab === "todo" ? "max-w-6xl" : tab === "automations" ? "max-w-3xl" : "max-w-2xl")}>
             {tab === "chats" && (
               <>
                 <Composer placeholder={`Start a chat in ${name}`} folder={path} onSend={(m) => start(path, m)} />
@@ -154,6 +155,7 @@ export function ProjectPage() {
                 <AgentSetup key={`agents:${path}`} folder={path} />
               </>
             )}
+            {tab === "automations" && <Automations key={`automations:${path}`} folder={path} />}
             {tab === "scheduled" && <Scheduled />}
           </div>
         </div>

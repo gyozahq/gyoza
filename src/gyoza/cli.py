@@ -68,7 +68,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
-    p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
+    p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
@@ -552,6 +552,28 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(providers.listed()))
             return 0
         print("usage: gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]; gyoza provider remove NAME", file=sys.stderr)
+        return 2
+    if argv[:1] == ["vault"]:
+        from . import vault
+
+        names, project = argv[2:], ""
+        if "--project" in names[:-1]:
+            at = names.index("--project")
+            project = names[at + 1]
+            del names[at:at + 2]
+        if argv[1:2] == ["list"] and len(names) <= 1:
+            print(json.dumps({"keychain": vault.keychain(), "names": vault.names(names[0] if names else "")}))
+            return 0
+        if argv[1:2] == ["set"] and len(names) == 1:
+            print(json.dumps(vault.set_(names[0], sys.stdin.read(), project)))
+            if not vault.keychain():
+                print(f"No Keychain on this computer, so the value is in {vault.FILE}, readable only by you.", file=sys.stderr)
+            return 0
+        if argv[1:2] == ["remove"] and len(names) == 1:
+            print(json.dumps(vault.remove(names[0], project)))
+            return 0
+        print("usage: gyoza vault list [FOLDER]; gyoza vault set NAME [--project FOLDER] < value; "
+              "gyoza vault remove NAME [--project FOLDER]", file=sys.stderr)
         return 2
     if argv[:2] == ["view", "limits"]:
         from . import chat

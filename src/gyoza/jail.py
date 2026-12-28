@@ -1,6 +1,6 @@
 """Locks a run started by a cloud agent's message to its own folder, with the operating system's sandbox:
 sandbox-exec on macOS, bubblewrap on Linux. The run reads its folder, the tool's install and config,
-and system files; it writes only its folder, temp and the tool's own state. Nothing else in home."""
+and system files; it writes only temp and the tool's own state. Nothing else in home, not even its folder."""
 
 from __future__ import annotations
 
@@ -10,12 +10,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import accounts
+from . import accounts, vault
 
 CONFIG = {"claude": (".claude", ".claude.json"), "codex": (".codex",)}
 # Settings, hooks and instructions inside the tool's folder stay read only, so a run cannot change later runs.
 FIXED = {"claude": ("settings.local.json", "keybindings.json"), "codex": ("hooks.json", ".hook-trust", "config.toml.bak-gyoza")}
 NO_MAC = "Not run: sandbox-exec is missing on this Mac, and a cloud agent's message runs only inside it."
+NO_TOKEN = ("To let cloud agents message Claude, run claude setup-token and save the token in "
+            "Settings → Vault as CLAUDE_CODE_OAUTH_TOKEN.")
 NO_LINUX = "Not run: a cloud agent's message runs only inside bubblewrap. Install bubblewrap (bwrap) and send it again."
 
 
@@ -81,7 +83,8 @@ def profile(folder: str, read: list[Path], write: list[Path], keep: list[Path], 
         lines.append("(allow file-read* file-write* " + " ".join(f"(subpath {_q(p)})" for p in real(write)) + ")")
     if keep:
         lines.append("(deny file-write* " + " ".join(f"(subpath {_q(p)})" for p in real(keep)) + ")")
-    lines.append("(allow file-read* file-write* " + " ".join(f"(subpath {_q(p)})" for p in real([folder])) + ")")
+    lines.append("(allow file-read* " + " ".join(f"(subpath {_q(p)})" for p in real([folder])) + ")")
+    lines.append("(deny file-write* " + " ".join(f"(subpath {_q(p)})" for p in real([folder])) + ")")
     return "\n".join(lines) + "\n"
 
 
@@ -98,7 +101,21 @@ def _bwrap(box: str, cmd: list[str], folder: str, read: list[Path], write: list[
     for p in keep:
         if p.exists():
             args += ["--ro-bind", str(p), str(p)]
-    return [*args, "--bind", folder, folder, "--chdir", folder, "--", *cmd]
+    return [*args, "--ro-bind", folder, folder, "--chdir", folder, "--", *cmd]
+
+
+def prepare(tool: str, cmd: list[str], env: dict) -> tuple[list[str] | str, dict]:
+    """What changes for a locked run. Claude signs in with the vault's long-lived token, as the keychain
+    is shut. Codex drops its own sandbox, which cannot start inside this one; the folder is read only here."""
+    env = dict(env)
+    if tool == "claude":
+        if not (token := vault.get("CLAUDE_CODE_OAUTH_TOKEN")):
+            return NO_TOKEN, env
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    if tool == "codex" and "-s" in cmd:
+        cmd = [*cmd]
+        cmd[cmd.index("-s") + 1] = "danger-full-access"
+    return cmd, env
 
 
 def wrap(tool: str, cmd: list[str], folder: str, env: dict) -> list[str] | str:

@@ -34,6 +34,7 @@ export type Agent = {
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
   triggers?: Partial<Record<TriggerKind, Trigger>>
+  lead?: boolean; created?: number; auto?: boolean
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 /** A ready-made agent: what it does and the apps it can use. */
@@ -167,6 +168,10 @@ export type Copy = { path: string } & (
   | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
 )
 
+/** A vault name and where it applies: `all` or one project folder. Values never leave the engine. */
+export type VaultName = { name: string; scope: string }
+export type Vault = { keychain: boolean; names: VaultName[] }
+
 export type Recurring = {
   on: boolean; key: boolean; days: number
   rows: { key: string; label: string; project: string; runs: number; filed: string
@@ -261,9 +266,14 @@ export const gyoza = {
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
   templates: () => run<Template[]>("view", "templates"),
-  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string }) =>
+  newAgent: (o: {
+    name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string
+    on?: TriggerKind[]; at?: string; action?: TriggerAction
+  }) =>
     text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
-      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : [])),
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : []),
+      ...(o.on?.length ? [`--on=${o.on.join(",")}`] : []), ...(o.at ? [`--at=${o.at}`] : []),
+      ...(o.on?.length && o.action ? [`--action=${o.action}`] : [])),
   agentTurn: (name: string) => text("agent", "turn", name),
   // "--" keeps a message that starts with a dash from being read as an option.
   agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
@@ -285,6 +295,11 @@ export const gyoza = {
   addProvider: (name: string, baseUrl: string, envKey: string, model: string) =>
     run<Provider>("provider", "add", name, baseUrl, envKey, model),
   removeProvider: (id: string) => run<Provider[]>("provider", "remove", id),
+  vault: () => run<Vault>("vault", "list"),
+  /** The value goes on stdin, so it is never an argument a process list could show. */
+  setVault: async (name: string, value: string, project: string) =>
+    JSON.parse(String(await bridge().invoke("gyoza", { args: ["vault", "set", name, ...(project ? ["--project", project] : [])], input: value }))) as VaultName,
+  removeVault: (name: string, scope: string) => run<VaultName[]>("vault", "remove", name, ...(scope === "all" ? [] : ["--project", scope])),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
@@ -475,6 +490,9 @@ export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
+
+/** A paired phone or computer: it can use the Mac, but settings kept for the Mac are read-only. */
+export const paired = !desktop && (window as unknown as { __GYOZA_PAIRED__?: boolean }).__GYOZA_PAIRED__ === true
 
 /** Opens a web link in the browser on the Mac, or a new tab in a browser or phone. */
 export async function openLink(href: string) {
