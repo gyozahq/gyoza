@@ -464,14 +464,37 @@ def file_text(folder: str, path: str, rev: str = "") -> dict:
                                capture_output=True, timeout=20)
         if shown.returncode:
             return {"text": ""}
+        if b"\0" in shown.stdout:
+            return {"text": "", "binary": True}
         try:
             return {"text": shown.stdout.decode()}
         except UnicodeDecodeError:
-            return {"text": ""}
+            return {"text": "", "binary": True}
     try:
-        return {"text": target.read_text()}
-    except (OSError, UnicodeDecodeError):
+        raw = target.read_bytes()
+    except OSError:
         return {"text": ""}
+    if b"\0" in raw:
+        return {"text": "", "binary": True}
+    try:
+        return {"text": raw.decode("utf-8")}
+    except UnicodeDecodeError:
+        return {"text": "", "binary": True}
+
+
+def write_file(folder: str, path: str, text: str) -> dict:
+    """Save a file's text in the working tree. Only files inside the folder, never through a symlink out."""
+    f = Path(folder).expanduser().resolve()
+    target = (f / path).resolve()
+    if f not in target.parents:
+        raise SystemExit("That file is outside the folder.")
+    if not target.is_file():
+        raise SystemExit("That file is not in the folder.")
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as e:
+        raise SystemExit(f"Could not save {path}: {e}") from e
+    return {"ok": True}
 
 
 def work(folder: str | Path) -> str:

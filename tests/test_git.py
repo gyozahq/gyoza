@@ -11,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import accounts, chat, ci, cli, git, lead, local, tickets, web
+from gyoza import accounts, chat, ci, cli, devices, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -207,7 +207,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert len(list((tmp_path / "home" / ".gyoza" / "worktrees").glob("*/*/.git"))) == 4
 
 
-def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypatch):
+def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypatch, capsys):
     repo = tmp_path / "app"
     repo.mkdir()
     run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
@@ -231,6 +231,26 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     assert [f["path"] for f in one["files"]] == ["a.txt"] and "+two" in one["diff"] and "fresh.txt" not in one["diff"]
     assert git.file_text(str(repo), "a.txt")["text"] == "two\n"
     assert git.file_text(str(repo), "a.txt", "HEAD")["text"] == "two\n"
+
+    # Saving a file keeps it inside the folder, and refuses paths and symlinks that lead out.
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep\n")
+    (repo / "escape").symlink_to(outside)
+    (repo / "linkdir").symlink_to(tmp_path)
+    assert git.write_file(str(repo), "a.txt", "edited\n") == {"ok": True}
+    assert git.file_text(str(repo), "a.txt")["text"] == "edited\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO("two\n"))
+    assert cli.main(["git", "save", str(repo), "a.txt"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    assert (repo / "a.txt").read_text() == "two\n"
+    assert web.allowed(["git", "save", str(repo), "a.txt"]) and not web.allowed(["git", "save", str(repo)])
+    assert not devices.mac_only(["git", "save", str(repo), "a.txt"])
+    for path in ("../outside.txt", str(outside), "escape", "linkdir/outside.txt"):
+        with pytest.raises(SystemExit, match="outside the folder"):
+            git.write_file(str(repo), path, "bad\n")
+    assert outside.read_text() == "keep\n"
+    (repo / "escape").unlink()
+    (repo / "linkdir").unlink()
 
     run("checkout", "-q", "main")
     (repo / "a.txt").write_text("three\n")

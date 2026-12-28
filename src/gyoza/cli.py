@@ -775,6 +775,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(git.branches(argv[2])))
         return 0
+    if argv[:2] == ["git", "save"] and len(argv) == 4:
+        from . import git
+
+        print(json.dumps(git.write_file(argv[2], argv[3], sys.stdin.read())))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
@@ -790,7 +795,7 @@ def main(argv: list[str] | None = None) -> int:
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|setup|branches|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|setup|branches|save|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0
