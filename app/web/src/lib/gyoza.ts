@@ -108,6 +108,7 @@ export type Workspace = {
   members: { name: string; role: string; joined: number; you: boolean; person?: string }[]
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
+export type PlanLimit = { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }
 export type Usage = {
   all: Sum
   sessions: number
@@ -120,7 +121,7 @@ export type Usage = {
   runs: Partial<Record<"new" | "resumed" | "limit" | "failed", [runs: number, tokens: number]>>
   waste: { limit: Sum; clash: Sum }
   starts: { tool: Tool; sessions: number; tokens: number; parts: [name: string, tokens: number][] }[]
-  limits: { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }[]
+  limits: PlanLimit[]
   unpriced: string[]
 }
 export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
@@ -253,7 +254,7 @@ export const gyoza = {
   teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
-    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used> }>(until - 60 * 86400, until, "", "")
+    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used>; limits: PlanLimit[] }>(until - 60 * 86400, until, "", "")
   },
   copy: (folder: string, name: string, start = "") =>
     run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
@@ -495,6 +496,18 @@ export function ago(seconds: number) {
 
 export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+/** A short time left until `at`, such as 2h 10m or 3d 4h. Empty once it has passed. */
+export function timeLeft(at: number, now = Date.now() / 1000) {
+  const seconds = at - now
+  if (seconds <= 0) return ""
+  const minutes = Math.ceil(seconds / 60)
+  if (minutes < 1) return "under a minute"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60), rest = minutes % 60
+  if (hours < 24) return rest ? `${hours}h ${rest}m` : `${hours}h`
+  const days = Math.floor(hours / 24), more = hours % 24
+  return more ? `${days}d ${more}h` : `${days}d`
+}
 /** A thread's first message as a name, without the tags tools add to it. */
 export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
