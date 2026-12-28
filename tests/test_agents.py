@@ -897,3 +897,43 @@ def test_a_daily_time_fires_once_a_day_and_a_webhook_checks_its_token(monkeypatc
     assert devices.mac_only(["agent", "new", "x", "--on=webhook"])
     server.shutdown()
     server.server_close()
+
+
+def test_automation_templates_create_project_agents_with_their_trigger_and_action(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    project = tmp_path / "app"
+    project.mkdir()
+    lead_name = agents.lead_of(str(project))
+    monkeypatch.setattr(ci, "prepare", lambda folder: {"repo": "test/app", "branch": "main", "since": "2026-12-28T00:00:00+00:00"})
+    base = ["agent", "new"]
+    made = {
+        "nightly-check": ["--goal=Run the tests and file a ticket for each failure.", "--every=1440",
+                          "--plan=claude-code", "--model=sonnet", "--on=daily", "--at=02:00", "--action=ticket"],
+        "ci-fix": ["--goal=When CI fails on main, find the cause and fix it.", "--every=1440",
+                   "--plan=claude-code", "--model=sonnet", "--on=ci", "--action=turn"],
+        "weekly-deps": ["--goal=Update dependencies and open a pull request.", "--every=10080",
+                        "--plan=claude-code", "--model=sonnet"],
+        "webhook-ticket": ["--goal=Turn the webhook payload into a ticket.", "--every=1440",
+                           "--plan=claude-code", "--model=sonnet", "--on=webhook", "--action=ticket"],
+    }
+    for name, args in made.items():
+        assert cli.main([*base, name, "--project", str(project), *args]) == 0
+        assert agents.load(name)["project"] == str(project)
+
+    daily = agents.load("nightly-check")["triggers"]["daily"]
+    assert (daily["on"], daily["at"], daily["action"]) == (True, "02:00", "ticket")
+    ci_trigger = agents.load("ci-fix")["triggers"]["ci"]
+    assert (ci_trigger["on"], ci_trigger["repo"], ci_trigger["branch"], ci_trigger["action"]) == (True, "test/app", "main", "turn")
+    weekly = agents.load("weekly-deps")
+    assert weekly["every"] == 10080 and not any(t.get("on") for t in weekly["triggers"].values())
+    hook = agents.load("webhook-ticket")
+    assert hook["triggers"]["webhook"]["on"] and hook["triggers"]["webhook"]["action"] == "ticket"
+    assert agents.hook_url(hook).startswith("http://127.0.0.1:8790/hook/")
+
+    rows = {a["name"]: a for a in agents.overview()}
+    assert rows[lead_name]["lead"] and all(not rows[n]["lead"] for n in made)
+    assert agents.lead_of(str(project)) == lead_name
+    seen = []
+    out = agents.turn("weekly-deps", lambda plan, system, prompt, cwd, model: seen.append(prompt) or '{"note": "deps updated", "tasks": []}',
+                      lambda *a: "ok")
+    assert out["note"] == "deps updated" and "Goal: Update dependencies and open a pull request." in seen[0]

@@ -216,7 +216,7 @@ export function StartedThread({ id }: { id: string }) {
 /** The project's work as it stands, shown under the conversation. */
 export function Work({ folder }: { folder: string }) {
   const tickets = useTicketList(folder).data ?? []
-  const lead = useAgents().data?.find((a) => a.project === folder)
+  const lead = useAgents().data?.find((a) => a.project === folder && a.lead)
   const threadOf = useTicketThread()
   const [all, setAll] = useState(false)
   const oldest = (a: Ticket, b: Ticket) => a.created - b.created

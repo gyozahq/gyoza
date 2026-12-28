@@ -68,7 +68,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
-    p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
+    p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
