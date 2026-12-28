@@ -8,7 +8,9 @@ import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 import { usePrWatch, usePullStatus } from "@/app/pull"
 import { threadKey, useThreadState } from "@/app/thread-store"
 import { WebLink } from "@/app/web-link"
-import { Diff, Editor, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
+import { useOpened } from "@/lib/opened"
+import { Diff, Editor, FindingRow } from "@/app/diff"
+import { Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff-model"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -158,7 +160,12 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
   })
 
   const local = (path: string) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path)
-  useEffect(() => { if (focus) { setPicked(local(focus)); setCommit("") } }, [focus, folder])
+  const targetFocus = `${focus ?? ""}\0${folder}`
+  const [lastFocus, setLastFocus] = useState(targetFocus)
+  if (lastFocus !== targetFocus) {
+    setLastFocus(targetFocus)
+    if (focus) { setPicked(local(focus)); setCommit("") }
+  }
 
   if (isPending) return <div className="flex flex-col gap-2"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-9" /></div>
   if (!data) return <p className="text-destructive">Could not read the changes. {sentence(error)}</p>
@@ -439,7 +446,7 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
   const selection = useContext(Selection)
   const review = useContext(Findings)
   const found = review?.items.some((item) => item.file === file.path)
-  const [shown, setShown] = useState(open)
+  const [shown, setShown] = useOpened(!!open || !!found, !!open)
   const checkbox = selection && !file.committed && (
     <input type="checkbox" aria-label={`Select ${file.path}`} checked={selection.picks.get(file.path) === null}
       ref={(el) => { if (el) el.indeterminate = !!selection.picks.get(file.path) }} onChange={() => selection.pick(file.path)} />
@@ -449,7 +456,6 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
     queryFn: () => gyoza.file(folder, file.path, rev),
     enabled: shown || !!wide || editing,
   })
-  useEffect(() => { if (open || found) setShown(true) }, [open, found])
   const name = file.path.slice(file.path.lastIndexOf("/") + 1)
   const isNew = file.status === "A"
   const editable = file.status !== "D" && !rev

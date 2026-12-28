@@ -214,7 +214,7 @@ export function closeTop() {
 
 export function useEscape(open: boolean, close: () => void) {
   const latest = useRef(close)
-  latest.current = close
+  useEffect(() => { latest.current = close }, [close])
   useEffect(() => (open ? closeOnEscape(() => latest.current()) : undefined), [open])
 }
 
@@ -228,6 +228,6 @@ export function useChord(id: ActionId) {
 
 export function useShortcut(id: ActionId, fn: () => void) {
   const latest = useRef(fn)
-  latest.current = fn
+  useEffect(() => { latest.current = fn }, [fn])
   useEffect(() => listen(id, () => latest.current()), [id])
 }

@@ -11,7 +11,7 @@ import { Work } from "@/app/project-work"
 import { ThreadTotal } from "@/app/thread-parts"
 import { Request } from "@/app/thread-page"
 import { merge, send, update, useThreadState, type SentTurn } from "@/app/thread-store"
-import { replyLinks } from "@/app/web-link"
+import { replyLinks } from "@/app/reply-links"
 import { Button } from "@/components/ui/button"
 import { Marker, MarkerContent } from "@/components/ui/marker"
 import {

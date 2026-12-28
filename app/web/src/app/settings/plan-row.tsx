@@ -3,6 +3,7 @@ import { useRef, useState } from "react"
 
 import { ToolLogo } from "@/app/marks"
 import { Command, Row } from "@/app/settings/parts"
+import { TOOLS } from "@/app/settings/tools"
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
@@ -10,8 +11,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { clock, gyoza, type Plan, type Tool } from "@/lib/gyoza"
+import { useNow } from "@/lib/now"
 
-export const TOOLS: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
 const FROM: Record<Tool, [plan: string, maker: string, install: string]> = {
   claude: ["your Claude subscription", "Anthropic", "curl -fsSL https://claude.ai/install.sh | bash"],
   codex: ["your ChatGPT subscription", "OpenAI", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"],
@@ -24,6 +25,7 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
   const [name, maker, command] = FROM[tool]
   const queries = useQueryClient()
   const [asking, setAsking] = useState(false)
+  const now = useNow()
   const run = useRef("")
   const go = useMutation({
     mutationFn: async (step: "install" | "login" | "key") => {
@@ -48,7 +50,7 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
       title={<><ToolLogo tool={tool} /> {TOOLS[tool]}</>}
       about={<>
         {about}
-        {plan.signed_in && !!limit && limit * 1000 > Date.now() && <span className="block text-wait">At its limit until {clock(limit)}</span>}
+        {plan.signed_in && !!limit && limit * 1000 > now && <span className="block text-wait">At its limit until {clock(limit)}</span>}
         {go.isError && <span role="alert" className="block text-destructive">{step === "install" ? "It did not install." : "Sign-in did not finish."} {go.error.message}</span>}
       </>}
     >

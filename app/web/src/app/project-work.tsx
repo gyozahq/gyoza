@@ -11,11 +11,12 @@ import { Rows, Section } from "@/app/page"
 import { Count } from "@/app/thread-parts"
 import { TicketDialog } from "@/app/tickets/dialog"
 import { STATUS, useTicketList, useTicketThread } from "@/app/tickets/ticket"
-import { replyLinks } from "@/app/web-link"
+import { replyLinks } from "@/app/reply-links"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
+import { useNow } from "@/lib/now"
 import { gyoza, isLive, type Ticket } from "@/lib/gyoza"
 import { describe, edited, leadOf, split } from "@/lib/steps"
 import { cn } from "@/lib/utils"
@@ -79,7 +80,8 @@ function Running({ ticket, chat }: { ticket: Ticket; chat: string }) {
   const thread = useThread(chat)
   const listed = recent(useProjects().data).find((c) => c.id === chat)
   const step = thread.data?.turns.at(-1)?.steps.findLast((s) => s.t === "tool")
-  const quiet = Date.now() / 1000 - Math.max(ticket.updated, thread.data?.time ?? 0) > 600
+  const now = useNow() / 1000
+  const quiet = now - Math.max(ticket.updated, thread.data?.time ?? 0) > 600
   const stopped = quiet && !(listed && isLive(listed))
   return (
     <Card ticket={ticket} chat={chat} line={
@@ -223,7 +225,8 @@ export function Work({ folder }: { folder: string }) {
   const mine = tickets.filter((t) => !t.from).sort(oldest)
   const plan = mine.filter((t) => t.status === "todo" && t.note?.startsWith(PLANNED))
   const live = mine.filter((t) => t.status === "doing" || t.status === "review" || (t.status === "todo" && t.note && !t.note.startsWith(PLANNED)))
-  const done = mine.filter((t) => t.status === "done" && t.copy && Date.now() / 1000 - t.updated < 86400).sort((a, b) => a.updated - b.updated)
+  const now = useNow() / 1000
+  const done = mine.filter((t) => t.status === "done" && t.copy && now - t.updated < 86400).sort((a, b) => a.updated - b.updated)
   const verdict = (id: string) => {
     const row = lead?.log.findLast((r) => r.kind === "worker" && r.title.startsWith(`Review ${id}:`))
     return row?.kind === "worker" ? row.result : ""

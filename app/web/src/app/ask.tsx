@@ -23,7 +23,7 @@ const DOING: Record<string, string> = {
 const PAGES = ["threads", "knowledge", "memory", "learning", "agents", "settings"]
 
 /** Sends a message from Home. Work on a project moves on to that project's chat. */
-export function useAskGyoza() {
+function useAskGyoza() {
   const navigate = useNavigate()
   const queries = useQueryClient()
   const agents = useAgents().data, tickets = useTicketList("").data

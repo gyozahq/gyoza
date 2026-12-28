@@ -5,20 +5,23 @@ import { AddProject } from "@/app/add-project"
 import { Composer, type Message } from "@/app/composer"
 import { ProjectPicker, AUTO } from "@/app/project-picker"
 import { isLoose, useLimits, useNewThread, usePlans, useProjects } from "@/app/data"
-import { NeedRow, useNeeds } from "@/app/needs"
+import { NeedRow } from "@/app/needs"
+import { useNeeds } from "@/app/needs-data"
 import { Rows, Section } from "@/app/page"
 import { PlanLimits } from "@/app/plan-limits"
 import { PlanRow } from "@/app/settings/plan-row"
-import { useUsed } from "@/app/thread-list"
+import { useUsed } from "@/app/thread-list-data"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
+import { useNow } from "@/lib/now"
 
 export function HomePage() {
   const projects = useProjects()
   const plans = usePlans()
   const used = useUsed()
   const held = useLimits()
+  const now = useNow() / 1000
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
   const start = useNewThread()
@@ -56,7 +59,7 @@ export function HomePage() {
   const limits = (used.data?.limits ?? []).filter((l) => signed.has(l.tool))
   for (const tool of signed) {
     const hit = held.data?.[tool]
-    if (hit && !limits.some((l) => l.tool === tool)) limits.push({ tool, minutes: 0, used: null, resets: hit.resets, seen: Date.now() / 1000 })
+    if (hit && !limits.some((l) => l.tool === tool)) limits.push({ tool, minutes: 0, used: null, resets: hit.resets, seen: now })
   }
   return (
     <div data-page="" className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
