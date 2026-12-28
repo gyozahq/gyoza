@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router"
 import { Page } from "@/app/page"
 import { Connections } from "@/app/settings/connections"
 import { Copies } from "@/app/settings/copies"
+import { Devices } from "@/app/settings/devices"
 import { General } from "@/app/settings/general"
 import { Privacy } from "@/app/settings/privacy"
 import { UsageSection } from "@/app/settings/usage"
@@ -12,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 const SECTIONS = [
   ["general", "General", General],
   ["connections", "Plans and connections", Connections],
+  ["devices", "Devices", Devices],
   ["workspace", "Workspace", WorkspaceSection],
   ["copies", "Copies", Copies],
   ["usage", "Usage", UsageSection],

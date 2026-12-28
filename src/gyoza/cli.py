@@ -104,7 +104,9 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
-    from . import mainchat
+    from . import devices, mainchat
+
+    devices.keep()
 
     if any(w["next"] <= time.time() for w in mainchat.wakes()):
         subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -553,6 +555,20 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps(knowledge.curator(), default=str))
+        return 0
+    if argv[:1] == ["devices"]:
+        from . import devices
+
+        if argv[1:] == ["serve"]:
+            devices.serve()
+        elif argv[1:] in (["on"], ["off"]):
+            print(json.dumps(devices.turn(argv[1] == "on")))
+        elif argv[1:] == ["code"]:
+            print(json.dumps(devices.code()))
+        elif len(argv) == 3 and argv[1] == "remove":
+            print(json.dumps(devices.remove(argv[2])))
+        else:
+            print(json.dumps(devices.view()))
         return 0
     if argv[:1] == ["look"]:
         from . import look
