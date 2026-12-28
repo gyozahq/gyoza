@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ago, gyoza, type PullDetail, type PullRequest } from "@/lib/gyoza"
+import { RISK_WORDS, riskClass, sortByRisk, type Risk, type RiskOrder } from "@/lib/risk"
 import { cn } from "@/lib/utils"
 
 const GROUPS = [["ready", "Ready to merge"], ["attention", "Needs attention"], ["draft", "Draft"], ["merged", "Recently merged"]] as const
@@ -34,6 +35,15 @@ const stateClass = (state: string) => {
   const value = state.toUpperCase()
   return FAILING.includes(value) ? "text-destructive" : PASSING.includes(value) ? "text-good" : "text-wait"
 }
+const ORDERS: Record<RiskOrder, string> = { newest: "Newest first", risk: "Highest risk first" }
+const ORDER_KEY = "gyoza.pulls.order"
+const readOrder = (): RiskOrder => localStorage.getItem(ORDER_KEY) === "risk" ? "risk" : "newest"
+
+function RiskTag({ risk }: { risk?: Risk }) {
+  if (!risk) return null
+  return <span className={riskClass(risk.tier)} title={risk.why.join(", ")}>{RISK_WORDS[risk.tier]}</span>
+}
+
 const ageOf = (pr: PullRequest) => ago(pr.state === "MERGED" && pr.merged ? pr.merged : pr.created)
 
 function MethodPicker({ value, options, onChange }: { value: string; options: string[]; onChange: (method: string) => void }) {
@@ -61,6 +71,7 @@ function PullRow({ pr, active, onPick }: { pr: PullRequest; active: boolean; onP
         <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <span className="font-mono">{pr.repo}#{pr.number}</span>
           <span className={checkClass(pr.checks_state)}>{CHECK_WORDS[pr.checks_state]}</span>
+          <RiskTag risk={pr.risk} />
           <span className="tabular-nums"><span className="text-good">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span></span>
           {pr.ticket ? <span className="text-muted-foreground">{pr.ticket}</span> : pr.thread ? <span className="text-muted-foreground">Thread</span> : null}
         </ItemDescription>
@@ -116,6 +127,7 @@ function PullDetailView({ pr, onBack }: { pr: PullRequest; onBack: () => void })
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
             <span className="font-mono">{data.repo}#{data.number}</span>
             <span>{data.state === "MERGED" ? "Merged" : data.draft ? "Draft" : "Open"}</span>
+            {data.risk && <span><RiskTag risk={data.risk} /> · {data.risk.why.join(", ")}</span>}
             <span className="tabular-nums"><span className="text-good">+{data.additions}</span> <span className="text-destructive">−{data.deletions}</span></span>
             {data.ticket && <Link to={`${projectPath(data.folder)}?ticket=${encodeURIComponent(data.ticket)}`} className="underline underline-offset-4">{data.ticket}</Link>}
             {data.thread && !data.ticket && <span>Thread</span>}
@@ -213,7 +225,13 @@ function PullDetailView({ pr, onBack }: { pr: PullRequest; onBack: () => void })
 export function PullsPage() {
   const pulls = useQuery({ queryKey: ["pulls"], queryFn: gyoza.pulls, refetchInterval: 60_000, retry: 1 })
   const [picked, setPicked] = useState("")
-  const items = pulls.data ?? []
+  const [order, setOrder] = useState<RiskOrder>(readOrder)
+  const items = sortByRisk(pulls.data ?? [], order)
+  const pickOrder = (next: string) => {
+    const value: RiskOrder = next === "risk" ? "risk" : "newest"
+    localStorage.setItem(ORDER_KEY, value)
+    setOrder(value)
+  }
   if (picked && pulls.data && !items.some((pr) => keyOf(pr) === picked)) setPicked("")
   const pickedPr = items.find((pr) => keyOf(pr) === picked)
   const detailPr = pickedPr ?? (picked ? undefined : items[0])
@@ -224,7 +242,19 @@ export function PullsPage() {
   }
 
   return (
-    <Page title="Pull requests" about="Open and recently merged pull requests from your projects." wide>
+    <Page title="Pull requests" about="Open and recently merged pull requests from your projects." wide
+      action={!!items.length && (
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" aria-label="Sort pull requests" />}>
+            {ORDERS[order]} <ChevronDownIcon className="opacity-50" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuRadioGroup value={order} onValueChange={pickOrder}>
+              {(Object.keys(ORDERS) as RiskOrder[]).map((key) => <DropdownMenuRadioItem key={key} closeOnClick value={key}>{ORDERS[key]}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}>
       {pulls.isPending ? <div className="flex flex-col gap-2"><Skeleton className="h-16" /><Skeleton className="h-16" /><Skeleton className="h-16" /></div>
         : pulls.isError ? <p role="alert" className="text-sm text-destructive">Could not read pull requests. {sentence(pulls.error)}</p>
           : !items.length ? (

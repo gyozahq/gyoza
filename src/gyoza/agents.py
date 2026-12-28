@@ -20,7 +20,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from . import accounts, templates, tickets, vault
+from . import accounts, risk, templates, tickets, vault
 from .chat import NAMES, _keep_limit, _own, _plain, available_tool, limit_event, limits
 from .tickets import model_for
 
@@ -869,5 +869,6 @@ def overview() -> list[dict]:
                     "lead": bool(c.get("project")) and leads.get(c["project"]) == c["name"],
                     "next": _next(c) if c.get("last") else 0,
                     "model": model(c), "closed": closed, "doing": doing,
+                    **({"ledger": risk.summary(c["project"])} if c.get("project") else {}),
                     "workspace": str(root() / c["name"] / "workspace"), "log": rows[-40:]})
     return out
