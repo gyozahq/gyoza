@@ -92,7 +92,7 @@ def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
         # A merge or a hold for the person clears only the checks that reviewer saw.
         if reviewed_checks and reviewed_checks == t.get("unrun"):
             del t["unrun"]
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture", "pictures")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture", "pictures", "risk")}, updated=time.time())
     return t
 
 
@@ -314,7 +314,14 @@ def finish(t: dict, reply: str, access: str) -> str:
 
 def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session: str = "", limit: str = "",
         access: str = "edit") -> dict:
-    """A stopped run keeps its copy and a note for the person."""
+    """A stopped run keeps its copy and a note for the person. A finished one gets its change's risk tier."""
+    from . import risk
+
+    try:
+        copy = _find(_load(), tid)["copy"] if ok else ""
+        tier = risk.of_copy(copy) if copy and Path(copy).is_dir() else None
+    except (OSError, SystemExit, subprocess.TimeoutExpired):
+        tier = None
     with _change() as d:
         t = _find(d, tid)
         agent, threads = agent or t["agent"], _threads(t)
@@ -333,7 +340,7 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
             note = limit or note or f"{agent.title()}: did not finish"
         t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
                  updated=time.time(), pid=0, status="review" if ok else "todo",
-                 note=note)
+                 note=note, **({"risk": tier} if tier else {}))
     return t
 
 

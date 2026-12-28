@@ -6,6 +6,7 @@ import { PLANNED } from "@/app/project-work"
 import { useTicketList } from "@/app/tickets/ticket"
 import { chatTitle, gyoza, timeLeft, type Agent, type Ticket, type Tool } from "@/lib/gyoza"
 import { useNow } from "@/lib/now"
+import { byRisk } from "@/lib/risk"
 
 export type Need =
   | { kind: "wait"; key: string; to: string; title: string }
@@ -30,7 +31,7 @@ export function useNeeds(): Need[] {
   // A project's lead reviews its tickets, so only what it leaves to a person is shown here.
   const led = new Set((agents.data ?? []).filter((a) => a.project && !a.paused && !a.closed).map((a) => a.project))
   const capped = (t: Ticket) => t.status === "todo" && !!t.note?.startsWith(BUDGET_REACHED)
-  const review = (tickets.data ?? []).filter((t) => !t.from && (capped(t) || (t.status === "review" && (!led.has(t.project) || t.note?.startsWith("Your check:"))))).sort((a, b) => b.updated - a.updated)
+  const review = (tickets.data ?? []).filter((t) => !t.from && (capped(t) || (t.status === "review" && (!led.has(t.project) || t.note?.startsWith("Your check:"))))).sort((a, b) => byRisk(a.risk, b.risk) || b.updated - a.updated)
   const now = useNow()
   const idle = (agents.data ?? []).filter((a) => !a.doing)
   const limited = idle.filter((a) => a.limit * 1000 > now)

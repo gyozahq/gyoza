@@ -11,7 +11,7 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 
-from . import git, lead, private, tickets
+from . import git, lead, private, risk, tickets
 from .git import _git
 
 FIX = """Review sent pull request #{number} (branch {branch}) back. This ticket's copy starts from that branch.
@@ -20,7 +20,7 @@ CACHE = Path.home() / ".gyoza" / "pulls-cache.json"
 CACHE_SECONDS = 60
 RECENT = 7 * 86400
 FIELDS = ("number,title,body,url,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,"
-          "mergeStateStatus,reviewDecision,statusCheckRollup,additions,deletions,createdAt,updatedAt,mergedAt")
+          "mergeStateStatus,reviewDecision,statusCheckRollup,additions,deletions,files,createdAt,updatedAt,mergedAt")
 CHECKS_FAIL = {"FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "CANCELLED"}
 CHECKS_PASS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 GROUPS = ("ready", "attention", "draft", "merged")
@@ -222,6 +222,8 @@ def _item(row, folder, repo, queue, watching, now):
         review_decision=(row.get("reviewDecision") or "").upper(),
         checks=checks, checks_state=_checks_state(checks),
     )
+    pr["risk"] = risk.tier([f.get("path", "") for f in row.get("files") or [] if isinstance(f, dict)],
+                           pr["additions"], pr["deletions"])
     ticket = _match({"number": number, "head": {"ref": branch}, "title": title, "body": pr["body"]}, queue)
     thread = watching.get((repo, number), "")
     watching_now = bool(thread)
@@ -485,6 +487,14 @@ def _keep(folder, group, tip, found):
     return lead._held(ids, f"The joined merge is on local branch {branch}.", found)
 
 
+def _record(folder, group, queue, outcome):
+    """Adds each pull request's review outcome to the ledger, under its ticket's agent."""
+    for p in group:
+        ticket = queue.get(p["ticket"]) or {}
+        risk.record(folder, ticket.get("agent", ""), outcome, (ticket.get("risk") or {}).get("tier", ""),
+                    p["ticket"], p["number"])
+
+
 def take(folder, group, tool, model, reviewer):
     repo = _repo(folder)
     if not repo or _repo(folder, push=True) != repo:
@@ -525,6 +535,8 @@ def take(folder, group, tool, model, reviewer):
             status, ran, notes = lead.verdict(reviewer(tool, copy, prompt, model), copy, extras=extras, joined=joined)
             if status != "passed":
                 ids = _send_back(folder, group, notes or ran) if status == "sent back" else []
+                if status == "sent back":
+                    _record(folder, group, queue, "sent back")
                 raise SystemExit(f"Review {status}: " + (f"fix in {', '.join(ids)}. " if ids else "") + ran)
             if _git(copy, "rev-parse", "HEAD") != tip:
                 raise SystemExit("The reviewed commit changed.")
@@ -548,6 +560,7 @@ def take(folder, group, tool, model, reviewer):
             time.sleep(1)
         else:
             raise SystemExit(f"Pushed {tip}, but GitHub has not confirmed #{p['number']} merged.")
+    _record(folder, group, queue, "merged")
     for tid, checks in joined.items():
         tickets.update(tid, status="done", note=lead._try_later(extras)[:600], review="", reviewed_checks=checks)
     if (_git(folder, "symbolic-ref", "-q", "HEAD", check=False) == ref

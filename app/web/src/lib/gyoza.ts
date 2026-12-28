@@ -1,4 +1,6 @@
 // The one place the screens talk to the engine: the desktop app and `gyoza web` both provide this bridge.
+import type { Ledger, Risk } from "./risk.ts"
+
 type Channel = { onmessage: (line: string) => void }
 type Bridge = {
   core: { invoke: (cmd: string, args?: object) => Promise<unknown>; Channel: new () => Channel }
@@ -42,6 +44,7 @@ export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
+  wip?: number; light?: boolean; ledger?: Ledger // a lead's work-in-progress cap, light review and review outcomes
   triggers?: Partial<Record<TriggerKind, Trigger>>
   lead?: boolean; created?: number; auto?: boolean
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
@@ -68,6 +71,7 @@ export type Ticket = {
   from?: string // the teammate it came from, if it was not added on this Mac
   runs?: { ms?: number; in?: number; out?: number; usd?: number }[]
   budget?: Budget // a ceiling the person set; reaching it stops the run
+  risk?: Risk // the finished change's risk tier
 }
 /** A ceiling in tokens or list-price dollars on one ticket or agent. */
 export type Budget = { tokens?: number; usd?: number; from?: number }
@@ -179,6 +183,7 @@ export type PullRequest = {
   checks: PullCheck[]; checks_state: "passing" | "failing" | "pending" | "none"
   group: "ready" | "attention" | "draft" | "merged"
   ticket: string; thread: string; watching: boolean
+  risk?: Risk
 }
 export type PullDetail = PullRequest & {
   diff: string; comments: { text: string; url: string }[]; merge_methods: string[]
@@ -307,6 +312,8 @@ export const gyoza = {
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
   agentModel: (name: string, model: string) => text("agent", "model", name, model),
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
+  agentWip: (name: string, wip: number) => text("agent", "set", name, `--wip=${wip}`),
+  agentLight: (name: string, light: boolean) => text("agent", "set", name, `--light=${light ? "on" : "off"}`),
   agentConnectors: (name: string, connectors: string[]) => text("agent", "set", name, `--connectors=${JSON.stringify(connectors)}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   agentTriggers: (name: string, o: { on?: TriggerKind[]; off?: TriggerKind[]; at?: string; action?: TriggerAction }) =>
