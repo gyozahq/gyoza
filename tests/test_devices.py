@@ -138,6 +138,8 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     info = json.loads(post("/push", {"action": "info"}, key1)[1])
     assert info == {"key": push.public_key(), "subscribed": True, "https": False}
     assert post("/push", {"subscription": {"endpoint": "bad", "keys": {}}}, key1)[0] == 400
+    for bad in ("http://192.168.1.1/push", "https://10.0.0.1/push"):
+        assert post("/push", {"subscription": {**sub1, "endpoint": bad}}, key1)[0] == 400
     assert stat.S_IMODE(push.FILE.stat().st_mode) == 0o600
     assert len(devices.push_targets()) == 1
 

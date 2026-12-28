@@ -241,6 +241,22 @@ def push_info(key: str) -> dict:
     return {"key": push.public_key(), "subscribed": bool(d and d.get("push")), "https": TLS_ON}
 
 
+def _push_endpoint(endpoint: str) -> bool:
+    """Push services use public HTTPS addresses. Local HTTP stays only for tests on this Mac."""
+    parts = urllib.parse.urlsplit(endpoint)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return False
+    if parts.scheme == "http":
+        return host in ("127.0.0.1", "localhost")
+    if parts.scheme != "https" or host == "localhost" or host.endswith(".local"):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return True
+
+
 def push_save(key: str, subscription: dict | None) -> bool:
     """Stores or removes one device's push subscription next to its pairing."""
     def save(s: dict) -> bool:
@@ -252,8 +268,7 @@ def push_save(key: str, subscription: dict | None) -> bool:
             return True
         endpoint = subscription.get("endpoint") if isinstance(subscription, dict) else None
         keys = subscription.get("keys") if isinstance(subscription, dict) else None
-        parts = urllib.parse.urlsplit(endpoint) if isinstance(endpoint, str) else None
-        if not parts or parts.scheme not in ("http", "https") or not parts.netloc or not isinstance(keys, dict):
+        if not isinstance(endpoint, str) or not _push_endpoint(endpoint) or not isinstance(keys, dict):
             raise ValueError("bad subscription")
         if not all(isinstance(keys.get(k), str) and keys.get(k) for k in ("p256dh", "auth")):
             raise ValueError("bad subscription")
