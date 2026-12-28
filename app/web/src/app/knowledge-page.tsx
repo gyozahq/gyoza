@@ -42,15 +42,15 @@ export function KnowledgePage() {
                 <Nothing title="Nothing here yet" about={level.empty} />
                 {where === "team" && <p className="mt-4 text-center"><Button variant="outline" size="sm" onClick={() => setNaming(true)}>New team</Button></p>}
               </div>
-            ) : <div className="grid h-[calc(100svh-22rem)] min-h-96 overflow-hidden rounded-3xl glass-card md:grid-cols-[20rem_minmax(0,1fr)]">
-              <div className="flex min-h-0 flex-col gap-4 border-r p-3">
+            ) : <div className="grid h-[calc(100svh-22rem)] min-h-96 overflow-hidden rounded-3xl glass-card md:grid-cols-[20rem_minmax(0,1fr)] max-md:h-auto max-md:min-h-0">
+              <div className="flex min-h-0 flex-col gap-4 border-r p-3 max-md:max-h-80 max-md:border-r-0 max-md:border-b">
                 <Find label="Search knowledge" value={query} onChange={setQuery} />
                 <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
                   {found.length ? <Tree files={found} open={open} places={scopes.length > 1 && !where} onOpen={(f) => setParams({ scope: f.scope, path: f.path }, { replace: true })} />
                     : <p className="px-3 text-sm text-muted-foreground">Nothing matches.</p>}
                 </div>
               </div>
-              <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-7 scrollbar-thin">
+              <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-7 scrollbar-thin max-md:p-4">
                 {missing ? <Nothing title="This file is gone" about="Pick another file on the left." /> : open && <FileView key={open.key} file={open} />}
               </div>
             </div>}

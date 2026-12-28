@@ -8,7 +8,9 @@ import { FirstOpen } from "@/app/first-open"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { gyoza } from "@/lib/gyoza"
 import { applyTextSize } from "@/lib/text-size"
+import { fitKeyboard, keepSignedIn } from "@/lib/phone"
 import "@/index.css"
+import "@/phone.css"
 
 const dark = matchMedia("(prefers-color-scheme: dark)")
 const theme = () => document.documentElement.classList.toggle("dark", (localStorage.getItem("theme") ?? (dark.matches ? "dark" : "light")) === "dark")
@@ -22,6 +24,8 @@ if ("__TAURI_INTERNALS__" in window && navigator.platform.startsWith("Mac")) {
 dark.addEventListener("change", theme)
 theme()
 applyTextSize()
+keepSignedIn()
+fitKeyboard()
 
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
 

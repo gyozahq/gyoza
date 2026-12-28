@@ -23,7 +23,7 @@ function Card({ memory: m, query, place }: { memory: Memory; query: string; plac
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {(place || m.at) && <span>{[place && whereName(m.scope), m.at].filter(Boolean).join(" · ")}</span>}
         {m.evidence.slice(0, 2).map((c) => <From key={c} chat={c} />)}
-        <span className="absolute right-3 bottom-2.5 has-[form]:static has-[form]:w-full opacity-0 has-[form]:opacity-100 group-focus-within/memory:opacity-100 group-hover/memory:opacity-100"><Wrong about={m.text} where={whereName(m.scope)} /></span>
+        <span className="absolute right-3 bottom-2.5 has-[form]:static has-[form]:w-full opacity-0 has-[form]:opacity-100 group-focus-within/memory:opacity-100 group-hover/memory:opacity-100 max-md:static max-md:opacity-100 pointer-coarse:static pointer-coarse:opacity-100"><Wrong about={m.text} where={whereName(m.scope)} /></span>
       </div>
     </li>
   )

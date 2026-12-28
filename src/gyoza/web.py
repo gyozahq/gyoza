@@ -15,7 +15,7 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-         ".woff2": "font/woff2", ".png": "image/png"}
+         ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
 
@@ -79,15 +79,18 @@ document.querySelector("button").onclick = async (e) => {
 
 
 def local_network(port: int):
-    """Accepts this Mac's own addresses only as numbers or its .local name, which no outside site can point here."""
+    """Accepts this Mac's own addresses only: private numbers, its .local name, and its Tailscale address and name."""
+    from . import devices
+
     def ok(host: str) -> bool:
         name, _, at = (host or "").rpartition(":")
         if at != str(port):
             return False
         try:
-            return ipaddress.ip_address(name).is_private
+            mine = ipaddress.ip_address(name).is_private
         except ValueError:
-            return name.lower().endswith(".local")
+            mine = name.lower().endswith(".local")
+        return mine or name.lower() in devices.tailnet()
     return ok
 
 
@@ -182,9 +185,9 @@ def handler(known, host_ok, device: bool = False):
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
-            if self.path == "/api" and device and isinstance(args, list) and args[:1] and (args[0] in devices.MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"])):
-                return self.send(403, b"Do this on your Mac.")
             if self.path == "/api" and isinstance(args, list) and allowed(args):
+                if device and devices.mac_only(args):
+                    return self.send(403, b"Do this on your Mac.")
                 p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 out, err = p.communicate(data.encode())
                 if p.returncode == 0:
