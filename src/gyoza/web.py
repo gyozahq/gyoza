@@ -21,6 +21,7 @@ RUNNING: dict = {}  # chat messages in progress by the page's id for each, so St
 
 # Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
+  window.__GYOZA_PAIRED__ = __PAIRED__;
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
@@ -182,7 +183,8 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
-                body = body.replace(b"<head>", b"<head>" + SHIM.encode(), 1)
+                shim = SHIM.replace("__PAIRED__", "true" if device else "false")
+                body = body.replace(b"<head>", b"<head>" + shim.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):

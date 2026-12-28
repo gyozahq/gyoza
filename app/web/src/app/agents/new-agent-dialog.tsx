@@ -57,7 +57,7 @@ function Form({ template, onDone }: { template?: Template; onDone?: () => void }
 
   const taken = agents.data?.map((a) => a.name) ?? []
   const name = typed || suggest(template?.name ?? goal, project, taken)
-  const lead = agents.data?.find((a) => project && a.project === project)
+  const lead = agents.data?.find((a) => project && a.project === project && a.lead)
   // Making an agent under a name in use would replace that agent.
   const problem = lead ? `${lead.name} already leads this project.` : taken.includes(name) ? "Another agent has this name." : ""
   const ready = !!model && !!agents.data && !problem && !!(goal.trim() || project || template)

@@ -21,7 +21,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `git.py`: copies, rewind, merge, pull requests (opened with a written title and body, drafts, status), selected files and blocks, commit history, one file's text and saving it, and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch. `list_all` backs `gyoza view pulls [--all]`, caching `gh pr list` rows per project repo for 60 seconds and grouping them as ready, attention, draft or merged. `show`, `review` and `merge` back `gyoza prs show|review|merge`; merge passes `--match-head-commit` and a merge method the repo allows.
 - `tickets.py`: tickets and resuming.
-- `agents.py`: persistent agents, the lead each project gets on its own, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket.
+- `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket.
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
 - `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
@@ -70,7 +70,7 @@ The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request sta
 
 The Pull requests page is `src/app/pulls-page.tsx` (`/pulls`). It shows grouped rows on the left and the selected pull request's overview and diff on the right, with review, watch, merge and open thread actions. On a phone the list shows first and the detail opens on tap. Merge is Mac-only in `devices.mac_only`.
 
-An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link.
+An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. A project's automations tab and its template dialog are `automations.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link.
 
 ## `app/ui/app.js`
 
