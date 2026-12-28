@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -9,9 +10,85 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
+from datetime import datetime, timedelta
 from pathlib import Path
 
 INTERVAL = 60
+WATCH_EVERY = 900
+NIGHTLY_AT = (3, 17)
+_learning: dict[str, subprocess.Popen] = {}
+
+
+def cron_missing() -> bool:
+    return sys.platform != "darwin" and not shutil.which("crontab")
+
+
+def preflight() -> list[str]:
+    """What this computer lacks for a host. Each is a warning; the host still starts."""
+    from . import devices
+
+    out = []
+    if not devices.tailnet():
+        out.append("Tailscale is not running, so phones away from this network cannot reach the host. Run `tailscale up`.")
+    if sys.platform != "darwin":
+        if not shutil.which("bwrap"):
+            out.append("bwrap is not installed, so sandboxed agent commands fail. Install the bubblewrap package.")
+        if cron_missing():
+            out.append("cron is not installed. Learning runs only while this host is running.")
+    return out
+
+
+def _settings() -> dict:
+    """The [env] table of kf.toml, read again each time so turning learning on or off needs no restart."""
+    path = Path(os.environ.get("KF_CONFIG") or next(
+        (p for p in (Path("kf.toml"), Path.home() / ".knowledge-factory" / "kf.toml") if p.exists()), "kf.toml")).expanduser()
+    return tomllib.loads(path.read_text()).get("env", {}) if path.exists() else {}
+
+
+def _scheduled() -> set[str]:
+    """The learning runs that launchd or cron already start here, so the host leaves them alone."""
+    if sys.platform == "darwin":
+        folder = Path.home() / "Library" / "LaunchAgents"
+        jobs = {"watch": "dev.gyoza.daytime", "run": "com.knowledge-factory.nightly"}
+        return {job for job, label in jobs.items() if (folder / f"{label}.plist").exists()}
+    if cron_missing():
+        return set()
+    cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+    lines = [ln for ln in cur.splitlines() if not ln.lstrip().startswith("#")]
+    return {job for job, mark in (("watch", "# gyoza daytime"), ("run", "kf run")) if any(mark in ln for ln in lines)}
+
+
+def learn(now: float | None = None) -> list[str]:
+    """Starts `gyoza watch` every 15 minutes and the nightly run at 03:17, when learning is on."""
+    settings = _settings()
+    if not settings.get("KF_PERSON") or any(p.poll() is None for p in _learning.values()):
+        return []
+    now = time.time() if now is None else now
+    stamp = Path.home() / ".gyoza" / "learning.json"
+    try:
+        last = json.loads(stamp.read_text())
+    except (OSError, ValueError):
+        last = {}
+    today = datetime.fromtimestamp(now).replace(hour=NIGHTLY_AT[0], minute=NIGHTLY_AT[1], second=0, microsecond=0)
+    slot = today if today.timestamp() <= now else today - timedelta(days=1)
+    last.setdefault("run", now)  # a new host waits for the next night
+    due = [job for job, is_due in (("run", last["run"] < slot.timestamp()),
+                                   ("watch", now - last.get("watch", 0) >= WATCH_EVERY)) if is_due]
+    scheduled = _scheduled() if due else set()
+    due = [job for job in due if job not in scheduled][:1]  # one at a time: both write the same knowledge
+    for job in due:
+        out = Path.home() / (".knowledge-factory/nightly.log" if job == "run" else ".gyoza/daytime.log")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if k not in settings}  # the run reads kf.toml itself
+        with out.open("a") as log:
+            _learning[job] = subprocess.Popen([sys.executable, "-m", "gyoza.cli", job], stdin=subprocess.DEVNULL,
+                                              stdout=log, stderr=log, env=env, start_new_session=True)
+        last[job] = now
+        print(f"Started learning: gyoza {job}", flush=True)
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps(last))
+    return due
 
 
 def screens() -> None:
@@ -104,7 +181,7 @@ def push_scan() -> None:
 
 def tick() -> None:
     """One pass of the minute loop. A broken step is reported and the other steps still run."""
-    for name, step in (("agent turns", dispatch), ("ci poll", ci_poll), ("push scan", push_scan)):
+    for name, step in (("agent turns", dispatch), ("ci poll", ci_poll), ("push scan", push_scan), ("learning", learn)):
         try:
             step()
         except Exception as e:  # noqa: BLE001 - a failed check must not stop the host
@@ -173,6 +250,8 @@ def run(server=None, once: bool = False, stop: threading.Event | None = None) ->
     try:
         pid.parent.mkdir(parents=True, exist_ok=True)
         pid.write_text(str(os.getpid()))
+        for warning in preflight():
+            print(f"Warning: {warning}", flush=True)
         try:
             made = devices.code()
             print(f"Pair a phone: {made['url']}  (works once, for {made['lasts'] // 60} minutes)", flush=True)

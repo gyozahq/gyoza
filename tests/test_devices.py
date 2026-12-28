@@ -7,6 +7,7 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,12 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch, capsys):
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()
+    monkeypatch.setattr(devices, "tailnet", lambda: ())
+    monkeypatch.setattr(devices, "address", lambda: "169.254.0.21")
+    monkeypatch.setattr(web, "screens", lambda: tmp_path)
+    with pytest.raises(SystemExit, match="tailscale up"):
+        devices.code()
+    assert devices.view()["address"] == ""
 
 
 def test_host_runs_one_dispatch_and_serves_a_paired_device_headless(tmp_path, monkeypatch, capsys):
@@ -158,6 +165,40 @@ def test_host_runs_one_dispatch_and_serves_a_paired_device_headless(tmp_path, mo
     assert host.run(server=server, once=True) == 0
     assert calls == ["dispatch", "ci", "push"]
     assert seen["url"].startswith(f"http://127.0.0.1:{port}/pair#") and isinstance(seen["api"], list)
+    monkeypatch.setattr(devices, "tailnet", lambda: ())
+    monkeypatch.setattr(host.shutil, "which", lambda name: None)
+    text = "\n".join(host.preflight())
+    assert "tailscale up" in text and "bwrap" in text and "cron" in text
+    monkeypatch.setattr(devices, "tailnet", lambda: ("100.101.102.103",))
+    monkeypatch.setattr(host.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert host.preflight() == []
+    config = tmp_path / "kf.toml"
+    config.write_text('[env]\nKF_PERSON = "a@b.c"\n')
+    monkeypatch.setenv("KF_CONFIG", str(config))
+    monkeypatch.setattr(host, "_learning", {})
+    monkeypatch.setattr(host.shutil, "which", lambda name: None)
+    started = []
+    class Done:
+        def __init__(self, cmd, **kw):
+            started.append(cmd[-1])
+        def poll(self):
+            return 0
+    monkeypatch.setattr(host.subprocess, "Popen", Done)
+    noon = datetime(2026, 1, 5, 12).timestamp()
+    assert host.learn(noon) == ["watch"]
+    assert host.learn(noon + 60) == []
+    assert host.learn(noon + 900) == ["watch"]
+    assert host.learn(datetime(2026, 1, 6, 3, 18).timestamp()) == ["run"]
+    assert host.learn(datetime(2026, 1, 6, 3, 19).timestamp()) == ["watch"]
+    assert started == ["watch", "watch", "run", "watch"]
+    class Cron:
+        stdout = "*/15 * * * * gyoza watch # gyoza daytime\n17 3 * * * kf run\n"
+    monkeypatch.setattr(host.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(host.subprocess, "run", lambda *a, **kw: Cron())
+    assert host.learn(datetime(2026, 1, 7, 4).timestamp()) == []
+    config.write_text("[env]\n")
+    monkeypatch.setattr(host.shutil, "which", lambda name: None)
+    assert host.learn(datetime(2026, 1, 8, 4).timestamp()) == []
 
 
 def test_host_prints_a_user_systemd_unit_without_installing_it_on_linux(tmp_path, monkeypatch, capsys):
