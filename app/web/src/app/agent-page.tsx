@@ -15,6 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { turnsRun } from "@/lib/agents"
 import { gyoza, type Agent } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
@@ -61,8 +62,8 @@ function View({ agent: a }: { agent: Agent }) {
           <p className={cn("font-medium", now.tone === "busy" && "text-live", now.tone === "wait" && "text-wait")}>{now.text}</p>
           <p className="text-muted-foreground">
             {a.good ? `Last turn that worked: ${when(a.good)}. ` : "No turn has worked yet. "}
-            {a.closed ? "Turns also run while Gyoza is closed." : "Turns run only while Gyoza is open."}
-            {a.project && <> Leads <Link className="underline underline-offset-4 hover:text-foreground" to={projectPath(a.project)}>{a.project.split("/").pop()}</Link>.</>}
+            {turnsRun(a.closed)}
+            {a.project && <> {a.lead ? "Leads" : "Works in"} <Link className="underline underline-offset-4 hover:text-foreground" to={projectPath(a.project)}>{a.project.split("/").pop()}</Link>.</>}
           </p>
           {a.error && !busy && <Details><Raw text={a.error} /></Details>}
           <Failed what="The turn could not be run." error={run.error} />
