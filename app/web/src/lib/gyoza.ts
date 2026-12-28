@@ -402,7 +402,7 @@ export const gyoza = {
   credit: (to?: "on" | "off") => run<{ on: boolean }>("git", "credit", ".", ...(to ? [to] : [])),
   updateEngine: () => text("update"),
   /** The version of a newer app, if there is one. With `install`, the app replaces itself and restarts. */
-  appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
+  appUpdate: (install: boolean) => desktop ? (bridge().invoke("app_update", { install }) as Promise<string | null>) : Promise.resolve(null),
   usage: (days: number, project: string, tool: string) =>
     usageReport<Usage>(Date.now() / 1000 - days * 86400, Date.now() / 1000 + 3600, project, tool),
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
