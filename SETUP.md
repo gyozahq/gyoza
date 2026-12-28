@@ -14,7 +14,7 @@ You need `git`, `uv` and Node 22 or newer. A new Mac has none of the last two, a
 
 ```bash
 mkdir -p ~/.local/node
-file=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-darwin-$(uname -m | sed s/x86_64/x64/).tar.gz")
+file=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-$(uname -s | tr A-Z a-z)-$(uname -m | sed "s/x86_64/x64/;s/aarch64/arm64/").tar.gz")
 curl -fsSL "https://nodejs.org/dist/latest-v22.x/$file" | tar -xz --strip-components=1 -C ~/.local/node
 ```
 

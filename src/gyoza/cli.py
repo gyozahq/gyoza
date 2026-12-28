@@ -132,12 +132,16 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
-    from . import devices, mainchat, push, space
+    from . import devices, later, mainchat, push, space
 
     devices.keep()
     try:
         push.notify_new()
     except Exception:  # a notice must never stop the due agents
+        pass
+    try:
+        later.due()
+    except Exception:  # a held message must never stop the due agents
         pass
     space.due()
 
@@ -690,6 +694,54 @@ def main(argv: list[str] | None = None) -> int:
         from . import chat
 
         print(json.dumps(chat.limits()))
+        return 0
+    if argv[:1] == ["later"] or argv[:2] == ["view", "later"]:
+        from . import later
+
+        sub, rest = ("list" if argv[0] == "view" else argv[1] if len(argv) > 1 else "list"), argv[2:]
+        try:
+            if sub == "add" and rest:
+                kw = dict(x.split("=", 1) for x in rest if "=" in x and not x.startswith("attach="))
+                attach = [x[7:] for x in rest if x.startswith("attach=")]
+                out = later.add(rest[0], **kw, attach=attach)
+            elif sub == "cancel" and len(rest) == 1:
+                out = later.cancel(rest[0])
+            elif sub == "list":
+                out = later.items()
+            else:
+                print("gyoza later list | add chat tool=... folder=... text=... [resume= model= effort= access= attach=...] "
+                      "| add ticket ticket=ID tool=... [access= model=] | cancel <id>", file=sys.stderr)
+                return 2
+        except (TypeError, ValueError) as e:
+            print(json.dumps({"error": str(e)}))
+            return 1
+        print(json.dumps(out))
+        return 0
+    if argv[:1] == ["budget"] or argv[:2] == ["view", "budget"]:
+        from . import budget, tickets
+
+        rest = argv[2:] if argv[0] == "view" else argv[1:]
+        kind, who = (rest + ["", ""])[:2]
+        kw = dict(x.split("=", 1) for x in rest[2:] if "=" in x)
+        try:
+            if kind == "ticket" and who:
+                out = (budget.set_ticket(who, kw.get("tokens", ""), kw.get("usd", "")) if argv[0] == "budget"
+                       else (lambda t: {"budget": t.get("budget"), "spent": budget.ticket_spent(t)})(tickets._find(tickets._load(), who)))
+            elif kind == "agent" and who:
+                if argv[0] == "budget":
+                    out = budget.set_agent(who, kw.get("tokens", ""), kw.get("usd", ""))
+                else:
+                    from . import agents
+
+                    b = agents.load(who).get("budget")
+                    out = {"budget": b, "spent": budget.agent_spent(who, (b or {}).get("from", 0))}
+            else:
+                print("gyoza budget ticket <id> | agent <name> [tokens=N] [usd=X]  (no values clears it)", file=sys.stderr)
+                return 2
+        except (ValueError, SystemExit) as e:
+            print(json.dumps({"error": str(e)}))
+            return 1
+        print(json.dumps(out))
         return 0
     if argv == ["view", "accounts"]:
         print(json.dumps(accounts.overview()))

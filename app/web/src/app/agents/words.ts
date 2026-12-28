@@ -29,6 +29,7 @@ export function status(a: Agent): { text: string; tone: "busy" | "wait" | "quiet
   // The engine names tickets by id while it works them.
   if (a.doing) return { text: a.doing.replace(/^(Reviewing|Starting) \S+-\d+$/, "$1 a ticket"), tone: "busy" }
   const why = a.error && reason(a.error, toolName(a))
+  if (a.paused && a.error?.startsWith("Your check: Budget reached")) return { text: `Paused: ${a.error.replace("Your check: ", "")}`, tone: "wait" }
   if (a.paused) return why ? { text: `Paused after a failed turn: ${why}`, tone: "wait" } : { text: "Paused", tone: "quiet" }
   const later = a.next * 1000 > Date.now()
   if (why) return { text: `Stopped: ${why}. Tries again ${later ? `at ${when(a.next)}` : "now"}`, tone: "wait" }
