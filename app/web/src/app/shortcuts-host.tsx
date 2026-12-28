@@ -2,12 +2,12 @@ import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { recent, threadPath, useProjects } from "@/app/data"
-import { inOrder } from "@/app/thread-list"
+import { inOrder } from "@/app/thread-list-data"
 import { currentThreadId, stop, threadKey } from "@/app/thread-store"
 import {
   ACTIONS, binding, closeTop, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
 } from "@/app/shortcuts"
-import { useSidebar } from "@/components/ui/sidebar"
+import { useSidebar } from "@/components/ui/sidebar-context"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Kbd } from "@/components/ui/kbd"
 import { Rows } from "@/app/page"

@@ -10,7 +10,7 @@ import { desktop, gyoza } from "@/lib/gyoza"
 const TOOLS = ["Gyoza", "Claude Code", "Codex", "Grok", "GitHub", "Tauri", "shadcn", "Tailwind", "README", "pytest"]
 
 /** Names the recognizer should expect: tools, then the folder's files. Apple asks for at most 100. */
-export function expected(paths: string[]) {
+function expected(paths: string[]) {
   const names = paths.map((p) => p.split("/").pop()!).filter((n) => !n.startsWith("."))
   return [...new Set([...TOOLS, ...names])].slice(0, 100)
 }

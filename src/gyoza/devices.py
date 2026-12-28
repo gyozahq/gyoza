@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from functools import lru_cache
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +32,7 @@ CODE_LASTS = 300
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
 # What only the Mac itself may do: accounts, connectors, providers, and other devices.
-MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
+MAC_ONLY = {"accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "workspace"}
 AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
@@ -109,9 +110,12 @@ def tailnet() -> tuple:
 
 
 def _up() -> bool:
-    with socket.socket() as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", PORT)) == 0
+    """Whether Gyoza's device server answers on its port. Another program on that port does not count."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/pair", timeout=1) as r:
+            return b"Connect this device" in r.read()
+    except (OSError, ValueError):
+        return False
 
 
 def _tls_up(at: str) -> bool:
@@ -197,7 +201,7 @@ def code() -> dict:
 
     if not web.screens():
         raise SystemExit("Other devices have no screens to open yet. Open the installed Gyoza app once, or in the gyoza repo run: "
-                         "npm --prefix app/web ci && npm --prefix app/web run build")
+                         + web.BUILD)
     away = tailnet()
     at = (away[0] if away else "") or address()
     try:
@@ -209,6 +213,14 @@ def code() -> dict:
     if not _read().get("on"):
         turn(True, start=False)
     keep()
+    # A server that was just started takes a moment to listen.
+    for _ in range(10):
+        if _up():
+            break
+        time.sleep(0.3)
+    else:
+        raise SystemExit(f"Another program uses port {PORT}, so other devices cannot reach Gyoza. "
+                         "Close it, or set GYOZA_DEVICES_PORT to a free port.")
     base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else f"http://{at}:{PORT}"
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, FolderInputIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
@@ -13,13 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
+import { useUsed } from "@/app/thread-list-data"
 import { ago, chatTitle, gyoza, isCopy, isLive, usedText, type Chat } from "@/lib/gyoza"
-
-/** A list as it is shown: archived threads left out, pinned ones first, then the newest. */
-export const inOrder = (chats: Chat[]) =>
-  chats.filter((c) => !c.archived).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.time - a.time)
-
-export const useUsed = () => useQuery({ queryKey: ["used"], queryFn: gyoza.used, staleTime: 60_000, retry: false })
 
 /** Rename, pin and archive one thread. `trigger` is the button that opens the menu. */
 export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.ReactElement }) {

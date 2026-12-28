@@ -19,8 +19,7 @@ def screens() -> None:
     from . import web
 
     if not web.repo_screens():
-        raise SystemExit("gyoza host needs the app's screens. In the gyoza folder run: "
-                         "npm --prefix app/web ci && npm --prefix app/web run build")
+        raise SystemExit("gyoza host needs the app's screens. In the gyoza folder run: " + web.BUILD)
 
 
 def unit() -> str:

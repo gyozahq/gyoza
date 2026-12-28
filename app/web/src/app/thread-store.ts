@@ -212,6 +212,7 @@ async function turn(e: Entry, message: Message) {
           if (complete || (event.t === "tool" && !event.parent_tool_use_id)) partial = ""
           if (e.state.lead && event.t === "output") void e.queries?.invalidateQueries({ queryKey: ["tickets"] })
         }
+        else if (event.t === "usage") change((t) => ({ ...t, tokens: event.tokens }))
         else if (event.t === "setup") note(event.text)
         else if (event.t === "knowledge") {
           if (event.text.startsWith("Updated")) note("Started with what Gyoza knows")
@@ -245,10 +246,10 @@ async function turn(e: Entry, message: Message) {
     if (after?.id) set(e, { marks: [...e.state.marks.slice(0, -1), { ...mark, after: after.id }] })
   }
   const ok = !!done && done.ok !== false
-  change((t) => ({ ...t, ms }))
+  change((t) => ({ ...t, ms, tokens: done?.tokens ?? t.tokens, usd: done?.value_usd ?? t.usd }))
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, access, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
   set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
-  for (const name of ["projects", "limits", "thread", "tickets", "agents"]) void e.queries?.invalidateQueries({ queryKey: [name] })
+  for (const name of ["projects", "limits", "thread", "tickets", "agents", "used"]) void e.queries?.invalidateQueries({ queryKey: [name] })
   return limited
 }
 

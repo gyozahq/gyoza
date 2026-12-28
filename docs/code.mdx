@@ -2,39 +2,41 @@
 title: Code map
 ---
 
-The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
+The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token counts itself, and runs `gyoza` (Python) for the rest. The engine is moving to Rust one module at a time. Learning is the [knowledge-factory](https://github.com/gyozahq/knowledge-factory) package; unknown commands go to it.
 
 ## Python, `src/gyoza/`
 
-- `cli.py`: routes commands, background job, update. Chat listing does not import the knowledge factory CLI or agents.
+- `cli.py`: routes commands, background job, update, the editor choice from Settings and opening a folder or file in it. Chat listing does not import the knowledge factory CLI or agents.
 - `providers.py`: custom OpenAI-compatible Codex providers. Stores names, base URLs, model ids and the environment variable that holds the key.
-- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors (list with each source and read-only state, add, sign in, on, off, remove), and which connectors a thread leaves off. `reply_cost` prices one reply from its tokens. `mcp_connector` names the connector on an MCP tool call. `--fork` starts a new session from a resumed one. `--handover` continues another thread on this tool and links the two threads to each other.
+- `chat.py`: runs Claude Code, Codex and Grok Build, models, limits, changes (including one commit or turn), read-only review, connectors (list with each source and read-only state, add, sign in, on, off, remove), and which connectors a thread leaves off. `reply_cost` prices one reply from its tokens. `mcp_connector` names the connector on an MCP tool call. `--fork` starts a new session from a resumed one. `--handover` continues another thread on this tool and links the two threads to each other. Streams `usage` events for Claude as each call reports tokens.
 - `accounts.py`: more Claude Code and Codex accounts, each in its own folder, and the one in use.
-- `live.py` connects Claude stream JSON and Codex app-server to a running chat. It routes questions, approvals, steering and text deltas. It saves unanswered prompts under `~/.gyoza/waiting/` and takes replies from the window or a saved reply file, so paired devices can answer them. `pending` lists them for Needs you and push.
+- `live.py` connects Claude stream JSON and Codex app-server to a running chat. It routes questions, approvals, steering and text deltas, and streams Codex `usage` events as token totals grow. It saves unanswered prompts under `~/.gyoza/waiting/` and takes replies from the window or a saved reply file, so paired devices can answer them. `pending` lists them for Needs you and push.
 - `ci.py`: thread watches for default-branch CI and one pull request (`check_pr`, `pr_main`), GitHub Actions polling (`poll`) and read-only failure reports. Agent CI triggers share `poll`.
 - `grok.py`: detects the optional CLI and translates its stream into local thread records.
 - `local.py`: finds and reads chats, search, Markdown export of one thread, and the summary a thread hands to the other tool. A slash-command turn is shown as `/name` plus its arguments. Unchanged chat files are listed from a cache keyed by mtime and size. A forked Codex chat is read with the part of its parent's file it points to.
 - `commands.py`: the `/` list for one agent in one folder.
 - `setup.py`: instruction files, skills, subagents and hooks Claude Code and Codex load for one project. Names and paths only.
-- `images.py`: images in chats.
+- `images.py`: images in chats, including the ones a ticket's run saves and keeps on the ticket.
+- `look.py`: `gyoza look` opens a local page in a hidden browser, runs a script and saves a picture, which stays on the active ticket. `look_at_page` gives a ticket's reviewer the same tool. It refuses addresses other than localhost.
 - `usage.py`: tokens and cost from chat files, persistent agents' usage and ticket runs. Twin of `usage.rs`; list prices are at the top.
-- `git.py`: copies, rewind, merge, pull requests (opened with a written title and body, drafts, status), selected files and blocks, commit history, one file's text and saving it (only in a project's own working tree, never home or `~/.gyoza` outside its copies), and the file list for `@`.
+- `git.py`: copies, rewind, merge, pull requests (opened with a written title and body, drafts, status, and with `--screens` the ticket's screenshots in a gist linked from the body), selected files and blocks, commit history, one file's text and saving it (only in a project's own working tree, never home or `~/.gyoza` outside its copies), and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch. `list_all` backs `gyoza view pulls [--all]`, caching `gh pr list` rows per project repo for 60 seconds and grouping them as ready, attention, draft or merged. `show`, `review` and `merge` back `gyoza prs show|review|merge`; merge passes `--match-head-commit` and a merge method the repo allows.
-- `tickets.py`: tickets and resuming.
-- `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket.
+- `tickets.py`: tickets, resuming, and the screenshots kept on each ticket.
+- `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket. A lead loads only the connectors picked for it, on Claude Code and Codex.
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
-- `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server.
+- `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server. `_up` counts the port as running only when Gyoza's device server answers on it.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
 - `private.py`: the check for keys, vault values, home folder paths and your email before a push.
 - `vault.py`: secrets per project in the macOS Keychain, or a 0600 file without one. `env` gives them to agent runs, `redact` and `redact_file` replace them with `[NAME]` before text is saved or sent.
 - `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server; a cloud agent the person links also reads their coding threads and tickets unless turned off. Keys are compared in constant time.
+- `jail.py`: locks a cloud agent's message run to its folder: `wrap` puts the command under sandbox-exec on macOS or bubblewrap on Linux, or says why it was not run; `prepare` gives Claude the vault's token and drops Codex's own sandbox. `chat.send(locked=True)` uses both.
 - `workspace.py`: members and sharing.
 - `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers, turning learning on and off.
 - `run.py`: project commands.
-- `web.py`: the app in a browser; allows only listed commands, caps request size (small before a device pairs), and receives per-agent webhooks at `/hook/TOKEN`. Its device server also takes a device's push subscription.
+- `web.py`: the app in a browser; serves `app/web/dist` or a plain page with the build command when the screens are missing, allows only listed commands, caps request size (small before a device pairs), and receives per-agent webhooks at `/hook/TOKEN`. Its device server also takes a device's push subscription.
 - `devices.py`: paired phones and computers, their keys and push subscriptions, the device server, and HTTPS on the Tailscale address with the Mac's own certificate.
-- `push.py`: Web Push with VAPID keys, RFC 8291 payloads, and the needs list, including waiting permission prompts, and sends each new item once to every device that allowed notifications.
+- `push.py`: Web Push with VAPID keys, RFC 8291 payloads, and the needs list, including waiting permission prompts, and sends each new item once to every device that allowed notifications. A permission prompt's notice links to its card (`/needs?prompt=TOKEN`) and carries its folder, token and id for the Allow and Deny buttons.
 - `__init__.py`: empty package file.
 
 ## Rust, `app/src-tauri/src/`
@@ -45,7 +47,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
 - `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
-- `tickets.rs`: twin of `tickets.py`, same file and lock.
+- `tickets.rs`: twin of `tickets.py`, same file, lock and screenshot list.
 - `usage.rs`: twin of `usage.py`. Tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top.
 
 Change twins together.
@@ -67,45 +69,16 @@ Change twins together.
 
 ## `app/web/`
 
-The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request status and watch in `src/app/pull.ts`, file diffs, the plain-text file editor, block selection and inline findings in `src/app/diff.tsx`. `src/app/search.tsx` is the ⌘K search; `src/app/palette.ts` lists its actions, pages and settings tabs and filters them for the words typed and for a paired phone. `src/app/slash.tsx` is the `/` list in the message box. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size); `src/lib/theme.ts` sets and switches light and dark. A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. `thread-store.ts` holds live replies and pending requests, and finds the thread in the focused pane. `prompts.tsx` presents them in threads, project chats and running tickets, and answers prompts saved for a running chat. Home's box is `home-page.tsx` with `ask.tsx`. The Needs you list is `needs.tsx`, in full on `needs-page.tsx`, and includes pending permission prompts; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
+The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request status and watch in `src/app/pull.ts`, file diffs, the plain-text file editor, block selection and inline findings in `src/app/diff.tsx`, diff parsing in `src/app/diff-model.ts`, and the action that opens the thread's folder in the editor. Settings › General has the editor choice. A ticket's screenshots show in `src/app/tickets/dialog.tsx`. `src/app/search.tsx` is the ⌘K search; `src/app/palette.ts` lists its actions, pages and settings tabs and filters them for the words typed and for a paired phone. Its `SETTINGS_TABS` sets the order of Settings, and `settingsTab` sends old tab addresses to the tab that now holds them. `settings-page.tsx` shows the tabs and redirects. `app-sidebar.tsx` is the sidebar: steering pages first, then Projects, Agents, Team and the Memory group. `src/app/slash.tsx` is the `/` list in the message box. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size); `src/lib/theme.ts` sets and switches light and dark. `src/lib/tokens.ts` formats tokens, cost and the context meter. `thread-story.tsx` draws a reply and its token line, including tokens so far while it runs. `thread-parts.tsx` draws steps and the thread total under the chat. `composer.tsx` shows the context meter above the message box and warns above 85%. A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`; its chat list loads older chats only when asked. `thread-store.ts` holds live replies, live tokens and pending requests, and finds the thread in the focused pane. `prompts.tsx` presents them in threads, project chats and running tickets, and answers prompts saved for a running chat. Home's box is `home-page.tsx` with `ask.tsx`. `plan-limits.tsx` shows each plan's use and reset time on Home and in Settings › Usage. The Needs you list is `needs.tsx` with its data in `needs-data.ts`, in full on `needs-page.tsx`, and includes pending permission prompts; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
 The Pull requests page is `src/app/pulls-page.tsx` (`/pulls`). It shows grouped rows on the left and the selected pull request's overview and diff on the right, with review, watch, merge and open thread actions. On a phone the list shows first and the detail opens on tap. Merge is Mac-only in `devices.mac_only`.
 
-Settings › Vault is `src/app/settings/vault.tsx`. An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. A project's automations tab and its template dialog are `automations.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link.
-
-## `app/ui/app.js`
-
-One file, split by `// ----------` comments. Search for a function name.
-
-| Section comment | Main functions |
-|---|---|
-| (top of file) | `kf`, `tk`, `th`, `json`, `redraw`, `agentState` |
-| Markdown | `md`, `fileLink` |
-| Sidebar | `loadSide`, `loadAgents`, `markLive`, `drawSide`, `drawMe`, `page`, `crumb` |
-| Knowledge factory | `levels`, `drawLevels`, `loadKnowledge`, `curatorPage` |
-| Team | `teamPage` |
-| Connections | `connections` |
-| Connectors | `connectorsPage`, `connectorList` |
-| Agents: every agent | `agentsPage` |
-| Usage | `usageReport`, `usedBy`, `usageHtml`, `usagePage`, `activity` |
-| Agents | `agent`, `newAgent` |
-| Projects and chats | `project`, `lead` |
-| Tickets | `tickets`, `drawTickets`, `startTicket`, `ticketPage`, `runTurn`, `openThread` |
-| Reading a chat | `act`, `row`, `stepsHtml`, `chat`, `threadMatches`, `copyReply` |
-| Home | `home` |
-| Talking to Claude Code or Codex | `fillModels` (model menu, access, Thread loads), `triggerAt`, `matchPath`, `rankItems`, `drawAutocomplete`, `composer`, `stream`, `showRequest`, `editMessage`, `wire`, `startChat`, `newProject` |
-| Changes | `acts`, `showChanges`, `finishBar`, `wireChanges`, `showConflicts` |
-| Run | `showRun` |
-| Empty state | `empty` |
-| Threads | `threadsPage` |
-| Router | `route` |
-| Updates | `checkApp`, `runUpdate`, `switcher` (Cmd+K) |
-| Gyoza agents react | pointer, poke and doze animations |
+Settings › Vault is `src/app/settings/vault.tsx`. An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. A project's automations tab and its template dialog are `automations.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` shows pane icons, `pane-name.ts` names panes and finds their project, `screen-store.ts` saves screens and `pages.tsx` renders the routes in `pages-routes.ts`. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link. A permission notice gets Allow and Deny buttons, which run `gyoza tickets reply` through the device server with the key `src/lib/phone.ts` keeps for it. `PromptCard` in `prompts.tsx` is the card `needs-page.tsx` shows for `?prompt=`.
 
 ## Check it
 
 ```bash
 uv run pytest -q tests
 cd app/src-tauri && cargo test
-node --check app/ui/app.js
+cd app/web && npx tsc -b && node --test *.test.ts
 ```

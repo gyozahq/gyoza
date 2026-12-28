@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import {
   ArrowRightLeftIcon, BookOpenIcon, BotIcon, BrainIcon, EyeIcon, FolderIcon, FolderPlusIcon, GitPullRequestIcon, InboxIcon, MessagesSquareIcon,
-  MessageSquarePlusIcon, SettingsIcon, SmartphoneIcon, SproutIcon, SunMoonIcon,
+  MessageSquarePlusIcon, SettingsIcon, SmartphoneIcon, SproutIcon, SquareArrowOutUpRightIcon, SunMoonIcon,
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
@@ -10,10 +10,10 @@ import { AddProject } from "@/app/add-project"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
 import { projectPath, recent, threadPath, useHandover, usePlans, useProjects } from "@/app/data"
 import { useKept } from "@/app/knowledge/data"
-import { useLearningToggle } from "@/app/learning-setup"
+import { useLearningToggle } from "@/app/learning-setup-store"
 import { ToolLogo } from "@/app/marks"
 import { filterPalette, paletteCommands, type PaletteCommand } from "@/app/palette"
-import { PAGE_PATHS } from "@/app/pages"
+import { PAGE_PATHS } from "@/app/pages-routes"
 import { usePrWatch, usePullStatus } from "@/app/pull"
 import { PairDialog } from "@/app/settings/devices"
 import { format, useBindings } from "@/app/shortcuts"
@@ -25,7 +25,7 @@ import { toggleTheme } from "@/lib/theme"
 
 const ICONS: Record<string, typeof BookOpenIcon> = {
   newChat: MessageSquarePlusIcon, newAgent: BotIcon, addProject: FolderPlusIcon, showCode: SmartphoneIcon, toggleTheme: SunMoonIcon,
-  startLearning: SproutIcon, stopLearning: SproutIcon, openPr: GitPullRequestIcon, watchPr: EyeIcon,
+  startLearning: SproutIcon, stopLearning: SproutIcon, openPr: GitPullRequestIcon, watchPr: EyeIcon, openEditor: SquareArrowOutUpRightIcon,
   needs: InboxIcon, threads: MessagesSquareIcon, knowledge: BookOpenIcon, memory: BrainIcon, learning: SproutIcon, agents: BotIcon, pulls: GitPullRequestIcon,
 }
 
@@ -81,10 +81,11 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 
   const commands = paletteCommands({
     mac,
+    desktop,
     hasPulls: (PAGE_PATHS as readonly string[]).includes("/pulls"),
     templates: templates.data?.map((t) => ({ id: t.id, name: t.name, about: t.about, path: t.path })),
     learning: learning.state.data ? learning.on : undefined,
-    thread: threadId ? { id: threadId, saved, handoff, pr, watching: !!watch.data?.on } : undefined,
+    thread: threadId ? { id: threadId, saved, folder, handoff, pr, watching: !!watch.data?.on } : undefined,
   })
   const shown = filterPalette(commands, query)
   const inGroup = (group: PaletteCommand["group"]) => shown.filter((c) => c.group === group)
@@ -174,6 +175,15 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       setBusy(true)
       try {
         await watch.turn(!watch.data?.on)
+        close()
+      } catch (e) { fail(e) }
+      return
+    }
+    if (c.id === "openEditor") {
+      if (!folder) return
+      setBusy(true)
+      try {
+        await gyoza.openFolder(folder)
         close()
       } catch (e) { fail(e) }
       return

@@ -8,7 +8,9 @@ import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 import { usePrWatch, usePullStatus } from "@/app/pull"
 import { threadKey, useThreadState } from "@/app/thread-store"
 import { WebLink } from "@/app/web-link"
-import { Diff, Editor, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
+import { useOpened } from "@/lib/opened"
+import { Diff, Editor, FindingRow } from "@/app/diff"
+import { Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff-model"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -21,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
+import { ago, desktop, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 const useChanges = (folder: string, busy: boolean) =>
@@ -158,7 +160,12 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
   })
 
   const local = (path: string) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path)
-  useEffect(() => { if (focus) { setPicked(local(focus)); setCommit("") } }, [focus, folder])
+  const targetFocus = `${focus ?? ""}\0${folder}`
+  const [lastFocus, setLastFocus] = useState(targetFocus)
+  if (lastFocus !== targetFocus) {
+    setLastFocus(targetFocus)
+    if (focus) { setPicked(local(focus)); setCommit("") }
+  }
 
   if (isPending) return <div className="flex flex-col gap-2"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-9" /></div>
   if (!data) return <p className="text-destructive">Could not read the changes. {sentence(error)}</p>
@@ -245,6 +252,11 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
         {onWide && (
           <Button size="icon-xs" variant="ghost" aria-label={wide ? "Close full width" : "Open full width"} onClick={() => onWide(!wide)}>
             {wide ? <Minimize2Icon /> : <Maximize2Icon />}
+          </Button>
+        )}
+        {desktop && (
+          <Button size="sm" variant="ghost" onClick={() => { setProblem(""); gyoza.openFolder(folder).catch((e) => setProblem(sentence(e))) }}>
+            <SquareArrowOutUpRightIcon /> Open in your editor
           </Button>
         )}
         </div>
@@ -434,7 +446,7 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
   const selection = useContext(Selection)
   const review = useContext(Findings)
   const found = review?.items.some((item) => item.file === file.path)
-  const [shown, setShown] = useState(open)
+  const [shown, setShown] = useOpened(!!open || !!found, !!open)
   const checkbox = selection && !file.committed && (
     <input type="checkbox" aria-label={`Select ${file.path}`} checked={selection.picks.get(file.path) === null}
       ref={(el) => { if (el) el.indeterminate = !!selection.picks.get(file.path) }} onChange={() => selection.pick(file.path)} />
@@ -444,7 +456,6 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
     queryFn: () => gyoza.file(folder, file.path, rev),
     enabled: shown || !!wide || editing,
   })
-  useEffect(() => { if (open || found) setShown(true) }, [open, found])
   const name = file.path.slice(file.path.lastIndexOf("/") + 1)
   const isNew = file.status === "A"
   const editable = file.status !== "D" && !rev
@@ -574,6 +585,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
   const [note, setNote] = useState("")
   const [url, setUrl] = useState("")
   const [draft, setDraft] = useState(false)
+  const [screens, setScreens] = useState(false)
   const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
   const pending = data.files.some((f) => !f.committed)
   const off = busy || !!doing
@@ -608,7 +620,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
   const openPullRequest = () => act("pr", async () => {
-    setUrl((await gyoza.pullRequest(folder, draft)).url)
+    setUrl((await gyoza.pullRequest(folder, draft, screens)).url)
     await queries.invalidateQueries({ queryKey: ["pull", folder] })
     if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
   })
@@ -660,6 +672,10 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Switch size="sm" checked={draft} onCheckedChange={setDraft} aria-label="Open as draft" />
             Draft
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input type="checkbox" checked={screens} onChange={(e) => setScreens(e.target.checked)} />
+            Add screenshots (uploaded as a secret gist)
           </label>
         </div>
       )}

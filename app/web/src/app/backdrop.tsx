@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 
-import { savedFile, tintOf, useBackdrop } from "@/lib/backdrop"
+import { savedFile, useBackdrop } from "@/lib/backdrop"
 import { cn } from "@/lib/utils"
 
 // The pond hands its frames to us, so it can run slower and rest without disappearing.
@@ -38,13 +38,8 @@ const STRENGTH = { faint: "opacity-20", soft: "opacity-40", clear: "opacity-75" 
 
 function OwnFile({ id }: { id?: string }) {
   const file = useQuery({ queryKey: ["backdrop", id], queryFn: async () => (await savedFile()) ?? null, staleTime: Infinity })
-  const [url, setUrl] = useState("")
-  useEffect(() => {
-    if (!file.data) return
-    const made = URL.createObjectURL(file.data)
-    setUrl(made)
-    return () => URL.revokeObjectURL(made)
-  }, [file.data])
+  const url = useMemo(() => (file.data ? URL.createObjectURL(file.data) : ""), [file.data])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
   if (!url || !file.data) return null
   return file.data.type.startsWith("video/")
     ? <video src={url} className="size-full object-cover" autoPlay={!matchMedia("(prefers-reduced-motion: reduce)").matches} loop muted playsInline />
@@ -63,15 +58,6 @@ function useInUse() {
     return () => { clearTimeout(rest); removeEventListener("focus", on); removeEventListener("blur", off) }
   }, [])
   return used
-}
-
-/** Gives the glass, menus and selection on every page a touch of the background's colour. */
-export function useTint() {
-  const tint = tintOf(useBackdrop())
-  useEffect(() => {
-    if (tint) document.documentElement.style.setProperty("--tint", tint)
-    else document.documentElement.style.removeProperty("--tint")
-  }, [tint])
 }
 
 const CONTROLS = "a,button,input,textarea,label,[data-slot=item-group],[data-slot=input-group],[data-slot=sidebar-container],[role=menu],[role=listbox],[role=dialog]"

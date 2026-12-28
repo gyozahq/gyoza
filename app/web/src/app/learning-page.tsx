@@ -2,7 +2,8 @@ import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { Learned } from "@/app/knowledge/learned"
 import { RecurringProblems } from "@/app/knowledge/recurring"
 import { WaitingList } from "@/app/knowledge/waiting"
-import { LearningOff, useLearningOn } from "@/app/learning-setup"
+import { LearningOff } from "@/app/learning-setup"
+import { useLearningOn } from "@/app/learning-setup-store"
 import { Page, Section } from "@/app/page"
 
 /** What Gyoza changed in knowledge and memory, why, and what needs a yes. */

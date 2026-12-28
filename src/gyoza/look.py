@@ -40,7 +40,7 @@ class _Page:
         down, self.out = os.pipe()
         self.back, up = os.pipe()
         cmd = [browser(), "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={profile}", "--mute-audio",
-               "--no-first-run", "--no-sandbox", "--use-mock-keychain", "--disable-background-networking",
+               "--no-first-run", "--no-sandbox", "--use-mock-keychain", "--password-store=basic", "--disable-background-networking",
                # Everything but this computer goes to a proxy that is not there, so a page cannot send anything out.
                "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>;localhost;127.0.0.1;[::1]",
                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank"]
@@ -102,6 +102,12 @@ def look(url: str, picture: str, script: str = "", size: str = "desktop", wait: 
                 value = got["result"].get("value")
                 page.read(1)
             Path(picture).write_bytes(base64.b64decode(page.ask("Page.captureScreenshot", format="png")["data"]))
+            from . import tickets
+
+            try:
+                tickets.picture_taken(os.getcwd(), str(Path(picture).resolve()))
+            except (OSError, SystemExit):
+                pass
             return {"result": value, "errors": page.errors, "picture": str(Path(picture).resolve())}
         finally:
             page.process.terminate()
