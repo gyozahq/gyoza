@@ -90,8 +90,8 @@ test("the palette lists every action with its shortcut and hides Mac-only ones o
 
   const phone = paletteCommands({ ...fullPalette, mac: false })
   assert.equal(phone.some((c) => c.macOnly), false)
-  for (const id of ["showCode", "startLearning", "stopLearning", "settings:vault"]) assert.equal(phone.some((c) => c.id === id), false, id)
-  for (const id of ["newChat", "newAgent", "addProject", "openPr", "watchPr", "handoff:codex", "toggleTheme", "needs", "settings:general"]) {
+  for (const id of ["showCode", "startLearning", "stopLearning", "settings:vault", "newAgent", "newAgent:triage"]) assert.equal(phone.some((c) => c.id === id), false, id)
+  for (const id of ["newChat", "addProject", "openPr", "watchPr", "handoff:codex", "toggleTheme", "needs", "settings:general"]) {
     assert.ok(phone.some((c) => c.id === id), id)
   }
 })

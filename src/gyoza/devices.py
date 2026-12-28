@@ -31,14 +31,14 @@ CODE_LASTS = 300
 # The command line tool inside the Tailscale app, for when none is on PATH.
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
-# What only the Mac itself may do: accounts, connectors, providers, and other devices.
+# What only the Mac itself may do: accounts, connectors, providers, agent settings, and other devices.
 MAC_ONLY = {"accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "workspace"}
-AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
+AGENT_RIGHTS = ("--connectors", "--model", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
 def mac_only(args: list[str]) -> bool:
-    """Whether a command is kept for the Mac. An agent's rights are, also when shortened or set as it is made."""
-    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"], ["team", "history"], ["prs", "merge"],
+    """Whether a command is kept for the Mac. An agent's model and rights are, also when set as it is made."""
+    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["agent", "model"], ["team", "wake"], ["team", "history"], ["prs", "merge"],
                                            ["vault", "set"], ["vault", "remove"]):
         return True
     options = [a.split("=")[0] for a in args if a.startswith("--") and a != "--"]

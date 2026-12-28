@@ -76,7 +76,8 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
         assert post("/api", see, key, host)[0] == 403
     assert post("/api", {"args": ["devices", "code"]}, key) == (403, "Do this on your Mac.")
     assert post("/api", ["devices", "view"], key) == (403, "Do this on your Mac.")
-    assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--push=on", "--runs=9"))
+    assert post("/api", ["agent", "model", "x", "opus"], key) == (403, "Do this on your Mac.")
+    assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--model=opus", "--push=on", "--runs=9"))
     # A browser and a device may run only the commands the screens use.
     assert web.allowed(["tickets", "list"]) and web.allowed(["git", "save", "/app", "a.txt"])
     assert not web.allowed([]) and not web.allowed(["tickets", "list", 1])
@@ -88,11 +89,13 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
         ["accounts", "add", "claude", "work"], ["connectors", "add", "g", "cmd", "claude"], ["devices", "code"],
         ["import", "x"], ["learning", "on"], ["open", "x", "y"], ["open-url", "https://example.com"],
         ["provider", "remove", "p"], ["workspace", "rename", "x"], ["agent", "set", "a", "--push", "on"],
-        ["agent", "new", "a", "--runs", "2"], ["team", "wake", "a", "https://x", "k"], ["team", "history", "a", "off"],
+        ["agent", "model", "a", "opus"], ["agent", "new", "a", "--runs", "2"], ["agent", "new", "a", "--model", "opus"],
+        ["team", "wake", "a", "https://x", "k"], ["team", "history", "a", "off"],
         ["prs", "merge", "/app", "1", "abc"], ["vault", "set", "X"], ["vault", "remove", "X"]))
     assert not any(devices.mac_only(cmd) for cmd in (
         ["tickets", "list"], ["view", "pulls"], ["prs", "show", "/app", "1"], ["prs", "review", "/app", "1"],
-        ["vault", "list"], ["agent", "new", "a", "--goal", "g"], ["git", "save", "/app", "a.txt"], ["team", "send", "x", "y"]))
+        ["vault", "list"], ["agent", "new", "a", "--goal", "g"], ["agent", "pause", "a"], ["agent", "turn", "a"],
+        ["git", "save", "/app", "a.txt"], ["team", "send", "x", "y"]))
     assert post("/api", ["learning", "on"], key) == (403, "Do this on your Mac.")
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]

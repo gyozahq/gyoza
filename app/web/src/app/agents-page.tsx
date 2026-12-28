@@ -11,13 +11,13 @@ import { Page, Rows } from "@/app/page"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { gyoza } from "@/lib/gyoza"
+import { gyoza, paired } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 /** Ready-made agents to start from. Without a network and a saved copy there are none to show. */
 function Templates() {
   const templates = useKept("templates", gyoza.templates, ["templates"], 3600_000)
-  if (!templates.data?.length) return null
+  if (paired || !templates.data?.length) return null
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-sm font-medium text-muted-foreground">Start from a template</h2>
@@ -41,7 +41,7 @@ export function AgentsPage() {
   // A project's lead is that project's chat, not an agent of its own to list.
   const agents = { ...all, data: all.data?.filter((a) => !a.project) }
   return (
-    <Page title="Agents" about="Each one keeps at a job on a schedule, on your own plan." action={<NewAgentDialog />}>
+    <Page title="Agents" about="Each one keeps at a job on a schedule, on your own plan." action={paired ? undefined : <NewAgentDialog />}>
       {agents.isPending && <div className="flex flex-col gap-2">{[0, 1, 2].map((n) => <Skeleton key={n} className="h-20 rounded-xl" />)}</div>}
       <Failed what="Your agents could not be read." error={agents.error} />
       {agents.data?.length === 0 && (
@@ -49,7 +49,7 @@ export function AgentsPage() {
           <EmptyHeader>
             <EmptyMedia variant="icon"><BotIcon /></EmptyMedia>
             <EmptyTitle>No agents yet</EmptyTitle>
-            <EmptyDescription>Start one with New agent to keep work going while you are away.</EmptyDescription>
+            <EmptyDescription>{paired ? "Make one on your Mac." : "Start one with New agent to keep work going while you are away."}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
