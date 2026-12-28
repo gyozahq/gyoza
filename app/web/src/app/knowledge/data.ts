@@ -5,13 +5,13 @@ import { recent, useProjects } from "@/app/data"
 import { gyoza, type Chat, type KnowledgeFile, type Level, type Loads, type Waiting } from "@/lib/gyoza"
 
 /** A slow view: the last copy shows at once while a fresh one loads behind it. */
-function useKept<T>(name: string, load: () => Promise<T>) {
+export function useKept<T>(name: string, load: () => Promise<T>, queryKey: string[] = ["knowledge", name], staleTime = 30_000) {
   const key = `gyoza-knowledge:${name}`
   const [kept] = useState<T | undefined>(() => {
     try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? undefined } catch { return undefined }
   })
   return useQuery({
-    queryKey: ["knowledge", name],
+    queryKey,
     queryFn: async () => {
       const fresh = await load()
       try { localStorage.setItem(key, JSON.stringify(fresh)) } catch { /* too big to keep */ }
@@ -19,19 +19,23 @@ function useKept<T>(name: string, load: () => Promise<T>) {
     },
     initialData: kept,
     initialDataUpdatedAt: 0,
-    staleTime: 30_000,
+    staleTime,
   })
 }
 
 export const useLevels = () => useKept("levels", gyoza.levels)
 export const useLearning = () => useKept("learning", gyoza.learning)
+export const useConnectors = () => useKept("connectors", gyoza.connectors, ["connectors"], 300_000)
 export const useWaiting = () => useKept("waiting", gyoza.waiting)
+
+/** "product-design" as people read it. */
+export const teamName = (slug: string) => (slug[0]?.toUpperCase() ?? "") + slug.slice(1).replace(/-/g, " ")
 
 /** Where something applies, in plain words. */
 export function whereName(scope: string) {
   const [kind, name = ""] = scope.split(/:(.*)/)
-  if (kind === "org") return "Everyone"
-  if (kind === "team") return `Team ${name}`
+  if (kind === "org") return "Organization"
+  if (kind === "team") return teamName(name)
   if (kind === "project") return name
   if (kind === "person") return "You"
   return name.endsWith("claude-code") ? "Claude Code" : name.endsWith("codex") ? "Codex" : "One agent"

@@ -33,12 +33,14 @@ export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
       if (run.current !== id) return // cancelled
       const now = (await queries.fetchQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 0 })).find((p) => p.tool === tool)
       if (step === "install" ? !now?.installed : !now?.signed_in) throw new Error(last)
+      return step === "install" && !now?.signed_in
     },
+    onSuccess: (signIn) => { if (signIn) go.mutate("login") },
   })
   const cancel = () => { const id = run.current; run.current = ""; void gyoza.stop(id); go.reset() }
   const step = go.variables
-  const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a minute.` : "Finish signing in in your browser. This page updates by itself.")
-    : plan.signed_in ? [plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1), plan.models.map((m) => m.name).join(", ")].filter(Boolean).join(" · ")
+  const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a few minutes.` : "Finish signing in in your browser. This page updates by itself.")
+    : plan.signed_in ? plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1)
       : plan.installed ? `Sign in with ${name}.` : `Not on this Mac yet. Uses ${name}.`
 
   return (
@@ -60,7 +62,7 @@ export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Install {TOOLS[tool]}?</AlertDialogTitle>
-            <AlertDialogDescription>This runs {maker}'s own installer on this Mac: <Command>{command}</Command></AlertDialogDescription>
+            <AlertDialogDescription>This runs {maker}'s own installer on this Mac: <Command>{command}</Command> Then their sign-in page opens.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

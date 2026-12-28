@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -647,7 +648,32 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert "handled next" in team.send("claude", "codex", "And break.")
     first, second = replies("claude", 2)
     assert first["text"] == "answer from codex" and "out of order" in second["text"]  # in order; a failure is said
-    assert "cannot be woken" in team.send("claude", "grok", "Are you there?")
+    assert "not woken" in team.send("claude", "grok", "Are you there?")
+    calls = []
+
+    class Wake(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append((self.headers, self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    hook = HTTPServer(("127.0.0.1", 0), Wake)
+    threading.Thread(target=hook.serve_forever, daemon=True).start()
+    with pytest.raises(SystemExit):
+        team.set_wake("grok", "http://example.com/hook", "k")
+    team.set_wake("grok", "https://example.com/hook", "secret-key")
+    team._save_keys({k: {**v, "wake": {**v["wake"], "url": f"http://127.0.0.1:{hook.server_port}/"}} for k, v in team.keys().items()})
+    assert "woke it" in team.send("claude", "grok", "What is new?")
+    [(head, body)] = calls
+    asked = json.loads(body)
+    assert head["Authorization"] == "Bearer secret-key" and asked["message"] == "What is new?"
+    assert "no message with the id" in team.send("grok", "codex", "Wrong one", cloud=True, reply_to=asked["message_id"])
+    assert team.send("grok", "claude", "Not much.", cloud=True, reply_to=asked["message_id"]) == "Answered claude."
+    assert replies("claude", 3)[-1]["text"] == "Not much."
+    hook.shutdown()
     team.send("grok", "claude", "Change something.", folder=str(project), cloud=True)
     assert replies("grok", 1)[0]["text"] == "answer from claude"
 

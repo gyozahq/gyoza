@@ -31,6 +31,9 @@ export const useThread = (id: string) => {
 
 export const recent = (projects: Project[] = []): Chat[] => projects.flatMap((p) => p.chats).sort((a, b) => b.time - a.time)
 export const threadPath = (chat: { id: string }) => `/thread/${encodeURIComponent(chat.id)}`
+/** Where chats that belong to no project are kept. */
+export const isLoose = (path: string) => !path || path.endsWith("/.gyoza/chats")
+export const projectName = (path: string) => (isLoose(path) ? "No project" : path.split("/").pop()!)
 export const projectPath = (path: string) => `/project/${encodeURIComponent(path)}`
 
 /** The plan to use when the person has not picked one: the last used, unless it is at its limit. */

@@ -19,20 +19,20 @@ Paste into Claude Code or Codex:
 Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
 
-You give an email and a LangSmith API key. Setup:
+Press **Turn on learning**. What it learns stays on this Mac, or in your LangSmith account if you give a key. Setup:
 
 1. Writes `~/.knowledge-factory/kf.toml`.
-2. Connects Claude Code, Codex and OpenCode: knowledge tools and LangSmith tracing.
+2. Connects Claude Code, Codex and OpenCode: knowledge tools, and tracing if you use LangSmith.
 3. Schedules a nightly run, learning every 15 minutes and a check for due agents every minute.
 
-Codex: type `/hooks` once and trust the LangSmith hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).
+With LangSmith in Codex: type `/hooks` once and trust its hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).
 
 Build the Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build` (needs uv; it packs the engine with `app/engine.sh`).
 
 ## Where your data is
 
-- Chats: files Claude Code and Codex write on your Mac, plus traces in your LangSmith.
-- Knowledge and memory: your LangSmith Context Hub.
+- Chats: files Claude Code and Codex write on your Mac, plus traces in your LangSmith if you use it.
+- Knowledge and memory: `~/.knowledge-factory/store` on your Mac, or your LangSmith Context Hub.
 - Everything else: `~/.gyoza/`.
 
 ## Check it

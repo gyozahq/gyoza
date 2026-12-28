@@ -1,19 +1,17 @@
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon } from "lucide-react"
 import { useState } from "react"
-import { Link } from "react-router"
 
-import { threadPath, useProjects } from "@/app/data"
-import { ToolLogo } from "@/app/marks"
-import { Page, Rows, Section } from "@/app/page"
+import { SharedChats } from "@/app/access"
+import { useProjects } from "@/app/data"
+import { Page, Section } from "@/app/page"
 import { inOrder, ThreadList } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ago, chatTitle, gyoza, type Chat } from "@/lib/gyoza"
+import { gyoza, type Chat } from "@/lib/gyoza"
 
 type View = "mine" | "shared" | "archived"
 const AGENTS = { "": "All agents", claude: "Claude Code", codex: "Codex" }
@@ -58,24 +56,6 @@ function Nothing({ title, about }: { title: string; about: string }) {
 
 const Loading = () => <div className="flex flex-col gap-2">{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-11" />)}</div>
 
-function Shared() {
-  const shared = useQuery({ queryKey: ["shared"], queryFn: gyoza.shared, retry: false })
-  if (shared.isPending) return <Loading />
-  if (shared.isError) return <Nothing title="Sharing is not set up on this Mac" about="Set up your workspace in Settings first." />
-  if (!shared.data.length) return <Nothing title="Nothing is shared yet" about="Open a thread and share it from there." />
-  return (
-    <Rows>
-      {shared.data.map((c) => (
-        <Item key={c.id} size="sm" className="rounded-none" render={<Link to={threadPath(c)} />}>
-          <ItemMedia variant="icon"><ToolLogo tool={c.tool} /></ItemMedia>
-          <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(c.title)}</ItemTitle></ItemContent>
-          <ItemActions className="text-xs text-muted-foreground">{c.by} {ago(c.at)}</ItemActions>
-        </Item>
-      ))}
-    </Rows>
-  )
-}
-
 export function ThreadsPage() {
   const [view, setView] = useState<View>("mine")
   const [project, setProject] = useState("")
@@ -97,12 +77,12 @@ export function ThreadsPage() {
   const shown = view === "archived" ? chats.filter((c) => c.archived).sort((a, b) => b.time - a.time) : inOrder(chats)
 
   return (
-    <Page title="Threads" about="Only you see a thread until you share it.">
+    <Page title="Chats" about="Only you see a chat until you share it.">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={view} onValueChange={(v) => setView(v as View)}>
           <TabsList>
             <TabsTrigger value="mine">Mine</TabsTrigger>
-            <TabsTrigger value="shared">Shared with the workspace</TabsTrigger>
+            <TabsTrigger value="shared">Shared</TabsTrigger>
             <TabsTrigger value="archived">Archived</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -115,7 +95,7 @@ export function ThreadsPage() {
         )}
       </div>
 
-      {view === "shared" ? <Shared /> : loading ? <Loading /> : (
+      {view === "shared" ? <SharedChats /> : loading ? <Loading /> : (
         <>
           {failed && <p className="text-sm text-destructive">Gyoza could not read your threads. It will try again.</p>}
           {byDay(shown).map(([name, group]) => (
