@@ -6,6 +6,7 @@ import { Streamdown } from "streamdown"
 
 import { Page } from "@/app/page"
 import { cloudLabel } from "@/app/settings/cloud"
+import { Switch } from "@/components/ui/switch"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { ago, gyoza } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
@@ -27,6 +28,10 @@ export function PersonalPage() {
     onError: (_, message) => setText((typed) => typed || message),
     onSettled: () => queries.invalidateQueries({ queryKey: ["team-messages"] }),
   })
+  const history = useMutation({
+    mutationFn: (on: boolean) => gyoza.teamHistory(name, on),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["team"] }),
+  })
   useEffect(() => {
     if (last) gyoza.teamRead().then(() => queries.invalidateQueries({ queryKey: ["team"] }), () => {})
     window.scrollTo({ top: document.body.scrollHeight })
@@ -39,6 +44,15 @@ export function PersonalPage() {
   return (
     <Page title={cloudLabel(name)}>
       {member && !member.wakes && <p className="-mt-3 text-sm text-muted-foreground">It reads messages when it next checks. <Link className="underline underline-offset-4" to="/settings/connections">Connection settings</Link></p>}
+      {member && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
+          <div className="min-w-0">
+            <p className="font-medium">Coding history</p>
+            <p className="text-xs text-muted-foreground">On, it can list and read your recent coding threads and add tickets to a project&apos;s To-do.</p>
+          </div>
+          <Switch aria-label="Coding history" checked={!!member.history} disabled={history.isPending} onCheckedChange={(on) => history.mutate(on)} />
+        </div>
+      )}
       <div className="flex flex-col gap-6">
         {messages.isError && <p className="text-sm text-destructive">Gyoza could not read the messages.</p>}
         {!rows.length && !messages.isPending && <p className="text-sm text-muted-foreground">Nothing yet. What you, Claude Code and Codex say to it, and its answers, show here.</p>}
