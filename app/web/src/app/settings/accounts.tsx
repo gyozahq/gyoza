@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { PlusIcon } from "lucide-react"
 import { useState } from "react"
 
 import { Confirm, Failed, Row } from "@/app/settings/parts"
@@ -58,7 +59,7 @@ export function Accounts({ tool }: { tool: AccountTool }) {
             {add.isPending && <span className="text-sm text-muted-foreground">Finish signing in in your browser.</span>}
           </form>
         ) : (
-          <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => setAdding(true)}>Add {TOOLS[tool]} account</Button>
+          <Button variant="outline" size="sm" className="self-start" onClick={() => setAdding(true)}><PlusIcon /> Add another {TOOLS[tool]} account</Button>
         )}
         {problem && <Failed text={said(problem)} />}
       </div>

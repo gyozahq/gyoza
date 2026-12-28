@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { ChevronRightIcon } from "lucide-react"
 import { Fragment, useState } from "react"
 
 import { useLimits, usePlans } from "@/app/data"
+import { useConnectors } from "@/app/knowledge/data"
 import { Mark, ToolLogo } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import googledrive from "@/app/settings/logos/googledrive.svg"
@@ -13,7 +14,8 @@ import vercel from "@/app/settings/logos/vercel.svg"
 import { Accounts } from "@/app/settings/accounts"
 import { PlanRow, TOOLS } from "@/app/settings/plan-row"
 import { CustomProviders } from "@/app/settings/providers"
-import { Confirm, Failed, Loading, past, Row } from "@/app/settings/parts"
+import { CLOUD, CloudRow } from "@/app/settings/cloud"
+import { Confirm, Failed, Loading } from "@/app/settings/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -36,32 +38,6 @@ function Logo({ name }: { name: string }) {
     return <span aria-hidden className="size-4 shrink-0 bg-current" style={{ mask, WebkitMask: mask }} />
   }
   return <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded bg-muted text-[0.625rem] font-medium uppercase">{name[0]}</span>
-}
-
-/** Grok Bot runs in the cloud and joins through one link that holds its key. */
-function CloudRow() {
-  const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team })
-  const cloud = team.data?.find((m) => m.where === "cloud")
-  const link = useMutation({
-    mutationFn: async () => {
-      const url = await gyoza.teamLink(cloud?.name ?? "grok")
-      return { url, copied: await navigator.clipboard.writeText(url).then(() => true, () => false) }
-    },
-  })
-  return (
-    <div role="listitem">
-      <Row
-        title={<><Logo name="grok" /> Grok Bot</>}
-        about={<>{cloud?.seen ? `Cloud agent, last here ${past(cloud.seen)}.` : "Not connected yet."} In Grok Bot: Connect apps, Add a custom connector, Remote HTTPS, then paste the link. The link holds a key, so paste it nowhere else.</>}
-      >
-        <Button variant="outline" size="sm" disabled={link.isPending || team.isPending} onClick={() => link.mutate()}>
-          {link.data?.copied ? "Copied" : "Copy connect link"}
-        </Button>
-      </Row>
-      {link.data && !link.data.copied && <div className="px-3 pb-3"><Input readOnly value={link.data.url} aria-label="Connect link" onFocus={(e) => e.target.select()} /></div>}
-      {link.isError && <div className="px-3 pb-3"><Failed text="Could not make the link here. Open Settings in the desktop app." /></div>}
-    </div>
-  )
 }
 
 const failText = (error: unknown) => {
@@ -176,7 +152,7 @@ function CheckAgain({ busy, onClick }: { busy: boolean; onClick: () => void }) {
 export function Connections() {
   const plans = usePlans()
   const limits = useLimits()
-  const connectors = useQuery({ queryKey: ["connectors"], queryFn: gyoza.connectors, staleTime: 300_000 })
+  const connectors = useConnectors()
   const [adding, setAdding] = useState(false)
 
   return (
@@ -192,7 +168,7 @@ export function Connections() {
                 {p.tool !== "grok" && p.installed && <Accounts tool={p.tool} />}
               </Fragment>
             ))}
-            <CloudRow />
+            {CLOUD.map((c) => <CloudRow key={c.name} {...c} />)}
           </Rows>
         )}
         <p className="text-sm text-muted-foreground">You sign in with each company on its own page. Gyoza never sees your login.</p>

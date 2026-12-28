@@ -1,20 +1,14 @@
-"""The workspace: the people building together, the invite links that let more join, and what
-each person shares with the rest (chats, skills, knowledge). Kept in ~/.gyoza/workspace.json on
-this Mac; nothing is sent anywhere yet.
-"""
+"""The workspace: the people building together and the chats each one shares. Kept in ~/.gyoza/workspace.json
+on this computer. Teammates see the shared part once it is connected to a repo (see space.py)."""
 
 from __future__ import annotations
 
 import getpass
 import json
 import pwd
-import secrets
+import re
 import time
 from pathlib import Path
-
-SHARING = {"chats": ("private", "workspace"), "skills": ("ask", "workspace", "private"),
-           "knowledge": ("ask", "workspace", "private")}
-
 
 def path() -> Path:
     return Path.home() / ".gyoza" / "workspace.json"
@@ -38,7 +32,6 @@ def load() -> dict:
     me = _me()
     return save({"name": f"{me}'s workspace", "me": {"name": me},
                  "members": [{"name": me, "role": "owner", "joined": int(time.time())}],
-                 "invites": [], "sharing": {"chats": "private", "skills": "ask", "knowledge": "ask"},
                  "shared": {"chats": []}})
 
 
@@ -51,10 +44,9 @@ def save(ws: dict) -> dict:
 
 def view() -> dict:
     ws = load()
-    me = ws["me"]["name"]
-    return {"name": ws["name"], "local_only": True, "me": ws["me"],
-            "members": [{**m, "you": m["name"] == me} for m in ws["members"]],
-            "invites": ws["invites"], "sharing": ws["sharing"]}
+    me, space = ws["me"], ws.get("space") or {}
+    return {"name": ws["name"], "space": space.get("url", ""), "synced": space.get("at", 0), "me": me,
+            "members": [{**m, "you": m["id"] == me.get("id") if m.get("id") else m["name"] == me["name"]} for m in ws["members"]]}
 
 
 def rename(name: str) -> dict:
@@ -76,45 +68,14 @@ def set_me(name: str) -> dict:
     return save(ws)
 
 
-def invite() -> dict:
-    """A new join link. Anyone with it can ask to join once sync exists."""
-    ws = load()
-    code = secrets.token_urlsafe(9)
-    ws["invites"].append({"code": code, "created": int(time.time())})
-    save(ws)
-    return {"link": f"gyoza://join/{code}"}
-
-
-def revoke(code: str) -> dict:
-    ws = load()
-    ws["invites"] = [i for i in ws["invites"] if i["code"] != code]
-    return save(ws)
-
-
-def remove(member: str) -> dict:
-    """Removes a member. The owner can't be removed."""
-    ws = load()
-    if any(m["name"] == member and m["role"] == "owner" for m in ws["members"]):
-        raise SystemExit("The owner can't be removed.")
-    ws["members"] = [m for m in ws["members"] if m["name"] != member]
-    return save(ws)
-
-
-def sharing(kind: str, value: str) -> dict:
-    """Sets the default for one kind of thing: who sees new chats, skills or knowledge."""
-    if value not in SHARING.get(kind, ()):
-        raise SystemExit(f"{kind} can be: {', '.join(SHARING.get(kind, ())) or 'chats, skills or knowledge'}")
-    ws = load()
-    ws["sharing"][kind] = value
-    return save(ws)
-
-
-def share_chat(chat: str, on: bool, title: str = "") -> dict:
-    """Shares one chat with the workspace, or takes it back."""
+def share_chat(chat: str, to: str, title: str = "") -> dict:
+    """Sets who sees one chat: `org`, `team:<name>`, or `off` for only the person."""
+    if to not in ("org", "off") and not re.fullmatch(r"team:[a-z0-9][a-z0-9-]{0,40}", to):
+        raise SystemExit("A chat can be shared with org or team:<name>, or off.")
     ws = load()
     chats = [c for c in ws.setdefault("shared", {"chats": []})["chats"] if c["id"] != chat]
-    if on:
-        chats.append({"id": chat, "title": title, "by": ws["me"]["name"], "at": int(time.time())})
+    if to != "off":
+        chats.append({"id": chat, "with": to, "title": title, "by": ws["me"]["name"], "at": int(time.time())})
     ws["shared"]["chats"] = chats
     return save(ws)
 

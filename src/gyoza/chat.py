@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, live, providers
+from . import accounts, ask, grok, images, live, mainchat, providers
 from .local import hook_lines, split_setup, trim
 
 SHORT = 600  # characters of an error message shown live
@@ -283,11 +283,13 @@ def _prompt(text, paths):
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
-            off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "") -> list[str]:
+            off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "",
+            main: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` lets Claude use Chrome and keeps permission checks enabled. `asked` is a message
-    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`."""
+    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`.
+    `main` is a chat the person started, which can start threads."""
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     interactive = interactive or access == "ask"
@@ -328,6 +330,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
             head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
         if off and not asked and not report:
             head += _codex_off(folder, off)
+        if main:
+            head += mainchat.flags(tool, folder)
         if not interactive:
             head += [f"--image={a}" for a in attach if a.lower().endswith(IMAGES)]
         custom = providers.resolve(model) if model else None
@@ -355,12 +359,16 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         settings["claudeMdExcludes"] = [str(root / "rules" / "**") for root in roots]
     if settings:
         head += ["--settings", json.dumps(settings)]
-    if claude_mode == "acceptEdits" and not report:
-        head += ["--append-system-prompt", EDIT_NOTE]
+    note = EDIT_NOTE if claude_mode == "acceptEdits" and not report else ""
+    if main:
+        head += mainchat.flags(tool, folder, note)
+    elif note:
+        head += ["--append-system-prompt", note]
     if not report and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
-    if not report and off:
-        head += ["--disallowedTools", _denied(folder, off)]
+    refused = [*([mainchat.TIMERS] if main else []), *([_denied(folder, off)] if off and not report else [])]
+    if refused:
+        head += ["--disallowedTools", ",".join(filter(None, refused))]
     # Claude only reads inside its working folders, so the folder of each pasted image is added.
     for a in attach:
         if Path(a).parent.parent == PASTED:
@@ -368,6 +376,40 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     return head + (
         ["--resume", resume] if resume else []) + (["--fork-session"] if resume and fork else []) + (
         ["--model", model] if model else []) + (["--effort", effort] if effort else [])
+
+
+CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def _claude_models(env: dict) -> list[dict]:
+    """The models Claude Code itself offers, with their versions, from the first answer it gives any app.
+    Nothing is sent to a model. Falls back to the plain names, which always mean the newest."""
+    found: list[dict] = []
+    try:
+        p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                              "--setting-sources", "", "--strict-mcp-config"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, env=env, cwd=Path.home())
+    except OSError:
+        p = None
+    if p:
+        stop = threading.Timer(15, p.kill)
+        stop.start()
+        try:
+            p.stdin.write('{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n')
+            p.stdin.flush()
+            for line in p.stdout:
+                if '"control_response"' in line:
+                    found = json.loads(line)["response"].get("response", {}).get("models") or []
+                    break
+        except (OSError, ValueError, KeyError):
+            pass
+        finally:
+            stop.cancel()
+            p.kill()
+            p.wait()
+    out = [{"id": m["value"], "name": m.get("displayName") or m["value"], "efforts": m.get("supportedEffortLevels") or [],
+            "older": bool(m.get("overflow"))} for m in found if m.get("value") not in (None, "default")]
+    return out or [{"id": m, "name": m.title(), "efforts": CLAUDE_EFFORTS} for m in ("opus", "sonnet", "haiku", "fable")]
 
 
 def models() -> list[dict]:
@@ -389,11 +431,9 @@ def models() -> list[dict]:
         st = json.loads(run("claude", "auth", "status") or "{}")
     except json.JSONDecodeError:
         st = {}
-    claude_efforts = ["low", "medium", "high", "xhigh", "max"]
     out.append({"tool": "claude", "name": "Claude", "installed": here("claude"), "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
-                "models": [{"id": m, "name": m.title(), "efforts": claude_efforts} for m in ("opus", "sonnet", "haiku", "fable")],
-                "efforts": claude_efforts})
+                "models": _claude_models(env) if here("claude") else [], "efforts": CLAUDE_EFFORTS})
     status = run("codex", "login", "status")
     try:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
@@ -816,10 +856,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
-         reviewer: bool = False) -> int:
+         reviewer: bool = False, main: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
-    from . import git, tickets
+    from . import git, look, tickets
 
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -860,7 +900,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             pass
     interactive = (interactive or background or access == "ask") and tool != "grok" and not report
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
-                  fork, off, project, interactive, through)
+                  fork, off, project, interactive, through, main)
     if interactive:
         paths = [str(Path(a).expanduser()) for a in attach or []]
         prompt = _prompt(text, paths)
@@ -879,6 +919,13 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             protocol = lambda write, events: live.codex(write, events, prompt, options, resume, fork, pictures)
     if "connectors" not in without and not report:  # a thread started without them stays without
         cmd[1:1] = accounts.connector_args(tool, account)
+    if reviewer and tool in accounts.TOOLS:
+        cmd[1:1] = look.flags(tool)
+        if "--settings" in cmd:  # it may start the app it reviews on a local port
+            at = cmd.index("--settings") + 1
+            settings = json.loads(cmd[at])
+            settings["sandbox"]["network"] = {"allowLocalBinding": True}
+            cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,

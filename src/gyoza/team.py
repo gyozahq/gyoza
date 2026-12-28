@@ -8,7 +8,11 @@ Each agent has one such run at a time, and a run started by a message starts no 
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import fcntl
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -17,6 +21,8 @@ import secrets
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from . import agents, chat
@@ -39,13 +45,62 @@ def keys() -> dict:
 
 def add_cloud(name: str, about: str = "") -> str:
     """Give a cloud agent its own key. Adding it again replaces the old key."""
-    ks = {k: v for k, v in keys().items() if v["name"] != name}
+    ks = keys()
+    old = next((ks.pop(k) for k, v in list(ks.items()) if v["name"] == name), {})
     key = secrets.token_urlsafe(24)
-    ks[key] = {"name": name, "about": about or f"{name} in the cloud"}
-    p = root() / "keys.json"
-    p.write_text(json.dumps(ks, indent=2))
-    p.chmod(0o600)
+    _save_keys({**ks, key: {**old, "name": name, "about": about or old.get("about") or f"{name} in the cloud"}})
     return key
+
+
+def _save_keys(ks: dict) -> None:
+    p = root() / "keys.json"
+    p.touch(mode=0o600)
+    p.chmod(0o600)
+    p.write_text(json.dumps(ks, indent=2))
+
+
+def set_wake(name: str, url: str, key: str) -> None:
+    """Saves the web address and key that start a cloud agent when a message arrives. An empty address removes them."""
+    url, key = url.strip(), key.strip()
+    if url and (not url.startswith("https://") or not key or "\n" in key):
+        raise SystemExit("Paste the https address and the key that the agent shows for its webhook.")
+    if not any(v["name"] == name for v in keys().values()):
+        add_cloud(name)
+    ks = keys()
+    member = next(v for v in ks.values() if v["name"] == name)
+    member.pop("wake", None)
+    if url:
+        member["wake"] = {"url": url, "key": key}
+    _save_keys(ks)
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):  # the key goes to the saved address and nowhere else
+        return None
+
+
+def _wake(name: str, row: dict) -> str:
+    """Starts a cloud agent with a message. Returns what went wrong, or nothing. The key is sent as a bearer key,
+    or used to sign the message when it is a Standard Webhooks secret."""
+    wake = next((v["wake"] for v in keys().values() if v["name"] == name and "wake" in v), None)
+    if not wake:
+        return "it has no wake-up address yet"
+    body = json.dumps({"from": row["from"], "message": row["text"], "message_id": row["id"],
+                       "how_to_answer": f"Call send_message on the Gyoza connector with to={row['from']!r} and reply_to={row['id']!r}."}).encode()
+    head = {"Content-Type": "application/json", "User-Agent": "gyoza"}
+    if wake["key"].startswith("whsec_"):
+        now = str(int(row["at"]))
+        signed = hmac.new(base64.b64decode(wake["key"][6:]), f"{row['id']}.{now}.".encode() + body, hashlib.sha256).digest()
+        head |= {"webhook-id": row["id"], "webhook-timestamp": now, "webhook-signature": "v1," + base64.b64encode(signed).decode()}
+    else:
+        head["Authorization"] = f"Bearer {wake['key']}"
+    try:
+        urllib.request.build_opener(_Stay).open(urllib.request.Request(wake["url"], body, head), timeout=20).close()
+    except urllib.error.HTTPError as e:
+        return f"its wake-up address answered {e.code}"
+    except (OSError, ValueError):
+        return "its wake-up address could not be reached"
+    return ""
 
 
 def address() -> str:
@@ -126,7 +181,7 @@ def messages(limit: int = 50) -> list[dict]:
 def members() -> list[dict]:
     out = [{"name": "you", "about": "The person. Message them when you need a decision or an answer.", "where": "person"}]
     out += [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
-    out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0)} for v in keys().values()]
+    out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0), "wakes": "wake" in v} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
     for m in out:
         m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] != "always-on agent" else 0
@@ -154,20 +209,30 @@ def _start(name: str) -> None:
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
-def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False) -> str:
+def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False, reply_to: str = "") -> str:
     """Delivers a message. To a local agent it also starts a run, with the access the sender gets:
-    edit for the person and local agents, read only for a cloud member, who cannot choose the folder."""
+    edit for the person and local agents, read only for a cloud member, who cannot choose the folder.
+    An answer to a message goes to the one who asked and starts nothing."""
     team = {m["name"]: m["where"] for m in members()}
     if to not in team:
         return f"No one called {to}. On the team: {', '.join(sorted(team))}."
     row = {"id": secrets.token_hex(8), "at": time.time(), "from": sender, "text": text.strip()}
     sent = time.strftime("%d %b %H:%M", time.localtime(row["at"]))
+    if reply_to:
+        if not any(r["id"] == reply_to and r["from"] == to for r in _rows(sender)):
+            return f"Not sent: {to} sent you no message with the id {reply_to}."
+        _post(to, {**row, "reply_to": reply_to})
+        return f"Answered {to}."
     if team[to] == "always-on agent":
         agents._write(to, {"kind": "person", "from": sender, "text": row["text"]})  # read on its next turn
         return f"Sent to {to}. It reads it on its next turn."
     if team[to] == "cloud":
         _post(to, row)
-        return f"Sent to {to} at {sent}. It is unread until {to} next checks its inbox; it cannot be woken from here."
+        if _in_message_run():
+            return f"Sent to {to} at {sent}. It waits unread in the inbox: a run started by a message starts no other."
+        if problem := _wake(to, row):
+            return f"Sent to {to} at {sent}, but {to} was not woken: {problem}. It reads this when it next checks its inbox."
+        return f"Sent to {to} and woke it. Its answer comes to your inbox; wait_for_answer waits for it. Message id: {row['id']}"
     if to not in LOCAL:
         _post(to, row)
         return f"Sent to {to}."
@@ -264,15 +329,24 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
     @s.tool(name="send_message", description="Send a message or a task to another member by name "
             "(from list_team). Claude Code and Codex on this Mac start on it right away and their reply arrives "
             "in your inbox; others read it when they next check theirs. `folder` is where a local agent "
-            "should work, if not your current folder.")
-    def send_message(to: str, text: str, folder: str = "") -> str:
-        return send(me, to, text, folder, cloud)
+            "should work, if not your current folder. To answer a message, give its id as `reply_to`.")
+    def send_message(to: str, text: str, folder: str = "", reply_to: str = "") -> str:
+        return send(me, to, text, folder, cloud, reply_to)
+
+    @s.tool(name="wait_for_answer", description="Waits up to 45 seconds for the answer to a message you sent, "
+            "by its message id. Call it again if the answer is not there yet.")
+    async def wait_for_answer(message_id: str) -> str:
+        for _ in range(45):
+            if row := next((r for r in _rows(me) if r.get("reply_to") == message_id), None):
+                return f"{row['from']} answered: {row['text']}"
+            await asyncio.sleep(1)
+        return "No answer yet."
 
     @s.tool(name="check_inbox", description="Messages sent to you that you have not read yet. Check at "
             "the start of work and when asked to.")
     def check_inbox() -> str:
         rows = inbox(me)
-        return "\n".join(f"From {r['from']} ({time.strftime('%d %b %H:%M', time.localtime(r['at']))}): {r['text']}"
+        return "\n".join(f"From {r['from']} (id {r['id']}, {time.strftime('%d %b %H:%M', time.localtime(r['at']))}): {r['text']}"
                          for r in rows) or "No new messages."
 
     return s

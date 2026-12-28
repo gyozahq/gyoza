@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -69,6 +70,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
     p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
+    p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
     p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
     a = p.parse_args(argv)
@@ -86,7 +88,8 @@ def agent(argv: list[str]) -> int:
                 print(f"made {agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)}")
             except ValueError as e:
                 raise SystemExit(str(e)) from e
-        settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {})}
+        settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {}),
+                    **({"connectors": json.loads(a.connectors)} if a.connectors else {})}
         if settings:
             agents.update(a.name, **settings)
         return 0
@@ -101,6 +104,14 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
+    from . import devices, mainchat, space
+
+    devices.keep()
+    space.due()
+
+    if any(w["next"] <= time.time() for w in mainchat.wakes()):
+        subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
     names = agents.due()
     if not names:
         print("No agent is due.")
@@ -394,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
             print(team.send("you", argv[2], " ".join(argv[3:])))
+        elif sub == ["wake"] and len(argv) == 3:  # the key comes on stdin, so it is never in a process list
+            given = json.loads(sys.stdin.read())
+            team.set_wake(argv[2], given.get("url", ""), given.get("key", ""))
+            print(json.dumps(team.members()))
         elif sub == ["link"] and len(argv) == 3:
             print(team.link(argv[2]))
         elif sub == ["messages"]:
@@ -409,22 +424,30 @@ def main(argv: list[str] | None = None) -> int:
         if argv == ["view", "workspace"]:
             print(json.dumps(ws.view()))
         elif argv == ["view", "shared"]:
+            from . import space
+
+            rows = [{k: v for k, v in c.items() if k != "text"} for c in space.theirs()]
+            print(json.dumps({"chats": [*ws.shared()["chats"], *rows]}))
+        elif argv[:2] == ["share", "read"] and len(argv) == 3:
+            from . import space
+
+            print(json.dumps(next((c for c in space.theirs() if c["id"] == argv[2]), {})))
+        elif argv[:2] == ["share", "chat"] and len(argv) >= 4:
+            from . import space
+
+            ws.share_chat(argv[2], argv[3], " ".join(argv[4:]))
+            space.due(now=True)
             print(json.dumps(ws.shared()))
-        elif argv[:2] == ["share", "chat"] and len(argv) >= 4 and argv[3] in ("on", "off"):
-            ws.share_chat(argv[2], argv[3] == "on", " ".join(argv[4:]))
-            print(json.dumps(ws.shared()))
-        elif argv[1:2] == ["invite"]:
-            print(json.dumps(ws.invite()))
-        elif argv[1:2] in (["rename"], ["me"], ["revoke"], ["remove"]) and len(argv) >= 3:
-            fn = {"rename": ws.rename, "me": ws.set_me, "revoke": ws.revoke, "remove": ws.remove}[argv[1]]
-            fn(" ".join(argv[2:]) if argv[1] in ("rename", "me") else argv[2])
+        elif argv[1:2] in (["rename"], ["me"]) and len(argv) >= 3:
+            (ws.rename if argv[1] == "rename" else ws.set_me)(" ".join(argv[2:]))
             print(json.dumps(ws.view()))
-        elif argv[1:2] == ["sharing"] and len(argv) == 4:
-            ws.sharing(argv[2], argv[3])
-            print(json.dumps(ws.view()))
+        elif argv[1:2] == ["connect"] and len(argv) == 3 or argv[1:] in (["sync"], ["leave"]):
+            from . import space
+
+            print(json.dumps(space.connect(argv[2]) if argv[1] == "connect" else space.sync() if argv[1] == "sync" else space.leave()))
         else:
-            print("usage: gyoza workspace invite|rename <name>|me <name>|revoke <code>|remove <member>|sharing <chats|skills|knowledge> <value>;"
-                  " gyoza share chat <id> on|off [title]; gyoza view workspace|shared", file=sys.stderr)
+            print("usage: gyoza workspace connect <repo>|sync|leave|rename <name>|me <name>;"
+                  " gyoza share chat <id> org|team:<name>|off [title]; gyoza view workspace|shared", file=sys.stderr)
             return 2
         return 0
     if argv[:2] == ["view", "connectors"]:
@@ -464,6 +487,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import setup
 
         print(json.dumps(setup.listed(argv[2])))
+        return 0
+    if argv[:2] == ["view", "pick-project"] and len(argv) == 3:
+        from . import mainchat
+
+        print(json.dumps({"path": mainchat.pick(argv[2])}))
         return 0
     if argv[:2] == ["view", "models"]:
         from . import chat
@@ -514,9 +542,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(knowledge.people()))
         return 0
     if argv[:1] == ["teams"] and len(argv) >= 2:
-        from . import knowledge
+        from . import knowledge, space
 
         print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        space.due(now=True)
         return 0
     if argv[:2] == ["view", "places"]:
         from . import knowledge
@@ -526,13 +555,16 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["teach", "share"] and len(argv) == 4:
         from . import knowledge
 
+        from . import space
+
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        space.due(now=True)
         return 0
     if argv in (["view", "learning"], ["learning", "on"]):
         from . import knowledge
 
         if argv[0] == "view":
-            print(json.dumps({"on": bool(os.environ.get("KF_PERSON"))}))
+            print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
         else:  # the key comes on stdin, so it is never in a process list
             print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
         return 0
@@ -540,6 +572,36 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps(knowledge.curator(), default=str))
+        return 0
+    if argv[:1] == ["devices"]:
+        from . import devices
+
+        if argv[1:] == ["serve"]:
+            devices.serve()
+        elif argv[1:] in (["on"], ["off"]):
+            print(json.dumps(devices.turn(argv[1] == "on")))
+        elif argv[1:] == ["code"]:
+            print(json.dumps(devices.code()))
+        elif len(argv) == 3 and argv[1] == "remove":
+            print(json.dumps(devices.remove(argv[2])))
+        else:
+            print(json.dumps(devices.view()))
+        return 0
+    if argv[:1] == ["look"]:
+        from . import look
+
+        p = argparse.ArgumentParser(prog="gyoza look", description="open a local app's page in a hidden browser and save a picture")
+        p.add_argument("url")
+        p.add_argument("picture", help="where to save the PNG")
+        p.add_argument("--script", default="", help="JavaScript to run on the page first; its value is printed")
+        p.add_argument("--size", choices=list(look.SIZES), default="desktop")
+        a = p.parse_args(argv[1:])
+        print(json.dumps(look.look(a.url, a.picture, a.script, a.size)))
+        return 0
+    if argv[:2] == ["view", "templates"]:
+        from . import templates
+
+        print(json.dumps(templates.listed()))
         return 0
     if argv[:2] == ["view", "waiting"]:
         from . import knowledge
@@ -581,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import local
 
         if len(argv) < 3 or not all("=" in a for a in argv[2:]):
-            print("usage: gyoza thread <id> title=<name> pinned=on archived=on (an empty value undoes it)", file=sys.stderr)
+            print("usage: gyoza thread <id> title=<name> pinned=on archived=on project=<folder> (an empty value undoes it)", file=sys.stderr)
             return 2
         try:
             print(json.dumps(local.mark(argv[1], **dict(a.split("=", 1) for a in argv[2:]))))
@@ -736,13 +798,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Could not save the image: {e}", file=sys.stderr)
             return 1
         return 0
-    if argv == ["ask-tools"]:
-        from . import ask
+    if argv == ["wake"]:
+        from . import mainchat
 
-        ask.server().run()
+        mainchat.wake()
+        return 0
+    if argv == ["look-tools"]:
+        from . import look
+
+        look.server().run()
+        return 0
+    if argv == ["ask-tools"]:
+        from . import ask, mainchat
+
+        folder = os.environ.get("GYOZA_CHAT")
+        (mainchat.server(folder) if folder else ask.server()).run()
         return 0
     if argv[:1] == ["chat"]:
-        from . import ask, chat
+        from . import ask, chat, mainchat
         from .git import copy_lock
 
         c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
@@ -762,6 +835,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
         c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
         c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
+        c.add_argument("--main", action="store_true", help="a chat that can start threads; an empty folder means no project")
         a = c.parse_args(argv[1:])
         if a.through and (not a.fork or not a.live or a.tool == "grok" or a.lead or a.ask):
             c.error("--through needs a live Claude or Codex fork")
@@ -776,7 +850,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
-        folder = Path(a.folder).expanduser()
+        if a.main and not a.folder:
+            mainchat.FOLDER.mkdir(parents=True, exist_ok=True)
+        folder = Path(a.folder).expanduser() if a.folder or not a.main else mainchat.FOLDER
         with copy_lock(folder):
             if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
                 try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
@@ -786,7 +862,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"t": "knowledge", "text": f"Could not load knowledge: {e}"[:300]}), flush=True)
             off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
-                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through)
+                             without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through,
+                             main=a.main and a.tool != "grok")
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

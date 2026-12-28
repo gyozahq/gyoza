@@ -5,6 +5,7 @@ import { useNavigate } from "react-router"
 
 import { threadPath, usePlans } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
+import { Attachments } from "@/app/attachments"
 import { Rows } from "@/app/page"
 import { usePeople } from "@/app/tickets/sharing"
 import { modelReason, STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
@@ -96,7 +97,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <DialogDescription>Added {new Date(ticket.created * 1000).toLocaleDateString()}. {ticket.from ? `From ${ticket.from}. Read it before you start an agent on it.` : "Changes are saved as you make them."}</DialogDescription>
         </DialogHeader>
         <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveText} />
-        <Textarea aria-label="Details" placeholder="Details for the agent (optional)" className="max-h-72 min-h-32"
+        <Textarea aria-label="Details" placeholder={"Details for the agent (optional)\n\nDone when: what you can then do"} className="max-h-72 min-h-32"
           value={body} onChange={(e) => setBody(e.target.value)} onBlur={saveText} />
         <div className="flex flex-wrap gap-2">
           <Pick label="Status" value={ticket.status} onChange={(status) => save.mutate({ status: status as Ticket["status"] })}
@@ -107,6 +108,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
         </div>
         <p className="text-sm text-muted-foreground">{modelReason(ticket, tool)}</p>
         {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
+        {ticket.picture && <Attachments files={[ticket.picture]} />}
         {threads.length > 0 && (
           <Rows>
             {[...threads].reverse().map((item, n) => (

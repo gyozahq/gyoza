@@ -1,5 +1,6 @@
 import { BotIcon, DiffIcon, FileIcon, FileTextIcon, PlayIcon, SquareDashedIcon, SquareTerminalIcon } from "lucide-react"
 
+import { teamName } from "@/app/knowledge/data"
 import { AgentMark, ToolLogo } from "@/app/marks"
 import { chatTitle, type Chat, type Project, type Tool } from "@/lib/gyoza"
 import type { Pane } from "@/lib/layout"
@@ -15,6 +16,7 @@ export function paneName(p: Pane, chats: Chat[]) {
   if (p.kind === "page") {
     const [, page, rest = ""] = p.path.split("/")
     if (!page) return "Home"
+    if (page === "team") return rest === "org" ? "Organization" : teamName(rest)
     if (page === "agent" || page === "project") return last(decodeURIComponent(rest)) || page
     return page[0].toUpperCase() + page.slice(1)
   }

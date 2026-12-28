@@ -244,6 +244,7 @@ fn fix_path() {
 
 fn main() {
     fix_path();
+    engine::link_screens();
     // Keep thread watches independent of the slower daytime job and long agent turns.
     thread::spawn(|| loop {
         let _ = run(&["ci".into(), "poll".into()], None);
