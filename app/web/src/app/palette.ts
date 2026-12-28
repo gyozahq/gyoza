@@ -31,17 +31,25 @@ export type PaletteContext = {
   thread?: PaletteThread
 }
 
-/** Settings tabs, in the order Settings shows them. */
+/** Settings tabs, in the order Settings shows them. The first one opens by default. */
 export const SETTINGS_TABS = [
-  ["general", "General"],
   ["connections", "Plans and connections"],
+  ["general", "General"],
   ["devices", "Devices"],
-  ["workspace", "Workspace"],
-  ["copies", "Copies"],
-  ["vault", "Vault"],
+  ["team", "Team and copies"],
   ["usage", "Usage"],
   ["privacy", "Privacy"],
+  ["vault", "Vault"],
 ] as const
+
+/** Old tab addresses and the tab that now holds them, so saved links still open. */
+const MOVED_TABS: Record<string, string> = { workspace: "team", copies: "team" }
+
+/** The tab a /settings/<section> address opens: its own, the one it moved to, or the first. */
+export function settingsTab(section?: string) {
+  const key = MOVED_TABS[section ?? ""] ?? section
+  return SETTINGS_TABS.find(([k]) => k === key)?.[0] ?? SETTINGS_TABS[0][0]
+}
 
 /** Every command the ⌘K search can run, before filtering by what was typed. */
 export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
@@ -91,7 +99,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
   }
   const pages: PaletteCommand[] = [
     { id: "needs", group: "Pages", title: "Needs you", about: "Everything waiting for you.", keywords: ["inbox", "waiting", "questions"], to: "/needs" },
-    { id: "threads", group: "Pages", title: "Threads", about: "All your chats.", keywords: ["chats"], to: "/threads" },
+    { id: "threads", group: "Pages", title: "All chats", about: "Every chat, shared and archived ones too.", keywords: ["threads", "chats", "archived", "shared"], to: "/threads" },
     { id: "knowledge", group: "Pages", title: "Knowledge", about: "Goals, domains and skills.", to: "/knowledge" },
     { id: "memory", group: "Pages", title: "Memory", about: "What your agents remember.", to: "/memory" },
     { id: "learning", group: "Pages", title: "Learning", about: "What Gyoza changed and why.", to: "/learning" },
@@ -101,7 +109,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
   // The vault is kept for the Mac, as its Settings tab is.
   const settings: PaletteCommand[] = SETTINGS_TABS.filter(([key]) => ctx.mac || key !== "vault").map(([key, name]) => ({
     id: `settings:${key}`, group: "Settings", title: name, about: "Open this Settings tab.", keywords: ["settings", "tab", key],
-    shortcut: key === "general" ? "settings" : undefined, to: `/settings/${key}`, macOnly: key === "vault" || undefined,
+    shortcut: key === SETTINGS_TABS[0][0] ? "settings" : undefined, to: `/settings/${key}`, macOnly: key === "vault" || undefined,
   }))
   return [...actions, ...pages, ...settings]
 }

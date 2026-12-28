@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, live, mainchat, providers, vault
+from . import accounts, ask, grok, images, jail, live, mainchat, providers, vault
 from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, split_setup, trim, update_mark, window_of
 
 SHORT = 600  # characters of an error message shown live
@@ -916,8 +916,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
-         reviewer: bool = False, main: bool = False, handover: str = "") -> int:
+         reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
+    `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone.
     `handover` continues that thread on this tool with its summary, and links the two threads to each other."""
     from . import git, look, tickets
@@ -950,7 +951,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if tool == "grok" or asked or report:
         off = []
     account = accounts.current(tool)
-    env = _env() | vault.env(folder)
+    env = _env() | ({} if locked else vault.env(folder))  # a locked run gets no vault value but Claude's token
     if tool in accounts.TOOLS:  # the account this run's limit is filed under
         env = accounts.use(env, {tool: account})
     if tool == "claude" and reviewer:
@@ -998,6 +999,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             settings["sandbox"]["network"] = {"allowLocalBinding": True}
             cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
+    if locked:
+        cmd, env = jail.prepare(tool, cmd, env)
+        cmd = jail.wrap(tool, cmd, folder, env) if isinstance(cmd, list) else cmd
+        if isinstance(cmd, str):
+            print(json.dumps({"t": "error", "text": cmd}), file=out, flush=True)
+            return 1
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, bufsize=1)

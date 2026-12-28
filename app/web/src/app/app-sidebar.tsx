@@ -27,7 +27,8 @@ import { arranged, panes } from "@/lib/layout"
 import { toggleTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/pulls", "Pull requests"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/pulls", "Pull requests"], ["/threads", "All chats"]] as const
+const MEMORY = [["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 /** A sidebar group that folds, and stays folded after a restart. */
 function Group({ name, to, action, folded, children }: { name: string; to?: string; folded?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
@@ -153,7 +154,7 @@ function Organization({ at }: { at: string }) {
   const places = usePlaces().data
   const [naming, setNaming] = useState(false)
   return (
-    <Group name="Organization" action={places?.person && (
+    <Group name="Team" action={places?.person && (
       <SidebarGroupAction className="top-2.5" onClick={() => setNaming(true)} aria-label="New team"><PlusIcon /></SidebarGroupAction>
     )}>
       <SidebarMenuItem>
@@ -181,7 +182,7 @@ function Agents({ at }: { at: string }) {
   const cloud = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false }).data?.filter((m) => m.where === "cloud") ?? []
   if (!agents) return null
   return (
-    <Group name="Persistent agents" to="/agents">
+    <Group name="Agents" to="/agents">
       {!agents.length && !cloud.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
       {agents.map((a) => {
         const { text, tone } = agentState(a)
@@ -262,7 +263,6 @@ export function AppSidebar() {
                 <SidebarMenuButton isActive={at === to} render={<Link to={to} />}>
                   {name}
                 </SidebarMenuButton>
-                {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
                 {to === "/needs" && needed > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${needed} need you`}>{needed}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
@@ -274,8 +274,6 @@ export function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
 
-        <Organization at={at} />
-        <Agents at={at} />
         <Group name="Projects" action={
           <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
         }>
@@ -283,6 +281,17 @@ export function AppSidebar() {
           {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
           {projects.data?.every((p) => isLoose(p.path)) && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
           {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
+        </Group>
+        <Agents at={at} />
+        <Organization at={at} />
+        {/* What agents know and learn, kept lower and quieter than what needs steering. */}
+        <Group name="Memory">
+          {MEMORY.map(([to, name]) => (
+            <SidebarMenuItem key={to}>
+              <SidebarMenuButton isActive={at === to} className="text-muted-foreground" render={<Link to={to} />}>{name}</SidebarMenuButton>
+              {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
+            </SidebarMenuItem>
+          ))}
         </Group>
       </SidebarContent>
       <SidebarFooter>
