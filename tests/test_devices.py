@@ -283,7 +283,9 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
             return e.code, e.read().decode()
 
     devices.turn(True)
-    code1 = devices.code()["url"].split("#")[1]
+    made = devices.code()
+    assert not made["https"] and made["warning"].startswith("Plain HTTP over your network")
+    code1 = made["url"].split("#")[1]
     key1 = post("/pair", [code1, "iPhone"], "pair")[1]
     key_ua1, pub1, auth1 = browser_keys()
     sub1 = subscription(key_ua1, pub1, auth1, "allowed")
@@ -399,5 +401,14 @@ def test_device_server_serves_tailscale_https_when_certificate_is_ready(tmp_path
     ask = urllib.request.Request(f"https://127.0.0.1:{tls_port}/pair", headers={"Host": f"mac.tail1.ts.net:{tls_port}"})
     page = urllib.request.urlopen(ask, context=ctx).read().decode()
     assert "Use Gyoza here" in page
-    assert devices.code()["url"].startswith(f"https://mac.tail1.ts.net:{tls_port}/pair#")
+    made = devices.code()
+    assert made["url"].startswith(f"https://mac.tail1.ts.net:{tls_port}/pair#") and made["https"] and not made["warning"]
+    assert devices.view()["https"]
     server.shutdown()
+
+    # With Tailscale on but no certificate yet, the link is plain HTTP and says how to turn HTTPS on.
+    with monkeypatch.context() as m:
+        m.setattr(devices, "_tls_up", lambda at: False)
+        m.setattr(devices.time, "sleep", lambda s: None)
+        made = devices.code()
+    assert made["url"].startswith("http://127.0.0.1:") and not made["https"] and "HTTPS certificates" in made["warning"]

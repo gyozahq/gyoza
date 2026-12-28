@@ -16,7 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import vault
+from . import report, vault
 
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
@@ -433,6 +433,14 @@ def _old_session(chat_id: str) -> str:
     return ""
 
 
+def _keep_report(tid: str, r: dict, tool: str, ok: bool) -> None:
+    """Keeps what the last run did on its ticket, for the ticket and its push notice."""
+    with _change() as d:
+        t = next((x for x in d["items"] if x["id"] == tid), None)
+        if t:
+            t["report"] = {**r, "at": time.time(), "agent": tool, "ok": bool(ok)}
+
+
 def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdout, *, say: str = "",
         without: list[str] | None = None, background: bool = False) -> int:
     """Starts (or continues) the ticket's thread with this agent without the app, streaming events like
@@ -459,6 +467,10 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
         last: dict = {}
         session = resume
 
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen: list[dict] = []
+
         def write(self, s: str) -> int:
             out.write(s)
             for line in s.splitlines():
@@ -470,6 +482,8 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
                     self.session = e["id"]
                 elif e.get("t") == "done":
                     self.last = e
+                if e.get("t") in ("tool", "output", "done"):
+                    self.seen.append(e)
             return len(s)
 
         def flush(self) -> None:
@@ -477,11 +491,13 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
 
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
+    before = report.head(t["copy"])
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
                      without=without, background=background, unattended=True)
     last = stream.last
     ok = not code and last.get("ok", False)
     end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""), access=access)
+    _keep_report(tid, report.build(stream.seen, report.changed(t["copy"], before)), tool, ok)
     if ok or last.get("limit"):  # a quick failure waits for the lead's usual turn, so it can't loop
         from . import agents
 

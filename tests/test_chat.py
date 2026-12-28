@@ -59,6 +59,32 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     assert done["ms"] == 1_500 and done["value_usd"] == 0.66
     assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500
 
+    # An unattended run leaves a report on its ticket and in its push notice: commands, files, network, cost, refusals.
+    _claude(bins,
+            {"type": "system", "subtype": "init", "session_id": "cl"},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "curl -s https://example.org"}},
+                {"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": "notes.md"}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "b1", "is_error": True, "content": "Permission to use Bash was denied"}]}},
+            {"type": "result", "subtype": "success", "duration_ms": 100, "modelUsage": {"claude-opus-5-6": {}},
+             "usage": {"input_tokens": 1_000, "output_tokens": 100}})
+    stub = (bins / "claude").read_text()
+    (bins / "claude").write_text(stub.replace("cat <<", "echo hi > notes.md\ncat <<", 1))
+    (tmp_path / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@t\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    _run()
+    from gyoza import push, report
+
+    got = tickets.all_tickets()[0]["report"]
+    assert got["commands"] == ["curl -s https://example.org"] and got["files"] == ["notes.md"] and got["network"] == ["curl"]
+    assert got["tools"] == {"Bash": 1, "Write": 1} and got["refused"] == ["Bash: Permission to use Bash was denied"]
+    assert got["ok"] and got["agent"] == "claude" and got["cost"] == 0.006
+    line = report.line(got)
+    assert line == "Ran 1 command, changed 1 file, used curl, cost $0.01. Refused 1 time: Bash: Permission to use Bash was denied"
+    notice, = push._reports([], tickets.all_tickets(), got["at"])
+    assert notice["title"] == "APP-1 run finished" and notice["body"].startswith("Fix the title: Ran 1 command")
+
     # Usage arrives while a reply runs: a repeated message replaces its counts, and the split stays whole.
     _claude(bins,
             {"type": "system", "subtype": "init", "session_id": "live"},

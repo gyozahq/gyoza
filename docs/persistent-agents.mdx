@@ -19,7 +19,12 @@ Every message you send stays in the lead's prompt, with the lead's note before a
 In `~/.gyoza/agents/NAME/`:
 
 - `agent.json`: goal, interval, plan, model, template, triggers, last and next turn, last good turn, error, plan limit, failure count.
-- `log.jsonl`: messages, lead notes, worker results.
+- `log.jsonl`: messages, lead notes, worker results, and a report after each turn that did something.
+- `calls.jsonl`: the tool calls of each run, which the report is built from.
+
+## What it did
+
+After each turn of an agent or a project's lead, including one a trigger started, Gyoza writes a short report: the commands its runs ran, the files they changed in the workspace, the network and connectors they used, how often each tool was used, the cost at list price, and anything they were refused (a denied permission, a sandbox block, or a ticket or app request Gyoza turned down). It shows under the turn on the agent's page, and paired devices with notifications get it as a notice. A turn that did nothing leaves no report. Vault values are replaced with their names first.
 - `workspace/`: the agent's files.
 
 A `--template` folder adds `instructions.md` and `skills/` to the lead.
