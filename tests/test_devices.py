@@ -1,10 +1,10 @@
 """A phone pairs once, uses Gyoza within its limits, and stops working once removed."""
 
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
 
 
 def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
@@ -14,7 +14,12 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(devices, "keep", lambda: None)
     monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
     monkeypatch.setenv("HOME", str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), None)
+    tool = tmp_path / "tailscale"  # stands in for a running Tailscale
+    status = {"BackendState": "Running", "Self": {"DNSName": "mac.tail1.ts.net.", "TailscaleIPs": ["100.101.102.103"]}}
+    tool.write_text(f"#!/bin/sh\necho '{json.dumps(status)}'\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    server = devices.Server(("127.0.0.1", 0), None)
     port = server.server_port
     server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -27,14 +32,19 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
             return e.code, e.read().decode()
 
     devices.turn(True)
-    code = devices.code()["url"].split("#")[1]
+    url = devices.code()["url"]
+    assert url.startswith("http://100.101.102.103:")
+    code = url.split("#")[1]
     assert post("/pair", ["wrong", "x"], "pair")[0] == 403
     status, key = post("/pair", [code, "iPhone"], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
     see = {"args": ["tickets", "list"]}
     assert post("/api", see, key)[0] == 200 and post("/api", see, "guess")[0] == 403
-    assert post("/api", see, key, "outside.example")[0] == 403
+    away = [f"100.101.102.103:{port}", f"mac.tail1.ts.net:{port}"]
+    assert [post("/api", see, key, h)[0] for h in away] == [200, 200]
+    for host in (f"outside.example:{port}", f"other.tail1.ts.net:{port}", f"100.101.102.104:{port}"):
+        assert post("/api", see, key, host)[0] == 403
     assert post("/api", {"args": ["devices", "code"]}, key) == (403, "Do this on your Mac.")
     devices.remove(devices.view()["devices"][0]["id"])
-    assert post("/api", see, key)[0] == 403
+    assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()

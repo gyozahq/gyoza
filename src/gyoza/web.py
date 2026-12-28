@@ -80,15 +80,18 @@ document.querySelector("button").onclick = async (e) => {
 
 
 def local_network(port: int):
-    """Accepts this Mac's own addresses only as numbers or its .local name, which no outside site can point here."""
+    """Accepts this Mac's own addresses only: private numbers, its .local name, and its Tailscale address and name."""
+    from . import devices
+
     def ok(host: str) -> bool:
         name, _, at = (host or "").rpartition(":")
         if at != str(port):
             return False
         try:
-            return ipaddress.ip_address(name).is_private
+            mine = ipaddress.ip_address(name).is_private
         except ValueError:
-            return name.lower().endswith(".local")
+            mine = name.lower().endswith(".local")
+        return mine or name.lower() in devices.tailnet()
     return ok
 
 
