@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { gyoza, type Template, type Tool } from "@/lib/gyoza"
+import { gyoza, paired, type Template, type Tool } from "@/lib/gyoza"
 
 const TIMES = [15, 30, 60, 180, 360, 1440]
 
@@ -122,6 +122,7 @@ function Form({ template, onDone }: { template?: Template; onDone?: () => void }
 export function NewAgentDialog({ template, open, onOpenChange, children }: {
   template?: Template; open?: boolean; onOpenChange?: (open: boolean) => void; children?: React.ReactElement
 }) {
+  if (paired) return null
   const trigger = children ?? (open === undefined ? <Button><PlusIcon /> New agent</Button> : null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
