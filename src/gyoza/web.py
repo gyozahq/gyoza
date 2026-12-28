@@ -174,6 +174,27 @@ def handler(known, host_ok, device: bool = False):
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
+            path = self.path.split("?")[0]
+            if path.startswith("/hook/"):
+                if not host_ok(self.headers.get("Host") or ""):
+                    return self.send(403, b"forbidden")
+                token = path[len("/hook/"):]
+                if not token or "/" in token:
+                    return self.send(403, b"forbidden")
+                try:
+                    size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                    body = self.rfile.read(size).decode("utf-8", "replace")
+                except (ValueError, OSError):
+                    return self.send(400, b"bad request")
+                from . import agents
+
+                event = (self.headers.get("X-Gyoza-Event") or self.headers.get("X-GitHub-Delivery")
+                         or self.headers.get("X-Event-Id") or "")
+                try:
+                    answer = agents.hook(token, body, event)
+                except PermissionError:
+                    return self.send(403, b"forbidden")
+                return self.send(200, json.dumps(answer).encode(), "application/json")
             key = self.headers.get("X-Gyoza-Token", "")
             pairing = device and self.path == "/pair" and key == "pair"
             if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
