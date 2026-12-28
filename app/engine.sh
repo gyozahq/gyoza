@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 out=app/src-tauri/engine
+[ -f app/web/dist/index.html ] || { echo "Build the screens first: npm run build in app/web" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/gyoza-engine.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 if [ $# -gt 0 ]; then
@@ -33,6 +34,9 @@ done
 touch "$work/engine/app-engine" # tells `gyoza update` that the app updates this engine
 
 mkdir -p "$out"
+# The screens a paired phone or computer opens, beside the archive so that any engine can serve them.
+rm -rf "$out/screens"
+cp -R app/web/dist "$out/screens"
 tar -czf "$out/engine.tar.gz" -C "$work/engine" .
 # The app unpacks again when this changes; the count drives its progress bar.
 echo "$(shasum -a 256 "$out/engine.tar.gz" | cut -c1-16) $(tar -tzf "$out/engine.tar.gz" | wc -l | tr -d ' ')" > "$out/version"
