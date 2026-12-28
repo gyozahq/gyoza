@@ -68,9 +68,9 @@ def loads(scope: str, path: str) -> dict:
 
 
 def memory_loads(scope: str) -> dict:
-    """Preferences go into instructions. Facts, past sessions and notes are recalled when a task needs them."""
+    """Preferences and new notes go into instructions. Facts and past sessions are recalled when a task needs them."""
     return {"agents": _agents(scope), "when": "mixed",
-            "always": "preferences", "needed": "facts, past sessions and notes"}
+            "always": "preferences and new notes", "needed": "facts and past sessions"}
 
 
 def _file(scope: str, item: dict) -> dict:
