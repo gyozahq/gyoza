@@ -30,10 +30,10 @@ function Card({ ticket, place, onOpen }: { ticket: Ticket; place: boolean; onOpe
   return (
     <li className="group/card relative flex flex-col gap-1.5 rounded-xl p-3 glass-card" draggable
       onDragStart={(e) => { e.dataTransfer.setData("text/gyoza-ticket", ticket.id); e.dataTransfer.effectAllowed = "move" }}>
-      <span className="truncate text-xs text-muted-foreground">{ticket.id}{place && ` · ${ticket.project.split("/").pop()}`}</span>
+      <span className={cn("truncate text-xs text-muted-foreground", thread && "max-md:min-h-8 max-md:pr-10")}>{ticket.id}{place && ` · ${ticket.project.split("/").pop()}`}</span>
       <button type="button" onClick={() => (thread ? navigate(threadPath({ id: thread })) : onOpen())} className="line-clamp-3 text-left text-sm outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">{ticket.title}</button>
       {thread && (
-        <Button variant="ghost" size="icon-xs" className="absolute top-2 right-2 z-10 text-muted-foreground opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100"
+        <Button variant="ghost" size="icon-xs" className="absolute top-2 right-2 z-10 text-muted-foreground opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"
           onClick={onOpen} aria-label={`Details of ${ticket.id}`} title="Details"><PencilIcon /></Button>
       )}
       {note && <p className={cn("line-clamp-2 text-xs text-muted-foreground", run.isError && "text-destructive")}>{note}</p>}
@@ -55,7 +55,7 @@ function Column({ status, list, place, onOpen, onDrop }: { status: Ticket["statu
   const [all, setAll] = useState(false)
   const shown = status === "done" && !all ? list.slice(0, DONE) : list
   return (
-    <section aria-label={name} className={cn("flex min-w-56 flex-1 flex-col gap-2 rounded-2xl p-1.5", over && "bg-muted/50")}
+    <section aria-label={name} className={cn("flex min-w-56 flex-1 flex-col gap-2 rounded-2xl p-1.5 max-md:min-w-0", over && "bg-muted/50")}
       onDragOver={(e) => { if (onDrop && e.dataTransfer.types.includes("text/gyoza-ticket")) { e.preventDefault(); setOver(true) } }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { setOver(false); const id = e.dataTransfer.getData("text/gyoza-ticket"); if (id && onDrop) { e.preventDefault(); onDrop(id) } }}>
@@ -93,8 +93,8 @@ export function Tickets({ folder }: { folder: string }) {
   return (
     <div className="flex flex-col gap-3">
       {folder && (
-        <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (title.trim() && !add.isPending) add.mutate() }}>
-          <Input aria-label="New ticket" placeholder="New ticket: what needs doing?" className="bg-card" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <form className="flex items-center gap-2 max-md:flex-wrap" onSubmit={(e) => { e.preventDefault(); if (title.trim() && !add.isPending) add.mutate() }}>
+          <Input aria-label="New ticket" placeholder="New ticket: what needs doing?" className="bg-card max-md:basis-full" value={title} onChange={(e) => setTitle(e.target.value)} />
           <Button type="submit" variant="outline" disabled={!title.trim() || add.isPending}><PlusIcon /> Add</Button>
           <Sharing folder={folder} />
         </form>
@@ -109,7 +109,7 @@ export function Tickets({ folder }: { folder: string }) {
         </Empty>
       )}
       {!!tickets.data?.length && (
-        <div className="-mx-1.5 flex items-start gap-1.5 overflow-x-auto pb-2 scrollbar-thin">
+        <div className="-mx-1.5 flex items-start gap-1.5 overflow-x-auto pb-2 scrollbar-thin max-md:flex-col max-md:items-stretch">
           {COLUMNS.map((status) => (
             <Column key={status} status={status} list={of(status)} place={!folder} onOpen={show}
               onDrop={status === "doing" ? undefined : (id) => { if (tickets.data.find((t) => t.id === id)?.status !== status) move.mutate({ id, status }) }} />

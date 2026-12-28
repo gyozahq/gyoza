@@ -336,11 +336,11 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     return <>{top}<Stage key={`${stage.turn}-${stage.step}`} turn={turns[stage.turn]} title={title} start={stage.step} running={busy && stage.turn === turns.length - 1} folder={folder} onClose={() => setStage(null)} composer={composer} /></>
   return (
     <div className="@container/thread flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1">
-        {!isCopy(folder) && <span className="flex h-12 items-center pl-3 text-sm">{own}</span>}
+      <div className="flex shrink-0 items-center pr-2 [&>header]:flex-1 max-md:flex-wrap max-md:pl-12 max-md:[&>header]:pl-0">
+        {!isCopy(folder) && <span className="flex h-12 items-center pl-3 text-sm max-md:max-w-[60%] max-md:overflow-hidden max-md:pl-0">{own}</span>}
         {top}
         {!find && saved && chat && !isCopy(folder) && <ChatAccess chat={chat} />}
-        {!find && saved && <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
+        {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
         {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
         {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
@@ -406,11 +406,11 @@ function ForkButtons({ chat, folder }: { chat: Chat; folder: string }) {
   }
   return (
     <>
-      <Button variant="ghost" size="sm" className="@max-[340px]/thread:hidden" onClick={() => void go(false)}>
+      <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void go(false)}>
         <GitForkIcon /> Fork
       </Button>
       {!isCopy(folder || chat.cwd) && (
-        <Button variant="ghost" size="sm" className="@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>
+        <Button variant="ghost" size="sm" className="md:@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>
       )}
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </>

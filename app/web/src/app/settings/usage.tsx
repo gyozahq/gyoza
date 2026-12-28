@@ -38,7 +38,7 @@ function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
         </thead>
         <tbody className="divide-y">
           {rows.map((row, n) => (
-            <tr key={n}>{row.map((cell, i) => <td key={i} className={cn("px-3 py-2", i ? "text-right whitespace-nowrap tabular-nums" : "w-full max-w-0 truncate")}>{cell}</td>)}</tr>
+            <tr key={n}>{row.map((cell, i) => <td key={i} className={cn("px-3 py-2", i ? "text-right whitespace-nowrap tabular-nums" : "w-full max-w-0 truncate max-md:w-auto max-md:max-w-40")}>{cell}</td>)}</tr>
           ))}
         </tbody>
       </table>

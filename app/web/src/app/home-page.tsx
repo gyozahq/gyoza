@@ -107,9 +107,9 @@ export function HomePage() {
   ]
 
   if (plans.data && !plans.data.some((p) => p.signed_in || p.models.some((m) => m.id.includes("/")))) return (
-    <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
+    <div data-page="" className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
-      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-6 pb-12">
+      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-6 pb-12 max-md:mt-6">
         <div className="flex flex-col gap-2 text-center">
           <h1 className="text-4xl font-semibold tracking-tight">Connect a plan to start</h1>
           <p className="text-sm text-muted-foreground">Use a plan you already pay for. You sign in on that company's page, and Gyoza never sees your login.</p>
@@ -119,9 +119,9 @@ export function HomePage() {
     </div>
   )
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
+    <div data-page="" className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
-      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
+      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-8 pb-12 max-md:mt-6">
         <div className="flex flex-col gap-5">
           <h1 className="text-center text-4xl font-semibold tracking-tight">What should we work on?</h1>
           {picking ? (

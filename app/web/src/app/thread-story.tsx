@@ -31,7 +31,7 @@ function ChapterRow({ chapter, running, step, onOpen }: { chapter: Chapter; runn
       </button>
       {chapter.steps.length > 0 && (
         <Button variant="ghost" size="icon-sm" aria-label={`Watch: ${chapter.title}`} title="See this work full size" onClick={() => onOpen(chapter.steps[0].n)}
-          className="absolute top-1.5 right-1.5 text-muted-foreground opacity-0 group-hover/chapter:opacity-100 focus-visible:opacity-100"><Maximize2Icon /></Button>
+          className="absolute top-1.5 right-1.5 text-muted-foreground opacity-0 group-hover/chapter:opacity-100 focus-visible:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"><Maximize2Icon /></Button>
       )}
       {open && (
         <div className="px-4 pt-1 pb-4 duration-200 animate-in fade-in slide-in-from-top-1">

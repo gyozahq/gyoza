@@ -4,6 +4,7 @@ import { createPortal } from "react-dom"
 import { Link } from "react-router"
 
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
+import { useIsMobile } from "@/hooks/use-mobile"
 import type { Side, Tree } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
@@ -19,17 +20,20 @@ export function DragLink({ to, ...props }: ComponentProps<typeof Link>) {
 }
 
 export function Divisions({ tree, resize }: { tree: Tree; resize: (id: string, sizes: number[]) => void }) {
+  const mobile = useIsMobile()
   if (!("kids" in tree)) return <div id={slot(tree.id)} className="h-full" />
   const ids = tree.kids.map((kid) => kid.id)
+  // Side by side panes do not fit a phone, so there they stack.
+  const beside = tree.dir === "row" && !mobile
   return (
-    <ResizablePanelGroup key={ids.join(",")} orientation={tree.dir === "row" ? "horizontal" : "vertical"}
+    <ResizablePanelGroup key={ids.join(",") + mobile} orientation={beside ? "horizontal" : "vertical"}
       onLayoutChanged={(layout, meta) => {
         if (meta.isUserInteraction) resize(tree.id, ids.map((id) => layout[id]))
       }}>
       {tree.kids.map((kid, i) => (
         <Fragment key={kid.id}>
           {i > 0 && <ResizableHandle aria-label="Resize panes" />}
-          <ResizablePanel id={kid.id} defaultSize={tree.sizes[i] + "%"} minSize={tree.dir === "row" ? 220 : 150}>
+          <ResizablePanel id={kid.id} defaultSize={tree.sizes[i] + "%"} minSize={beside ? 220 : 150}>
             <Divisions tree={kid} resize={resize} />
           </ResizablePanel>
         </Fragment>
