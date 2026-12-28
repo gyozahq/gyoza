@@ -402,7 +402,11 @@ export const gyoza = {
   /** One pull request watch check: new failures and comments go to the thread's agent. */
   prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
-  file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
+  file: (folder: string, path: string, rev?: string) => run<{ text: string; binary?: boolean }>("view", "file", folder, path, ...(rev ? [rev] : [])),
+  /** Replaces a file's text in the thread's folder. */
+  saveFile: async (folder: string, path: string, text: string) => {
+    await bridge().invoke("gyoza", { args: ["git", "save", folder, path], input: text })
+  },
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
   pullRequest: (folder: string, draft = false) =>
