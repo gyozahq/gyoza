@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { Failed } from "@/app/agents/details"
-import { every } from "@/app/agents/words"
+import { agentTool, every } from "@/app/agents/words"
 import { AgentBudget } from "@/app/budget"
 import { usePlans } from "@/app/data"
 import { useConnectors } from "@/app/knowledge/data"
@@ -33,7 +33,7 @@ export function Settings({ agent: a }: { agent: Agent }) {
   const queries = useQueryClient()
   const plans = usePlans()
   const all = useConnectors()
-  const tool = a.plan === "codex" ? "codex" : "claude"
+  const tool = agentTool(a)
   const connectors = all.data?.flatMap((c) => {
     const name = tool === "codex" ? c.codex_name : c.claude_name
     return (tool === "codex" ? c.codex : c.claude) === "on" && name ? [{ key: name, name: c.name }] : []
@@ -71,8 +71,8 @@ export function Settings({ agent: a }: { agent: Agent }) {
     <Section title="Settings">
       {paired && <p className="text-sm text-muted-foreground">Change settings on your Mac.</p>}
       <Rows>
-        <Row title="How often" about="Chosen when the agent was made.">
-          <span className="text-muted-foreground">{every(a.every)}</span>
+        <Row title="How often" about={a.gallery && active ? "Controlled by the triggers below." : "Chosen when the agent was made."}>
+          <span className="text-muted-foreground">{a.gallery && active ? "On a trigger" : every(a.every)}</span>
         </Row>
         <Row title="Model" about="Used from its next turn.">
           <Select items={models} value={a.model} onValueChange={(v) => change.mutate(() => gyoza.agentModel(a.name, v ?? ""))}>
@@ -83,7 +83,7 @@ export function Settings({ agent: a }: { agent: Agent }) {
         <Row title="Budget" about="Tokens or dollars from when it is set. Reaching it pauses the agent and asks you in Needs you.">
           <AgentBudget name={a.name} budget={a.budget} disabled={locked} />
         </Row>
-        <Row title="Connectors" about="It can do anything a picked one allows, without asking you first.">
+        {tool !== "grok" && <Row title="Connectors" about="It can do anything a picked one allows, without asking you first.">
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} />}>{allowed.length ? `${allowed.length} picked` : "None"}</DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -96,8 +96,8 @@ export function Settings({ agent: a }: { agent: Agent }) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-        </Row>
-        {a.project && (
+        </Row>}
+        {a.project && !a.gallery && (
           <>
             <Row title="Runs at once" about="How many tickets it works on at the same time.">
               <Select value={runs} onValueChange={(v) => v && change.mutate(() => gyoza.agentRuns(a.name, v))}>

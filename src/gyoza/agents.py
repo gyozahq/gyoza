@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ AFTER_RESET = 60  # seconds past a plan's reset before the next turn
 TRIGGER_KINDS = ("ci", "webhook", "daily")
 TRIGGER_ACTIONS = ("turn", "ticket")
 DAILY_AT = "09:00"
+PLANS = {"claude": "claude-code", "codex": "codex", "grok": "grok"}
 WORKER_TOOLS = "Read,Write,Edit,Grep,Glob,WebSearch,WebFetch,Bash"
 # Destructive or escaping commands a worker cannot run, even inside the sandbox.
 WORKER_DENY = (
@@ -97,12 +99,60 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
     return d
 
 
+def install(template: str, fields: dict) -> dict:
+    from . import local
+
+    row = templates.get(template)
+    cfg = templates.settings(fields)
+    name = cfg["name"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+        raise ValueError("Use lowercase letters, digits and dashes for the agent name.")
+    tool = fields.get("tool")
+    chosen_model, project = fields.get("model", ""), fields.get("project", "")
+    if tool not in tuple(PLANS) or not isinstance(chosen_model, str) or len(chosen_model) > 120:
+        raise ValueError("Choose a supported model.")
+    if not isinstance(project, str) or (project and not Path(project).is_absolute()):
+        raise ValueError("Choose a project folder.")
+    project = os.path.abspath(project) if project else ""
+    if (project and (Path(project).resolve() == Path.home().resolve() or not local._project(str(Path(project).resolve())))
+            or (row["project"] or cfg["trigger"] == "ci" or cfg["action"] == "ticket") and not project):
+        raise ValueError("Choose an existing project folder.")
+    cfg.update(project=project, plan=PLANS[tool], model=chosen_model, gallery=template, signal=row["signal"],
+               paused=False, created=time.time())
+    start = cfg.pop("trigger")
+    at, action = cfg.pop("at"), cfg.pop("action")
+    cfg["triggers"] = _triggers(cfg, on=start, at=at if start == "daily" else "", action=action) if start != "interval" else {}
+    cfg["next"] = None if cfg["triggers"] else time.time() + cfg["every"] * 60
+    d = root() / name
+    try:
+        d.mkdir(parents=True)
+    except FileExistsError as e:
+        raise ValueError("An agent already has that name.") from e
+    try:
+        (d / "workspace").mkdir()
+        cfg["template"] = templates.save(row, d)
+        tmp = d / "agent.tmp"
+        tmp.write_text(json.dumps(cfg, indent=2))
+        tmp.replace(d / "agent.json")
+    except OSError:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    started = False
+    if fields.get("run") is True:
+        try:
+            dispatch(name)
+            started = True
+        except OSError:
+            pass
+    return {"name": name, "started": started}
+
+
 def _lead_name(project: str, agents: list[dict] | None = None) -> str:
     """The project's lead: an auto lead or one made for its ticket queue. Other project agents are automations."""
     rows = [c for c in (agents if agents is not None else _all()) if c.get("project") == project]
     marked = [c for c in rows if c.get("auto") or c.get("goal") == LEAD_GOAL or "runs" in c or "push" in c]
     # An older lead made before automations has none of these marks: the oldest agent without triggers leads.
-    marked = marked or [c for c in rows if not any(t.get("on") for t in (c.get("triggers") or {}).values())]
+    marked = marked or [c for c in rows if not c.get("gallery") and not any(t.get("on") for t in (c.get("triggers") or {}).values())]
     return min(marked, key=lambda c: c.get("created", 0))["name"] if marked else ""
 
 
@@ -163,7 +213,16 @@ def update(name: str, **fields) -> dict:
 
 
 def _tool(cfg: dict) -> str:
-    return "codex" if cfg["plan"] == "codex" else "claude"
+    return {"codex": "codex", "grok": "grok"}.get(cfg["plan"], "claude")
+
+
+def _available(cfg: dict, held: dict) -> str:
+    want = _tool(cfg)
+    return ("" if want in held else want) if want == "grok" or cfg.get("gallery") else available_tool(want, held)
+
+
+def _event_only(cfg: dict) -> bool:
+    return bool(cfg.get("gallery") and any(t.get("on") for t in (cfg.get("triggers") or {}).values()))
 
 
 def model(cfg: dict) -> str:
@@ -181,7 +240,7 @@ def _finish(name: str, cfg: dict, error: str = "") -> None:
     now = time.time()
     every = cfg["every"] * 60
     if not error:
-        update(name, good=now, next=now + every, error="", limit=0, fails=0)
+        update(name, good=now, next=None if _event_only(cfg) else now + every, error="", limit=0, fails=0)
         return
     found = limit_event(_tool(cfg), error)
     if found:  # the other agents and tickets on this plan wait too
@@ -189,7 +248,7 @@ def _finish(name: str, cfg: dict, error: str = "") -> None:
     resets = found["resets"] if found else 0
     fails = 0 if resets else cfg.get("fails", 0) + 1
     wait = max(resets - now, 0) + AFTER_RESET if resets else min(RETRY, every) if fails == 1 else every
-    update(name, next=now + wait, error=error, limit=resets, fails=fails)
+    update(name, next=None if _event_only(cfg) and fails > 1 else now + wait, error=error, limit=resets, fails=fails)
 
 
 def _why(e: Exception) -> str:
@@ -505,6 +564,52 @@ def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox:
     return text
 
 
+def _grok(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "") -> str:
+    tools = "Read,Grep,Glob" if step == "lead" else "Read,Grep,Glob,Write,Edit,Bash"
+    cmd = ["grok", "-p", prompt, "--output-format", "streaming-json", "--cwd", str(cwd), "--sandbox", sandbox,
+           "--tools", tools, "--deny", "MCPTool(*)", "--no-subagents", "--no-memory", "--no-auto-update",
+           *(["--system-prompt-override", system] if system else []), *(["--model", model] if model else [])]
+    if step == "worker":
+        cmd += [part for rule in WORKER_DENY.split(",") for part in ("--deny", rule)]
+    login = Path(os.environ.get("GROK_HOME", Path.home() / ".grok")) / "auth.json"
+    keep = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSL_CERT_FILE", "HTTPS_PROXY", "NO_PROXY")
+    with tempfile.TemporaryDirectory(prefix="gyoza-grok-") as home:
+        if login.is_file():
+            auth = Path(home) / "auth.json"
+            shutil.copyfile(login, auth)
+            auth.chmod(0o600)
+        env = {k: os.environ[k] for k in keep if k in os.environ}
+        done = subprocess.run(cmd, cwd=cwd, timeout=timeout, text=True, stdin=subprocess.DEVNULL, capture_output=True,
+                              env={**env, "GROK_HOME": home, "GROK_SANDBOX_AUTO_ALLOW_BASH": "1"})
+    text, error, end, seen = [], "", {}, []
+    for line in done.stdout.splitlines():
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = d.get("type") if isinstance(d, dict) else None
+        if kind == "text" and isinstance(d.get("data"), str):
+            text.append(d["data"])
+        elif kind == "tool_call":
+            seen.append({"at": time.time(), "t": "tool", "id": d.get("toolCallId"), "name": d.get("toolName") or d.get("title") or "tool",
+                         "input": d.get("rawInput") if isinstance(d.get("rawInput"), dict) else {}})
+            text.clear()  # the answer is what it says after its last tool
+        elif kind == "tool_call_update" and d.get("status") == "failed":
+            out = d.get("rawOutput", "")
+            seen.append({"at": time.time(), "t": "output", "id": d.get("toolCallId"), "error": True,
+                         "text": (out if isinstance(out, str) else json.dumps(out))[:300]})
+        elif kind == "error":
+            error = str(d.get("message") or "Grok Build failed")
+        elif kind == "end":
+            end = d
+    _calls(cwd, seen)
+    if end.get("usage"):
+        _record(cwd, step, "grok", next(iter(end.get("modelUsage") or {}), model or "grok"), end["usage"])
+    if error or done.returncode or end.get("stopReason") != "end_turn" or not "".join(text).strip():
+        raise subscription.SubscriptionError(error or (done.stderr.strip().splitlines() or ["grok gave no answer"])[-1])
+    return "".join(text)
+
+
 def _connector_rule(name: str) -> str:
     """The permission rule that covers every tool of one connector."""
     return "mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", name)
@@ -513,6 +618,8 @@ def _connector_rule(name: str) -> str:
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "", connectors: list[str] | None = None) -> str:
     """A lead's thinking: it can read the workspace and use the connectors picked for it, and nothing else.
     Workers never get connectors, since they can run commands and reach the web."""
+    if plan == "grok":
+        return _grok(prompt, cwd, model, "lead", 1800, "read-only", system)
     if connectors:
         system += CONNECTED.format(", ".join(connectors))
     if plan == "codex":
@@ -532,6 +639,8 @@ def _worker(plan: str, prompt: str, cwd: Path, model: str = "") -> str:
     """One worker on the person's plan, able to change files and run commands only inside the workspace."""
     if plan == "codex":
         return _codex(prompt, cwd, model, "worker", 1200, "workspace-write")
+    if plan == "grok":
+        return _grok(prompt, cwd, model, "worker", 1200, "workspace")
     return _claude(prompt, cwd, model, "worker", 1200,
                    ["--tools", WORKER_TOOLS, "--allowedTools", WORKER_TOOLS, "--disallowedTools", WORKER_DENY,
                     "--permission-mode", "acceptEdits", "--settings", json.dumps(WORKER_SETTINGS)])
@@ -599,10 +708,10 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False
         if capped := budget.agent_over(cfg):  # a budget the person set pauses the agent and asks in Needs you
             update(name, paused=True, error=capped)
             return {"note": capped, "tasks": []}
-        tool = available_tool(_tool(cfg), limits())
+        tool = _available(cfg, limits())
         if not tool:
             return {"note": "Waiting for a free plan.", "tasks": []}
-        cfg["plan"] = "claude-code" if tool == "claude" else "codex"
+        cfg["plan"] = PLANS[tool]
         start, before = time.time(), report.snapshot(root() / name / "workspace")
         try:
             return _either(name, cfg, lead, worker, refresh)
@@ -634,7 +743,7 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
     ws = root() / name / "workspace"
     if refresh:
         try:  # a turn still runs if the knowledge hub can't be reached
-            refresh(ws, cfg["plan"])
+            refresh(ws, "codex" if cfg["plan"] == "grok" else cfg["plan"])  # Grok Build reads AGENTS.md too
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
     history, read = log(name), time.time()
@@ -644,8 +753,12 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
                       and not p.name.startswith("."))[:3000] or "(empty)"
     system = LEAD.format(n=WORKERS) + "\n" + TALK + ("\n\n" + _instructions(cfg) if cfg.get("template") else "")
-    prompt = (conversation(history)
+    prompt = (conversation(history) + (f"Project folder: {cfg['project']}\n" if cfg.get("project") else "")
               + f"Goal: {cfg['goal']}\n\nWork so far:\n{past}\n\nWorkspace files:\n{files}\n\nOther agents:\n{others}")
+    if cfg.get("gallery") and cfg.get("project"):
+        system += "\n\n" + templates.PROJECT_GUIDE
+        if cfg.get("signal"):
+            prompt += "\n\n" + templates.evidence(cfg["project"], cfg["signal"])
     update(name, last=time.time(), next=time.time() + cfg["every"] * 60)  # not due again while it runs
     try:
         plan = _plan_json(lead(cfg["plan"], system, prompt, ws, model(cfg), *([cfg["connectors"]] if cfg.get("connectors") else [])))
@@ -667,7 +780,8 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
         start, refused = time.time(), []
         try:
             hand_off = HAND_OFF % (FILED, "\n".join(_projects()) or "(none)")
-            raw = worker(cfg["plan"], t["prompt"] + WORKER_END + hand_off, ws, model(cfg))
+            guard = f"\n\nProject folder: {cfg['project']}\n{templates.PROJECT_GUIDE}" if cfg.get("gallery") and cfg.get("project") else ""
+            raw = worker(cfg["plan"], t["prompt"] + guard + WORKER_END + hand_off, ws, model(cfg))
             status, out = outcome(raw)
             done, refused = _hand_off(name, verdict(raw), filed)
             status = "blocked" if refused else status
@@ -710,7 +824,7 @@ def due(now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
     ready = [c for c in _all() if _ready(c, now)]
     held = limits(now) if ready else {}
-    return [c["name"] for c in ready if available_tool(_tool(c), held)]
+    return [c["name"] for c in ready if _available(c, held)]
 
 
 def wake(project: str) -> None:
@@ -734,11 +848,19 @@ def _trigger_kinds(value: str, allow_all: bool = False) -> list[str]:
 
 def configure(name: str, *, on: str = "", off: str = "", at: str = "", action: str = "") -> dict:
     """Turns event triggers on or off for an agent and returns its triggers."""
+    cfg = load(name)
+    triggers = _triggers(cfg, on=on, off=off, at=at, action=action)
+    fields = {"triggers": triggers}
+    if cfg.get("gallery") and _event_only(cfg) != _event_only({**cfg, **fields}):
+        fields["next"] = None if _event_only({**cfg, **fields}) else time.time() + cfg["every"] * 60
+    return update(name, **fields)["triggers"]
+
+
+def _triggers(cfg: dict, *, on: str = "", off: str = "", at: str = "", action: str = "") -> dict:
     if action and action not in TRIGGER_ACTIONS:
         raise ValueError("--action is turn or ticket")
     if at and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", at):
         raise ValueError("--at needs a time as HH:MM")
-    cfg = load(name)
     triggers = {k: dict(v) for k, v in (cfg.get("triggers") or {}).items()}
     on_kinds = _trigger_kinds(on)
     off_kinds = _trigger_kinds(off, allow_all=True)
@@ -780,7 +902,7 @@ def configure(name: str, *, on: str = "", off: str = "", at: str = "", action: s
                 if action == "ticket" and not cfg.get("project"):
                     raise ValueError("Tickets need an agent with a project")
                 triggers[kind] = {**triggers[kind], "action": action}
-    return update(name, triggers=triggers).get("triggers", {})
+    return triggers
 
 
 def hook_url(cfg: dict) -> str:
@@ -914,7 +1036,8 @@ def poll_triggers(now: float | None = None) -> list[dict]:
 
 
 def _next(cfg: dict) -> float:
-    return cfg.get("next", cfg.get("last", 0) + cfg["every"] * 60)
+    next_run = cfg.get("next", cfg.get("last", 0) + cfg["every"] * 60)
+    return float("inf") if next_run is None else next_run
 
 
 def _closed() -> bool:
@@ -946,7 +1069,7 @@ def overview() -> list[dict]:
             doing = "" if free else c.get("doing") or "Working"
         out.append({"good": good, "error": error, "limit": 0, **c, "triggers": c.get("triggers") or {},
                     "lead": bool(c.get("project")) and leads.get(c["project"]) == c["name"],
-                    "next": _next(c) if c.get("last") else 0,
+                    "next": 0 if c.get("next", 0) is None else _next(c) if c.get("last") or c.get("gallery") else 0,
                     "model": model(c), "closed": closed, "doing": doing,
                     **({"ledger": risk.summary(c["project"])} if c.get("project") else {}),
                     "workspace": str(root() / c["name"] / "workspace"), "log": rows[-40:]})

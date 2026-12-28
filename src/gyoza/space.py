@@ -1,6 +1,5 @@
-"""A team's shared space: one private git repo that everyone in the workspace can open. It holds who is in the
-team, the knowledge that is live for the organization and its teams, and the chats people chose to share, as
-plain files. Everything else stays on each person's computer."""
+"""A team's shared space: one private git repo that everyone in the workspace can open. It holds membership,
+live shared knowledge, and chats and templates people chose to share. Everything else stays local."""
 
 from __future__ import annotations
 
@@ -140,6 +139,21 @@ def theirs() -> list[dict]:
     mine = {"org", *(f"team:{t}" for p in knowledge.people() if p["name"].lower() == who for t in p["teams"])}
     rows = [{**_json(f), "id": f"space:{f.stem}"} for f in (ROOT / "chats").glob("*.json") if not f.name.startswith(f"{me}-")]
     return sorted((r for r in rows if r.get("text") and r.get("with", "org") in mine), key=lambda r: -r.get("at", 0))
+
+
+def _templates(ws: dict) -> None:
+    from .templates import SLUG, shared_folder
+
+    folder = ROOT / "templates"
+    folder.mkdir(exist_ok=True)
+    prefix = ws["me"]["id"] + "-"
+    mine = {prefix + f.name: f for f in shared_folder(ws["space"]["url"]).glob("*.json")
+            if SLUG.fullmatch(f.stem) and not f.is_symlink() and f.is_file()}
+    for f in folder.glob(f"{prefix}*.json"):
+        if f.name not in mine and f.is_file():
+            f.unlink()
+    for name, path in mine.items():
+        shutil.copyfile(path, folder / name)
 
 
 def _teams(ws: dict) -> tuple[bool, list]:
@@ -283,6 +297,7 @@ def sync() -> dict:
                 _git("clean", "-fdq")
             _people(ws)
             _chats(ws)
+            _templates(ws)
             both = _knowledge(ws)
             _git("add", "-A")
             if _git("status", "--porcelain"):

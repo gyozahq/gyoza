@@ -1,0 +1,120 @@
+{
+  "ci-fixer": {
+    "name": "CI fixer",
+    "about": "Find the first real error in failed CI and file a ticket with the smallest fix.",
+    "category": "Code health",
+    "goal": "Diagnose a failed run on the default branch and file one ticket with evidence and the smallest fix.",
+    "instructions": "On a CI event, read the run link, exact commit, first failing step and error. Reproduce at that commit in the workspace if possible. File one ticket with the evidence, likely cause, files to change and checks to run. Do not rerun CI or disable a check. For a manual turn with no failure attached, explain that you are ready and waiting for a CI failure.",
+    "trigger": "ci",
+    "uses": ["GitHub Actions via gh", "Git", "Project test runner"],
+    "cost": "Depends on failures and how much work it takes to reproduce them.",
+    "project": true
+  },
+  "pr-reviewer": {
+    "name": "PR reviewer",
+    "about": "Reduce review load with an evidence-backed brief on updated pull requests.",
+    "category": "Reviews",
+    "goal": "Review updated pull requests and leave a brief in the agent log. Do not post reviews on the repository.",
+    "instructions": "Use the GitHub snapshot. Review up to three available diffs, skipping commits already reviewed in notes. Prioritize correctness, changed behavior, missing coverage and weakened tests over style. Cite the PR, head commit, file and line. Separate what the diff proves from what still needs a human check. Never execute code from a PR or claim its tests passed without evidence.",
+    "every": 180,
+    "uses": ["GitHub pull requests via gh", "Read-only diff"],
+    "cost": "Diff size and the number of updated pull requests drive usage.",
+    "signal": "reviews",
+    "project": true
+  },
+  "nightly-tests": {
+    "name": "Nightly test runner",
+    "about": "Run the project's tests overnight and file tickets only for new failures.",
+    "category": "Code health",
+    "goal": "Run the documented test suite on the project's latest committed code and report new failures.",
+    "instructions": "In a clean workspace copy, find and run the documented test command. Save the commit, exit code, test totals and failing tests in notes. Compare with the previous run. File tickets only for new failures, with the exact command and useful error output. Missing setup is blocked, not a passing run.",
+    "trigger": "daily",
+    "at": "02:00",
+    "uses": ["Git", "Project test runner"],
+    "cost": "Usually one worker; long failures can add log-reading and diagnosis.",
+    "project": true
+  },
+  "issue-triager": {
+    "name": "Issue triager",
+    "about": "Sort new issues, surface duplicates and suggest what to ask next.",
+    "category": "Team",
+    "goal": "Triage the newest open issues into bugs, requests, questions and likely duplicates without changing the tracker.",
+    "instructions": "Use the issue snapshot and skip items already triaged at the same update timestamp. Link each new issue, propose a category and priority, and link possible duplicates only when symptoms match. For reports with too little information, draft one useful follow-up question. Do not label or close issues. Do not invent reproduction steps.",
+    "every": 360,
+    "uses": ["GitHub issues via gh"],
+    "cost": "Mostly reading issue metadata; scales with the activity in the tracker.",
+    "signal": "issues",
+    "project": true
+  },
+  "dependency-updater": {
+    "name": "Dependency updater",
+    "about": "Turn outdated dependencies into small, reviewable upgrade tickets.",
+    "category": "Code health",
+    "goal": "Check dependency manifests and lockfiles for available upgrades. File small upgrade tickets, not pull requests.",
+    "instructions": "Use the package manager's read-only outdated check if the registry is reachable. Group patch and compatible minor updates by ecosystem, and keep breaking upgrades separate with migration notes. Respect intentional pins. Include current and proposed versions, evidence and validation steps. If the registry is unavailable, say what was not checked; never guess current versions.",
+    "every": 10080,
+    "uses": ["Git", "Project package manager", "Package registry access"],
+    "cost": "Most usage comes from evaluating major upgrades and migration notes.",
+    "project": true
+  },
+  "docs-keeper": {
+    "name": "Docs keeper",
+    "about": "Catch setup instructions, examples and docs that drifted from the code.",
+    "category": "Docs",
+    "goal": "Check user-facing changes since the last reviewed commit for documentation drift.",
+    "instructions": "Start from the last reviewed commit stored in notes. On the first turn, inspect at most ten recent commits. Check setup commands, examples, flags and links affected by those changes. File at most one ticket per affected page with the exact mismatch and replacement. Skip internal changes and style-only suggestions. Record the commit range checked.",
+    "trigger": "daily",
+    "at": "18:00",
+    "uses": ["Git", "Project documentation"],
+    "cost": "Scales with the number of user-facing changes since the last check.",
+    "project": true
+  },
+  "release-notes": {
+    "name": "Release notes writer",
+    "about": "Draft release notes from what shipped, with links back to the changes.",
+    "category": "Releases",
+    "goal": "Draft plain-language release notes for user-visible changes since the latest release tag.",
+    "instructions": "Read the latest reachable release tag and the committed changes after it. If there is no tag, use at most the last 20 commits and say so. Group real user-facing changes under Added, Changed and Fixed. Cite commits or PR references found in git. Save NEXT.md in the agent workspace, not the project. Do not publish, tag or announce anything.",
+    "every": 10080,
+    "uses": ["Git", "Release tags and commit history"],
+    "cost": "Scales with the number of changes since the last release.",
+    "project": true
+  },
+  "flaky-test-hunter": {
+    "name": "Flaky test hunter",
+    "about": "Find inconsistent CI outcomes and measure the failure rate before filing a ticket.",
+    "category": "Code health",
+    "goal": "Look for inconsistent outcomes on the same commit and reproduce at most one suspected flaky test.",
+    "instructions": "Use the recent CI run snapshot. Look for failed and passed runs of the same workflow at the same commit. Match at most one suspect with a known test from local logs or the person's notes, then run the targeted test up to ten times in a workspace copy. Report the actual failure rate, run links and uncertainty. Never skip the test or increase a timeout as a substitute for diagnosis.",
+    "trigger": "daily",
+    "at": "03:00",
+    "uses": ["GitHub Actions history via gh", "Git", "Project test runner"],
+    "cost": "Repeated tests can take longer; runs are limited to one suspect at a time.",
+    "signal": "runs",
+    "project": true
+  },
+  "handoff-writer": {
+    "name": "Handoff writer",
+    "about": "Keep a short record of what's done, what changed and what still needs an owner.",
+    "category": "Team",
+    "goal": "Keep HANDOFF.md current in the agent workspace so someone else can pick up this project.",
+    "instructions": "Inspect recent committed history and the developer notes available in the project. Summarize decisions with sources, the latest known checks, open questions and the next action. Mark what is unknown. Keep it under one page and update only when something changed. Do not copy private chats, config or credentials.",
+    "trigger": "daily",
+    "at": "17:00",
+    "uses": ["Git", "Project notes"],
+    "cost": "Reads a short window of changes; quiet days should need little work.",
+    "project": true
+  },
+  "stale-work-sweeper": {
+    "name": "Stale work sweeper",
+    "about": "List old pull requests that need an owner or a decision, without closing them.",
+    "category": "Reviews",
+    "goal": "Report open pull requests untouched for at least two weeks and suggest a next step.",
+    "instructions": "Use pull request update timestamps from the snapshot. List only PRs inactive for at least 14 days; group by worth finishing, waiting on a decision, or candidates to close. Include links and the reason for each suggestion. Do not comment, close anything, or delete branches.",
+    "every": 10080,
+    "uses": ["GitHub pull requests via gh"],
+    "cost": "A brief once-over of open pull requests. It does not run tests.",
+    "signal": "prs",
+    "project": true
+  }
+}

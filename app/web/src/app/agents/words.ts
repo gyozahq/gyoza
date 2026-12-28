@@ -1,7 +1,8 @@
 import { agentState } from "@/app/data"
 import type { Agent } from "@/lib/gyoza"
 
-export const toolName = (a: Agent) => (a.plan === "codex" ? "Codex" : "Claude")
+export const agentTool = (a: Agent) => a.plan === "claude-code" ? "claude" : a.plan
+export const toolName = (a: Agent) => ({ claude: "Claude", codex: "Codex", grok: "Grok Build" })[agentTool(a)]
 
 export const every = (minutes: number) =>
   minutes === 60 ? "Every hour" : minutes === 1440 ? "Every day" : minutes % 1440 === 0 ? `Every ${minutes / 1440} days`
@@ -32,6 +33,10 @@ export function status(a: Agent): { text: string; tone: "busy" | "wait" | "quiet
   if (a.paused && a.error?.startsWith("Your check: Budget reached")) return { text: `Paused: ${a.error.replace("Your check: ", "")}`, tone: "wait" }
   if (a.paused) return why ? { text: `Paused after a failed turn: ${why}`, tone: "wait" } : { text: "Paused", tone: "quiet" }
   const later = a.next * 1000 > Date.now()
+  if (!a.next && a.gallery && Object.values(a.triggers ?? {}).some((t) => t?.on)) {
+    return why ? { text: `Stopped: ${why}. Waiting for its next trigger`, tone: "wait" }
+      : { text: "Waiting for its next trigger", tone: "quiet" }
+  }
   if (why) return { text: `Stopped: ${why}. Tries again ${later ? `at ${when(a.next)}` : "now"}`, tone: "wait" }
   if (!a.next) return { text: "Has not had a turn yet", tone: "quiet" }
   return later ? { text: `Next turn at ${when(a.next)}`, tone: "quiet" } : agentState(a)
