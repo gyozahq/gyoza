@@ -117,7 +117,10 @@ def send(subscription: dict, item: dict) -> int:
     """Posts one encrypted notice. Returns the HTTP status, or 0 when it could not be sent."""
     endpoint = str(subscription.get("endpoint") or "")
     keys = subscription.get("keys") or {}
-    payload = json.dumps(vault.redact({"title": item["title"], "body": item.get("body", ""), "url": item["url"]}), ensure_ascii=False).encode()
+    notice = {"title": item["title"], "body": item.get("body", ""), "url": item["url"]}
+    if item.get("prompt"):
+        notice["prompt"] = item["prompt"]
+    payload = json.dumps(vault.redact(notice), ensure_ascii=False).encode()
     try:
         body = encrypt(payload, str(keys.get("p256dh") or ""), str(keys.get("auth") or ""))
         request = urllib.request.Request(endpoint, data=body, method="POST", headers={
@@ -195,8 +198,11 @@ def needs() -> list[dict]:
             tick = next((t for t in every if t.get("copy") == p.get("folder")), None)
             url = (f"/#/project/{urllib.parse.quote(str(tick['project']), safe='')}?ticket={urllib.parse.quote(str(tick['id']), safe='')}"
                    if tick else f"/#/project/{urllib.parse.quote(str(p.get('folder') or ''), safe='')}")
-        if url in seen:
+        ask = p.get("t") != "question"
+        if url in seen and not ask:
             continue
+        if ask:
+            out = [x for x in out if x["url"] != url]  # the request's own card replaces the thread's row
         if p.get("t") == "question":
             questions = p.get("questions") or []
             what = next((str(q.get("text") or "") for q in questions if q.get("text")), "A question")
@@ -205,8 +211,13 @@ def needs() -> list[dict]:
             what = str(p.get("name") or "Permission")
             title = "A thread needs permission"
         where = next((_chat_title(c.get("title", "")) for c in chats if c.get("id") == p.get("chat")), "")
-        out.append({"key": f"prompt:{p['token']}", "title": title,
-                    "body": _short((where + ": " if where else "") + what, 120), "url": url})
+        item = {"key": f"prompt:{p['token']}", "title": title,
+                "body": _short((where + ": " if where else "") + what, 120), "url": url}
+        if ask:
+            # A tap opens this request's Allow and Deny card, and the notice's buttons answer it.
+            item["url"] = f"/#/needs?prompt={urllib.parse.quote(str(p['token']), safe='')}"
+            item["prompt"] = {"folder": str(p.get("folder") or ""), "token": str(p["token"]), "id": str(p.get("id") or "")}
+        out.append(item)
         seen.add(url)
     for t in sorted(every, key=lambda x: -x.get("updated", 0)):
         note = str(t.get("note") or "")
