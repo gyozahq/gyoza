@@ -1,10 +1,11 @@
 # Working on Gyoza
 
-Gyoza is a desktop app (Tauri 2 + plain JavaScript, no framework, no build step) over a Python engine.
+Gyoza is a control plane for the coding agents people already pay for: a desktop app (Tauri 2, screens in React built with Vite) over a Python engine, also served to paired phones.
 
 - `src/gyoza/`: the engine. `cli.py` routes commands (`gyoza view ...`, `gyoza chat ...`, `gyoza git ...`, `gyoza tickets ...`).
   The app talks to the engine through these commands, except tickets and chats. `web.py` lists the ones the app may call.
-- `app/ui/`: the app. `index.html`, one `app.js` (pages are functions routed by `location.hash`), `style.css`, `settings.css`.
+- `app/web/`: the app's screens (React, `src/app/` holds one file per page or panel, `src/lib/gyoza.ts` calls the engine). Build with `npm --prefix app/web ci && npm --prefix app/web run build`; the app and `gyoza web` serve `app/web/dist`.
+- `app/ui/`: the old screens, kept only as a fallback. Don't add to them.
 - `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
   `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
   `usage.rs` counts tokens and cost from the chat files; its list prices are at the top.
@@ -14,10 +15,10 @@ Read the code map in `docs/code.mdx` first, then search for the function name in
 `gyoza tickets list [folder] --short` reads the queue in one line per open ticket.
 
 Rules:
-- Keep the look: reuse existing classes and colours in `style.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
+- Keep the look: reuse the existing components in `app/web/src/components` and colours in `app/web/src/index.css`. No new visual effects. Yellow-green (`--yuzu`) only for the selected item, live state and the main button.
 - A change to how the harness behaves updates its page in `docs/` in the same commit. Preview: `npx mint dev` from `docs/` (Node 22.20+, not 25); check links: `npx mint broken-links`.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
 - Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
 - Rust test: `cargo test` in `app/src-tauri` (needs `python3`, and `uv sync` run once in the repo).
-- Check JavaScript with `node --check app/ui/app.js`.
+- Check the screens with `cd app/web && npx tsc -b && node --test *.test.ts`.
 - Never put personal data, keys or machine paths in code or commits.
