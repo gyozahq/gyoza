@@ -94,9 +94,17 @@ def local_network(port: int):
     return ok
 
 
+def repo_screens() -> Path | None:
+    """The screens built in this clone at app/web/dist."""
+    folder = APP / "web" / "dist"
+    return folder.resolve() if (folder / "index.html").is_file() else None
+
+
 def screens() -> Path | None:
     """The app's built screens: a repo copy's own, else the ones the installed app links to each time it opens."""
-    found = (APP / "web" / "dist", Path.home() / ".gyoza" / "screens", APP / "ui")
+    if built := repo_screens():
+        return built
+    found = (Path.home() / ".gyoza" / "screens", APP / "ui")
     return next((d.resolve() for d in found if (d / "index.html").is_file()), None)
 
 
@@ -243,7 +251,8 @@ def handler(known, host_ok, device: bool = False):
 
 def serve(port: int = 8790, open_browser: bool = True) -> int:
     if not screens():
-        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or run it from a copy of the gyoza repo.")
+        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or in a copy of the gyoza repo run: "
+                         "npm --prefix app/web ci && npm --prefix app/web run build")
     token = secrets.token_urlsafe(24)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), handler(

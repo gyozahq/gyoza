@@ -163,9 +163,14 @@ def daytime(dry: bool) -> str:
     line = (f"*/15 * * * * PATH={quote(path)} {exe} watch >> {out} 2>&1 # gyoza daytime\n"
             f"* * * * * PATH={quote(path)} {exe} agent turn >> {out} 2>&1")
     if not dry:
-        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
-        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
-        subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
+        try:
+            cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+            keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
+            done = subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
+        except OSError:
+            return "cron is not installed here. Use `gyoza host --systemd` to keep Gyoza running."
+        if done.returncode:
+            return "could not write the cron jobs. Use `gyoza host --systemd` to keep Gyoza running."
     return f"cron: {line}"
 
 
@@ -184,13 +189,14 @@ def open_file(folder: str, path: str, line: str | None = None) -> int:
         raise SystemExit("line must be a positive integer")
 
     configured = os.environ.get("GYOZA_EDITOR")
-    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or "open"]
-    if not cmd:
-        raise SystemExit("empty editor command")
+    fallback = "open" if sys.platform == "darwin" else (shutil.which("xdg-open") or "")
+    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or fallback]
+    if not cmd or not cmd[0]:
+        raise SystemExit("No editor found. Set GYOZA_EDITOR.")
     if line and Path(cmd[0]).name in ("cursor", "code"):
         cmd += ["-g", f"{target}:{line}"]
     else:
-        if line and configured and Path(cmd[0]).name != "open":
+        if line and configured and Path(cmd[0]).name not in ("open", "xdg-open"):
             cmd.append(f"+{line}")
         cmd.append(str(target))
     try:
@@ -346,6 +352,16 @@ def main(argv: list[str] | None = None) -> int:
         w.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
         a = w.parse_args(argv[1:])
         return web.serve(a.port, not a.no_open)
+    if argv[:1] == ["host"]:
+        from . import host
+
+        h = argparse.ArgumentParser(prog="gyoza host", description="run Gyoza headless on this computer")
+        h.add_argument("--systemd", action="store_true", help="print a user systemd unit and exit")
+        a = h.parse_args(argv[1:])
+        if a.systemd:
+            print(host.unit())
+            return 0
+        return host.run()
     if argv[:1] == ["update"]:
         return update("--dry-run" in argv)
     if argv[:1] == ["agent"]:

@@ -26,6 +26,18 @@ gyoza view setup FOLDER                  # instruction files, skills, subagents 
 gyoza web                             # --port N --no-open
 ```
 
+## Host and devices
+
+```bash
+gyoza host                           # --systemd prints a user systemd unit and exits
+gyoza devices on|off
+gyoza devices code
+gyoza devices view
+gyoza devices remove ID
+```
+
+`gyoza host` runs the device server and the minute loop in the foreground on an always-on computer. See [Always-on host](/host).
+
 ## Accounts
 
 ```bash

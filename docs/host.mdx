@@ -1,0 +1,80 @@
+---
+title: "Always-on host"
+description: "Run Gyoza on a Linux server or a Mac mini so agents keep working when your Mac sleeps"
+---
+
+Gyoza can run on a computer that stays on, such as a Linux server or a Mac mini. Your phone and browsers reach that host over Tailscale, the same way they reach your Mac now. Persistent agents, tickets, triggers, push notices and CI checks keep running there without the Mac app.
+
+## What you need
+
+- A Linux server or a Mac mini that stays on.
+- `git`, Python 3.12, `uv` and Node 22 or newer. Node is needed only to build the screens.
+- Claude Code or Codex installed and signed in on the host. Gyoza uses those sign-ins and never sees your password.
+- Tailscale installed and signed in on the host and on each phone or browser.
+- The Gyoza repo cloned on the host.
+
+Do not forward ports to the host and do not put it behind a public tunnel. Gyoza accepts device connections only on private addresses and its Tailscale address.
+
+## Set up the host
+
+Run these on the host:
+
+```bash
+git clone https://github.com/gyozahq/gyoza && cd gyoza
+uv sync
+npm --prefix app/web ci && npm --prefix app/web run build
+claude auth login   # or: codex login
+tailscale up
+```
+
+`gyoza host` builds nothing. Run the screens build once here, and again after you pull an update that changes the screens.
+
+## Run it
+
+```bash
+uv run gyoza host
+```
+
+The host runs in the foreground. It serves the device server on port 8791, prints a pairing link, and checks agent turns, CI and push notices every minute. Keep the terminal open, or run it under tmux or systemd.
+
+Pair a phone or browser with the link it prints. You can make a new link at any time from the host terminal:
+
+```bash
+uv run gyoza devices code
+```
+
+A code works once, for five minutes. The host turns devices on when it starts. Remove a device with `gyoza devices remove ID`.
+
+The host keeps a Mac mini awake while it runs. On Linux it asks systemd to block idle sleep when it can, and keeps running if that is not available.
+
+## Run it with systemd
+
+Print a user unit and save it where systemd reads it:
+
+```bash
+mkdir -p ~/.config/systemd/user
+uv run gyoza host --systemd > ~/.config/systemd/user/gyoza-host.service
+systemctl --user daemon-reload
+systemctl --user enable --now gyoza-host.service
+loginctl enable-linger "$USER"
+```
+
+Linger keeps your user services running after you log out, so the host starts at boot. `gyoza host --systemd` prints the unit and installs nothing. Check it with `systemctl --user status gyoza-host.service`, and read its log with `journalctl --user -u gyoza-host.service`.
+
+## What runs on the host
+
+- Persistent agents and project leads, every minute.
+- Tickets and their copies.
+- Triggers that start turns or file tickets, when you turn them on.
+- Push notices to paired devices that allowed them.
+- CI and pull request checks on threads you watch.
+
+## What still needs the Mac app
+
+Voice input uses Apple speech on the Mac, and terminal panes run desktop shells in the Mac app. Opening files in your editor, app updates and desktop notices also stay on the Mac. Everything else works from a browser on the host or a paired phone.
+
+## Keep it safe
+
+- Keep Tailscale on for the host and the paired devices. The device server accepts only private addresses and the host's Tailscale address and name.
+- Do not forward port 8791 to the internet and do not use a public tunnel.
+- Sign in to the coding tools on the host with your own account. Gyoza stores only what those tools store.
