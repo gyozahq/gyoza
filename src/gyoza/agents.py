@@ -101,6 +101,8 @@ def _lead_name(project: str, agents: list[dict] | None = None) -> str:
     """The project's lead: an auto lead or one made for its ticket queue. Other project agents are automations."""
     rows = [c for c in (agents if agents is not None else _all()) if c.get("project") == project]
     marked = [c for c in rows if c.get("auto") or c.get("goal") == LEAD_GOAL or "runs" in c or "push" in c]
+    # An older lead made before automations has none of these marks: the oldest agent without triggers leads.
+    marked = marked or [c for c in rows if not any(t.get("on") for t in (c.get("triggers") or {}).values())]
     return min(marked, key=lambda c: c.get("created", 0))["name"] if marked else ""
 
 
