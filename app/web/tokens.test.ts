@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { contextPercent, contextWarning, contextWords, money, tokenCount, windowCount } from "./src/lib/tokens.ts"
+import { contextFull, contextPercent, contextWarning, contextWords, money, tokenCount, windowCount } from "./src/lib/tokens.ts"
 
 test("the context meter shows how full the window is and warns above 85 percent", () => {
   assert.equal(windowCount(200_000), "200K")
@@ -12,6 +12,8 @@ test("the context meter shows how full the window is and warns above 85 percent"
   assert.equal(contextPercent(500_000, 200_000), 100)
   assert.equal(contextWarning(85), "")
   assert.ok(contextWarning(86).includes("new thread"))
+  assert.equal(contextFull(85), false)
+  assert.equal(contextFull(86), true)
   assert.equal(tokenCount(1_240), "1k")
   assert.equal(tokenCount(1_200_000), "1.2M")
   assert.equal(money(0.012), "$0.01")

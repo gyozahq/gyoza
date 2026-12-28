@@ -12,6 +12,7 @@ const bridge = () => tauri().core
 export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
+export type Checkpoint = { goal: string; decisions: string[]; files: string[]; next: string[]; turns: number; at: number; saved: boolean }
 export type Editor = "vscode" | "cursor" | "zed" | "xcode" | "default"
 export type Browser = "" | "on" | "off"
 export type ChatState = "live" | "done" | "failed" | "waiting"
@@ -268,6 +269,8 @@ export const gyoza = {
       `${({ handedFrom: "handed_from", handedTo: "handed_to" } as Record<string, string>)[k] ?? k}=${v === true ? "on" : v || ""}`)),
   /** The message that hands a thread to the other tool: its summary and the files changed. */
   handover: (id: string) => run<{ text: string }>("view", "handover", id),
+  /** Where a thread stands: kept with it once its context passes 85%, worked out afresh before that. */
+  threadCheckpoint: (id: string) => run<Checkpoint>("view", "checkpoint", id),
   search: (query: string) => run<Found[]>("search", query),
   sharedChat: (id: string) => run<Partial<SharedChat> & { text?: string }>("share", "read", id),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),

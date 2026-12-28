@@ -897,6 +897,15 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             raise SystemExit(str(e)) from e
         return 0
+    if argv[:2] == ["view", "checkpoint"] and len(argv) == 3:
+        from . import local
+
+        try:
+            kept = local.saved_checkpoint(argv[2])
+            print(json.dumps({**(kept or local.checkpoint(argv[2])), "saved": bool(kept)}))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
+        return 0
     if argv[:1] == ["thread"]:
         from . import local
 

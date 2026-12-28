@@ -23,7 +23,7 @@ Nothing is left out by default. Ticket runs load your whole setup: the app follo
 Tokens come from the chat files on your Mac. Gyoza estimates cost at API list prices where available. Grok Build reports token totals at the end of each run. Gyoza has no list price for it.
 
 - **Under a reply:** time and steps, then context size, cache hit and output. Open that line for cached tokens, cache writes, fresh input, output, totals by model, and cost at list price. While a reply runs, its tokens so far show under it.
-- **Context meter:** by the message box, how full the last turn left the model's context window, e.g. `Context 62% of 200K`. Above 85% it suggests starting a new thread or handing off. A model with no known window shows no meter.
+- **Context meter:** by the message box, how full the last turn left the model's context window, e.g. `Context 62% of 200K`. Above 85% it warns, and the thread keeps a checkpoint: its goal, the decisions its replies stated, the files it touched and the next steps its last reply listed. The checkpoint shows above the message box; **Continue in a fresh thread** starts a new thread on Claude, Codex or Grok Build, the same tool or another, seeded from it. `gyoza view checkpoint <thread>` prints it. A model with no known window shows no meter.
 - **Thread:** a total under the chat, helper agents included.
 - **Thread and ticket rows:** total tokens and cost. Ticket rows add run time.
 

@@ -648,7 +648,9 @@ def test_handover_gives_another_tool_the_summary_and_links_both_threads(tmp_path
         json.dumps({"type": "user", "cwd": str(folder), "message": {"content": "Add a dark mode"}}),
         json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "I added the theme toggle to settings.tsx"}]}}),
         json.dumps({"type": "user", "cwd": str(folder), "message": {"content": "Now wire it to the button"}}),
-        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "The button now switches the theme"}]}}),
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": str(folder / "button.tsx"), "old_string": "a", "new_string": "b"}},
+            {"type": "text", "text": "The button now switches the theme. We went with a CSS class instead of inline styles.\n\nNext steps:\n- Save the choice\n- Test it on the phone"}]}}),
     ]) + "\n")
     # The stand-in Codex keeps the message it was given in a session file, so the app can reopen it.
     codex = bins / "codex"
@@ -677,6 +679,16 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
     assert via_cli["text"] == made["text"]  # the command the app calls for the message
     assert "Add a dark mode" in made["text"] and "I added the theme toggle to settings.tsx" in made["text"]
     assert "Now wire it to the button" in made["text"] and "- red.tsx" in made["text"]
+    # The checkpoint seeds the new thread: goal, decisions, files touched and next steps.
+    point = local.checkpoint(src)
+    assert point["goal"] == "Add a dark mode" and point["next"] == ["Save the choice", "Test it on the phone"]
+    assert point["decisions"] == ["We went with a CSS class instead of inline styles."]
+    assert point["files"] == ["button.tsx", "red.tsx"]
+    assert "Next steps:\n- Save the choice" in made["text"] and "Decisions made:" in made["text"]
+    assert cli.main(["view", "checkpoint", src]) == 0
+    assert json.loads(capsys.readouterr().out)["saved"] is False  # worked out, not kept, while there is room
+    assert not local.nearly_full({"context": 170_000, "window": 200_000})
+    assert local.nearly_full({"context": 171_000, "window": 200_000}) and not local.nearly_full({"context": 1})
     out = io.StringIO()
     assert chat.send("codex", str(folder), made["text"], out=out, ticket=False, handover=src) == 0
     done = json.loads(out.getvalue().splitlines()[-1])
@@ -687,6 +699,13 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
     marks = local.marks()
     assert marks[src]["handed_to"] == done["chat"]
     assert marks[done["chat"]]["handed_from"] == src
+    # A reply that leaves the window above 85% keeps a checkpoint with the thread, which the list leaves out.
+    monkeypatch.setattr(chat, "nearly_full", lambda used: True)
+    assert chat.send("codex", str(folder), "Keep going", out=io.StringIO(), ticket=False, handover=src) == 0
+    kept = local.saved_checkpoint(local.marks()[src]["handed_to"])
+    assert kept["goal"] and kept["turns"] == 1 and "checkpoint" not in local.marks()[src]
+    assert cli.main(["view", "checkpoint", local.marks()[src]["handed_to"]]) == 0
+    assert json.loads(capsys.readouterr().out)["saved"] is True
 
 
 def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_path, monkeypatch):

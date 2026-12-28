@@ -38,7 +38,7 @@ from zoneinfo import ZoneInfo
 from knowledge_factory import importer
 
 from . import accounts, ask, grok, images, jail, live, mainchat, providers, vault
-from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, split_setup, trim, update_mark, window_of
+from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, nearly_full, save_checkpoint, split_setup, trim, update_mark, window_of
 
 SHORT = 600  # characters of an error message shown live
 
@@ -1178,6 +1178,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         done["tokens"] = used
     if last_model and not done.get("model"):
         done["model"] = last_model
+    if done["chat"] and done["ok"] and nearly_full(used):
+        try:
+            done["checkpoint"] = save_checkpoint(done["chat"])
+        except (OSError, ValueError):
+            pass
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume) and not fork, "ms": done["ms"],
                                       "failed": not done["ok"], "limit": bool(limit), **({"usd": done["value_usd"]} if done.get("value_usd") else {}),
