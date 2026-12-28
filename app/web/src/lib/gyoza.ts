@@ -18,7 +18,14 @@ export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[]; connector?: string }
-export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; ms?: number }
+export type TokenCounts = { input: number; cache_write: number; cache_read: number; output: number }
+export type TokenUse = {
+  input?: number; cache_write?: number; cache_read?: number; output?: number
+  in?: number; cached?: number; out?: number
+  context?: number; hit?: number; window?: number; model?: string
+  by_model?: Record<string, Partial<TokenCounts>>
+}
+export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; tokens?: TokenUse; usd?: number; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean; handedFrom?: string; handedTo?: string }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
@@ -56,6 +63,7 @@ export type Ticket = {
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
+  runs?: { ms?: number }[]
 }
 export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
@@ -139,7 +147,8 @@ export type Event =
   | { t: "knowledge" | "setup" | "error"; text: string }
   | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
-  | { t: "done"; ok: boolean; chat?: string; limit?: string }
+  | { t: "usage"; tokens: TokenUse }
+  | { t: "done"; ok: boolean; chat?: string; limit?: string; tokens?: TokenUse; value_usd?: number | null; model?: string }
 export type Heard = { t: "words" | "problem"; text: string } | { t: "end" }
 export type FileChange = { path: string; status: string; committed: boolean; from?: string }
 export type Commit = { id: string; title: string; author: string; time: number }
