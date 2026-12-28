@@ -35,7 +35,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 
 - `main.rs`: window, commands below, background loop.
 - `engine.rs`: uses the person's `gyoza`, else unpacks the engine the app carries (packed by `app/engine.sh`) into `~/.gyoza/engine`. Links the app's screens at `~/.gyoza/screens` for paired devices.
-- `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing.
+- `term.rs` opens one pseudo-terminal per terminal pane and handles input, output, resizing and closing. With tmux, each shell lives in a detached `gyoza-` session and its pane reattaches after a restart with scrollback; closing a pane ends the session. Without tmux it ends when the app quits.
 - `threads.rs`: projects and chats. Twin of `local.py`. Unchanged files are listed from a cache keyed by mtime and size.
 - `images.rs`: twin of `images.py`.
 - `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
@@ -55,7 +55,7 @@ Change twins together.
 - `reply` sends a JSON answer or steering message to one running chat.
 - `stop`: end one.
 - `voice_start`, `voice_stop`: listen for the message box.
-- `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell.
+- `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell. `term_open` says whether tmux keeps it after the app quits.
 - `app_update`: check for or install a new app.
 - `keep_awake`: keep the Mac awake while agents work, or let it sleep.
 
@@ -63,7 +63,7 @@ Change twins together.
 
 The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request watch switch, file diffs, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. `thread-store.ts` holds live replies and pending requests. `prompts.tsx` presents them in threads, project chats and running tickets. Home's box is `home-page.tsx` with `ask.tsx`. The Needs you list is `needs.tsx`, in full on `needs-page.tsx`; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
-`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell. `voice.tsx` is the microphone button in the message box.
+`src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box.
 
 ## `app/ui/app.js`
 

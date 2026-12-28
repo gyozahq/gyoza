@@ -428,12 +428,11 @@ export const usedText = (u: Used) =>
 
 export const desktop = "__TAURI_INTERNALS__" in window
 
-export function openShell(folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void) {
-  const id = crypto.randomUUID()
+export function openShell(id: string, folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void, kept: (on: boolean) => void) {
   const onData = new (bridge().Channel)()
   onData.onmessage = receive
   const ready = bridge().invoke("term_open", { id, folder, cols, rows, onData })
-  void ready.catch(fail)
+  void ready.then((on) => kept(on === true)).catch(fail)
   let writes = ready
   return {
     write(data: string) {
