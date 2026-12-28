@@ -6,7 +6,7 @@ Code, in `app/web/src/`: React, TypeScript, Tailwind and shadcn/ui. The screens 
 
 ## Sidebar
 
-- **New chat**, **Needs you**, **Knowledge**, **Memory**, **Learning**, **Search**.
+- **New chat**, **Needs you**, **Pull requests**, **Knowledge**, **Memory**, **Learning**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
 - **Organization** and its teams, then **Persistent agents**.
 - **Projects**, each with its latest chats inside.
@@ -34,6 +34,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Needs you**, each with why.
 - **Needs you:** every thread that asks a question or waits for permission, persistent agent waiting for an answer, and ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home.
+- **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
 - **Project:** three tabs.
   - **Chats:** start one on any plan, and all the project's chats.
   - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
@@ -99,6 +100,17 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 - Click a diff line to write a note; send all notes to the agent.
 - **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
 - In the thread, files a turn edited show as one list with `+` and `-` counts. A file still in the folder opens in this panel.
+
+## Pull requests
+
+One page lists pull requests across your projects that have a GitHub remote. It is in the sidebar beside **Needs you**, in `⌘K`, and in `gyoza view pulls [--all]` (`--all` includes projects last used over 60 days ago). The list is cached for 60 seconds.
+
+- **Left:** rows are grouped as **Ready to merge**, **Needs attention**, **Draft** and **Recently merged** (last 7 days). Ready means checks passed, mergeable and not a draft. Needs attention covers failing checks, changes requested and conflicts. Each row shows the title, `repo#number`, checks state, additions and deletions, age, and a ticket or thread mark when one owns it. Tickets match through the same rule as `gyoza prs list`.
+- **Right:** the selected pull request has **Overview** (description, checks with links and states, review comments) and **Diff** (same viewer as Changes). On a phone the list comes first and a tap opens the detail with a back button.
+- **Review** joins the pull request into its base in a temporary copy, runs Gyoza's reviewer, and pushes if it passes. If it fails, it files a fix ticket. The confirm dialog says this before it starts.
+- **Watch** toggles the existing pull request watch on the thread that owns it. New failing checks and review comments go to that thread. It needs a thread on the pull request.
+- **Merge** runs `gh pr merge` with `--match-head-commit` of the shown head. You pick from the merge methods the repository allows. Merge works on the Mac only; it is refused from a paired device.
+- **Open thread** appears when a thread owns the pull request. From the command line, `gyoza prs show` reads the detail, `gyoza prs review` runs the review, and `gyoza prs merge` merges.
 
 ## Run panel
 

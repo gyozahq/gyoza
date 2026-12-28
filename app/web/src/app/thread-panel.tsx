@@ -95,7 +95,7 @@ function Nothing({ title, children }: { title: string; children: React.ReactNode
 }
 
 /** A button that asks before it goes ahead. */
-function Confirm({ title, about, yes, onYes, children }: { title: string; about: string; yes: string; onYes: () => void; children: React.ReactElement }) {
+export function Confirm({ title, about, yes, onYes, children }: { title: string; about: string; yes: string; onYes: () => void; children: React.ReactElement }) {
   const [open, setOpen] = useState(false)
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>

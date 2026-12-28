@@ -141,6 +141,19 @@ export type Changes = {
   ahead: number; behind: number
   conflicts: string[]
 }
+export type PullCheck = { name: string; state: string; url?: string }
+export type PullRequest = {
+  folder: string; project: string; repo: string; number: number; title: string; body: string; url: string
+  state: string; draft: boolean; branch: string; base: string; sha: string
+  additions: number; deletions: number; created: number; updated: number; merged: number
+  mergeable: string; merge_state: string; review_decision: string
+  checks: PullCheck[]; checks_state: "passing" | "failing" | "pending" | "none"
+  group: "ready" | "attention" | "draft" | "merged"
+  ticket: string; thread: string; watching: boolean
+}
+export type PullDetail = PullRequest & {
+  diff: string; comments: { text: string; url: string }[]; merge_methods: string[]
+}
 export type Script = { name: string; cmd: string }
 export type SetupFile = { name: string; folder: string; path: string; shown: string }
 export type SetupHook = SetupFile & { event: string; matcher: string; file: string }
@@ -421,6 +434,13 @@ export const gyoza = {
     run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, ...(on === undefined ? [] : [on ? "on" : "off"])),
   /** One pull request watch check: new failures and comments go to the thread's agent. */
   prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
+  pulls: () => run<PullRequest[]>("view", "pulls", "--all"),
+  pull: (folder: string, number: number) => run<PullDetail>("prs", "show", folder, String(number)),
+  /** Joins the pull request into its base, reviews it, and pushes if it passes. */
+  reviewPull: (folder: string, number: number) => run<{ merged: number[]; commit: string; ran: string }>("prs", "review", folder, String(number)),
+  /** Merges the pull request on GitHub only if its head is still the one shown. */
+  mergePull: (folder: string, number: number, head: string, method: string) =>
+    run<{ merged: number; method: string; head: string }>("prs", "merge", folder, String(number), head, "--method", method),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string; binary?: boolean }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   /** Replaces a file's text in the thread's folder. */
