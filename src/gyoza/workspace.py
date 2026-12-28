@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import pwd
 import re
 import time
@@ -38,7 +39,9 @@ def load() -> dict:
 def save(ws: dict) -> dict:
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(ws, indent=2))
+    new = p.with_suffix(".new")
+    new.write_text(json.dumps(ws, indent=2))
+    os.replace(new, p)
     return ws
 
 
