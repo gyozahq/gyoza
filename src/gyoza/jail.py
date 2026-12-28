@@ -16,6 +16,12 @@ CONFIG = {"claude": (".claude", ".claude.json"), "codex": (".codex",)}
 # Settings, hooks and instructions inside the tool's folder stay read only, so a run cannot change later runs.
 FIXED = {"claude": ("settings.local.json", "keybindings.json"), "codex": ("hooks.json", ".hook-trust", "config.toml.bak-gyoza")}
 NO_MAC = "Not run: sandbox-exec is missing on this Mac, and a cloud agent's message runs only inside it."
+# The only variables a locked run gets, besides Claude's token: the basics, the account folders
+# accounts.use sets, the message-run marker, and proxy and certificate settings to reach the model.
+KEEP = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "TEAM_MESSAGE_RUN",
+        *(v for var in accounts.FOLDER_VAR.values() for v in (var, f"MAIN_{var}")),
+        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "no_proxy", "all_proxy",
+        "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"}
 NO_TOKEN = ("To let cloud agents message Claude, run claude setup-token and save the token in "
             "Settings → Vault as CLAUDE_CODE_OAUTH_TOKEN.")
 NO_LINUX = "Not run: a cloud agent's message runs only inside bubblewrap. Install bubblewrap (bwrap) and send it again."
@@ -105,9 +111,9 @@ def _bwrap(box: str, cmd: list[str], folder: str, read: list[Path], write: list[
 
 
 def prepare(tool: str, cmd: list[str], env: dict) -> tuple[list[str] | str, dict]:
-    """What changes for a locked run. Claude signs in with the vault's long-lived token, as the keychain
+    """What changes for a locked run. Its environment is only KEEP, never Gyoza's own. Claude signs in with the vault's long-lived token, as the keychain
     is shut. Codex drops its own sandbox, which cannot start inside this one; the folder is read only here."""
-    env = dict(env)
+    env = {k: v for k, v in env.items() if k in KEEP or k.startswith("LC_")}
     if tool == "claude":
         if not (token := vault.get("CLAUDE_CODE_OAUTH_TOKEN")):
             return NO_TOKEN, env

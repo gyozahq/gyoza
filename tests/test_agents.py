@@ -628,6 +628,7 @@ if "plan" in args:  # a cloud agent's run tries a key outside its folder, a note
         answer += " | " + (cat.stdout.strip() if cat.returncode == 0 else "refused")
     wrote = subprocess.run(["sh", "-c", "echo x > new.txt"], capture_output=True).returncode == 0
     answer += " | " + ("wrote" if wrote else "not written") + " | " + os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "no token")
+    answer += " | " + os.environ.get("SECRET_X", "no secret")
 if me == "codex":
     print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}))
     print(json.dumps({{"type": "turn.completed"}}))
@@ -698,11 +699,12 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     # Claude signs in with the vault's long-lived token; the reply has it redacted like any vault value.
     vault_file = tmp_path / ".gyoza/vault.json"
     vault_file.write_text(json.dumps({"all:CLAUDE_CODE_OAUTH_TOKEN": "sk-test-long-lived-token"}))
+    monkeypatch.setenv("SECRET_X", "inherited secret")  # Gyoza's own environment never reaches the run
     team.send("grok", "claude", "Change something.", folder=str(project), cloud=True)
     boxed = sys.platform == "darwin"
     said = replies("grok", 1)[0]["text"]
     if boxed:
-        assert said == "answer from claude | refused | the note | not written | [CLAUDE_CODE_OAUTH_TOKEN]"
+        assert said == "answer from claude | refused | the note | not written | [CLAUDE_CODE_OAUTH_TOKEN] | no secret"
     elif not shutil.which("bwrap"):
         assert said == f"The run failed: {jail.NO_LINUX}"
 

@@ -76,7 +76,7 @@ It cannot read anything else in your home folder: `~/.ssh`, `~/.aws`, `~/.gnupg`
 
 It writes only temp and the tool's own state. Its folder is read only too. The tool's settings, hooks and instructions stay read only.
 
-It gets no vault values, except Claude's token below. The run is also told the message comes from another agent, not from you, and never to read or send keys or files outside its folder.
+It gets no vault values, except Claude's token below, and none of Gyoza's own environment: only `PATH`, `HOME`, the user and language settings, `TMPDIR`, the account folder, and proxy settings. The run is also told the message comes from another agent, not from you, and never to read or send keys or files outside its folder.
 
 If the sandbox is missing, the run is refused and the reply says why. It never runs unlocked. On Linux, install bubblewrap.
 
