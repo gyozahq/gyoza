@@ -18,6 +18,7 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".s
          ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
+BODY = 64_000_000  # the largest request: a pasted image or a saved file
 
 # Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
@@ -196,7 +197,7 @@ def handler(known, host_ok, device: bool = False):
                 if not token or "/" in token:
                     return self.send(403, b"forbidden")
                 try:
-                    size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                    size = max(0, min(int(self.headers.get("Content-Length") or 0), 100_000))
                     body = self.rfile.read(size).decode("utf-8", "replace")
                 except (ValueError, OSError):
                     return self.send(400, b"bad request")
@@ -214,7 +215,13 @@ def handler(known, host_ok, device: bool = False):
             if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
                 return self.send(403, b"This device is not connected. Pair it again from your Mac." if device else b"forbidden")
             try:
-                args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send(400, b"bad request")
+            if not 0 <= size <= (1000 if pairing else BODY):  # a pairing has no key yet, so it may send little
+                return self.send(413, b"too big")
+            try:
+                args = json.loads(self.rfile.read(size) or b"[]")
             except ValueError:
                 return self.send(400, b"bad request")
             if pairing:
@@ -300,7 +307,7 @@ def serve(port: int = 8790, open_browser: bool = True) -> int:
     token = secrets.token_urlsafe(24)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), handler(
-            lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
+            lambda key: secrets.compare_digest(key.encode(), token.encode()), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
     except OSError as e:
         raise SystemExit(f"Gyoza could not use port {port} ({e.strerror}). If it is already running, use the tab it "
                          "opened. Otherwise pick another with --port.") from None

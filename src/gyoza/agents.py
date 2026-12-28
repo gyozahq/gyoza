@@ -712,13 +712,13 @@ def hook(token: str, body: str, event: str = "") -> dict:
         raise PermissionError("unknown token")
     name = next((c["name"] for c in _all()
                  if (t := (c.get("triggers") or {}).get("webhook") or {}).get("on")
-                 and t.get("token") and secrets.compare_digest(str(t["token"]), token)), "")
+                 and t.get("token") and secrets.compare_digest(str(t["token"]).encode(), token.encode())), "")
     if not name:
         raise PermissionError("unknown token")
     with _trigger_lock(name):
         cfg = load(name)
         entry = dict((cfg.get("triggers") or {}).get("webhook") or {})
-        if not (entry.get("on") and entry.get("token") and secrets.compare_digest(str(entry["token"]), token)):
+        if not (entry.get("on") and entry.get("token") and secrets.compare_digest(str(entry["token"]).encode(), token.encode())):
             raise PermissionError("unknown token")
         if cfg.get("paused"):
             return {"agent": name, "kind": "webhook", "fired": False, "paused": True}
