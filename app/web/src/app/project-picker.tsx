@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, MessageCircleIcon, SparklesIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, MessageCircleIcon } from "lucide-react"
 
 import { isLoose, projectName, useProjects } from "@/app/data"
 import {
@@ -12,17 +12,17 @@ export const AUTO = "auto" // Gyoza reads the message and picks
 export function ProjectPicker({ value, onPick, onAdd }: { value: string; onPick: (path: string) => void; onAdd?: () => void }) {
   const projects = useProjects().data?.filter((p) => !isLoose(p.path)) ?? []
   const loose = value !== AUTO && isLoose(value)
-  const Icon = value === AUTO ? SparklesIcon : loose ? MessageCircleIcon : FolderIcon
+  const Icon = value === AUTO ? null : loose ? MessageCircleIcon : FolderIcon
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label="Project" />}>
-        <Icon /> {value === AUTO ? "Auto" : projectName(value)} <ChevronDownIcon className="opacity-50" />
+        {Icon && <Icon />} {value === AUTO ? "Auto" : projectName(value)} <ChevronDownIcon className="opacity-50" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-80 w-64">
         <DropdownMenuGroup>
           {onAdd && (
             <DropdownMenuItem onClick={() => onPick(AUTO)}>
-              <SparklesIcon /> <span className="flex flex-col">Auto<span className="text-xs text-muted-foreground">Gyoza picks from what you write</span></span>
+              <span className="flex flex-col">Auto<span className="text-xs text-muted-foreground">Gyoza picks from what you write</span></span>
               {value === AUTO && <CheckIcon className="ml-auto" />}
             </DropdownMenuItem>
           )}

@@ -1,21 +1,18 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, BrainIcon, Building2Icon, ChevronRightIcon, FolderIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SproutIcon, SquarePenIcon, SunIcon, UsersIcon } from "lucide-react"
+import { ChevronRightIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
-import { DragLink } from "@/app/dock"
-import { AccessIcon, useAccess } from "@/app/access"
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords } from "@/app/attention"
-import { agentState, isLoose, projectName, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
-import { countWaiting, teamName, useNotNow, useWaiting, whereName } from "@/app/knowledge/data"
+import { agentState, isLoose, projectPath, recent, useAgents, useProjects } from "@/app/data"
+import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { NewTeam, usePlaces } from "@/app/knowledge/levels"
-import { AgentMark, Mark, ToolLogo } from "@/app/marks"
+import { AgentMark, Mark } from "@/app/marks"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
 import { format, useChord, useShortcut } from "@/app/shortcuts"
-import { inOrder, ThreadMenu } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Kbd } from "@/components/ui/kbd"
@@ -23,12 +20,11 @@ import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu,
   SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { Spinner } from "@/components/ui/spinner"
-import { ago, chatTitle, gyoza, isCopy, isLive, type Chat, type Project } from "@/lib/gyoza"
+import { ago, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat", SquarePenIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/memory", "Memory", BrainIcon], ["/learning", "Learning", SproutIcon]] as const
+const PAGES = [["/", "New chat"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -82,33 +78,19 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
   )
 }
 
-/** One chat, with the project it belongs to. */
-function ChatItem({ chat, project, openChat }: { chat: Chat; project: string; openChat: string }) {
-  const need = needOf(chat, openChat)
-  const access = useAccess()(chat.id)
-  return (
-    <SidebarMenuItem className="group/thread">
-      <SidebarMenuButton isActive={chat.id === openChat} className="h-auto py-1.5 pr-8" render={<DragLink to={threadPath(chat)} />}>
-        {isLive(chat) ? <Spinner /> : <ToolLogo tool={chat.tool} />}
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate">{chatTitle(chat.title)}</span>
-          <span className={cn("flex items-center gap-1 text-xs", need ? needClass(need) : "text-muted-foreground")}>
-            {access && <span title={`Shared with ${whereName(access)}`} className="flex shrink-0 items-center gap-1"><AccessIcon to={access} className="size-3!" />{whereName(access)} ·</span>}
-            <span className="truncate">{need ? needWords(need) : access ? projectName(project) : `${projectName(project)} · ${ago(chat.time)}`}</span>
-          </span>
-        </span>
-      </SidebarMenuButton>
-      <ThreadMenu chat={chat} trigger={<button type="button" className="absolute top-3 right-2 text-muted-foreground opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100" aria-label="Chat actions">⋯</button>} />
-    </SidebarMenuItem>
-  )
-}
-
 function ProjectItem({ project, at, chats }: { project: Project; at: string; chats: Chat[] }) {
+  const own = project.chats.filter((c) => !c.archived && !isCopy(c.cwd))
+  const needs = own.map((c) => needOf(c, ""))
+  const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={at === `/project/${project.path}`} render={<Link to={projectPath(project.path)} />}>
-        <FolderIcon className="text-muted-foreground" />
-        <span>{project.name}</span>
+      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5" render={<Link to={projectPath(project.path)} />}>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate">{project.name}</span>
+          <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
+            {need ? needWords(need) : own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${ago(project.time)}` : "No chats yet"}
+          </span>
+        </span>
       </SidebarMenuButton>
       <Panes project={project.path} chats={chats} />
     </SidebarMenuItem>
@@ -126,7 +108,7 @@ function Organization({ at }: { at: string }) {
     )}>
       <SidebarMenuItem>
         <SidebarMenuButton isActive={at === "/team/org"} render={<Link to="/team/org" />}>
-          <Building2Icon className="text-muted-foreground" /> <span>{workspace.data?.name ?? "Organization"}</span>
+          <span>{workspace.data?.name ?? "Organization"}</span>
         </SidebarMenuButton>
         {!!places?.teams.length && (
           <SidebarMenuSub>
@@ -148,13 +130,13 @@ function Agents({ at }: { at: string }) {
   const agents = useAgents().data?.filter((a) => !a.project)
   if (!agents?.length) return null
   return (
-    <Group name="Agents" to="/agents">
+    <Group name="Persistent agents" to="/agents">
       {agents.map((a) => {
         const { text, tone } = agentState(a)
         return (
           <SidebarMenuItem key={a.name}>
-            <SidebarMenuButton isActive={at === `/agent/${a.name}`} className="h-auto gap-2.5 py-1.5" render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />}>
-              <AgentMark name={a.name} busy={tone === "busy"} off={a.paused || tone === "wait"} className="h-auto! w-8!" />
+            <SidebarMenuButton isActive={at === `/agent/${a.name}`} className="h-auto gap-3 py-2" render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />}>
+              <AgentMark name={a.name} busy={tone === "busy"} off={a.paused || tone === "wait"} className="h-auto! w-14!" />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{a.name}</span>
                 <span className={cn("truncate text-xs text-muted-foreground", tone === "wait" && "text-wait")}>{text}</span>
@@ -197,36 +179,29 @@ export function AppSidebar() {
   const waiting = countWaiting(useWaiting().data, useNotNow())
 
   const chats = recent(projects.data)
-  const openChat = at.startsWith("/thread/") ? at.slice("/thread/".length) : ""
-
-  // Threads work in their own copy and are shown inside the chat that started them.
-  const home = new Map(projects.data?.flatMap((p) => p.chats.map((c) => [c.id, p.path] as const)))
-  const mine = inOrder(chats.filter((c) => !isCopy(c.cwd)))
-  const first = mine.filter((c) => c.pinned || c.id === openChat || ["waiting", "failed"].includes(needOf(c, openChat) ?? ""))
-  const listed = [...first, ...mine.filter((c) => !first.includes(c)).slice(0, Math.max(0, 12 - first.length))]
 
   return (
     <Sidebar>
       <SidebarHeader className="gap-2 px-3 pt-10">
-        <Link to="/" className="mb-2 flex items-center gap-2.5 px-1 text-2xl font-semibold tracking-tight">
-          <Mark className="w-11 text-foreground dark:text-live" />
+        <Link to="/" className="mb-1 flex items-center gap-2 px-1 text-base font-semibold tracking-tight">
+          <Mark className="text-foreground dark:text-live" />
           gyoza
         </Link>
       </SidebarHeader>
       <SidebarContent className="gap-0 scrollbar-thin">
         <SidebarGroup className="py-1">
           <SidebarMenu>
-            {PAGES.map(([to, name, Icon]) => (
+            {PAGES.map(([to, name]) => (
               <SidebarMenuItem key={to}>
                 <SidebarMenuButton isActive={at === to} render={<Link to={to} />}>
-                  <Icon /> {name}
+                  {name}
                 </SidebarMenuButton>
                 {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
             <SidebarMenuItem>
               <SidebarMenuButton onClick={() => setSearching(true)}>
-                <SearchIcon /> Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>
+                Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -234,14 +209,7 @@ export function AppSidebar() {
 
         <Organization at={at} />
         <Agents at={at} />
-        <Group name="Chats" to="/threads">
-          {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
-          {listed.map((c) => <ChatItem key={c.id} chat={c} project={home.get(c.id)!} openChat={openChat} />)}
-          {mine.length > listed.length && (
-            <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/threads" />}>All chats</SidebarMenuButton></SidebarMenuItem>
-          )}
-        </Group>
-        <Group name="Projects" folded action={
+        <Group name="Projects" action={
           <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
         }>
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
