@@ -108,9 +108,10 @@ gyoza agent turn --dispatch          # start due agents and return immediately
 gyoza agent say NAME TEXT
 gyoza agent model NAME MODEL
 gyoza team                           # members
-gyoza team send NAME TEXT
+gyoza team send NAME TEXT            # a local agent, or a teammate's as person/member
+gyoza team send NAME TEXT --reply-to ID --from MEMBER
 gyoza team messages
-gyoza team read                      # your unread
+gyoza team read                      # your unread; --member NAME for an agent's
 gyoza team mcp
 gyoza team serve [PORT]
 gyoza team add NAME [ABOUT]          # new key
@@ -122,6 +123,8 @@ gyoza team history NAME on|off       # turn a cloud agent's coding history on or
 
 ```bash
 gyoza workspace invite
+gyoza workspace connect REPO|sync|leave
+gyoza workspace messages on|off      # allow messages to and from a teammate's agent
 gyoza workspace rename|me NAME
 gyoza workspace revoke CODE
 gyoza workspace remove MEMBER

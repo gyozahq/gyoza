@@ -48,7 +48,8 @@ def save(ws: dict) -> dict:
 def view() -> dict:
     ws = load()
     me, space = ws["me"], ws.get("space") or {}
-    return {"name": ws["name"], "space": space.get("url", ""), "synced": space.get("at", 0), "me": me,
+    return {"name": ws["name"], "space": space.get("url", ""), "synced": space.get("at", 0),
+            "messages": bool(space.get("messages")), "me": me,
             "members": [{**m, "you": m["id"] == me.get("id") if m.get("id") else m["name"] == me["name"]} for m in ws["members"]]}
 
 
