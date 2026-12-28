@@ -8,6 +8,8 @@ On the Connections page you can add one to Claude Code, Codex or both, sign in, 
 
 A thread can also leave some of them off: **Connectors** in the message box, or `gyoza chat ... --off NAME,NAME`. They start on. Claude then gets `--disallowedTools` for those connectors' tools. Codex gets `-c mcp_servers.NAME.enabled=false` for each one in its config. Everything else loads as usual. An MCP tool call in the thread names the connector that ran it.
 
+A persistent agent's lead uses only the connectors you pick for it (`--connectors`), on Claude Code and Codex. On Codex, those `mcp_servers` from your Codex config load in the run's own Codex folder. Workers get no connectors.
+
 - Add: `claude mcp add`, `codex mcp add`. A web address or a command.
 - Sign in: `claude mcp login NAME`, `codex mcp login NAME`.
 - Off or on: `claude mcp disable|enable NAME`, `codex mcp disable|enable NAME`. If a CLI has no such command, Gyoza writes the same on or off value the tool's own screen writes, and never reads keys.

@@ -69,6 +69,7 @@ These use the same agents as `gyoza agent new NAME --project FOLDER --on ...`. O
 ## Limits
 
 - On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed by default. If you set `ENABLE_TOOL_SEARCH`, Gyoza keeps your value. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
+- On Codex, a lead loads only the `mcp_servers` you pick for it from your Codex config. Workers load none.
 - Time: lead 30 minutes, worker 20.
 - Kept from a worker: last 4,000 characters.
 - Workers read files, search the web, and write and run commands only in the workspace. Claude workers are also refused destructive commands such as sudo, git push and force-delete.

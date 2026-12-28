@@ -476,8 +476,12 @@ def test_person_threads_keep_tools_and_browser_choice(tmp_path):
     assert "--ignore-user-config" not in codex_plain and "shell_tool" not in codex_plain
 
 
-def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path):
-    from gyoza import live, push
+def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from gyoza import devices, live, push, web
 
     folder, bins = tmp_path / "app", tmp_path / "bin"
     folder.mkdir()
@@ -488,6 +492,10 @@ import json, sys
 def emit(d): print(json.dumps(d), flush=True)
 first = json.loads(sys.stdin.readline())
 assert first["type"] == "user"
+emit({"type": "control_request", "request_id": "r0", "request": {
+    "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+early = json.loads(sys.stdin.readline())
+assert early["response"]["response"]["behavior"] == "deny", early
 emit({"type": "system", "subtype": "init", "session_id": "prompt-session"})
 emit({"type": "control_request", "request_id": "r1", "request": {
     "subtype": "can_use_tool", "tool_name": "mcp__github__search", "input": {"query": "hi"}}})
@@ -518,7 +526,37 @@ sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False,
         assert prompt and prompt["t"] == "approval" and prompt["name"] == "mcp__github__search"
         needs = [x for x in push.needs() if x["key"] == f"prompt:{prompt['token']}"]
         assert needs and needs[0]["title"] == "A thread needs permission"
-        assert live.requests(str(folder), {"token": prompt["token"], "id": prompt["id"], "decision": "once"})
+        # The push opens this request's card and carries what its Allow and Deny buttons send.
+        assert needs[0]["url"] == f"/#/needs?prompt={prompt['token']}"
+        assert needs[0]["prompt"] == {"folder": str(folder), "token": prompt["token"], "id": prompt["id"]}
+
+        # A paired phone answers through the device server, with the same command and checks as Needs you.
+        monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
+        monkeypatch.setattr(devices, "keep", lambda: None)
+        monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+        monkeypatch.setattr(devices, "tailnet", lambda: ())
+        monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
+        server = devices.Server(("127.0.0.1", 0), None)
+        port = server.server_port
+        server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def post(path, body, key):
+            ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Gyoza-Token": key})
+            try:
+                with urllib.request.urlopen(ask) as r:
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+
+        devices.turn(True)
+        phone = post("/pair", [devices.code()["url"].split("#")[1], "iPhone"], "pair")[1]
+        sent = needs[0]["prompt"]
+        allow = {"args": ["tickets", "reply", sent["folder"]], "input": json.dumps({"token": sent["token"], "id": sent["id"], "decision": "once"})}
+        assert post("/api", allow, "wrong")[0] == 403
+        assert post("/api", {"args": ["devices"]}, phone) == (403, "Do this on your Mac.")
+        assert post("/api", allow, phone)[0] == 200
+        server.shutdown()
         rest = [json.loads(line) for line in p.stdout]
         assert any(e["t"] == "resolved" and e["id"] == "r1" for e in rest)
         assert p.wait(timeout=10) == 0

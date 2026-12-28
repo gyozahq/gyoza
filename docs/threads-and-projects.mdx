@@ -8,7 +8,7 @@ title: Threads and projects
 - A **project** is a folder with a chat in the last 60 days, a ticket, or added by you.
 - A chat in a ticket's copy counts under the original repo.
 - Temporary and Gyoza folders are left out, except ticket and thread copies.
-- **My threads** shows the last 60 days. **Show older** adds all dates, including projects with only older threads. In one project's list, it adds that project's older threads.
+- **My threads** shows the last 60 days. **Show older than 60 days** adds all dates, including projects with only older threads. On a project page, it adds that project's older threads.
 - `⌘K` and 3 or more characters searches what was said, across all dates.
 - A chat written in the last 30 seconds shows **live**.
 - Listing projects reads each chat file again only after that file’s size or modified time changes.
@@ -98,7 +98,7 @@ Gyoza runs [headless sessions](https://docs.x.ai/build/cli/headless-scripting) a
 
 ## Access levels
 
-With **Ask first**, Claude Code or Codex pauses when an action needs your permission. Review the command or file change in the thread. **Allow once** covers this request. **Allow for this thread** remembers the same action with the same inputs for this session. **Deny** tells the agent to skip it. **Stop** ends the run even while it waits. Your existing tool rules can already allow or block some actions.
+With **Ask first**, Claude Code or Codex pauses when an action needs your permission. Review the command or file change in the thread. **Allow once** covers this request. **Allow for this thread** remembers the same action with the same inputs for this session. **Deny** tells the agent to skip it. **Stop** ends the run even while it waits. Your existing tool rules can already allow or block some actions. The same request also shows in **Needs you** and on paired phones, and the first answer counts. A request that comes before Claude has started its session is denied.
 
 When the agent asks a question, select an option or type your own answer and press **Send answer**. This also wakes Codex when it pauses to wait for an answer.
 

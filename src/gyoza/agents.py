@@ -21,7 +21,7 @@ from pathlib import Path
 from knowledge_factory import subscription
 
 from . import accounts, templates, tickets, vault
-from .chat import NAMES, _keep_limit, _own, available_tool, limit_event, limits
+from .chat import NAMES, _keep_limit, _own, _plain, available_tool, limit_event, limits
 from .tickets import model_for
 
 LEAD_GOAL = "Keep this project's tickets moving: finish what is open, verify it, merge it, and file what is broken."
@@ -371,13 +371,59 @@ def _codex_model() -> str:
     return (tomllib.loads(config.read_text()).get("model", "") if config.exists() else "") or "Codex default model"
 
 
-def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "") -> str:
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key)
+
+
+def _toml_value(value) -> str:
+    """A TOML value for Codex's config. Dicts are inline tables."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{_toml_key(str(k))} = {_toml_value(v)}" for k, v in value.items()) + " }"
+    return json.dumps(str(value))
+
+
+def _codex_picked(connectors: list[str]) -> dict:
+    """The selected MCP servers from the person's Codex config, by name."""
+    path = accounts.home("codex") / "config.toml"
+    try:
+        servers = tomllib.loads(path.read_text()).get("mcp_servers")
+    except (OSError, ValueError):
+        return {}
+    wanted = {_plain(x) for x in connectors if x}
+    if not isinstance(servers, dict):
+        return {}
+    return {str(name): config for name, config in servers.items() if isinstance(config, dict) and _plain(str(name)) in wanted}
+
+
+def _codex_servers_toml(servers: dict) -> str:
+    """Config tables for selected MCP servers, written to the run's clean Codex home."""
+    lines: list[str] = []
+    for name, config in servers.items():
+        lines.append(f"\n[mcp_servers.{_toml_key(name)}]")
+        lines += [f"{_toml_key(str(key))} = {_toml_value(value)}" for key, value in config.items()]
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox: str, system: str = "",
+           connectors: list[str] | None = None) -> str:
     with tempfile.TemporaryDirectory(prefix="gyoza-codex-") as work:
         cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", sandbox, "-C", str(cwd)]
         cmd += ["-c", f"developer_instructions={json.dumps(system)}"] if system else []
         cmd += ["-m", model] if model else []
-        done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY",
-                    CODEX_HOME=str(subscription._codex_home(Path(work), model, None)))
+        home = subscription._codex_home(Path(work), model, None)
+        picked = _codex_picked(connectors) if connectors else {}
+        if picked:
+            with (home / "config.toml").open("a") as f:
+                f.write(_codex_servers_toml(picked))
+        done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY", CODEX_HOME=str(home))
     text, error = "", ""
     for line in (done.stdout + ("\n" + done.stderr if done.returncode else "")).splitlines():
         try:
@@ -404,8 +450,10 @@ def _connector_rule(name: str) -> str:
 def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "", connectors: list[str] | None = None) -> str:
     """A lead's thinking: it can read the workspace and use the connectors picked for it, and nothing else.
     Workers never get connectors, since they can run commands and reach the web."""
+    if connectors:
+        system += CONNECTED.format(", ".join(connectors))
     if plan == "codex":
-        return _codex(prompt, cwd, model, "lead", 1800, "read-only", system)
+        return _codex(prompt, cwd, model, "lead", 1800, "read-only", system, connectors)
     read, extra = "Read,Grep,Glob", []
     if connectors:
         known = json.loads(NAMES.read_text()) if NAMES.exists() else []
@@ -413,7 +461,6 @@ def _lead(plan: str, system: str, prompt: str, cwd: Path, model: str = "", conne
         read = ",".join([read, "ToolSearch", *map(_connector_rule, connectors)])
         extra = ["--setting-sources", "user,project", "--settings", '{"disableAllHooks":true}',
                  *(["--disallowedTools", ",".join(others)] if others else [])]
-        system += CONNECTED.format(", ".join(connectors))
     return _claude(prompt, cwd, model, "lead", 1800, ["--tools", "Read,Grep,Glob,ToolSearch", "--allowedTools", read,
                                                       "--permission-mode", "dontAsk", "--system-prompt", system, *extra])
 
