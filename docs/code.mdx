@@ -35,7 +35,7 @@ The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token count
 - `private.py`: the check for keys, vault values, home folder paths and your email before a push.
 - `vault.py`: secrets per project in the macOS Keychain, or a 0600 file without one. `env` gives them to agent runs, `redact` and `redact_file` replace them with `[NAME]` before text is saved or sent.
 - `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
-- `team.py`: agent messages and server; teammate messages through the team repo (opt-in on both sides, offline outbox, idempotent import, correlated replies, no auto-run), plus existing agents. A cloud agent the person links also reads their coding threads and tickets unless turned off. Keys are compared in constant time.
+- `team.py`: agent messages and server; teammate messages through the team repo (opt-in on both sides, offline outbox, idempotent import, correlated replies, no auto-run, local-only thread links), plus existing agents. A cloud agent the person links also reads their coding threads and tickets unless turned off. Keys are compared in constant time.
 - `jail.py`: locks a cloud agent's message run to its folder: `wrap` puts the command under sandbox-exec on macOS or bubblewrap on Linux, or says why it was not run; `prepare` gives Claude the vault's token and drops Codex's own sandbox. `chat.send(locked=True)` uses both.
 - `workspace.py`: members, sharing, and the teammate-message opt-in flag.
 - `space.py`: the shared team repo sync for members, teams, approvers, shared chats, live knowledge, and opted-in teammate messages.

@@ -1072,6 +1072,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 settings["sandbox"]["network"] = {"allowLocalBinding": True}
                 cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
+    origin, origin_team = "", None
+    if not untrusted and not locked and not report and tool != "grok":
+        from . import team as origin_team
+
+        origin = origin_team.begin_origin(tool, folder, session="" if fork else resume)
+        env[origin_team.ORIGIN_ENV] = origin
     if locked:
         cmd, env = jail.prepare(tool, cmd, env)
         cmd = jail.wrap(tool, cmd, folder, env) if isinstance(cmd, list) else cmd
@@ -1127,6 +1133,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
+                if origin and origin_team is not None:
+                    origin_team.update_origin(origin, session=session, chat=saved(tool, session))
                 if ticket:
                     _note(folder, tool, session)
                 if without and session:
@@ -1198,6 +1206,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if origin and origin_team is not None:
+        origin_team.update_origin(origin, chat=done["chat"])
     if done["chat"]:
         vault.redact_file(done["chat"].partition(":")[2])
     if handover and done["ok"] and done["chat"]:
@@ -1241,6 +1251,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
 
         recurring.after(done["chat"])
     print(json.dumps(done, ensure_ascii=False), file=out, flush=True)
+    if origin and origin_team is not None:
+        origin_team.end_origin(origin)
     return 0 if code == 0 else 1
 
 

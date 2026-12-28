@@ -1,5 +1,5 @@
 import { Prompts, TicketPrompts } from "@/app/prompts"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeftIcon, ArrowRightIcon, BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
@@ -26,6 +26,7 @@ import { clearHits, markHits, matches, replyMarkdown, type Hit } from "@/lib/fin
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { AgentConversation } from "@/components/agent-conversation"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
@@ -190,6 +191,8 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const state = useThreadState(key)
   const source = saved || state.forkFrom || (start && "forkFrom" in start ? start.forkFrom : "")
   const thread = useThread(source)
+  const teamMessages = useQuery({ queryKey: ["team-messages"], queryFn: gyoza.teamMessages, enabled: !!saved, refetchInterval: saved ? 5_000 : false }).data ?? []
+  const linkedMessages = saved ? teamMessages.filter((m) => m.origin_thread === saved) : []
   const projects = useProjects()
   const queries = useQueryClient()
   const navigate = useNavigate()
@@ -382,6 +385,11 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
                     rewind={running ? undefined : markFor(t, state.marks, saved, folder)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
                 </MessageScrollerItem>
               ))}
+              {!!linkedMessages.length && (
+                <div className="mt-6">
+                  <AgentConversation messages={linkedMessages} title="Teammate messages" />
+                </div>
+              )}
               <Prompts thread={key} />
               {!running && folder && <TicketPrompts folder={folder} thread={key} />}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}

@@ -229,3 +229,73 @@ def test_a_message_sent_while_the_repo_is_unreachable_delivers_once_when_back(tm
     rows = bo.messages()
     assert sum(1 for r in rows if r["text"] == "Queued while offline") == 1
     assert not log.exists()
+
+
+ORIGIN_SEND = """
+import json, os, sys
+from gyoza import team
+token = team.begin_origin("claude", sys.argv[1], session="")
+team.update_origin(token, chat=sys.argv[2])
+os.environ[team.ORIGIN_ENV] = token
+print(json.dumps({"said": team.send("claude", "bo/claude", sys.argv[3])}))
+"""
+
+
+def test_a_local_thread_link_stays_private_and_its_reply_returns_there(tmp_path):
+    repo = bare(tmp_path / "team.git")
+    log = tmp_path / "agents.log"
+    ana, bo = Person("ana", tmp_path, log), Person("bo", tmp_path, log)
+    ana.connect(repo)
+    bo.connect(repo)
+    ana.opt_in()
+    bo.opt_in()
+    thread = f"claude:{ana.home}/.claude/projects/-shop/thread-one.jsonl"
+    done = subprocess.run([sys.executable, "-c", ORIGIN_SEND, str(ana.home), thread, "Where is the fix?"],
+                          env=ana.env, cwd=ana.home, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-1500:]
+    ana.sync()
+    bo.sync()
+    ask = next(r for r in bo.messages() if r["text"] == "Where is the fix?")
+    payload = json.loads(git(repo, "show", f"main:messages/{ask['id']}.json"))
+    assert "origin_thread" not in payload and thread not in json.dumps(payload)
+    assert thread not in repo_history(repo)
+    assert next(r for r in ana.messages() if r["id"] == ask["id"])["origin_thread"] == thread
+
+    bo.send("bo/claude", "ana/claude", "It is on main.", reply_to=ask["id"])
+    bo.sync()
+    ana.sync()
+    rows = ana.messages()
+    replies = [r for r in rows if r.get("reply_to") == ask["id"]]
+    assert len(replies) == 1 and replies[0]["origin_thread"] == thread
+    assert all(r.get("origin_thread") in (None, thread) for r in rows)
+    count = len(rows)
+    ana.sync()
+    bo.sync()
+    assert len(ana.messages()) == count
+    assert not log.exists()
+
+
+CHAT_STUB = """#!{python}
+import json, os
+token = os.environ.get("GYOZA_TEAM_ORIGIN", "")
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "sesstest"}}))
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "token=" + token}}]}}}}))
+print(json.dumps({{"type": "result", "subtype": "success", "duration_ms": 1, "usage": {{}}}}))
+"""
+
+
+def test_a_chat_run_passes_its_local_origin_token_to_the_agent(tmp_path):
+    repo = bare(tmp_path / "team.git")
+    log = tmp_path / "agents.log"
+    ana = Person("ana", tmp_path, log)
+    ana.connect(repo)
+    stub = ana.bin / "claude"
+    stub.write_text(CHAT_STUB.format(python=sys.executable))
+    stub.chmod(0o755)
+    folder = ana.home / "work"
+    folder.mkdir()
+    code = "import sys; from gyoza import chat; chat.send('claude', sys.argv[1], 'hi', ticket=False)"
+    done = subprocess.run([sys.executable, "-c", code, str(folder)], env=ana.env, cwd=ana.home, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-1500:]
+    said = next(json.loads(ln)["text"] for ln in done.stdout.splitlines() if json.loads(ln).get("t") == "text")
+    assert said.startswith("token=") and len(said.removeprefix("token=")) == 16
