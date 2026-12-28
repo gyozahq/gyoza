@@ -4,6 +4,7 @@ import { useLocation } from "react-router"
 import { AppSidebar } from "@/app/app-sidebar"
 import { Attention } from "@/app/attention"
 import { Backdrop, useTint } from "@/app/backdrop"
+import { Connection } from "@/app/connection"
 import { ShortcutsHost } from "@/app/shortcuts-host"
 import { Workspace } from "@/app/workspace"
 import { Dock } from "@/app/dock"
@@ -23,6 +24,7 @@ export default function App() {
   return (
     <SidebarProvider style={{ "--sidebar-width": width + "px" } as React.CSSProperties} open={open} onOpenChange={fold} data-scene={scene || undefined} className="relative isolate h-full min-h-0">
       <Backdrop home={home} />
+      <Connection />
       <SidebarTrigger className="fixed top-2 left-3 z-20 text-muted-foreground in-[.mac]:top-3 in-[.mac]:left-21" />
       <Dock>
         <ShortcutsHost>

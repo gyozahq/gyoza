@@ -28,10 +28,10 @@ export const usePlaces = () => useQuery({ queryKey: ["places"], queryFn: gyoza.p
 /** The levels from widest to narrowest, with how much each holds. An agent reads all that apply to it. */
 export function Levels({ counts, value, onChange }: { counts: (id: LevelId) => number; value: string; onChange: (id: LevelId | "") => void }) {
   return (
-    <div role="group" aria-label="Who it applies to" className="grid grid-cols-5 overflow-hidden rounded-2xl glass-card">
+    <div role="group" aria-label="Who it applies to" className="grid grid-cols-5 overflow-hidden rounded-2xl glass-card max-md:grid-cols-2">
       {LEVELS.map(({ id, name, about, Icon }) => (
         <button key={id} type="button" aria-pressed={value === id} title={about} onClick={() => onChange(value === id ? "" : id)}
-          className={cn("relative flex min-w-0 flex-col gap-1 border-l px-4 py-3 text-left transition-colors first:border-l-0 hover:bg-muted",
+          className={cn("relative flex min-w-0 flex-col gap-1 border-l px-4 py-3 text-left transition-colors first:border-l-0 hover:bg-muted max-md:border-t max-md:last:col-span-2",
             value === id && "bg-muted before:absolute before:inset-x-4 before:bottom-0 before:h-[3px] before:rounded-full before:bg-yuzu")}>
           <span className="flex items-center gap-2 text-sm font-medium"><Icon className="size-4 shrink-0 text-muted-foreground" /><span className="truncate">{name}</span>
             <span className={cn("ml-auto text-xs tabular-nums", !counts(id) && "text-muted-foreground")}>{counts(id)}</span></span>

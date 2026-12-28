@@ -127,7 +127,7 @@ function ConnectorRow({ connector }: { connector: Connector }) {
   const here = ([["claude", "Claude Code"], ["codex", "Codex"], ["cloud", "Grok Bot"]] as const).filter(([key]) => connector[key])
   return (
     <Collapsible role="listitem">
-      <CollapsibleTrigger className="group flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:bg-muted">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2.5 max-md:flex-wrap px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:bg-muted">
         <Logo name={connector.name} />
         <span className="min-w-0 flex-1 truncate font-medium">{connector.name}</span>
         {here.map(([key, label]) => (
@@ -164,7 +164,7 @@ export function Connections() {
           <Rows>
             {plans.data.map((p) => (
               <Fragment key={p.tool}>
-                <PlanRow plan={p} limit={limits.data?.[p.tool]?.resets} />
+                <PlanRow plan={p} limit={limits.data?.[p.tool]?.resets} billing />
                 {p.tool !== "grok" && p.installed && <Accounts tool={p.tool} />}
               </Fragment>
             ))}

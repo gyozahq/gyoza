@@ -109,19 +109,19 @@ function ThreadRow({ chat, project }: { chat: Chat; project?: string }) {
   useNeeds()
   return (
     <div className="group/row relative flex items-center">
-      <Item size="sm" className="flex-nowrap rounded-none" render={<Link to={threadPath(chat)} />}>
+      <Item size="sm" className="flex-nowrap rounded-none max-md:flex-wrap max-md:pr-14" render={<Link to={threadPath(chat)} />}>
         <ItemMedia variant="icon"><ToolLogo tool={chat.tool} /></ItemMedia>
         <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(chat.title)}</ItemTitle></ItemContent>
-        <ItemActions className="shrink-0 text-xs text-muted-foreground">
+        <ItemActions className="shrink-0 text-xs text-muted-foreground max-md:basis-full max-md:max-w-full! max-md:justify-start! max-md:pl-6">
           {chat.pinned && <PinIcon className="size-3" aria-label="Pinned" />}
           {used && <span title="Tokens used, and their cost at API prices">{usedText(used)}</span>}
           {project && <span className="max-w-32 truncate">{project}</span>}
           {need && <span className={needClass(need)}>{needWords(need)}</span>}
-          {isLive(chat) ? <Spinner /> : <span className="w-7 text-right group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-aria-expanded/row:opacity-0">{ago(chat.time)}</span>}
+          {isLive(chat) ? <Spinner /> : <span className="w-7 text-right group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-aria-expanded/row:opacity-0 max-md:w-auto max-md:opacity-100! pointer-coarse:opacity-100!">{ago(chat.time)}</span>}
         </ItemActions>
       </Item>
       <ThreadMenu chat={chat}
-        trigger={<Button variant="ghost" size="icon-sm" className="absolute right-1.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 aria-expanded:opacity-100" />} />
+        trigger={<Button variant="ghost" size="icon-sm" className="absolute right-1.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 aria-expanded:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100" />} />
     </div>
   )
 }

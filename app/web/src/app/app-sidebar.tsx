@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { ChevronRightIcon, EyeIcon, EyeOffIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
@@ -19,7 +19,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Kbd } from "@/components/ui/kbd"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu,
-  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
+  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, useSidebar,
 } from "@/components/ui/sidebar"
 import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
 import { arranged, panes } from "@/lib/layout"
@@ -47,7 +47,7 @@ function Group({ name, to, action, folded, children }: { name: string; to?: stri
         <SidebarGroupLabel className="group/label gap-1">
           {to ? <Link to={to} className={cn("hover:text-sidebar-foreground", here && "text-sidebar-foreground")}>{name}</Link> : name}
           <CollapsibleTrigger aria-label={`${open ? "Fold" : "Unfold"} ${name}`}
-            className={cn("group/fold rounded p-0.5 hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/label:opacity-100", open && "opacity-0")}>
+            className={cn("group/fold rounded p-0.5 hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/label:opacity-100", open && "opacity-0", "max-md:p-2 max-md:opacity-100 pointer-coarse:opacity-100")}>
             <ChevronRightIcon className="size-3 group-data-panel-open/fold:rotate-90" />
           </CollapsibleTrigger>
         </SidebarGroupLabel>
@@ -92,7 +92,7 @@ function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: P
   const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-14" render={<Link to={projectPath(project.path)} />}>
+      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-14 max-md:pr-20" render={<Link to={projectPath(project.path)} />}>
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{project.name}</span>
           <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
@@ -102,7 +102,7 @@ function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: P
       </SidebarMenuButton>
       {!!own.length && (
         <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} chats in ${project.name}`}
-          className="absolute top-3.5 right-2 rounded p-1 text-muted-foreground hover:text-sidebar-foreground">
+          className="absolute top-3.5 right-2 rounded p-1 text-muted-foreground hover:text-sidebar-foreground max-md:top-1 max-md:right-0 max-md:flex max-md:size-10 max-md:items-center max-md:justify-center">
           <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} />
         </button>
       )}
@@ -119,7 +119,7 @@ function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: P
         </SidebarMenuSub>
       )}
       <button type="button" onClick={onHide} aria-label={`${hidden ? "Keep" : "Hide"} ${project.name} in the sidebar`} title={hidden ? "Keep in the sidebar" : "Hide from the sidebar"}
-        className="absolute top-3.5 right-8 rounded p-1 text-muted-foreground opacity-0 group-hover/menu-item:opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100">
+        className="absolute top-3.5 right-8 rounded p-1 text-muted-foreground opacity-0 group-hover/menu-item:opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100 max-md:top-1 max-md:right-10 max-md:flex max-md:size-10 max-md:items-center max-md:justify-center max-md:opacity-100 pointer-coarse:opacity-100">
         {hidden ? <EyeIcon className="size-3.5" /> : <EyeOffIcon className="size-3.5" />}
       </button>
       <Panes project={project.path} chats={chats} />
@@ -233,7 +233,10 @@ function Update() {
 
 export function AppSidebar() {
   const projects = useProjects()
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
+  const { setOpenMobile } = useSidebar()
+  // On a phone the sidebar covers the page, so picking something puts it away.
+  useEffect(() => setOpenMobile(false), [key, setOpenMobile])
   const navigate = useNavigate()
   const at = decodeURIComponent(pathname)
   const [searching, setSearching] = useState(false)

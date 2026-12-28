@@ -51,7 +51,8 @@ function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanMod
   if (!levels.length) return <DropdownMenuItem onClick={() => onPick()}>{label}</DropdownMenuItem>
   return (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger onClick={() => onPick()}>{label}</DropdownMenuSubTrigger>
+      {/* A tap only opens the thinking levels; a mouse can hover, so its click picks the model. */}
+      <DropdownMenuSubTrigger onClick={() => { if (!matchMedia("(pointer: coarse)").matches) onPick() }}>{label}</DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="w-44">
         <DropdownMenuRadioGroup value={picked ? effort : "none"} onValueChange={(v: string) => onPick(v)}>
           <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>

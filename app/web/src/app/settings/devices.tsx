@@ -20,16 +20,19 @@ export function Devices() {
   })
   if (state.isPending) return <Loading rows={2} />
   if (!state.data) return <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>
-  const { on, devices } = state.data
+  const { on, devices, address, away } = state.data as typeof state.data & { away?: boolean }
   const waiting = code.data && devices.length <= had
 
   return (
     <>
       <Section title="Use Gyoza from your phone or another computer">
         <Rows>
-          <Row title="Allow other devices" about="They must be on the same Wi-Fi. Turn this on only on a network you trust, since what is sent there is not encrypted.">
+          <Row title="Allow other devices" about={`${away ? "A new device needs Tailscale too, even on the same Wi-Fi." : "They must be on the same Wi-Fi."} Turn this on only on a network you trust, since what is sent over Wi-Fi is not encrypted.`}>
             <Switch aria-label="Allow other devices" checked={on} disabled={change.isPending} onCheckedChange={(next) => change.mutate(() => gyoza.allowDevices(next))} />
           </Row>
+          {on && address && (
+            <Row title={`Code uses ${address}`} about={away ? "This is your Tailscale address, so it works from anywhere with Tailscale on both devices. A browser keeps its connection to one address: a device connected over Wi-Fi before needs a new code to work away from home." : "Install Tailscale on this Mac and the other device to use Gyoza away from home."} />
+          )}
           {on && (
             <Row title="Connect a device" about={waiting ? "Scan this with the phone's camera, or open the address below on the other computer. It works once, for five minutes." : "It can chat, see your projects and answer agents. Your Mac does the work and must be awake."}>
               <Button size="sm" variant="outline" disabled={code.isPending} onClick={() => code.mutate()}>{waiting ? "New code" : "Show code"}</Button>
