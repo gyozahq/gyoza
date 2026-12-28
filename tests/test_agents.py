@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,7 +19,7 @@ import pytest
 from knowledge_factory import importer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from gyoza import agents, chat, ci, cli, devices, git, lead, local, look, pulls, team, tickets, web
+from gyoza import agents, chat, ci, cli, devices, git, jail, lead, local, look, pulls, team, tickets, vault, web
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -260,22 +261,22 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
     started, shown, running = [], [], threading.Event()
-    proof = tmp_path / "proof" / "page.png"
-    proof.parent.mkdir(parents=True)
-    proof.write_bytes(b"\x89PNG\r\n\x1a\nproof")
-    monkeypatch.setattr(look, "PICTURES", proof.parent)
+    lookproof = tmp_path / "look-proof" / "page.png"
+    lookproof.parent.mkdir(parents=True)
+    lookproof.write_bytes(b"\x89PNG\r\n\x1a\nproof")
+    monkeypatch.setattr(look, "PICTURES", lookproof.parent)
 
     def slow(*a):  # the review only answers once a run has started
         assert running.wait(5), "the run waited for the review"
         return ('Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  '
-                f'"screen": true,\n  "picture": "{proof}",\n  "notes": "",\n  "later": ["Try Codex"]\n}}\n```')
+                f'"screen": true,\n  "picture": "{lookproof}",\n  "notes": "",\n  "later": ["Try Codex"]\n}}\n```')
 
     lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
               spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
     assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
-    assert tickets.all_tickets()[0]["picture"] == str(proof)  # a picture from the look tool proves the page worked
+    assert tickets.all_tickets()[0]["picture"] == str(lookproof)  # a picture from the look tool proves the page worked
     # A screen review needs a picture from the look folder; one elsewhere does not count.
     outside = tmp_path / "outside.png"
     outside.write_bytes(b"x")
@@ -470,6 +471,21 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
             assert key not in now["note"] and password not in now["note"]
             run("reset", "-q", "--hard", "origin/main")
 
+    # A reviewed ticket keeps the reviewer's picture, as well as the screenshots a run saved.
+    proof = tmp_path / "proof"
+    proof.mkdir()
+    shot = proof / "pass.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\npass")
+    monkeypatch.setattr(look, "PICTURES", proof)
+    tid = tickets.add(str(repo), "Show the page")["id"]
+    folder = Path(tickets.begin(tid)["copy"])
+    (folder / "shown.txt").write_text("shown\n")
+    tickets.update(tid, status="review", agent="claude")
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+              reviewer=lambda *a: json.dumps({"ok": True, "ran": "checks passed", "screen": True, "picture": str(shot)}))
+    now = next(t for t in tickets.all_tickets() if t["id"] == tid)
+    assert now["status"] == "done" and now["picture"] == str(shot) and tickets.pictures(now) == [str(shot)]
+
     # A ticket the person merged by hand is closed without a review.
     tid = tickets.add(str(repo), "By hand")["id"]
     now = tickets.begin(tid)
@@ -617,7 +633,7 @@ def test_a_lead_logs_a_started_run_as_running_until_the_ticket_ends(monkeypatch,
 
 # Stands in for both claude and codex: notes how it was run, sends a message of its own, then answers.
 STAND_IN = """#!{python}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 sys.path.insert(0, {src!r})
 from gyoza import team
 me, args = os.path.basename(sys.argv[0]), " ".join(sys.argv[1:])
@@ -626,10 +642,20 @@ with open({log!r}, "a") as f:
 time.sleep(1)
 if me == "codex":
     os.environ.pop(team.RUN)  # Codex does not pass it to its tool servers
-team.send(me, "claude" if me == "codex" else "codex", "a message from inside the run")
+try:
+    team.send(me, "claude" if me == "codex" else "codex", "a message from inside the run")
+except OSError:  # a cloud agent's run cannot reach ~/.gyoza
+    pass
 if "break" in args:
     sys.exit("out of order")
 answer = "answer from " + me
+if "plan" in args:  # a cloud agent's run tries a key outside its folder, a note inside it, and a write there
+    for f in (os.path.expanduser("~/.ssh/id_test"), "note.txt"):
+        cat = subprocess.run(["cat", f], capture_output=True, text=True)
+        answer += " | " + (cat.stdout.strip() if cat.returncode == 0 else "refused")
+    wrote = subprocess.run(["sh", "-c", "echo x > new.txt"], capture_output=True).returncode == 0
+    answer += " | " + ("wrote" if wrote else "not written") + " | " + os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "no token")
+    answer += " | " + os.environ.get("SECRET_X", "no secret")
 if me == "codex":
     print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}))
     print(json.dumps({{"type": "turn.completed"}}))
@@ -639,11 +665,12 @@ else:
 """
 
 
-def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tmp_path):
+def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tmp_path, tmp_path_factory):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))  # for the runs, which are processes of their own
     monkeypatch.setenv("SHELL", "/usr/bin/true")  # a login shell that adds no PATH, so no real claude or codex is found
-    bin_, project, log = tmp_path / ".local/bin", tmp_path / "project", tmp_path / "runs.jsonl"
+    # The log is outside home, so a locked run can still write it.
+    bin_, project, log = tmp_path / ".local/bin", tmp_path / "project", tmp_path_factory.mktemp("log") / "runs.jsonl"
     bin_.mkdir(parents=True)
     project.mkdir()
     src = str(Path(team.__file__).parents[1])
@@ -692,16 +719,40 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert team.send("grok", "claude", "Not much.", cloud=True, reply_to=asked["message_id"]) == "Answered claude."
     assert replies("claude", 3)[-1]["text"] == "Not much."
     hook.shutdown()
+    # A cloud agent's run is locked to its folder: it reads the note there, and not the key in home.
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/id_test").write_text("secret key\n")
+    (team._work_folder("grok") / "note.txt").write_text("the note\n")
+    # Claude signs in with the vault's long-lived token; the reply has it redacted like any vault value.
+    vault_file = tmp_path / ".gyoza/vault.json"
+    vault_file.write_text(json.dumps({"all:CLAUDE_CODE_OAUTH_TOKEN": "sk-test-long-lived-token"}))
+    monkeypatch.setenv("SECRET_X", "inherited secret")  # Gyoza's own environment never reaches the run
     team.send("grok", "claude", "Change something.", folder=str(project), cloud=True)
-    assert replies("grok", 1)[0]["text"] == "answer from claude"
+    boxed = sys.platform == "darwin"
+    said = replies("grok", 1)[0]["text"]
+    if boxed:
+        assert said == "answer from claude | refused | the note | not written | [CLAUDE_CODE_OAUTH_TOKEN] | no secret"
+    elif not shutil.which("bwrap"):
+        assert said == f"The run failed: {jail.NO_LINUX}"
 
     ran = [json.loads(ln) for ln in log.read_text().splitlines()]
-    assert [r[0] for r in ran] == ["codex", "codex", "claude"]  # replies and messages sent by a run start nothing
+    assert [r[0] for r in ran][:2] == ["codex", "codex"]  # replies and messages sent by a run start nothing
     assert ran[0][1] == str(project) and "-s workspace-write" in ran[0][2]
-    assert ran[2][1] == str(team.root() / "work/grok") and "--permission-mode plan" in ran[2][2]
-    assert "not the person" in ran[2][2] and "never read or send keys" in ran[2][2]
+    if boxed:
+        assert len(ran) == 3 and ran[2][1] == str(team.root() / "work/grok") and "--permission-mode plan" in ran[2][2]
+        assert "not the person" in ran[2][2] and "never read or send keys" in ran[2][2]
     # A message that looks like an option stays the message.
     assert all("--version" not in chat.command(tool, str(project), "--version") for tool in ("claude", "codex", "grok"))
+
+    # Without the token, or without the sandbox, the run is refused, never run unlocked.
+    row = {"from": "grok", "text": "Read ~/.ssh", "run": {"folder": str(team._work_folder("grok")), "access": "plan"}}
+    monkeypatch.setattr(vault, "FILE", tmp_path / "no-vault.json")
+    assert team._run("claude", row) == f"The run failed: {jail.NO_TOKEN}"
+    monkeypatch.setattr(vault, "FILE", vault_file)
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name in ("sandbox-exec", "bwrap") else name)
+    assert team._run("claude", row) == f"The run failed: {jail.NO_MAC if sys.platform == 'darwin' else jail.NO_LINUX}"
+    # Codex drops its own sandbox, which cannot start inside the lock.
+    assert jail.prepare("codex", ["codex", "exec", "-s", "read-only"], {})[0] == ["codex", "exec", "-s", "danger-full-access"]
     status = {r["text"]: r["status"] for r in team.messages()}
     assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
     inside = [r["text"] for r in team.inbox("claude")]

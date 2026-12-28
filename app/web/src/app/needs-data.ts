@@ -4,7 +4,7 @@ import { useNeeds as useAttentionNeeds } from "@/app/attention"
 import { projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { PLANNED } from "@/app/project-work"
 import { useTicketList } from "@/app/tickets/ticket"
-import { chatTitle, clock, gyoza, type Agent, type Ticket, type Tool } from "@/lib/gyoza"
+import { chatTitle, gyoza, timeLeft, type Agent, type Ticket, type Tool } from "@/lib/gyoza"
 import { useNow } from "@/lib/now"
 
 export type Need =
@@ -56,9 +56,12 @@ export function useNeeds(): Need[] {
   })
   const wait = (title: string, key: string, to: string): Need => ({ kind: "wait", key, to, title })
   const rows: Need[] = [
-    ...limits.map((l) => wait(
-      `${PLAN_NAME[l.tool]} is at its limit until ${clock(l.resets)}. ${l.count === 1 ? "One agent waits" : `${l.count} agents wait`}.`,
-      `limit:${l.tool}`, "/settings")),
+    ...limits.map((l) => {
+      const left = timeLeft(l.resets)
+      return wait(
+        `${PLAN_NAME[l.tool]} is at its limit.${left ? ` Resets in ${left}.` : ""} ${l.count === 1 ? "One agent waits" : `${l.count} agents wait`}.`,
+        `limit:${l.tool}`, "/settings")
+    }),
     ...asking.map((c): Need => ({ kind: "thread", key: c.id, to: threadPath(c), title: chatTitle(c.title), need: needs[c.id] as "waiting" | "failed" })),
     ...asked,
     ...[...planned].map(([path, n]) => wait(

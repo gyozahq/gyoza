@@ -19,8 +19,11 @@ import { cn } from "@/lib/utils"
 const COLUMNS = ["todo", "doing", "review", "done"] as const
 const DONE = 15 // done cards shown before the rest are asked for
 
+const ranText = (ms: number) => ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : ms > 0 ? `${Math.round(ms / 1000)}s` : ""
+
 function Card({ ticket, place, onOpen }: { ticket: Ticket; place: boolean; onOpen: () => void }) {
   const used = useUsed().data?.tickets[ticket.id]
+  const ran = ranText(ticket.runs?.reduce((ms, run) => ms + (run.ms ?? 0), 0) ?? 0)
   const navigate = useNavigate()
   const thread = useTicketThread()(ticket)
   const start = useStartTicket()
@@ -40,6 +43,7 @@ function Card({ ticket, place, onOpen }: { ticket: Ticket; place: boolean; onOpe
       <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
         <ToolLogo tool={tool} />
         {used && <span>{usedText(used)}</span>}
+        {ran && <span title="Time spent running this ticket">{ran}</span>}
         {ticket.who && <Person name={ticket.who} className="ml-auto" />}
         {ticket.status === "todo" && !thread && (
           <Button variant="outline" size="xs" className="relative z-10 ml-auto" disabled={run.isPending} onClick={() => run.mutate()}>{run.isPending ? "Starting…" : "Start"}</Button>

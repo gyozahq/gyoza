@@ -59,6 +59,26 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     assert done["ms"] == 1_500 and done["value_usd"] == 0.66
     assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500
 
+    # Usage arrives while a reply runs: a repeated message replaces its counts, and the split stays whole.
+    _claude(bins,
+            {"type": "system", "subtype": "init", "session_id": "live"},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "usage": {
+                "input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 5}}},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "usage": {
+                "input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 12}}},
+            {"type": "result", "subtype": "success", "duration_ms": 100, "modelUsage": {"claude-sonnet-4-5": {}},
+             "usage": {"input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 12}})
+    out = io.StringIO()
+    assert chat.send("claude", folder, "go", out=out, ticket=False) == 0
+    events = [json.loads(line) for line in out.getvalue().splitlines()]
+    usage = [e["tokens"] for e in events if e["t"] == "usage"]
+    assert len(usage) == 2 and usage[0]["out"] == 5 and usage[1]["out"] == 12
+    assert usage[1]["in"] == 200 and usage[1]["input"] == 80 and usage[1]["cache_write"] == 20 and usage[1]["cached"] == 100
+    assert usage[1]["context"] == 200 and usage[1]["window"] == 200_000 and usage[1]["model"] == "claude-sonnet-4-5"
+    assert usage[1]["by_model"]["claude-sonnet-4-5"]["output"] == 12
+    done = events[-1]
+    assert done["ok"] and done["tokens"]["out"] == 12 and done["tokens"]["context"] == 200
+
 
     # Example lines based on xAI's headless guide, not a recording of a live subscription.
     monkeypatch.setattr(grok, "ROOT", tmp_path / "grok")
@@ -348,6 +368,9 @@ if claude:
     assert sys.stdin.readline() == ""
 else:
     emit(method="item/completed", params={"item":{"type":"agentMessage","text":"Working now"}})
+    emit(method="thread/tokenUsage/updated", params={"threadId":"fork", "tokenUsage":{
+        "last":{"inputTokens":100,"cachedInputTokens":40,"outputTokens":5},
+        "total":{"inputTokens":100,"cachedInputTokens":40,"outputTokens":5},"modelContextWindow":200000}})
     emit(method="turn/completed", params={"turn":{"status":"completed"}})
 Path("b.txt").write_text("steered")
 '''
@@ -414,7 +437,8 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
                     expected = ["session", "question", "resolved"]
                     for _ in range(4):
                         expected += ["approval", "resolved"]
-                    expected += ["question", "resolved", "steered", "delta", "steered", "text"]
+                    expected += ["question", "resolved", "steered", "delta", "steered", "text", "usage"]
+                    assert e["tokens"]["context"] == 100 and e["tokens"]["window"] == 200_000 and e["tokens"]["out"] == 5
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"
@@ -514,8 +538,12 @@ def test_person_threads_keep_tools_and_browser_choice(tmp_path, monkeypatch, cap
     assert called.content[0].text == json.dumps(saved) and called.content[1].type == "image"
 
 
-def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path):
-    from gyoza import live, push
+def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path, monkeypatch):
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from gyoza import devices, live, push, web
 
     folder, bins = tmp_path / "app", tmp_path / "bin"
     folder.mkdir()
@@ -526,6 +554,10 @@ import json, sys
 def emit(d): print(json.dumps(d), flush=True)
 first = json.loads(sys.stdin.readline())
 assert first["type"] == "user"
+emit({"type": "control_request", "request_id": "r0", "request": {
+    "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+early = json.loads(sys.stdin.readline())
+assert early["response"]["response"]["behavior"] == "deny", early
 emit({"type": "system", "subtype": "init", "session_id": "prompt-session"})
 emit({"type": "control_request", "request_id": "r1", "request": {
     "subtype": "can_use_tool", "tool_name": "mcp__github__search", "input": {"query": "hi"}}})
@@ -556,7 +588,37 @@ sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False,
         assert prompt and prompt["t"] == "approval" and prompt["name"] == "mcp__github__search"
         needs = [x for x in push.needs() if x["key"] == f"prompt:{prompt['token']}"]
         assert needs and needs[0]["title"] == "A thread needs permission"
-        assert live.requests(str(folder), {"token": prompt["token"], "id": prompt["id"], "decision": "once"})
+        # The push opens this request's card and carries what its Allow and Deny buttons send.
+        assert needs[0]["url"] == f"/#/needs?prompt={prompt['token']}"
+        assert needs[0]["prompt"] == {"folder": str(folder), "token": prompt["token"], "id": prompt["id"]}
+
+        # A paired phone answers through the device server, with the same command and checks as Needs you.
+        monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
+        monkeypatch.setattr(devices, "keep", lambda: None)
+        monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+        monkeypatch.setattr(devices, "tailnet", lambda: ())
+        monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
+        server = devices.Server(("127.0.0.1", 0), None)
+        port = server.server_port
+        server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def post(path, body, key):
+            ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Gyoza-Token": key})
+            try:
+                with urllib.request.urlopen(ask) as r:
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+
+        devices.turn(True)
+        phone = post("/pair", [devices.code()["url"].split("#")[1], "iPhone"], "pair")[1]
+        sent = needs[0]["prompt"]
+        allow = {"args": ["tickets", "reply", sent["folder"]], "input": json.dumps({"token": sent["token"], "id": sent["id"], "decision": "once"})}
+        assert post("/api", allow, "wrong")[0] == 403
+        assert post("/api", {"args": ["devices"]}, phone) == (403, "Do this on your Mac.")
+        assert post("/api", allow, phone)[0] == 200
+        server.shutdown()
         rest = [json.loads(line) for line in p.stdout]
         assert any(e["t"] == "resolved" and e["id"] == "r1" for e in rest)
         assert p.wait(timeout=10) == 0

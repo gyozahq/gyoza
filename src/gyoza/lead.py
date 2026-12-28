@@ -224,7 +224,7 @@ def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None
     picture = str(got.get("picture") or "")
     if picture and Path(picture).parent == look.PICTURES and Path(picture).is_file():
         if tid:
-            tickets.update(tid, picture=picture)
+            tickets.add_pictures(tid, [], cover=picture)
     elif got.get("screen") is True and got["ok"] is True and not person:
         person = ["Open the page and try it. The review has no picture of it working."]
     extras = [] if extras is None else extras

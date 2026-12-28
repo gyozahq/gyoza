@@ -128,7 +128,8 @@ def allowed(args: list) -> bool:
             or (args[:2] in (["prs", "show"], ["prs", "review"]) and len(args) == 4)
             or (args[:2] == ["prs", "merge"] and len(args) >= 5)
             or (args[0] == "open-url" and len(args) == 2)
-            or (args[0] == "open" and len(args) in (3, 4))
+            or (args[0] == "open" and len(args) in (2, 3, 4))
+            or (args[0] == "editor" and len(args) == 2)
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
                             ["agent", "resume"], ["agent", "set"])

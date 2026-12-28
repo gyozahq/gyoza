@@ -16,6 +16,7 @@ import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { ThreadFind } from "@/app/thread-find"
+import { ThreadTotal } from "@/app/thread-parts"
 import { markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
@@ -332,8 +333,10 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     : <Button variant="ghost" size="sm" className="text-muted-foreground" nativeButton={false} render={<Link to={folder && projectName(folder) !== "No project" ? projectPath(folder) : "/threads"} />}>{projectName(folder)}</Button>
   const started = start && "text" in start ? start.text : ""
   const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
+  const lastTokens = turns.at(-1)?.tokens
+  const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
   const composer = (
-    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} context={context} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
   )
   if (stage && turns[stage.turn] && !find && !state.prompts.length)
@@ -379,6 +382,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
                   submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
                 }}>Run this plan</Button>
               )}
+              {saved && !!turns.length && <ThreadTotal chat={saved} />}
             </MessageScrollerContent>
             </div>
           </MessageScrollerViewport>

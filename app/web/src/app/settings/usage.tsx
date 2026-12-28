@@ -5,9 +5,9 @@ import { Link } from "react-router"
 
 import { projectPath, threadPath } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
-import { Rows, Section } from "@/app/page"
-import { past } from "@/app/settings/past"
-import { Failed, Loading, Pick, Row } from "@/app/settings/parts"
+import { Section } from "@/app/page"
+import { PlanLimits } from "@/app/plan-limits"
+import { Failed, Loading, Pick } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -15,7 +15,6 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { gyoza, type Tool, type Usage } from "@/lib/gyoza"
-import { useNow } from "@/lib/now"
 import { cn } from "@/lib/utils"
 
 const NAMES: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
@@ -25,7 +24,6 @@ const DAYS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] 
 
 const count = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n)
 const money = (n: number) => `$${n.toLocaleString("en", { minimumFractionDigits: n >= 100 ? 0 : 2, maximumFractionDigits: n >= 100 ? 0 : 2 })}`
-const when = (t: number) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 const last = (path: string) => path.split("/").pop() || path
 
 /** Figures in columns: the first column names the row, the rest are numbers. */
@@ -146,24 +144,10 @@ function ByProject({ projects, days, tool }: { projects: string[]; days: number;
 }
 
 function Limits({ limits }: { limits: Usage["limits"] }) {
-  const now = useNow() / 1000
   return (
     <Section title="Plan limits">
-      {limits.length === 0 ? <p className="text-sm text-muted-foreground">No limit information in these chats yet.</p> : (
-        <Rows>
-          {limits.map((l, i) => {
-            const over = !!l.resets && l.resets < now
-            return (
-              <Row key={i} title={<><ToolLogo tool={l.tool} /> {NAMES[l.tool]}, {l.minutes === 300 ? "5 hours" : l.minutes === 10080 ? "1 week" : "plan window"}</>}
-                about={[l.resets && `${over ? "Reset" : "Resets"} ${when(l.resets)}`, `seen ${past(l.seen)}`].filter(Boolean).join(" · ")}>
-                <span className={cn("text-sm tabular-nums", !over && (l.used ?? 100) >= 90 && "text-wait")}>
-                  {over ? "Has reset since" : l.used == null ? "Limit reached" : `${Math.round(l.used)}% used`}
-                </span>
-              </Row>
-            )
-          })}
-        </Rows>
-      )}
+      {limits.length === 0 ? <p className="text-sm text-muted-foreground">No limit information in these chats yet.</p>
+        : <PlanLimits limits={limits} />}
       <p className="text-sm text-muted-foreground">Codex records how much of each window is used. Claude Code only records when a window is full.</p>
     </Section>
   )
