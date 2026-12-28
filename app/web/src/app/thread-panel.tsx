@@ -18,6 +18,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
@@ -507,6 +508,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
   const [error, setError] = useState("")
   const [note, setNote] = useState("")
   const [url, setUrl] = useState("")
+  const [draft, setDraft] = useState(false)
   const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
   const pending = data.files.some((f) => !f.committed)
   const off = busy || !!doing
@@ -541,7 +543,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
   const openPullRequest = () => act("pr", async () => {
-    setUrl((await gyoza.pullRequest(folder)).url)
+    setUrl((await gyoza.pullRequest(folder, draft)).url)
     await queries.invalidateQueries({ queryKey: ["pull", folder] })
     if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
   })
@@ -575,21 +577,25 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
           <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" autoComplete="off" />
           <Button type="submit" disabled={off}>{doing === "commit" && <Spinner />} {picks.size ? "Commit selected" : "Commit all"}</Button>
         </form>
-      ) : (data.remote || data.copy) && (
+      ) : data.copy && (
         <div className="flex flex-wrap gap-2">
-          {data.copy && (
-            <Confirm title={`Merge into ${data.into}?`} about="The work goes into the project and this thread's copy is removed." yes="Merge" onYes={merge}>
-              <Button size="sm" disabled={off}>{doing === "merge" && <Spinner />} Merge into the project</Button>
-            </Confirm>
-          )}
-          {data.remote && (
-            <Button size="sm" variant="outline" disabled={off} onClick={openPullRequest}>
-              {doing === "pr" && <Spinner />} Open pull request
-            </Button>
-          )}
-          {data.copy && !blocked && (
+          <Confirm title={`Merge into ${data.into}?`} about="The work goes into the project and this thread's copy is removed." yes="Merge" onYes={merge}>
+            <Button size="sm" disabled={off}>{doing === "merge" && <Spinner />} Merge into the project</Button>
+          </Confirm>
+          {!blocked && (
             <Button size="sm" variant="ghost" disabled={off} onClick={latest}>{doing === "update" && <Spinner />} Bring in the latest</Button>
           )}
+        </div>
+      )}
+      {data.remote && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={off || data.conflicts.length > 0} onClick={openPullRequest}>
+            {doing === "pr" && <Spinner />} Open pull request
+          </Button>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Switch size="sm" checked={draft} onCheckedChange={setDraft} aria-label="Open as draft" />
+            Draft
+          </label>
         </div>
       )}
       {url && (
