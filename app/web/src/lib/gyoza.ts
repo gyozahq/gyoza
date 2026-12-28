@@ -23,10 +23,16 @@ export type AgentEntry = { at: number } & (
   | { kind: "lead"; status: "ok" | "failed"; note: string }
   | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
 )
+export type TriggerKind = "ci" | "webhook" | "daily"
+export type TriggerAction = "turn" | "ticket"
+export type Trigger = {
+  on: boolean; action?: TriggerAction; repo?: string; branch?: string; token?: string; at?: string; last?: string
+}
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
+  triggers?: Partial<Record<TriggerKind, Trigger>>
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 /** A ready-made agent: what it does and the apps it can use. */
@@ -247,6 +253,9 @@ export const gyoza = {
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
   agentConnectors: (name: string, connectors: string[]) => text("agent", "set", name, `--connectors=${JSON.stringify(connectors)}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
+  agentTriggers: (name: string, o: { on?: TriggerKind[]; off?: TriggerKind[]; at?: string; action?: TriggerAction }) =>
+    text("agent", "set", name, ...(o.on?.length ? [`--on=${o.on.join(",")}`] : []), ...(o.off?.length ? [`--off=${o.off.join(",")}`] : []),
+      ...(o.at ? [`--at=${o.at}`] : []), ...(o.action ? [`--action=${o.action}`] : [])),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
   accounts: () => run<Partial<Record<Tool, Account[]>>>("view", "accounts"),
