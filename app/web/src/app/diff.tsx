@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { useEscape } from "@/app/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { paint, type Token } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
 
@@ -344,4 +345,47 @@ function pair(rows: Row[], gapAt: number[]): Pair[] {
     out.push({ right: row })
   }
   return out
+}
+
+/** A file's text in a plain monospace box, with Save and Cancel. */
+export function Editor({ text, busy, onSave, onClose }: {
+  text: string; busy: boolean; onSave: (text: string) => Promise<void>; onClose: () => void
+}) {
+  const [value, setValue] = useState(text)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const save = async () => {
+    if (busy || saving) return
+    setSaving(true)
+    setError("")
+    try {
+      await onSave(value)
+      onClose()
+    } catch (problem) {
+      setError(String(problem).replace(/^Error: /, ""))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="flex flex-col gap-2 p-3">
+      <textarea
+        aria-label="File contents"
+        className="max-h-[min(40rem,70vh)] min-h-64 w-full resize-y rounded-lg border border-input bg-transparent p-2.5 font-mono text-xs leading-5 outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 dark:bg-input/30"
+        wrap="off"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        disabled={busy || saving}
+      />
+      {busy && <p className="text-xs text-muted-foreground">Stop the agent to edit files.</p>}
+      {error && <p className="text-xs text-destructive">{error}</p>}
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={busy || saving} onClick={() => void save()}>{saving && <Spinner />} Save</Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+    </div>
+  )
 }
