@@ -10,8 +10,8 @@ The sidebar starts with what you steer and keeps memory lower down.
 
 - **New chat**, **Needs you**, **Pull requests**, **All chats**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
-- **Projects**, each with its latest chats inside.
-- **Agents**: persistent agents and personal agents.
+- **Projects**, each with its agents and latest chats inside. A lead Gyoza made by itself is not listed.
+- **Agents**: persistent agents with no project, personal agents, and a count of the agents in projects. The Agents page lists both.
 - **Team**: the organization and its teams.
 - **Memory**: **Knowledge**, **Memory** and **Learning**, each still its own page. **Learning** carries a count of what waits for your yes.
 - **Settings**, light or dark, updates.
@@ -41,11 +41,10 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Plan limits** shows each plan's use and when it resets. **Needs you** lists what waits for you, each with why.
 - **Needs you:** every thread that asks a question or waits for permission, including prompts from browser, computer use and MCP tools. It also lists a persistent agent waiting for an answer, and a ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home. A permission notification on a paired phone opens its request's card at the top of this page.
 - **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
-- **Project:** four tabs.
+- **Project:** three tabs.
   - **Chats:** start one on any plan, and all the project's chats. **Show older than 60 days** loads older chats in the project.
   - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
   - **Automations:** the project's [persistent agents](/persistent-agents#automations), their triggers, last run and result, a pause switch and **Run now**. **New automation** makes one from a template. On a paired phone or computer it is read-only except pause and **Run now**.
-  - **Scheduled:** [agents](/persistent-agents) that repeat on a timer.
 - **Add a project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
 - **[Thread](/threads-and-projects):** the chat.
 - **All chats:** every chat across projects, with **Mine**, **Shared** and **Archived**, and filters for project and agent. Home holds only the message box and **Needs you**, so this is the one place to find an older, shared or archived chat.

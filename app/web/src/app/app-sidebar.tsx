@@ -10,6 +10,7 @@ import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/d
 import { NewTeam } from "@/app/knowledge/levels"
 import { usePlaces } from "@/app/knowledge/levels-data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
+import { madeAgents, projectAgents } from "@/lib/agents"
 import { useNeeds } from "@/app/needs-data"
 import { PaneIcon } from "@/app/pane-label"
 import { paneName } from "@/app/pane-name"
@@ -82,6 +83,7 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
 
 /** A project that opens to its latest chats, each with the logo of the agent in it. */
 function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: Project; at: string; chats: Chat[]; first: boolean; hidden: boolean; onHide: () => void }) {
+  const agents = projectAgents(madeAgents(useAgents().data ?? []).inProjects, project.path)
   const key = `open:${project.path}`
   const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1")
   const toggle = () => {
@@ -91,24 +93,34 @@ function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: P
   const own = project.chats.filter((c) => !c.archived && !isCopy(c.cwd))
   const needs = own.map((c) => needOf(c, ""))
   const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
+  const inside = !!own.length || !!agents.length
+  const count = [own.length && `${own.length} ${own.length === 1 ? "chat" : "chats"}`, agents.length && `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`].filter(Boolean)
   return (
     <SidebarMenuItem>
       <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-14 max-md:pr-20" render={<Link to={projectPath(project.path)} />}>
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{project.name}</span>
           <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
-            {need ? needWords(need) : own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${ago(project.time)}` : "No chats yet"}
+            {need ? needWords(need) : count.length ? [...count, ...(own.length ? [ago(project.time)] : [])].join(" · ") : "No chats yet"}
           </span>
         </span>
       </SidebarMenuButton>
-      {!!own.length && (
-        <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} chats in ${project.name}`}
+      {inside && (
+        <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${agents.length ? "agents and chats" : "chats"} in ${project.name}`}
           className="absolute top-3.5 right-2 rounded p-1 text-muted-foreground hover:text-sidebar-foreground max-md:top-1 max-md:right-0 max-md:flex max-md:size-10 max-md:items-center max-md:justify-center">
           <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} />
         </button>
       )}
-      {open && !!own.length && (
+      {open && inside && (
         <SidebarMenuSub className="mx-0 border-0 px-0">
+          {agents.map((a) => (
+            <SidebarMenuSubItem key={a.name}>
+              <SidebarMenuSubButton isActive={at === `/agent/${a.name}`} render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />}>
+                <AgentMark name={a.name} busy={!!a.doing} off={a.paused || agentState(a).tone === "wait"} className="w-4 shrink-0" />
+                <span>{a.name}</span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ))}
           {recent([{ ...project, chats: own }]).slice(0, 5).map((c) => (
             <SidebarMenuSubItem key={c.id}>
               <SidebarMenuSubButton isActive={at === `/thread/${c.id}`} render={<Link to={threadPath(c)} />}>
@@ -179,14 +191,15 @@ function Organization({ at }: { at: string }) {
   )
 }
 
-/** The agents that keep at a job on a schedule. A project's lead is shown with its project instead. */
+/** The agents that keep at a job on a schedule. A project's agents are shown with their project instead. */
 function Agents({ at }: { at: string }) {
-  const agents = useAgents().data?.filter((a) => !a.project)
+  const all = useAgents().data
   const cloud = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false }).data?.filter((m) => m.where === "cloud") ?? []
-  if (!agents) return null
+  if (!all) return null
+  const { own: agents, inProjects } = madeAgents(all)
   return (
     <Group name="Agents" to="/agents">
-      {!agents.length && !cloud.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
+      {!agents.length && !inProjects.length && !cloud.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
       {agents.map((a) => {
         const { text, tone } = agentState(a)
         return (
@@ -211,6 +224,7 @@ function Agents({ at }: { at: string }) {
           </SidebarMenuButton>
         </SidebarMenuItem>
       ))}
+      {!!inProjects.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>{inProjects.length} in projects</SidebarMenuButton></SidebarMenuItem>}
     </Group>
   )
 }
