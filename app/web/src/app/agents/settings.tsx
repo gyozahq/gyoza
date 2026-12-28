@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { Failed } from "@/app/agents/details"
 import { every } from "@/app/agents/words"
+import { AgentBudget } from "@/app/budget"
 import { usePlans } from "@/app/data"
 import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
@@ -78,6 +79,9 @@ export function Settings({ agent: a }: { agent: Agent }) {
             <SelectTrigger size="sm" className="min-w-36" aria-label="Model" disabled={locked}><ToolLogo tool={tool} /><SelectValue /></SelectTrigger>
             <SelectContent>{models.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
           </Select>
+        </Row>
+        <Row title="Budget" about="Tokens or dollars from when it is set. Reaching it pauses the agent and asks you in Needs you.">
+          <AgentBudget name={a.name} budget={a.budget} disabled={locked} />
         </Row>
         <Row title="Connectors" about="It can do anything a picked one allows, without asking you first.">
           <DropdownMenu>

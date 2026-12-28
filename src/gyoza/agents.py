@@ -20,7 +20,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from . import accounts, risk, templates, tickets, vault
+from . import accounts, budget, risk, templates, tickets, vault
 from .chat import NAMES, _keep_limit, _own, _plain, available_tool, limit_event, limits
 from .tickets import model_for
 
@@ -533,6 +533,9 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False
         cfg = load(name)
         if scheduled and not _ready(cfg, time.time()):
             return {"note": "No turn due.", "tasks": []}
+        if capped := budget.agent_over(cfg):  # a budget the person set pauses the agent and asks in Needs you
+            update(name, paused=True, error=capped)
+            return {"note": capped, "tasks": []}
         tool = available_tool(_tool(cfg), limits())
         if not tool:
             return {"note": "Waiting for a free plan.", "tasks": []}
@@ -606,6 +609,10 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
                       "result": out, "seconds": round(time.time() - start)})
         if limited:  # the rest would fail the same way; the next turn picks them up
             break
+        if capped := budget.agent_over(cfg):  # the rest wait until the person raises the budget
+            _finish(name, cfg)
+            update(name, paused=True, error=capped)
+            return {"note": capped, "tasks": [t.get("title", "") for t in tasks]}
     _finish(name, cfg, limited)
     return {"note": plan.get("note", ""), "tasks": [t.get("title", "") for t in tasks]}
 

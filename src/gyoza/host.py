@@ -145,8 +145,12 @@ def start_turn(name: str) -> None:
 
 def dispatch() -> list[str]:
     """Runs the agent part of the minute loop: workspace sync, wakes, triggers and due turns."""
-    from . import agents, mainchat, space
+    from . import agents, later, mainchat, space
 
+    try:
+        later.due()
+    except Exception as e:  # noqa: BLE001 - a held message must not stop due turns
+        print(f"host: send at reset failed: {e}"[:400], file=sys.stderr, flush=True)
     space.due()
     if any(w["next"] <= time.time() for w in mainchat.wakes()):
         subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL,
