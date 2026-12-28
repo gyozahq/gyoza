@@ -327,8 +327,8 @@ def _run_setup(dest: Path, command: str) -> str:
 def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", base: str = "",
             setup: bool = True) -> dict:
     """A new worktree of `folder`'s repo on its own branch, made from `start` or the current commit.
-    `branch` is used instead of a new name when that loses no commits and nothing has it checked out.
-    With `setup` off, nothing is run for the new copy."""
+    `branch` is used instead of a new name when it has no commits beyond `start` and is not checked out.
+    With `setup` off, for code the person has not trusted, nothing is run in the copy or brought into it."""
     repo = main_repo(Path(folder).expanduser())
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
@@ -339,7 +339,7 @@ def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", b
     # Copies of one repo are made one at a time: they share its branch names and git config.
     with (ROOT / f"{repo.name}.lock").open("w") as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)
-        own, kept, shared = branch, "", ""
+        own, kept = branch, ""
         branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
         n = 2
         while dest.exists() or _git(repo, "branch", "--list", branch):
@@ -350,17 +350,14 @@ def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", b
         first = _git(repo, "rev-parse", f"{start or 'HEAD'}^{{commit}}")
         if own and f"branch refs/heads/{own}" not in _git(repo, "worktree", "list", "--porcelain").splitlines():
             kept = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{own}", check=False)
-            shared = _git(repo, "merge-base", first, kept, check=False) if kept else ""
-            if not kept or shared in (first, kept):
+            if not kept or _git(repo, "merge-base", first, kept, check=False) == kept:
                 branch = own
         had = branch == own and bool(kept)
-        if had and shared == first:  # it already holds `start`, maybe with more work
-            _git(repo, "worktree", "add", str(dest), branch)
-        else:
-            _git(repo, "worktree", "add", "-B" if had else "-b", branch, str(dest), first)
+        _git(repo, "worktree", "add", "-B" if had else "-b", branch, str(dest), first)
         _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops these with the branch
         _git(repo, "config", f"branch.{branch}.gyoza-start", first)
-        _bring_included(repo, dest)
+        if setup:
+            _bring_included(repo, dest)
     setup_out = ""
     with copy_lock(dest):  # it can't be removed while it is being set up
         command = _git(repo, "config", "gyoza.setup", check=False)
@@ -684,12 +681,17 @@ def pull_request(folder: str, title: str = "") -> dict:
 
 def stops_merge(folder: str | Path) -> str:
     """Why merging this copy would bring along commits that are not its own; empty if it would not."""
+    from . import tickets
+
     f = Path(folder).expanduser().resolve()
     repo, branch = _copy_repo(f), _git(f, "branch", "--show-current")
     start = _git(repo, "config", f"branch.{branch}.gyoza-start", check=False) or branch_start(f).get("start", "")
     has = lambda ref: _git(repo, "merge-base", start, ref, check=False) == start  # noqa: E731
     if not start or not has(branch) or has("HEAD"):
         return ""
+    if number := next((t["pr"] for t in tickets.all_tickets() if t.get("pr") and t["copy"] and Path(t["copy"]).resolve() == f), 0):
+        return (f"This copy fixes pull request #{number}, so it is not merged on its own. Take the pull request again "
+                f"with `gyoza prs take {repo} {number}`, which brings the fix along.")
     source, into = _git(repo, "config", f"branch.{branch}.gyoza-base", check=False) or "another branch", base(f)
     if source == into:
         return (f"This copy started from {into}, but {into} was rewritten after the copy was made, so merging would "

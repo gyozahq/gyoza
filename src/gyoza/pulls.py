@@ -91,18 +91,32 @@ def copy(ticket, pr):
     """The copy a fix ticket works in, on the pull request's own branch where that is free."""
     folder = ticket["project"]
     _git(folder, "fetch", "--no-tags", "--no-write-fetch-head", "origin", f"refs/pull/{pr['number']}/head")
+    earlier = _fix(folder, ticket, pr)
     # Nothing runs a fork's code while its copy is made, and its branch name is not taken over here.
-    return git.isolate(folder, f"{ticket['id']} pr {pr['number']}", pr["sha"], base=pr["base"],
+    made = git.isolate(folder, f"{ticket['id']} pr {pr['number']}", pr["sha"], base=pr["base"],
                        branch="" if pr["fork"] else pr["branch"], setup=not pr["fork"])
+    if earlier:  # the ticket's last copy is gone, but its fixes are not
+        git._merge(Path(made["path"]), earlier, keep=True)
+    return made
 
 
 def _fix(folder, ticket, pr):
-    """A fix ticket's commit to join, unless the pull request was rewritten since its copy was made."""
+    """A fix ticket's commit to join, unless the pull request was rewritten since its copy was made.
+    Stops at commits someone else may have put on its branch, so they are never pushed."""
     branch = ticket["branch"]
     start = branch and _git(folder, "config", f"branch.{branch}.gyoza-start", check=False)
     if not start or _git(folder, "merge-base", start, pr["sha"], check=False) != start:
         return ""
-    return _git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
+    tip = _git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
+    here = ticket["copy"]
+    if tip and not (here and Path(here).is_dir() and _git(here, "branch", "--show-current") == branch):
+        # Without its copy, anyone could have used the branch. Commits Gyoza made for the ticket name it.
+        pushed = _git(folder, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{pr['base']}", check=False)
+        subjects = _git(folder, "log", "--no-merges", "--format=%h %s", tip, "--not", pr["sha"], *filter(None, [pushed]))
+        if other := [s for s in subjects.splitlines() if not s.endswith(f"({ticket['id']})")]:
+            raise SystemExit(f"Branch {branch} has commits that are not from {ticket['id']}: {', '.join(other[:3])}. "
+                             "Move them to another branch, then try again.")
+    return tip
 
 
 def _send_back(folder, group, notes):
@@ -113,20 +127,29 @@ def _send_back(folder, group, notes):
         if not t and p["ticket"]:  # it has a ticket of its own
             continue
         if not t:
-            t = tickets.add(folder, f"Fix pull request #{p['number']}: {p['title']}", FIX.format(**p), pr=p["number"])
+            t = tickets.add(folder, f"Fix pull request #{p['number']}: {p['title']}", FIX.format(**p), pr=p["number"], fork=p["fork"])
         here = t["copy"] if t["copy"] and Path(t["copy"]).is_dir() else ""
         if t["branch"] and not _fix(folder, t, p):  # start again from the rewritten branch
             here, t = "", tickets.update(t["id"], copy="", branch="")
-        note = f"Review sent it back: {notes}"
+        stale = ""
         try:
             if not here:
                 made = copy(t, p)
-                tickets.update(t["id"], copy=made["path"], branch=made["branch"])
-            elif not lead._dirty(here):
-                git._merge(Path(here), p["sha"])  # commits pushed to the pull request since
+                here = made["path"]
+                tickets.update(t["id"], copy=here, branch=made["branch"])
+            elif not lead._dirty(here):  # bring in commits pushed since; conflicts are left for the ticket's agent
+                git._merge(Path(here), p["sha"], keep=True)
+            if files := git.conflicts(here):
+                stale = (f"This copy is out of date: the pull request's newer commits conflict with it in "
+                         f"{', '.join(files)}. Resolve those conflicts first.")
+            elif _git(here, "merge-base", p["sha"], "HEAD", check=False) != p["sha"]:
+                stale = (f"This copy is out of date: it has uncommitted work, so the pull request's newer commits "
+                         f"were not merged in. Merge {p['sha'][:9]} first.")
         except SystemExit as e:
-            note = f"Its copy is not up to date: {e} {note}"
-        tickets.update(t["id"], status="todo", review=notes, note=note[:600])
+            stale = f"This copy is out of date: {e}"
+        ask = "\n\n".join(x for x in (stale, notes) if x)
+        note = ("From a fork, so only you can start it. " if t.get("fork") else "") + f"Review sent it back: {ask}"
+        tickets.update(t["id"], status="todo", review=ask, note=note[:600])
         ids.append(t["id"])
     return ids
 

@@ -66,8 +66,8 @@ def _code(project: str) -> str:
     return letters[:5] or "T"
 
 
-def add(project: str, title: str, body: str = "", pr: int = 0) -> dict:
-    """`pr` is the number of the pull request the ticket fixes."""
+def add(project: str, title: str, body: str = "", pr: int = 0, fork: bool = False) -> dict:
+    """`pr` is the number of the pull request the ticket fixes, and `fork` whether it comes from one."""
     code = _code(project)
     with _change() as d:
         n = d.setdefault("counts", {}).get(code, 0) + 1
@@ -75,7 +75,7 @@ def add(project: str, title: str, body: str = "", pr: int = 0) -> dict:
         t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
              "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "model": "", "created": time.time(), "updated": time.time()}
         if pr:
-            t["pr"] = pr
+            t.update(pr=pr, fork=fork)
         d["items"].append(t)
     return t
 

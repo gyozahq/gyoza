@@ -473,13 +473,16 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     head = run("rev-parse", "HEAD").strip()
     rows.append(dict(number=4, title="Add notes", body="", draft=False, base=rows[0]["base"],
                      head=dict(ref="outside/notes", sha=head, repo=dict(id=1))))
+    (repo / "wip.txt").write_text("private\n")
+    run("add", "wip.txt")
+    run("commit", "-qm", "private wip")  # on the same local branch, never pushed
     run("switch", "-q", "main")
     take = json.dumps({"actions": [{"do": "take", "prs": [4]}]})
     for notes in ("Finish the notes.", "Say what they are about."):
         sent = json.dumps(dict(ok=False, ran="check.py", notes=notes))
         lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: sent)
     [fix] = [t for t in tickets.all_tickets() if t.get("pr")]
-    assert (fix["pr"], fix["review"], fix["branch"]) == (4, notes, "outside/notes") and notes in fix["note"]
+    assert (fix["pr"], fix["review"]) == (4, notes) and notes in fix["note"] and fix["branch"] != "outside/notes"
     assert git._git(fix["copy"], "rev-parse", "HEAD") == head
     # It runs although its pull request is open, and the next take includes its commit.
     spawned = []
@@ -489,10 +492,45 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     (Path(fix["copy"]) / "NOTES").write_text("Notes on greeting.\n")
     assert not tickets.finish(tickets.all_tickets()[-1], "Fixed.", "edit")
     tickets.end(fix["id"], ok=True)
+    assert "Take the pull request again" in git.stops_merge(fix["copy"])
+    # The contributor pushes a commit that clashes with the fix: the ticket names the file for its agent.
+    run("switch", "-q", "--detach", head)
+    (repo / "NOTES").write_text("their notes\n")
+    run("commit", "-qam", "more notes")
+    run("push", "-q", "origin", "HEAD:refs/pull/4/head")
+    rows[3]["head"]["sha"] = run("rev-parse", "HEAD").strip()
+    run("switch", "-q", "main")
+    monkeypatch.setattr(lead, "_reviewer", lambda tool, copy, *a: (Path(copy) / "NOTES").write_text("both\n"))
+    lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: sent)
+    now = tickets.all_tickets()[-1]
+    assert "out of date" in now["note"] and "NOTES" in now["review"] and notes in now["review"]
+    (Path(fix["copy"]) / "NOTES").write_text("Notes on greeting.\n")
+    assert not tickets.finish(now, "Resolved.", "edit")
+    tickets.end(fix["id"], ok=True)
+    # With the ticket's copy gone, a commit that is not its own stops the take; its own fixes still go in.
+    tickets.update(fix["id"], copy="")
+    git._git(fix["copy"], "commit", "-q", "--allow-empty", "-m", "more wip")
+    lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: pytest.fail("not the ticket's commit"))
+    assert "more wip" in agents.log("app-lead")[-1]["result"]
+    git._git(fix["copy"], "reset", "-q", "--hard", "HEAD~1")
     lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: json.dumps(
         dict(ok=True, ran="check.py passed", flow="read NOTES")))
     assert git._git(hub, "show", "main:NOTES") == "Notes on greeting." and merged(rows[3])
     assert tickets.all_tickets()[-1]["status"] == "done"
+    assert "wip.txt" not in git._git(hub, "ls-tree", "--name-only", "main")
+
+    # A fork's copy gets none of the person's ignored files, and only the person starts its ticket.
+    (repo / ".git/info/exclude").write_text(".env\n.worktreeinclude\n")
+    (repo / ".worktreeinclude").write_text(".env\n")
+    (repo / ".env").write_text("mine\n")
+    fork = dict(number=4, title="Theirs", branch="main", sha=head, base="main", ticket="", fork=True)
+    [tid] = pulls._send_back(str(repo), [fork], "Fix it.")
+    assert not (Path(tickets.all_tickets()[-1]["copy"]) / ".env").exists()
+    asks = json.dumps({"actions": [{"do": "run", "ticket": tid}]})
+    lead.turn("app-lead", lead=lambda *a: asks, spawn=lambda *a: pytest.fail("a fork's code"))
+    tickets.update(tid, note=lead.NEXT)
+    lead.turn("app-lead", lead=lambda *a: asks, spawn=lambda *a: spawned.append(a))
+    assert spawned[-1][0] == tid
 
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
