@@ -112,3 +112,11 @@ test("thread commands follow the open thread, its pull request and learning stat
   const watching = paletteCommands({ ...fullPalette, thread: { ...fullPalette.thread, watching: true } })
   assert.ok(watching.find((c) => c.id === "watchPr")?.title.startsWith("Stop watching"))
 })
+
+test("Open in your editor is on the desktop app for a thread with a folder", () => {
+  const withFolder = { ...fullPalette, desktop: true, thread: { ...fullPalette.thread, folder: "/tmp/app" } }
+  assert.ok(paletteCommands(withFolder).some((c) => c.id === "openEditor"))
+  assert.equal(paletteCommands({ ...withFolder, desktop: false }).some((c) => c.id === "openEditor"), false)
+  assert.equal(paletteCommands({ ...withFolder, mac: false }).some((c) => c.id === "openEditor"), false)
+  assert.equal(paletteCommands({ ...withFolder, thread: { ...fullPalette.thread, folder: "" } }).some((c) => c.id === "openEditor"), false)
+})

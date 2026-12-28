@@ -18,7 +18,7 @@ import pytest
 from knowledge_factory import importer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from gyoza import agents, chat, ci, cli, devices, git, lead, local, pulls, team, tickets, web
+from gyoza import agents, chat, ci, cli, devices, git, lead, local, look, pulls, team, tickets, web
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -457,6 +457,21 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
                 assert f"{name}:{n} (key or token" in now["note"]
             assert key not in now["note"] and password not in now["note"]
             run("reset", "-q", "--hard", "origin/main")
+
+    # A reviewed ticket keeps the reviewer's picture, as well as the screenshots a run saved.
+    proof = tmp_path / "proof"
+    proof.mkdir()
+    shot = proof / "pass.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\npass")
+    monkeypatch.setattr(look, "PICTURES", proof)
+    tid = tickets.add(str(repo), "Show the page")["id"]
+    folder = Path(tickets.begin(tid)["copy"])
+    (folder / "shown.txt").write_text("shown\n")
+    tickets.update(tid, status="review", agent="claude")
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "review", "ticket": tid}]}),
+              reviewer=lambda *a: json.dumps({"ok": True, "ran": "checks passed", "screen": True, "picture": str(shot)}))
+    now = next(t for t in tickets.all_tickets() if t["id"] == tid)
+    assert now["status"] == "done" and now["picture"] == str(shot) and tickets.pictures(now) == [str(shot)]
 
     # A ticket the person merged by hand is closed without a review.
     tid = tickets.add(str(repo), "By hand")["id"]

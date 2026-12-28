@@ -92,8 +92,54 @@ def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
         # A merge or a hold for the person clears only the checks that reviewer saw.
         if reviewed_checks and reviewed_checks == t.get("unrun"):
             del t["unrun"]
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture", "pictures")}, updated=time.time())
     return t
+
+
+def pictures(t: dict) -> list[str]:
+    """Every screenshot kept on a ticket, oldest first, including one saved before lists."""
+    out = []
+    for p in [*(t.get("pictures") or []), t.get("picture") or ""]:
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def add_pictures(tid: str, paths: list[str], cover: str = "") -> list[str]:
+    """Keeps screenshots a run took on its ticket, without repeats, and only files that exist."""
+    with _change() as d:
+        t = _find(d, tid)
+        pics = pictures(t)
+        for p in [*paths, cover]:
+            if p and p not in pics and Path(p).is_file():
+                pics.append(p)
+        if pics != (t.get("pictures") or []):
+            t["pictures"] = pics
+        if cover and Path(cover).is_file():
+            t["picture"] = cover
+        t["updated"] = time.time()
+    return pics
+
+
+def picture_taken(folder: str, path: str) -> None:
+    """Keeps a screenshot a run in this folder took on its ticket, if there is one."""
+    if t := active(folder):
+        add_pictures(t["id"], [path])
+
+
+def for_folder(folder: str, branch: str = "") -> dict | None:
+    """The ticket working in this folder, else the newest one on this branch of its project."""
+    from . import git
+
+    f = Path(folder).expanduser().resolve()
+    items = sorted(all_tickets(), key=lambda x: x.get("updated", 0), reverse=True)
+    for t in items:
+        if t.get("copy") and Path(t["copy"]).expanduser().resolve() == f:
+            return t
+    if not branch or not (repo := git.main_repo(f)):
+        return None
+    return next((t for t in items if t.get("branch") == branch and t.get("project")
+                 and Path(t["project"]).expanduser().resolve() == repo), None)
 
 
 def delete(tid: str) -> dict:
@@ -232,7 +278,9 @@ STOP = re.compile(r"(?im)^[ \t*#_-]*(not done|blocked)[*_ ]*(?:[:.!—-]|$)")
 
 def active(copy: str) -> dict | None:
     """The open ticket that owns this folder, if any."""
-    return next((t for t in all_tickets() if t["copy"] == copy and t["status"] != "done"), None)
+    f = Path(copy).expanduser().resolve()
+    return next((t for t in all_tickets() if t["status"] != "done"
+                 and (t.get("copy") == copy or (t.get("copy") and Path(t["copy"]).expanduser().resolve() == f))), None)
 
 
 def finish(t: dict, reply: str, access: str) -> str:

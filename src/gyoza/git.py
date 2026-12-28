@@ -741,10 +741,73 @@ def _ask_text(folder: Path) -> str:
     return " ".join(dict.fromkeys(asks))[:4000]
 
 
+def _pr_pictures(folder: Path, branch: str) -> list[str]:
+    """The screenshots the ticket whose work this pull request carries has taken."""
+    from . import images, tickets
+
+    t = tickets.for_folder(str(folder), branch)
+    if not t:
+        return []
+    found = []
+    for path in tickets.pictures(t):
+        try:
+            p = Path(path)
+            if not p.is_file():
+                continue
+            with p.open("rb") as fh:
+                head = fh.read(2000)
+            if images._kind(head):
+                found.append(str(p))
+        except OSError:
+            continue
+    return found
+
+
+def _upload_pictures(folder: Path, branch: str, files: list[str]) -> list[tuple[str, str]]:
+    """Uploads screenshots in one gist through gh, giving each its raw link. Empty when gh cannot upload."""
+    import shutil
+    import tempfile
+    from urllib.parse import quote
+
+    with tempfile.TemporaryDirectory(prefix="gyoza-pr-") as tmp:
+        copied = []
+        for n, path in enumerate(files, 1):
+            ext = Path(path).suffix.lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+                ext = ".png"
+            dest = Path(tmp) / f"screenshot-{n}{ext}"
+            try:
+                shutil.copyfile(path, dest)
+            except OSError:
+                continue
+            copied.append((path, dest))
+        if not copied:
+            return []
+        try:
+            p = subprocess.run(["gh", "gist", "create", "-d", f"Screenshots for {branch}", *[str(d) for _, d in copied]],
+                               cwd=folder, capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if p.returncode:
+            return []
+        gist = next((line.strip() for line in reversed(p.stdout.splitlines()) if line.strip().startswith("https://gist.github.com/")), "")
+        match = re.match(r"https://gist\.github\.com/([^/]+)/([0-9a-f]+)", gist)
+        if not match:
+            return []
+        raw = f"https://gist.githubusercontent.com/{match[1]}/{match[2]}/raw/"
+        return [(path, raw + quote(dest.name)) for path, dest in copied]
+
+
+def _shots_body(links: list[tuple[str, str]]) -> str:
+    if not links:
+        return ""
+    return "## Screenshots\n\n" + "\n\n".join(f"![Screenshot {n}]({url})" for n, (_, url) in enumerate(links, 1))
+
+
 def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
     """Push this branch and open a pull request. Anything left uncommitted is committed first, and the
     commit message, title and body are written from the thread's ask and the diff when a model is
-    available; otherwise the GitHub CLI fills them."""
+    available; otherwise the GitHub CLI fills them. Screenshots from the ticket go in a gist and the body."""
     from . import chat, private
 
     f = Path(folder).expanduser()
@@ -761,6 +824,7 @@ def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
     if found := private.found(f):
         raise SystemExit("Not pushed, private details: " + "; ".join(found[:3]))
     _git(f, "push", "-u", "origin", branch)
+    shots = _shots_body(_upload_pictures(f, branch, _pr_pictures(f, branch)))
     args = ["gh", "pr", "create", "--head", branch, *(["--draft"] if draft else [])]
     if ask:
         diff = chat.changes(str(f))["diff"]
@@ -768,14 +832,22 @@ def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
     else:
         written = {}
     if written.get("title") and written.get("body"):
-        args += ["--title", written["title"], "--body", written["body"]]
+        body = written["body"].strip()
+        args += ["--title", written["title"], "--body", f"{body}\n\n{shots}" if shots else body]
     elif title:
-        args += ["--title", title, "--body", ""]
+        args += ["--title", title, "--body", shots]
     else:
         args += ["--fill"]
     p = subprocess.run(args, cwd=f, capture_output=True, text=True, timeout=120)
     if p.returncode and "already exists" not in p.stderr:
         raise SystemExit((p.stderr or p.stdout).strip().splitlines()[-1])
+    if shots and not ((written.get("title") and written.get("body")) or title):
+        viewed = subprocess.run(["gh", "pr", "view", branch, "--json", "body", "-q", ".body"], cwd=f, capture_output=True,
+                                text=True, timeout=60)
+        if viewed.returncode == 0:
+            body = viewed.stdout.strip()
+            subprocess.run(["gh", "pr", "edit", branch, "--body", f"{body}\n\n{shots}" if body else shots], cwd=f,
+                           capture_output=True, text=True, timeout=60)
     url = subprocess.run(["gh", "pr", "view", branch, "--json", "url", "-q", ".url"], cwd=f, capture_output=True,
                          text=True, timeout=60).stdout.strip()
     return {"url": url, **pull_status(folder)}

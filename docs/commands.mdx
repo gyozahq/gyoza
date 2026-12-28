@@ -18,7 +18,9 @@ gyoza chat claude|codex FOLDER TEXT   # --resume ID --fork --model M --effort E 
 gyoza project add FOLDER|GIT_URL
 gyoza search TEXT                     # inside chats, 60 days
 gyoza view markdown ID                # one thread as Markdown
-gyoza open FOLDER PATH [LINE]
+gyoza open FOLDER [PATH] [LINE]       # open a folder or file in the editor from Settings
+gyoza view editor                     # the editor picked in Settings
+gyoza editor vscode|cursor|zed|xcode|default
 gyoza scripts FOLDER                  # a project's commands
 gyoza exec FOLDER COMMAND
 gyoza attach-image                    # base64 PNG on stdin
@@ -172,7 +174,7 @@ gyoza vault remove NAME [--project FOLDER]
 
 `ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `prompts`, `activity`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`. `view prompts` lists unanswered permission prompts and questions from running chats.
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `editor`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `prompts`, `activity`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`. `view prompts` lists unanswered permission prompts and questions from running chats.
 `view setup` lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. It prints names, event and matcher names, and paths of files that exist. Settings values, environment variables and keys are left out.
 
 `gyoza connectors add NAME TARGET claude|codex|both`, `remove|on|off NAME claude|codex|both`, `login claude|codex NAME`. TARGET is a web address or a command. These run the tool's own `mcp` commands and print no keys.
@@ -183,5 +185,6 @@ No command prints tokens or cost; see [token use](/token-use). `view limits` is 
 ## Environment
 
 - `GYOZA_BIN`: the `gyoza` the app runs.
-- `GYOZA_EDITOR`, `GYOZA_MEMBER`, `GYOZA_TEAM_URL`.
+- `GYOZA_EDITOR`: a command that overrides the editor from Settings for `gyoza open`.
+- `GYOZA_MEMBER`, `GYOZA_TEAM_URL`.
 - `KF_PERSON`: whose knowledge. Setup writes it.

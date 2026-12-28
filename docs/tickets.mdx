@@ -49,6 +49,12 @@ A merge also stops if the copy started from commits the project's current branch
 
 **Open pull request** commits what is left with a message written from the diff, pushes the branch, and opens the pull request with a title and body written from the thread's ask and the diff. It asks the thread's plan headlessly, without starting a chat; without a model it lets the GitHub CLI fill them. Turn on **Draft** in Changes to open a draft. The ticket stays open.
 
+## Screenshots
+
+Screenshots a ticket's runs take stay on the ticket and show there. That includes pictures from `gyoza look`, pictures its reviewer saves, and images a run saves in its folder. Repeated files are listed once.
+
+When a pull request opens for a ticket, its screenshots go in the pull request body. Gyoza uploads them in one secret gist with `gh gist create` and adds the image links under **Screenshots**. They are not committed to the repository. Anyone with the link can open a secret gist, so keep private pictures out of tickets. If `gh` cannot create the gist, the pull request still opens without the screenshots.
+
 ## Take in pull requests
 
 For a GitHub.com `origin`, sign in with `gh`. Use Git with `merge-tree --write-tree` support.

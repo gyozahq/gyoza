@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
+import { ago, desktop, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 const useChanges = (folder: string, busy: boolean) =>
@@ -245,6 +245,11 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
         {onWide && (
           <Button size="icon-xs" variant="ghost" aria-label={wide ? "Close full width" : "Open full width"} onClick={() => onWide(!wide)}>
             {wide ? <Minimize2Icon /> : <Maximize2Icon />}
+          </Button>
+        )}
+        {desktop && (
+          <Button size="sm" variant="ghost" onClick={() => { setProblem(""); gyoza.openFolder(folder).catch((e) => setProblem(sentence(e))) }}>
+            <SquareArrowOutUpRightIcon /> Open in your editor
           </Button>
         )}
         </div>
