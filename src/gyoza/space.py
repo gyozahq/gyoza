@@ -156,13 +156,17 @@ def _teams(ws: dict) -> tuple[bool, list]:
 
     file, rows = ROOT / "teams.json", {p["name"]: p["teams"] for p in knowledge.people()}
     here, there, old = pairs(rows), pairs(_json(file)), {tuple(p) for p in ws["space"].get("teams", [])}
+    # Someone added by name before their learning was on goes by their learning identity once it is known.
+    known = {m["name"].lower(): m["person"].lower() for m in ws["members"] if m.get("person")}
+    was, sent, people = here, there, set(known.values())
+    here, there, old = ({(n if n in people else known.get(n, n), t) for n, t in s} for s in (here, there, old))
     now = here & there | (here | there) - old
     names = {n.lower(): n for n in (os.environ["KF_PERSON"], *rows)}
-    for who in {n for n, _ in now ^ here}:
+    for who in {n for n, _ in now ^ was}:
         knowledge.set_teams(names.get(who, who), teams_of(who))
-    if now != there:
+    if now != sent:
         file.write_text(json.dumps({who: teams_of(who) for who in sorted({n for n, _ in now})}, indent=1))
-    return now != here, sorted(now)
+    return now != was, sorted(now)
 
 
 def _knowledge(ws: dict) -> dict:

@@ -19,12 +19,6 @@ else
   uv pip install "$@" --no-deps .
 fi
 
-# The screens a paired phone or computer opens.
-for package in "$work"/engine/lib/python3.*/site-packages/gyoza; do
-  rm -rf "$package/screens"
-  cp -R app/web/dist "$package/screens"
-done
-
 # pip's own launchers point at the folder they were built in, so these find Python beside themselves.
 # Only the link used to start one is followed, which keeps the path through `current` across app updates.
 for name in gyoza:gyoza.cli kf:knowledge_factory.cli; do
@@ -40,6 +34,9 @@ done
 touch "$work/engine/app-engine" # tells `gyoza update` that the app updates this engine
 
 mkdir -p "$out"
+# The screens a paired phone or computer opens, beside the archive so that any engine can serve them.
+rm -rf "$out/screens"
+cp -R app/web/dist "$out/screens"
 tar -czf "$out/engine.tar.gz" -C "$work/engine" .
 # The app unpacks again when this changes; the count drives its progress bar.
 echo "$(shasum -a 256 "$out/engine.tar.gz" | cut -c1-16) $(tar -tzf "$out/engine.tar.gz" | wc -l | tr -d ' ')" > "$out/version"

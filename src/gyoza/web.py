@@ -14,8 +14,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
-SCREENS = Path(__file__).resolve().parent / "screens"  # packed into the Mac app's engine by app/engine.sh
-UI = next((d for d in (SCREENS, APP / "web" / "dist") if d.is_dir()), APP / "ui")
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 
@@ -93,6 +91,12 @@ def local_network(port: int):
     return ok
 
 
+def screens() -> Path | None:
+    """The app's built screens: a repo copy's own, else the ones the installed app links to each time it opens."""
+    found = (APP / "web" / "dist", Path.home() / ".gyoza" / "screens", APP / "ui")
+    return next((d.resolve() for d in found if (d / "index.html").is_file()), None)
+
+
 def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
@@ -150,10 +154,13 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(403, b"forbidden")
             if device and self.path.split("?")[0] == "/pair":
                 return self.send(200, PAIR.encode(), "text/html; charset=utf-8")
-            path = (UI / self.path.split("?")[0].lstrip("/")).resolve()
-            if path == UI:
-                path = UI / "index.html"
-            if not path.is_relative_to(UI) or not path.is_file():
+            ui = screens()
+            if not ui:
+                return self.send(404, b"not found")
+            path = (ui / self.path.split("?")[0].lstrip("/")).resolve()
+            if path == ui:
+                path = ui / "index.html"
+            if not path.is_relative_to(ui) or not path.is_file():
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
@@ -229,8 +236,8 @@ def handler(known, host_ok, device: bool = False):
 
 
 def serve(port: int = 8790, open_browser: bool = True) -> int:
-    if not (UI / "index.html").is_file():
-        raise SystemExit(f"gyoza web needs the app's screens at {UI}. Run it from a copy of the gyoza repo.")
+    if not screens():
+        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or run it from a copy of the gyoza repo.")
     token = secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(
         lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
