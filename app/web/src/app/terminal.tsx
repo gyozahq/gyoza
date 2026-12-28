@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
@@ -18,12 +18,13 @@ const DARK = {
 }
 const theme = () => (document.documentElement.classList.contains("dark") ? DARK : LIGHT)
 
-export default function TerminalPane({ folder }: { folder: string }) {
+export default function TerminalPane({ id, folder }: { id: string; folder: string }) {
   const host = useRef<HTMLDivElement>(null)
+  const [kept, setKept] = useState<boolean | null>(null)
   useEffect(() => {
     const el = host.current!
     const fontSize = () => (13 * textSize()) / 16
-    const term = new Terminal({ fontSize: fontSize(), cursorBlink: true, allowTransparency: true, theme: theme() })
+    const term = new Terminal({ fontSize: fontSize(), cursorBlink: true, allowTransparency: true, scrollback: 10000, theme: theme() })
     const themes = new MutationObserver(() => { term.options.theme = theme() })
     themes.observe(document.documentElement, { attributeFilter: ["class"] })
     const fit = new FitAddon()
@@ -34,10 +35,10 @@ export default function TerminalPane({ folder }: { folder: string }) {
       if (!el.clientWidth || !el.clientHeight) return
       fit.fit()
       if (shell) return
-      shell = openShell(folder, term.cols, term.rows, (data) => {
+      shell = openShell(id, folder, term.cols, term.rows, (data) => {
         if (data) term.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
         else term.writeln("\r\n[Shell exited]")
-      }, (error) => term.writeln("\r\n" + String(error)))
+      }, (error) => term.writeln("\r\n" + String(error)), setKept)
       term.onData((data) => shell?.write(data))
       term.onResize(({ cols, rows }) => shell?.resize(cols, rows))
       if (el.closest("[data-current]")) term.focus()
@@ -54,6 +55,11 @@ export default function TerminalPane({ folder }: { folder: string }) {
       shell?.close()
       term.dispose()
     }
-  }, [folder])
-  return <div ref={host} className="h-full p-2" />
+  }, [id, folder])
+  return (
+    <div className="flex h-full flex-col">
+      {kept === false && <p className="px-3 pt-2 text-xs text-muted-foreground">This terminal ends when Gyoza quits. Install tmux to keep it running.</p>}
+      <div ref={host} className="min-h-0 flex-1 p-2" />
+    </div>
+  )
 }
