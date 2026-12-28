@@ -40,6 +40,6 @@ gyoza vault set NAME [--project FOLDER] < value  # reads the value from stdin
 gyoza vault remove NAME [--project FOLDER]
 ```
 
-Without `--project` a name is for all projects. Only the Mac can set or remove a name. A paired device can list names.
+Without `--project` a name is for all projects. Set or remove a name on the computer running Gyoza, in the app, `gyoza web` or the command line. A paired device can only list names.
 
 Code: `src/gyoza/vault.py` (`env`, `redact`, `redact_file`). It is used by `chat.send`, `agents._cli`, `tickets._change`, `push.send`, `knowledge.remember`, `space._chats`, `providers.with_key` and `private.found`.

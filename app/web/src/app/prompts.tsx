@@ -32,7 +32,7 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
             {q.options.map(({ label, description }) => {
               const values = (answers[q.id] || "").split(", ").filter(Boolean)
               const picked = values.includes(label)
-              return <Button key={label} variant={picked ? "secondary" : "outline"} aria-pressed={picked} className="h-auto justify-start whitespace-normal text-left"
+              return <Button key={label} variant={picked ? "secondary" : "outline"} aria-pressed={picked} className="h-auto justify-start whitespace-normal py-1.5 text-left"
                 onClick={() => set({ ...answers, [q.id]: !q.multi ? label : (picked ? values.filter(v => v !== label) : [...values, label]).join(", ") })}>
                 {label} <span className="text-muted-foreground">{description}</span>
               </Button>

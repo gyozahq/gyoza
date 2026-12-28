@@ -974,3 +974,16 @@ def test_automation_templates_create_project_agents_with_their_trigger_and_actio
     old_rows = {a["name"]: a for a in agents.overview() if a["project"] == str(old)}
     assert old_rows["old-lead"]["lead"] and not old_rows["old-nightly"]["lead"]
     assert agents.lead_of(str(old)) == "old-lead"
+
+    # A failed trigger setup leaves no half-made automation and keeps an older one whole.
+    def no_github(_):
+        raise ValueError("CI needs a github.com origin in this project.")
+
+    monkeypatch.setattr(ci, "prepare", no_github)
+    with pytest.raises(SystemExit, match="github.com"):
+        cli.main(["agent", "new", "broken-ci", "--project", str(old), "--on", "ci"])
+    assert not (agents.root() / "broken-ci").exists()
+    before = agents.load("weekly-deps")
+    with pytest.raises(SystemExit, match="github.com"):
+        cli.main(["agent", "new", "weekly-deps", "--goal=Replaced", "--project", str(project), "--on", "ci"])
+    assert agents.load("weekly-deps") == before

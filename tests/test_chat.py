@@ -623,7 +623,7 @@ esac
     assert url not in listed and token not in listed
     assert json.loads(listed)["names"] == [{"name": "SHARED_TOKEN", "scope": "all"},
                                            {"name": "TEST_DATABASE_URL", "scope": str(repo.resolve())}]
-    assert web.allowed(["vault", "list"]) and not web.allowed(["vault", "set", "X"])
+    assert web.allowed(["vault", "list"]) and web.allowed(["vault", "set", "X"]) and web.allowed(["vault", "remove", "X"])
     assert devices.mac_only(["vault", "set", "X"]) and devices.mac_only(["vault", "remove", "X"])
     assert not devices.mac_only(["vault", "list"])
 
