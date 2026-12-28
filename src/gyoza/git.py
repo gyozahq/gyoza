@@ -43,6 +43,22 @@ def is_copy(folder: str | Path) -> bool:
     return ROOT in f.parents
 
 
+def pr_code(folder: str | Path) -> bool:
+    from . import tickets
+
+    try:
+        root = _git(folder, "rev-parse", "--show-toplevel", check=False)
+    except FileNotFoundError:
+        return False
+    if not root:
+        return False
+    branch = _git(root, "branch", "--show-current", check=False)
+    if branch and _git(folder, "config", "--bool", f"branch.{branch}.gyoza-pr-code", check=False) == "true":
+        return True
+    t = tickets.for_folder(root, branch) or {}
+    return bool(t.get("pr") or t.get("fork"))
+
+
 def _copy_repo(copy: Path) -> Path:
     """Accept only the root of a registered linked worktree in Gyoza's copy folders."""
     if copy.parent.parent != ROOT.resolve() or not (copy / ".git").is_file():
@@ -338,6 +354,9 @@ def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", b
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
     if start.startswith("-") or (start and not _git(repo, "rev-parse", "--verify", "--quiet", f"{start}^{{commit}}", check=False)):
         raise SystemExit(f"There is no branch named {start}.")
+    source = start.removeprefix("refs/heads/") or _git(repo, "branch", "--show-current", check=False)
+    if setup and source and _git(repo, "config", "--bool", f"branch.{source}.gyoza-pr-code", check=False) == "true":
+        setup = False
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or time.strftime("%m%d-%H%M%S")
     ROOT.mkdir(parents=True, exist_ok=True)
     # Copies of one repo are made one at a time: they share its branch names and git config.
@@ -362,6 +381,8 @@ def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", b
         _git(repo, "config", f"branch.{branch}.gyoza-start", first)
         if setup:
             _bring_included(repo, dest)
+        else:
+            _git(repo, "config", f"branch.{branch}.gyoza-pr-code", "true")
     setup_out = ""
     with copy_lock(dest):  # it can't be removed while it is being set up
         command = _git(repo, "config", "gyoza.setup", check=False)
@@ -722,10 +743,10 @@ def _asked(prompt: str, folder: Path, timeout: int = 120) -> str:
         return ""
     cmd = (["claude", "-p", prompt, "--model", "haiku", "--tools", "", "--strict-mcp-config",
             "--setting-sources", "", "--no-session-persistence"] if tool == "claude" else
-           ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+           ["codex", "exec", "--ephemeral", "--skip-git-repo-check", *chat.codex_project_flags(str(folder)),
             "--disable", "shell_tool", "-s", "read-only", prompt])
     try:
-        done = subprocess.run(cmd, cwd=folder, env=chat._env(), stdin=subprocess.DEVNULL,
+        done = subprocess.run(cmd, cwd=folder, env=chat.untrusted_env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return ""

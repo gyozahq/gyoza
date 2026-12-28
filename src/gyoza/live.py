@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 FOLLOW_UP_SECONDS = 10
+BACKGROUND_SECONDS = 600
 
 
 def mailbox(folder):
@@ -247,18 +248,25 @@ def claude(write, events, text, access, folder):
     session = ""
     turns = 1
     deadline = None
+    background_until = None
+    tasks = set()
+    notified = False
     say(text)
     while True:
         try:
             source, d = events.get(timeout=max(0, deadline - time.monotonic()) if deadline else None)
         except queue.Empty:
+            if tasks:
+                yield {"t": "error", "text": "Background tasks did not finish before the wait limit."}
             return
         if d is None:
+            if source == "window" and (tasks or background_until):
+                continue
             if deadline:
                 return
             yield {"t": "error", "text": f"{source} closed before Claude finished"}
             return
-        if source == "agent" and d.get("type") in ("stream_event", "assistant", "control_request"):
+        if source == "agent" and not d.get("parent_tool_use_id") and d.get("type") in ("stream_event", "assistant", "control_request"):
             deadline = None
         if source == "window":
             if d.get("steer"):
@@ -305,14 +313,30 @@ def claude(write, events, text, access, folder):
         else:
             if d.get("subtype") == "init":
                 session = d["session_id"]
+            if d["type"] == "system":
+                had_tasks = bool(tasks)
+                if d.get("subtype") == "background_tasks_changed":
+                    tasks = {task["task_id"] for task in d.get("tasks", [])}
+                elif d.get("subtype") == "task_started":
+                    tasks.add(d["task_id"])
+                elif d.get("subtype") == "task_notification":
+                    tasks.discard(d["task_id"])
+                    notified = True
+                if had_tasks and not tasks and deadline == background_until and deadline is not None:
+                    deadline = time.monotonic() + FOLLOW_UP_SECONDS
             yield d
             if d["type"] == "result":
-                turns -= 1
-                if not turns:
+                turns = max(0, turns - 1)
+                if not turns and not tasks and not notified:
                     return
-                # Claude can fold a correction into a tool step. Bound only the
-                # wait for another turn to start, never the turn itself.
-                deadline = time.monotonic() + FOLLOW_UP_SECONDS
+                now = time.monotonic()
+                if tasks and not d.get("is_error"):
+                    background_until = background_until or now + BACKGROUND_SECONDS
+                    deadline = background_until
+                else:
+                    deadline = now + FOLLOW_UP_SECONDS
+                    background_until = None
+                notified = False
 
 
 def codex(write, events, text, options, resume, fork, pictures):

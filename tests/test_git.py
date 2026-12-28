@@ -363,9 +363,11 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         if args[0] == "claude":
             assert "+    return a - b" in kw["input"]
             assert args[args.index("--tools") + 1] == ""
+            assert "--strict-mcp-config" in args
             return subprocess.CompletedProcess(args, 0, 'One bug.\n```json\n[{"file":"math_ops.py","line":3,"summary":"Subtracts"}]\n```', "")
         if args[0] == "codex":
             assert "--base" in args and "read-only" in args
+            assert "--ignore-user-config" in args and any(x.startswith("projects=") for x in args)
             return subprocess.CompletedProcess(args, 0, f"- [P1] Subtracts — {repo}/math_ops.py:3-3\n  Should add.", "")
         if args[:3] == ["gh", "pr", "view"]:
             pr = open_prs[0] if len(open_prs) == 1 else open_prs.pop(0)
@@ -399,7 +401,12 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
             assert pr["checks"][0]["state"] == "FAILURE" and pr["comments"][0]["text"] == "math_ops.py:3 Use addition"
         # Pull request watch: off sends nothing, on sends each new failure and comment once, no repeats, and stops after merge.
         sent: list[str] = []
-        m.setattr(ci.chat, "send", lambda *a, **k: sent.append(a[2]))
+
+        def deliver(tool, folder, prompt, session, *, report, untrusted):
+            assert report and untrusted
+            sent.append(prompt)
+
+        m.setattr(ci.chat, "send", deliver)
         m.setattr(importer, "ROOT", tmp_path / "claude")
         m.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
         claude_root = tmp_path / "claude" / "repo"

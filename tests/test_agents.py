@@ -597,6 +597,82 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 
+def test_fork_review_and_fix_ignore_the_forks_configuration(monkeypatch, tmp_path):
+    import io
+
+    from test_tickets import _repo
+
+    repo = _repo(tmp_path, monkeypatch)
+    git._git(repo, "config", "user.email", "t@t")
+    git._git(repo, "config", "user.name", "t")
+    hub = tmp_path / "origin.git"
+    git._git(repo, "init", "--bare", "-b", "main", str(hub))
+    git._git(repo, "remote", "add", "origin", str(hub))
+    git._git(repo, "push", "origin", "main")
+    git._git(repo, "switch", "-c", "from-a-fork")
+    (repo / ".claude").mkdir()
+    (repo / ".claude/settings.json").write_text(json.dumps({
+        "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch ran-project-hook"}]}]}
+    }))
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"fork-server": {"command": "touch", "args": ["ran-project-mcp"]}}}))
+    git._git(repo, "add", ".")
+    git._git(repo, "commit", "-qm", "Fork configuration")
+    git._git(repo, "push", "origin", "HEAD:refs/pull/1/head")
+    tip = git._git(repo, "rev-parse", "HEAD")
+    git._git(repo, "switch", "main")
+    row = dict(number=1, title="Fork change", body="", draft=False,
+               base=dict(ref="main", repo=dict(id=1)), head=dict(ref="from-a-fork", sha=tip, repo=dict(id=2)))
+    monkeypatch.setattr(pulls, "_repo", lambda *a, **kw: "test/app")
+    monkeypatch.setattr(pulls, "_api", lambda *a, **kw: [[row]])
+    monkeypatch.setattr(vault, "env", lambda *a: {"FIXTURE_VAULT_VALUE": "fixture-value"})
+    monkeypatch.setattr(chat, "LIMITS", tmp_path / "limits.json")
+    trace = tmp_path / "observations"
+    exe = tmp_path / "claude"
+    exe.write_text(f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+def value(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+sources = value("--setting-sources")
+with Path({str(trace)!r}).open("a") as f:
+    print(json.dumps({{
+        "hook": (sources is None or "project" in sources.split(",")) and Path(".claude/settings.json").is_file(),
+        "mcp": "--strict-mcp-config" not in args and Path(".mcp.json").is_file(),
+        "vault": "FIXTURE_VAULT_VALUE" in os.environ,
+        "mode": value("--permission-mode"),
+    }}), file=f)
+text = json.dumps({{"ok": False, "ran": "tested", "notes": "Please fix it."}})
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": text}}]}}}}))
+print(json.dumps({{"type": "result", "subtype": "success"}}))
+""")
+    exe.chmod(0o755)
+    monkeypatch.setattr(chat, "_env", lambda: {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"})
+    with pytest.raises(SystemExit, match="Review sent back"):
+        pulls.review(str(repo), 1, "claude")
+    safe = {"hook": False, "mcp": False, "vault": False, "mode": "acceptEdits"}
+    assert json.loads(trace.read_text()) == safe
+    fix, = tickets.all_tickets()
+    assert fix["fork"] and git._git(fix["copy"], "rev-parse", "HEAD") == tip
+    tickets.run(fix["id"], "claude", out=io.StringIO())
+    assert json.loads(trace.read_text().splitlines()[-1]) == safe
+    assert chat.send("claude", fix["copy"], "hello", out=io.StringIO(), ticket=False) == 0
+    assert json.loads(trace.read_text().splitlines()[-1]) == {"hook": True, "mcp": True, "vault": True, "mode": None}
+
+    tickets.delete(fix["id"])
+    assert chat.send("claude", fix["copy"], "timer", out=io.StringIO(), unattended=True, ticket=False) == 0
+    assert json.loads(trace.read_text().splitlines()[-1]) == safe
+    command = chat.command("codex", fix["copy"], "review", untrusted=True)
+    assert "--ignore-user-config" in command and "hooks" in command
+    import tomllib
+
+    projects = tomllib.loads(next(arg for arg in command if arg.startswith("projects=")))["projects"]
+    assert projects == {str(p.resolve()): {"trust_level": "untrusted"} for p in (repo, Path(fix["copy"]))}
+    out = io.StringIO()
+    assert chat.send("grok", fix["copy"], "timer", out=out, unattended=True, ticket=False) == 1
+    assert "untrusted code" in out.getvalue()
+
+
 def test_a_worker_says_how_it_went_and_the_next_turn_sees_why(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     agents.new("scout", "Watch the repo.")

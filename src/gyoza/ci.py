@@ -204,7 +204,7 @@ def check_pr(thread, watch):
         if local.marks(internal=True).get(thread, {}).get("pr") != watch:
             return
         with git.copy_lock(head["cwd"]):
-            if chat.send(tool, head["cwd"], _check_report(watch["repo"], watch["number"], check), session, report=True):
+            if chat.send(tool, head["cwd"], _check_report(watch["repo"], watch["number"], check), session, report=True, untrusted=True):
                 raise OSError("Could not deliver pull request report")
         done_checks.add(check["name"])
         watch = _save_pr(thread, watch, done_checks, done_comments)
@@ -214,7 +214,7 @@ def check_pr(thread, watch):
         if local.marks(internal=True).get(thread, {}).get("pr") != watch:
             return
         with git.copy_lock(head["cwd"]):
-            if chat.send(tool, head["cwd"], _comment_report(watch["number"], comment), session, report=True):
+            if chat.send(tool, head["cwd"], _comment_report(watch["number"], comment), session, report=True, untrusted=True):
                 raise OSError("Could not deliver pull request report")
         done_comments.add(comment["url"])
         watch = _save_pr(thread, watch, done_checks, done_comments)
