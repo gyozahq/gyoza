@@ -578,16 +578,18 @@ def main(argv: list[str] | None = None) -> int:
         elif sub == ["add"] and len(argv) >= 3:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
-            sender, reply_to, words, rest = "you", "", [], argv[3:]
+            sender, reply_to, thread, words, rest = "you", "", "", [], argv[3:]
             while rest:
                 if rest[0] == "--from" and len(rest) >= 2:
                     sender, rest = rest[1], rest[2:]
                 elif rest[0] == "--reply-to" and len(rest) >= 2:
                     reply_to, rest = rest[1], rest[2:]
+                elif rest[0] == "--thread" and len(rest) >= 2:
+                    thread, rest = rest[1], rest[2:]
                 else:
                     words.append(rest[0])
                     rest = rest[1:]
-            said = team.send(sender, argv[2], " ".join(words), reply_to=reply_to)
+            said = team.send(sender, argv[2], " ".join(words), reply_to=reply_to, thread=thread)
             print(said)
             if said.startswith("Not sent:"):
                 return 1

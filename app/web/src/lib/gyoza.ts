@@ -123,7 +123,11 @@ export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
 export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
-export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
+export type TeamMessage = {
+  id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | ""
+  reply_to?: string; remote?: boolean; visibility?: string; origin_thread?: string
+  from_person?: string; to_person?: string; from_member?: string; to_member?: string
+}
 export type DeviceList = { on: boolean; address: string; https?: boolean; warning?: string; devices: { id: string; name: string; added: number; seen: number }[] }
 export type PushInfo = { key: string; subscribed: boolean; https: boolean }
 export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }

@@ -252,6 +252,9 @@ def pull_messages(ws: dict) -> None:
                "remote": True, "visibility": "team repo"}
         if payload.get("reply_to"):
             row["reply_to"] = payload["reply_to"]
+            parent = next((r for r in _all_local_rows() if r.get("id") == payload["reply_to"]), None)
+            if parent and parent.get("origin_thread"):
+                row["origin_thread"] = parent["origin_thread"]
         _post(target, row)
         known.add(mid)
 
@@ -279,6 +282,54 @@ def publish_messages(ws: dict) -> None:
         target = folder / f"{mid}.json"
         if not target.exists():
             target.write_text(json.dumps(payload, indent=1, ensure_ascii=False))
+
+
+ORIGIN_ENV = "GYOZA_TEAM_ORIGIN"
+
+
+def _origins_dir() -> Path:
+    d = root() / "origins"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def begin_origin(tool: str, folder: str, session: str = "") -> str:
+    """A token a running local chat inherits, so its team calls can name that local thread."""
+    token = secrets.token_hex(8)
+    (_origins_dir() / f"{token}.json").write_text(json.dumps({"tool": tool, "folder": str(folder), "session": session, "at": time.time()}))
+    return token
+
+
+def update_origin(token: str, **fields: str) -> None:
+    p = _origins_dir() / f"{token}.json"
+    if not p.exists():
+        return
+    try:
+        row = json.loads(p.read_text())
+    except (OSError, ValueError):
+        row = {}
+    row.update(fields)
+    p.write_text(json.dumps(row))
+
+
+def end_origin(token: str) -> None:
+    (_origins_dir() / f"{token}.json").unlink(missing_ok=True)
+
+
+def origin_thread() -> str:
+    """The local thread id for this running chat, if its team call has one."""
+    token = os.environ.get(ORIGIN_ENV, "")
+    if not token:
+        return ""
+    p = _origins_dir() / f"{token}.json"
+    try:
+        info = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return ""
+    if chat_id := info.get("chat"):
+        return chat_id
+    tool, session = info.get("tool", ""), info.get("session", "")
+    return chat.saved(tool, session) if tool and session else ""
 
 
 def prune_outbox(ws: dict) -> None:
@@ -387,7 +438,7 @@ def _looks_remote(to: str) -> bool:
     return person != ws["me"]["name"] and any(m.get("name") == person for m in ws.get("members", []))
 
 
-def _send_remote(sender: str, to: str, text: str, reply_to: str = "") -> str:
+def _send_remote(sender: str, to: str, text: str, reply_to: str = "", thread: str = "") -> str:
     ws = _workspace()
     if not ws or not ws.get("space"):
         return "Not sent: connect a team repo first (gyoza workspace connect REPO)."
@@ -424,7 +475,8 @@ def _send_remote(sender: str, to: str, text: str, reply_to: str = "") -> str:
             return f"Not sent: {to} sent you no message with the id {reply_to}."
         row["reply_to"] = reply_to
     (_outbox_dir() / f"{row['id']}.json").write_text(json.dumps(row, indent=1, ensure_ascii=False))
-    _append_sent(row)
+    origin = thread or origin_thread()
+    _append_sent({**row, "origin_thread": origin} if origin else row)
     try:
         from . import space
 
@@ -439,12 +491,12 @@ def _send_remote(sender: str, to: str, text: str, reply_to: str = "") -> str:
     return f"Queued for {to}. Message id: {row['id']}. It will sync when the team repo is reachable. {tail}"
 
 
-def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False, reply_to: str = "") -> str:
+def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False, reply_to: str = "", thread: str = "") -> str:
     """Delivers a message. To a local agent it also starts a run, with the access the sender gets:
     edit for the person and local agents, read only for a cloud member, who cannot choose the folder.
     An answer to a message goes to the one who asked and starts nothing."""
     if _looks_remote(to):
-        return _send_remote(sender, to, text, reply_to)
+        return _send_remote(sender, to, text, reply_to, thread)
     team = {m["name"]: m["where"] for m in members()}
     if to not in team:
         return f"No one called {to}. On the team: {', '.join(sorted(team))}."
