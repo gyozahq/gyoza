@@ -249,7 +249,7 @@ export function UsageSection() {
         <Button variant="ghost" size="sm" disabled={report.isFetching} onClick={() => report.refetch()}>{report.isFetching && <Spinner />} Refresh</Button>
       </div>
       {report.isPending && <Loading rows={4} />}
-      {report.isError && <Failed text="Could not count usage. It needs the desktop app, not a browser." retry={() => report.refetch()} />}
+      {report.isError && <Failed text="Could not count usage." retry={() => report.refetch()} />}
       {u && !u.all.calls && (
         <Empty className="border">
           <EmptyHeader>

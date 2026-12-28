@@ -8,7 +8,7 @@ Gyoza is a control plane for the coding agents people already pay for: a desktop
 - `app/ui/`: the old screens, kept only as a fallback. Don't add to them.
 - `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
   `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
-  `usage.rs` counts tokens and cost from the chat files; its list prices are at the top.
+  `usage.rs` counts tokens and cost from the chat files; its list prices are at the top. Its twin is `usage.py`: change both together.
   `threads.rs` and `images.rs` read chats the way `local.py` and `images.py` do, which the command line still uses: change both together.
 
 Read the code map in `docs/code.mdx` first, then search for the function name instead of reading whole files. Update the map when a function moves.
