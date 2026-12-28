@@ -23,10 +23,16 @@ export type AgentEntry = { at: number } & (
   | { kind: "lead"; status: "ok" | "failed"; note: string }
   | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
 )
+export type TriggerKind = "ci" | "webhook" | "daily"
+export type TriggerAction = "turn" | "ticket"
+export type Trigger = {
+  on: boolean; action?: TriggerAction; repo?: string; branch?: string; token?: string; at?: string; last?: string
+}
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
+  triggers?: Partial<Record<TriggerKind, Trigger>>
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 /** A ready-made agent: what it does and the apps it can use. */
@@ -86,6 +92,8 @@ export type SharedChat = { id: string; with?: string; title: string; by?: string
 export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
 export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
 export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
+export type PushInfo = { key: string; subscribed: boolean; https: boolean }
+export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
@@ -166,6 +174,13 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+
+/** Push calls go to the device server directly, with this paired device's key. */
+async function pushCall<T>(body: object): Promise<T> {
+  const r = await fetch("/push", { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || "" }, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error((await r.text()).trim() || `Push failed (${r.status})`)
+  return r.json() as Promise<T>
+}
 
 /** Whether a thread works in this folder as its own copy of a repo. */
 export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
@@ -251,6 +266,9 @@ export const gyoza = {
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
   agentConnectors: (name: string, connectors: string[]) => text("agent", "set", name, `--connectors=${JSON.stringify(connectors)}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
+  agentTriggers: (name: string, o: { on?: TriggerKind[]; off?: TriggerKind[]; at?: string; action?: TriggerAction }) =>
+    text("agent", "set", name, ...(o.on?.length ? [`--on=${o.on.join(",")}`] : []), ...(o.off?.length ? [`--off=${o.off.join(",")}`] : []),
+      ...(o.at ? [`--at=${o.at}`] : []), ...(o.action ? [`--action=${o.action}`] : [])),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
   accounts: () => run<Partial<Record<Tool, Account[]>>>("view", "accounts"),
@@ -292,6 +310,8 @@ export const gyoza = {
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
   deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
+  pushInfo: () => pushCall<PushInfo>({ action: "info" }),
+  savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),
   addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
   removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
@@ -452,12 +472,11 @@ export const usedText = (u: Used) =>
 
 export const desktop = "__TAURI_INTERNALS__" in window
 
-export function openShell(folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void) {
-  const id = crypto.randomUUID()
+export function openShell(id: string, folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void, kept: (on: boolean) => void) {
   const onData = new (bridge().Channel)()
   onData.onmessage = receive
   const ready = bridge().invoke("term_open", { id, folder, cols, rows, onData })
-  void ready.catch(fail)
+  void ready.then((on) => kept(on === true)).catch(fail)
   let writes = ready
   return {
     write(data: string) {

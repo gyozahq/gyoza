@@ -73,6 +73,10 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
     p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
+    p.add_argument("--on", action="append", default=[], help="start on events: ci, webhook, daily (repeatable or comma-separated)")
+    p.add_argument("--off", action="append", default=[], help="stop starting on events: ci, webhook, daily, or all")
+    p.add_argument("--at", default="", help="time of day for daily events, as HH:MM")
+    p.add_argument("--action", dest="trigger_action", choices=["turn", "ticket"], default="", help="what a trigger does: start a turn, or file a ticket")
     a = p.parse_args(argv)
     if a.action in ("pause", "resume"):
         agents.update(a.name, paused=a.action == "pause")
@@ -90,8 +94,16 @@ def agent(argv: list[str]) -> int:
                 raise SystemExit(str(e)) from e
         settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {}),
                     **({"connectors": json.loads(a.connectors)} if a.connectors else {})}
-        if settings:
-            agents.update(a.name, **settings)
+        try:
+            if settings:
+                agents.update(a.name, **settings)
+            on, off = ",".join(a.on), ",".join(a.off)
+            if on or off or a.at or a.trigger_action:
+                agents.configure(a.name, on=on, off=off, at=a.at, action=a.trigger_action)
+                if "webhook" in [k.strip().lower() for k in on.split(",")]:
+                    print(agents.hook_url(agents.load(a.name)))
+        except (ValueError, OSError) as e:
+            raise SystemExit(str(e)) from e
         return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
@@ -104,14 +116,19 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
-    from . import devices, mainchat, space
+    from . import devices, mainchat, push, space
 
     devices.keep()
+    try:
+        push.notify_new()
+    except Exception:  # a notice must never stop the due agents
+        pass
     space.due()
 
     if any(w["next"] <= time.time() for w in mainchat.wakes()):
         subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
+    agents.poll_triggers()
     names = agents.due()
     if not names:
         print("No agent is due.")

@@ -26,7 +26,7 @@ The first row names the project the new pane opens in. Pick it to choose another
 
 Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
 
-Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
+Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and it stays running when you quit and reopen the app, with its scrollback. Closing its pane ends the shell. This needs tmux installed; without tmux, a terminal ends when Gyoza quits and the pane says so.
 
 Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show the sidebar.
 
@@ -47,7 +47,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 - **Memory:** what your agents remember about you and past work, searchable and listed by kind.
 - **Learning:** what Gyoza changed and why. **Waiting for you** holds what needs your yes.
 - **Organization** and team pages: people, shared knowledge and chats.
-- **Agents, New agent, agent page:** [state, model, log, run a turn](/persistent-agents).
+- **Agents, New agent, agent page:** [state, model, triggers, log, run a turn](/persistent-agents).
 
 ## Message box
 
@@ -120,7 +120,7 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 
 - **General:** theme, text size, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
 - **Plans and connections:** plans, accounts, Grok Bot link, custom Codex providers, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. Gyoza never stores the key. **Add** puts a connector on Claude Code, Codex or both. **Check again** rereads.
-- **Devices:** phones and other computers that may use this Gyoza.
+- **Devices:** phones and other computers that may use this Gyoza, and notifications on them.
 - **Workspace:** your team and its shared repo.
 - **Copies:** the copies made for tickets and threads.
 - **Usage:** [tokens, cost and plan limits](/token-use), then weekly chats and problems.

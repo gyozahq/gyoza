@@ -177,6 +177,27 @@ def handler(known, host_ok, device: bool = False):
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
+            path = self.path.split("?")[0]
+            if path.startswith("/hook/"):
+                if not host_ok(self.headers.get("Host") or ""):
+                    return self.send(403, b"forbidden")
+                token = path[len("/hook/"):]
+                if not token or "/" in token:
+                    return self.send(403, b"forbidden")
+                try:
+                    size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                    body = self.rfile.read(size).decode("utf-8", "replace")
+                except (ValueError, OSError):
+                    return self.send(400, b"bad request")
+                from . import agents
+
+                event = (self.headers.get("X-Gyoza-Event") or self.headers.get("X-GitHub-Delivery")
+                         or self.headers.get("X-Event-Id") or "")
+                try:
+                    answer = agents.hook(token, body, event)
+                except PermissionError:
+                    return self.send(403, b"forbidden")
+                return self.send(200, json.dumps(answer).encode(), "application/json")
             key = self.headers.get("X-Gyoza-Token", "")
             pairing = device and self.path == "/pair" and key == "pair"
             if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
@@ -188,6 +209,23 @@ def handler(known, host_ok, device: bool = False):
             if pairing:
                 made = devices.pair(*args) if isinstance(args, list) and len(args) == 2 and all(isinstance(a, str) for a in args) else ""
                 return self.send(200, made.encode()) if made else self.send(403, b"forbidden")
+            if device and self.path == "/push":
+                if not isinstance(args, dict):
+                    return self.send(400, b"bad request")
+                try:
+                    if args.get("action") == "info":
+                        body = json.dumps(devices.push_info(key))
+                    elif "subscription" in args:
+                        sub = args["subscription"]
+                        if sub is not None and not isinstance(sub, dict):
+                            return self.send(400, b"bad request")
+                        devices.push_save(key, sub)
+                        body = json.dumps({"subscribed": sub is not None})
+                    else:
+                        return self.send(400, b"bad request")
+                except ValueError as e:
+                    return self.send(400, str(e).encode())
+                return self.send(200, body.encode(), "application/json")
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")

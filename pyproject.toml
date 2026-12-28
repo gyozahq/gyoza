@@ -5,7 +5,10 @@ description = "Your own agents, learning from how you use them: same-day lessons
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["knowledge-factory"]
+dependencies = [
+    "cryptography>=51.0.1",
+    "knowledge-factory",
+]
 
 [project.scripts]
 gyoza = "gyoza.cli:main"

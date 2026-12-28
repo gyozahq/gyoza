@@ -489,6 +489,7 @@ name = "gyoza"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "knowledge-factory" },
 ]
 
@@ -498,7 +499,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "knowledge-factory", url = "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz" }]
+requires-dist = [
+    { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "knowledge-factory", url = "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz" },
+]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.0" }]
