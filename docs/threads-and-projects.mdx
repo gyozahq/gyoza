@@ -77,7 +77,7 @@ In **Uncommitted**, check files or individual blocks in modified text files. **C
 
 **Open in your editor** opens the thread's folder in the editor picked in Settings › General (VS Code, Cursor, Zed, Xcode or system default). It is in the Changes panel and in `⌘K`, in the desktop app only.
 
-**Open pull request** commits anything left, pushes the branch, and opens a pull request with a message, title and body written from the thread's ask and the diff. It asks the thread's plan headlessly; without one, the GitHub CLI fills them. **Draft** opens the pull request as a draft, so you can see the written title and body before it is ready. Screenshots on the thread's ticket go in the body through a secret gist link, as described on [tickets](/tickets#screenshots).
+**Open pull request** commits anything left, pushes the branch, and opens a pull request with a message, title and body written from the thread's ask and the diff. It asks the thread's plan headlessly; without one, the GitHub CLI fills them. **Draft** opens the pull request as a draft, so you can see the written title and body before it is ready. **Add screenshots (uploaded as a secret gist)** is off by default and adds the ticket's screenshots to the body through a secret gist link, as described on [tickets](/tickets#screenshots).
 
 For a GitHub branch with a pull request, Changes uses the signed-in GitHub CLI to refresh its state, checks and comments when you reopen the panel and every minute. Send a failed check or a comment to the thread for follow-up. Web links in the panel and replies open in your browser.
 
@@ -100,7 +100,7 @@ Gyoza runs [headless sessions](https://docs.x.ai/build/cli/headless-scripting) a
 
 ## Access levels
 
-With **Ask first**, Claude Code or Codex pauses when an action needs your permission. Review the command or file change in the thread. **Allow once** covers this request. **Allow for this thread** remembers the same action with the same inputs for this session. **Deny** tells the agent to skip it. **Stop** ends the run even while it waits. Your existing tool rules can already allow or block some actions.
+With **Ask first**, Claude Code or Codex pauses when an action needs your permission. Review the command or file change in the thread. **Allow once** covers this request. **Allow for this thread** remembers the same action with the same inputs for this session. **Deny** tells the agent to skip it. **Stop** ends the run even while it waits. Your existing tool rules can already allow or block some actions. The same request also shows in **Needs you** and on paired phones, and the first answer counts. A request that comes before Claude has started its session is denied.
 
 When the agent asks a question, select an option or type your own answer and press **Send answer**. This also wakes Codex when it pauses to wait for an answer.
 
@@ -116,7 +116,7 @@ Replies appear as the agent writes them. **Steer now** sends a correction during
 ## Safety
 
 - **Own copy:** a git worktree in `~/.gyoza/worktrees/` on a `gyoza/...` branch. A new thread can start that copy from a chosen branch. Ignored files listed in `.worktreeinclude` at the repo root are copied in; other ignored files and symlinks that point outside the repo are left out. A project's copy setup command, if set, runs in the new copy; its output is shown, and a failure stops the thread.
-- **Settings → Copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Ignored packages, caches and build output, such as `.venv`, `node_modules`, `__pycache__`, `target`, `Cargo.lock`, `src-tauri/gen` and `.DS_Store`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
+- **Settings → Team and copies** lists each copy with its ticket or thread, branch, disk usage, uncommitted files and unmerged commits. Remove deletes a clean copy immediately. If work would be lost, review the files and commits, then choose **Discard and remove** or **Cancel**. If the work changed since the warning, it asks again. Ignored packages, caches and build output, such as `.venv`, `node_modules`, `__pycache__`, `target`, `Cargo.lock`, `src-tauri/gen` and `.DS_Store`, don't count as work. An active run or a copy still being set up blocks removal. The main checkout stays in place.
 - **Edit and resend** opens a new Claude or Codex thread with the conversation up to the selected message. Replace the message and send it. Editing the first message starts fresh. Later messages need a saved boundary from the agent. The original thread stays available.
 - **Restore files** also puts the Git working tree back to its state before the message, including removing files created since. Leave it off to keep the files as they are. **Rewind to here** restores only files. Commits and ignored files stay. Gyoza keeps snapshots under local Git refs and remembers their message in the app on this device. Messages without a checkpoint have no file restore option.
 - **Plan limits:** the reset time is kept in `~/.gyoza/limits.json` and shown in the model menu.

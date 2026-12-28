@@ -288,7 +288,8 @@ def claude(write, events, text, access, folder):
             if req.get("subtype") == "can_use_tool" and req.get("tool_name") == "AskUserQuestion":
                 pending[key] = data, None
                 yield question(key, data)
-            elif req.get("subtype") == "can_use_tool" and not (req.get("tool_name") == "ExitPlanMode" and access == "plan"):
+            # Before Claude names its session, a grant could not be kept to one thread, so the request is denied.
+            elif req.get("subtype") == "can_use_tool" and session and not (req.get("tool_name") == "ExitPlanMode" and access == "plan"):
                 name = req["tool_name"]
                 path = grant(session, name, data, folder)
                 if path.exists():

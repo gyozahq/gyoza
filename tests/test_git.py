@@ -446,7 +446,7 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         showing = tickets.add(str(repo), "Show the page")
         tickets.update(showing["id"], branch="review")
         assert tickets.add_pictures(showing["id"], [str(shot), str(shot)]) == [str(shot)]
-        made = git.pull_request(folder, "Add two numbers", draft=True)
+        made = git.pull_request(folder, "Add two numbers", draft=True, screens=True)
         create = calls["create"]
         assert "--draft" in create and create[create.index("--title") + 1] == "Add numbers correctly"
         body = create[create.index("--body") + 1]
@@ -457,11 +457,15 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         assert git._git(folder, "log", "-1", "--format=%s") == "Fix the sum"
         assert made["url"] == "https://example.org/7" and made["checks"][0]["state"] == "FAILURE"
         assert run("status", "--porcelain").stdout == b"" and not git._git(folder, "ls-files", "screen.png")
-        # With no model available, the GitHub CLI fills the pull request itself, then gets the screenshots.
+        # Screenshots stay off unless asked for. With no model, the GitHub CLI fills the pull request itself.
         m.setattr(chat, "available_tool", lambda *a: "")
         calls.clear()
         git.pull_request(folder)
-        assert "--fill" in calls["create"] and "--draft" not in calls["create"]
+        assert "--fill" in calls["create"] and "--draft" not in calls["create"] and "gist" not in calls and "edit" not in calls
+        # Asked for screenshots, the filled body gets them too, and the command line flag does the same.
+        calls.clear()
+        assert cli.main(["git", "pr", str(folder), "--screens"]) == 0
+        assert "--fill" in calls["create"] and "gist" in calls
         edited = calls["edit"]
         assert edited[:3] == ["gh", "pr", "edit"] and "Filled body" in edited[-1]
         assert "https://gist.githubusercontent.com/me/abc123/raw/screenshot-1.png" in edited[-1]

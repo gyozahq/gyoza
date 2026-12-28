@@ -579,6 +579,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
   const [note, setNote] = useState("")
   const [url, setUrl] = useState("")
   const [draft, setDraft] = useState(false)
+  const [screens, setScreens] = useState(false)
   const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
   const pending = data.files.some((f) => !f.committed)
   const off = busy || !!doing
@@ -613,7 +614,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
   const openPullRequest = () => act("pr", async () => {
-    setUrl((await gyoza.pullRequest(folder, draft)).url)
+    setUrl((await gyoza.pullRequest(folder, draft, screens)).url)
     await queries.invalidateQueries({ queryKey: ["pull", folder] })
     if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
   })
@@ -665,6 +666,10 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Switch size="sm" checked={draft} onCheckedChange={setDraft} aria-label="Open as draft" />
             Draft
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input type="checkbox" checked={screens} onChange={(e) => setScreens(e.target.checked)} />
+            Add screenshots (uploaded as a secret gist)
           </label>
         </div>
       )}

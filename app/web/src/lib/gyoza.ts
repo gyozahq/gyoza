@@ -485,8 +485,8 @@ export const gyoza = {
   },
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
-  pullRequest: (folder: string, draft = false) =>
-    run<{ url: string }>("git", "pr", folder, ...(draft ? ["--draft"] : [])),
+  pullRequest: (folder: string, draft = false, screens = false) =>
+    run<{ url: string }>("git", "pr", folder, ...(draft ? ["--draft"] : []), ...(screens ? ["--screens"] : [])),
   merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
   update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
   scripts: (folder: string) => run<Script[]>("scripts", folder),

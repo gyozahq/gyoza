@@ -6,10 +6,14 @@ Code, in `app/web/src/`: React, TypeScript, Tailwind and shadcn/ui. The screens 
 
 ## Sidebar
 
-- **New chat**, **Needs you**, **Pull requests**, **Knowledge**, **Memory**, **Learning**, **Search**.
+The sidebar starts with what you steer and keeps memory lower down.
+
+- **New chat**, **Needs you**, **Pull requests**, **All chats**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
-- **Organization** and its teams, then **Persistent agents**.
 - **Projects**, each with its latest chats inside.
+- **Agents**: persistent agents and personal agents.
+- **Team**: the organization and its teams.
+- **Memory**: **Knowledge**, **Memory** and **Learning**, each still its own page. **Learning** carries a count of what waits for your yes.
 - **Settings**, light or dark, updates.
 
 Keys: `⌘/` lists every shortcut, `⌘N` new chat, `⌘K` opens Search, `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
@@ -35,7 +39,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 ## Screens
 
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Needs you**, each with why.
-- **Needs you:** every thread that asks a question or waits for permission, including prompts from browser, computer use and MCP tools. It also lists a persistent agent waiting for an answer, and a ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home.
+- **Needs you:** every thread that asks a question or waits for permission, including prompts from browser, computer use and MCP tools. It also lists a persistent agent waiting for an answer, and a ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home. A permission notification on a paired phone opens its request's card at the top of this page.
 - **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
 - **Project:** four tabs.
   - **Chats:** start one on any plan, and all the project's chats.
@@ -44,7 +48,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
   - **Scheduled:** [agents](/persistent-agents) that repeat on a timer.
 - **Add a project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
 - **[Thread](/threads-and-projects):** the chat.
-- **Threads:** found with `⌘K`. The page is titled Chats, with **Mine**, **Shared** and **Archived**.
+- **All chats:** every chat across projects, with **Mine**, **Shared** and **Archived**, and filters for project and agent. Home holds only the message box and **Needs you**, so this is the one place to find an older, shared or archived chat.
 - **[Ticket](/tickets):** title, details, status, agent, model, Start, and the screenshots its runs took. Each thread the ticket has had opens from here.
 - **Knowledge:** the files in their real folders (`goals.md`, `domain/`, `skills/NAME/SKILL.md`), with full file names, filtered by who they apply to. A file lists the threads it was learned from, when Gyoza recorded them. The open file stays in the address. Markdown is shown rendered, with a switch to the raw source. A skill's `name` and `description` read as fields. **Export** saves plain files once learning is on.
 - **Memory:** what your agents remember about you and past work, searchable and listed by kind.
@@ -122,14 +126,15 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 
 ## Settings
 
-- **General:** theme, text size, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, editor (VS Code, Cursor, Zed, Xcode or system default), shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
+Settings opens on **Plans and connections**. Old links to `/settings/workspace` and `/settings/copies` open **Team and copies**.
+
 - **Plans and connections:** plans, accounts, Grok Bot link, custom Codex providers, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. The key comes from the [vault](/vault), else your login shell. **Add** puts a connector on Claude Code, Codex or both. **Check again** rereads.
+- **General:** theme, text size, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, editor (VS Code, Cursor, Zed, Xcode or system default), shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
 - **Devices:** phones and other computers that may use this Gyoza, and notifications on them.
-- **Workspace:** your team and its shared repo.
-- **Copies:** the copies made for tickets and threads.
-- **[Vault](/vault):** secrets each project's agents get as environment variables, kept in the Keychain. Not shown on a paired device.
+- **Team and copies:** your team, its shared repo and your names, then the copies made for tickets and threads on this Mac.
 - **Usage:** [tokens, cost and plan limits](/token-use), then weekly chats and problems.
 - **Privacy:** what stays on this Mac.
+- **[Vault](/vault):** secrets each project's agents get as environment variables, kept in the Keychain. Not shown on a paired device.
 
 ## While open
 

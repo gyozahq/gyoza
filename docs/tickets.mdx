@@ -53,7 +53,7 @@ A merge also stops if the copy started from commits the project's current branch
 
 Screenshots a ticket's runs take stay on the ticket and show there. That includes pictures from `gyoza look`, pictures its reviewer saves, and images a run saves in its folder. Repeated files are listed once.
 
-When a pull request opens for a ticket, its screenshots go in the pull request body. Gyoza uploads them in one secret gist with `gh gist create` and adds the image links under **Screenshots**. They are not committed to the repository. Anyone with the link can open a secret gist, so keep private pictures out of tickets. If `gh` cannot create the gist, the pull request still opens without the screenshots.
+To add a ticket's screenshots to a pull request body, turn on **Add screenshots (uploaded as a secret gist)** beside **Open pull request**. It is off by default. Gyoza uploads them in one secret gist with `gh gist create` and adds the image links under **Screenshots**. They are not committed to the repository. Anyone with the link can open a secret gist, so keep private pictures out of tickets. If `gh` cannot create the gist, the pull request still opens without the screenshots. From the command line, pass `--screens` to `gyoza git pr`.
 
 ## Take in pull requests
 

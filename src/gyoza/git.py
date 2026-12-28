@@ -804,10 +804,11 @@ def _shots_body(links: list[tuple[str, str]]) -> str:
     return "## Screenshots\n\n" + "\n\n".join(f"![Screenshot {n}]({url})" for n, (_, url) in enumerate(links, 1))
 
 
-def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
+def pull_request(folder: str, title: str = "", draft: bool = False, screens: bool = False) -> dict:
     """Push this branch and open a pull request. Anything left uncommitted is committed first, and the
     commit message, title and body are written from the thread's ask and the diff when a model is
-    available; otherwise the GitHub CLI fills them. Screenshots from the ticket go in a gist and the body."""
+    available; otherwise the GitHub CLI fills them. With `screens`, the ticket's screenshots go in a gist
+    and the body."""
     from . import chat, private
 
     f = Path(folder).expanduser()
@@ -824,7 +825,7 @@ def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
     if found := private.found(f):
         raise SystemExit("Not pushed, private details: " + "; ".join(found[:3]))
     _git(f, "push", "-u", "origin", branch)
-    shots = _shots_body(_upload_pictures(f, branch, _pr_pictures(f, branch)))
+    shots = _shots_body(_upload_pictures(f, branch, _pr_pictures(f, branch))) if screens else ""
     args = ["gh", "pr", "create", "--head", branch, *(["--draft"] if draft else [])]
     if ask:
         diff = chat.changes(str(f))["diff"]

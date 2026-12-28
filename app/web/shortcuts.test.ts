@@ -11,7 +11,7 @@ Object.defineProperty(globalThis, "localStorage", {
 })
 
 const { binding, bindings, closeOnEscape, closeTop, format, matches, problem, rebind, reset } = await import("./src/app/shortcuts.ts")
-const { filterPalette, paletteCommands } = await import("./src/app/palette.ts")
+const { filterPalette, paletteCommands, SETTINGS_TABS, settingsTab } = await import("./src/app/palette.ts")
 
 beforeEach(() => {
   store.clear()
@@ -85,7 +85,8 @@ test("the palette lists every action with its shortcut and hides Mac-only ones o
     "toggleTheme", "stopLearning", "needs", "pulls", "settings:general", "settings:devices", "settings:vault",
   ]) assert.ok(mac.some((c) => c.id === id), id)
   assert.equal(mac.find((c) => c.id === "newChat")?.shortcut, "newThread")
-  assert.equal(mac.find((c) => c.id === "settings:general")?.shortcut, "settings")
+  assert.equal(mac.find((c) => c.id === "settings:connections")?.shortcut, "settings")
+  assert.equal(mac.find((c) => c.id === "threads")?.title, "All chats")
 
   const phone = paletteCommands({ ...fullPalette, mac: false })
   assert.equal(phone.some((c) => c.macOnly), false)
@@ -93,6 +94,18 @@ test("the palette lists every action with its shortcut and hides Mac-only ones o
   for (const id of ["newChat", "newAgent", "addProject", "openPr", "watchPr", "handoff:codex", "toggleTheme", "needs", "settings:general"]) {
     assert.ok(phone.some((c) => c.id === id), id)
   }
+})
+
+test("Settings opens on plans, keeps Vault beside Privacy, and old tab links still open", () => {
+  assert.deepEqual(SETTINGS_TABS.map(([key]) => key), ["connections", "general", "devices", "team", "usage", "privacy", "vault"])
+  assert.equal(settingsTab(), "connections")
+  assert.equal(settingsTab("workspace"), "team")
+  assert.equal(settingsTab("copies"), "team")
+  assert.equal(settingsTab("usage"), "usage")
+  assert.equal(settingsTab("nowhere"), "connections")
+  const titles = paletteCommands({ mac: true }).filter((c) => c.group === "Settings").map((c) => c.title)
+  assert.deepEqual(titles.slice(0, 2), ["Plans and connections", "General"])
+  assert.ok(titles.includes("Team and copies"))
 })
 
 test("palette typing filters actions by title and keywords", () => {
