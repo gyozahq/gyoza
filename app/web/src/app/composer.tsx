@@ -24,6 +24,8 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
 import { gyoza, isCopy, type Browser, type Plan, type PlanModel, type Tool } from "@/lib/gyoza"
+import { contextPercent, contextWarning, contextWords } from "@/lib/tokens"
+import { cn } from "@/lib/utils"
 
 export type { Message }
 
@@ -65,12 +67,13 @@ function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanMod
 
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
-export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, words, children }: {
+export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", context, onSend, onReview, words, children }: {
   placeholder: string
   thread?: string // which thread this box belongs to; other pages are told apart by their address
   tool?: Tool // a thread stays with the agent it started with
   folder?: string
   chat?: string // saved chat id, for /rename
+  context?: { used: number; window: number } // the last turn's context size and the model's window
   onSend: (m: Message) => void
   onReview?: () => void
   words?: boolean // words and files only: no model or access to pick
@@ -202,6 +205,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   useEscape(active && open, () => setDismissed(true))
   useEscape(active && slash.open, slash.close)
   const [note, setNote] = useState("")
+  const percent = context ? contextPercent(context.used, context.window) : 0
+  const warning = context ? contextWarning(percent) : ""
   const fail = (text: string) => { slash.setError(""); setNote(text) }
 
   const takeSlash = async (text: string) => {
@@ -297,6 +302,15 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             </Item>
           ))}
         </Rows>
+      )}
+      {context && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground" data-context-meter="">
+          <span aria-hidden className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
+            <span className={cn("block h-full rounded-full", percent > 85 ? "bg-wait" : "bg-foreground/45")} style={{ width: `${percent}%` }} />
+          </span>
+          <span className="tabular-nums">{contextWords(context.used, context.window)}</span>
+          {warning && <span className="text-wait">{warning}</span>}
+        </div>
       )}
       <div className="relative" ref={wrap}>
       {open && (

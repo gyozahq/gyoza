@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from gyoza import chat
+from gyoza import agents, chat
 
 
 def done(code=0, out="", err=""):
     return subprocess.CompletedProcess([], code, out, err)
 
 
-def test_turning_a_connector_off_for_a_thread_drops_only_that_one(tmp_path):
+def test_turning_a_connector_off_for_a_thread_drops_only_that_one(monkeypatch, tmp_path):
     home = Path.home()
     (home / ".claude.json").write_text(json.dumps({"mcpServers": {
         "github": {"command": "gh-mcp", "env": {"TOKEN": "secret-value"}},
@@ -23,7 +23,8 @@ def test_turning_a_connector_off_for_a_thread_drops_only_that_one(tmp_path):
     }}))
     (home / ".codex").mkdir(exist_ok=True)
     (home / ".codex" / "config.toml").write_text(
-        '[mcp_servers.github]\ncommand = "gh-mcp"\n\n[mcp_servers.slack]\ncommand = "slack-mcp"\n')
+        '[mcp_servers.github]\ncommand = "gh-mcp"\nenv = { TOKEN = "codex-secret" }\n\n'
+        '[mcp_servers.slack]\ncommand = "slack-mcp"\n')
     chat.NAMES.parent.mkdir(parents=True, exist_ok=True)
     chat.NAMES.write_text(json.dumps(["claude.ai Slack", "claude.ai Gmail"]))
     folder = str(tmp_path)
@@ -44,6 +45,29 @@ def test_turning_a_connector_off_for_a_thread_drops_only_that_one(tmp_path):
     call = list(chat._codex({"type": "item.completed", "item": {
         "type": "mcp_tool_call", "id": "2", "server": "github", "tool": "search", "arguments": {}, "result": {}}}))
     assert call[0]["connector"] == "github"
+
+    # A Codex lead loads only the connectors picked for it, copied into its clean Codex home.
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "codex").write_text("""#!/bin/sh
+printf '%s\\n' "$@" > "$PWD/args"
+cp "$CODEX_HOME/config.toml" "$PWD/config.toml"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+""")
+    (bins / "codex").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bins}{os.pathsep}{os.environ['PATH']}")
+    ws = tmp_path / "agent" / "workspace"
+    ws.mkdir(parents=True)
+    assert agents._lead("codex", "system", "plan", ws, connectors=["github"]) == "ok"
+    copied = (ws / "config.toml").read_text()
+    assert "[mcp_servers.github]" in copied and 'env = { TOKEN = "codex-secret" }' in copied
+    assert "slack" not in copied
+    args = (ws / "args").read_text()
+    assert "You can use these connectors yourself: github." in json.loads(args.split("developer_instructions=")[1].splitlines()[0])
+    assert "codex-secret" not in args
+    agents._worker("codex", "work", ws)
+    assert "mcp_servers" not in (ws / "config.toml").read_text()
 
 
 

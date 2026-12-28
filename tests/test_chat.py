@@ -57,6 +57,26 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     assert done["ms"] == 1_500 and done["value_usd"] == 0.66
     assert run["in"] == 150_000 and run["out"] == 3_000 and run["ms"] == 1_500
 
+    # Usage arrives while a reply runs: a repeated message replaces its counts, and the split stays whole.
+    _claude(bins,
+            {"type": "system", "subtype": "init", "session_id": "live"},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "usage": {
+                "input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 5}}},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "usage": {
+                "input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 12}}},
+            {"type": "result", "subtype": "success", "duration_ms": 100, "modelUsage": {"claude-sonnet-4-5": {}},
+             "usage": {"input_tokens": 80, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 12}})
+    out = io.StringIO()
+    assert chat.send("claude", folder, "go", out=out, ticket=False) == 0
+    events = [json.loads(line) for line in out.getvalue().splitlines()]
+    usage = [e["tokens"] for e in events if e["t"] == "usage"]
+    assert len(usage) == 2 and usage[0]["out"] == 5 and usage[1]["out"] == 12
+    assert usage[1]["in"] == 200 and usage[1]["input"] == 80 and usage[1]["cache_write"] == 20 and usage[1]["cached"] == 100
+    assert usage[1]["context"] == 200 and usage[1]["window"] == 200_000 and usage[1]["model"] == "claude-sonnet-4-5"
+    assert usage[1]["by_model"]["claude-sonnet-4-5"]["output"] == 12
+    done = events[-1]
+    assert done["ok"] and done["tokens"]["out"] == 12 and done["tokens"]["context"] == 200
+
 
     # Example lines based on xAI's headless guide, not a recording of a live subscription.
     monkeypatch.setattr(grok, "ROOT", tmp_path / "grok")
@@ -346,6 +366,9 @@ if claude:
     assert sys.stdin.readline() == ""
 else:
     emit(method="item/completed", params={"item":{"type":"agentMessage","text":"Working now"}})
+    emit(method="thread/tokenUsage/updated", params={"threadId":"fork", "tokenUsage":{
+        "last":{"inputTokens":100,"cachedInputTokens":40,"outputTokens":5},
+        "total":{"inputTokens":100,"cachedInputTokens":40,"outputTokens":5},"modelContextWindow":200000}})
     emit(method="turn/completed", params={"turn":{"status":"completed"}})
 Path("b.txt").write_text("steered")
 '''
@@ -412,7 +435,8 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
                     expected = ["session", "question", "resolved"]
                     for _ in range(4):
                         expected += ["approval", "resolved"]
-                    expected += ["question", "resolved", "steered", "delta", "steered", "text"]
+                    expected += ["question", "resolved", "steered", "delta", "steered", "text", "usage"]
+                    assert e["tokens"]["context"] == 100 and e["tokens"]["window"] == 200_000 and e["tokens"]["out"] == 5
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"

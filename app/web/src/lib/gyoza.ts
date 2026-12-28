@@ -19,7 +19,14 @@ export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[]; connector?: string }
-export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; ms?: number }
+export type TokenCounts = { input: number; cache_write: number; cache_read: number; output: number }
+export type TokenUse = {
+  input?: number; cache_write?: number; cache_read?: number; output?: number
+  in?: number; cached?: number; out?: number
+  context?: number; hit?: number; window?: number; model?: string
+  by_model?: Record<string, Partial<TokenCounts>>
+}
+export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; tokens?: TokenUse; usd?: number; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean; handedFrom?: string; handedTo?: string }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
@@ -58,6 +65,7 @@ export type Ticket = {
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
+  runs?: { ms?: number }[]
 }
 export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
@@ -110,6 +118,7 @@ export type Workspace = {
   members: { name: string; role: string; joined: number; you: boolean; person?: string }[]
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
+export type PlanLimit = { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }
 export type Usage = {
   all: Sum
   sessions: number
@@ -122,7 +131,7 @@ export type Usage = {
   runs: Partial<Record<"new" | "resumed" | "limit" | "failed", [runs: number, tokens: number]>>
   waste: { limit: Sum; clash: Sum }
   starts: { tool: Tool; sessions: number; tokens: number; parts: [name: string, tokens: number][] }[]
-  limits: { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }[]
+  limits: PlanLimit[]
   unpriced: string[]
 }
 export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
@@ -140,7 +149,8 @@ export type Event =
   | { t: "knowledge" | "setup" | "error"; text: string }
   | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
-  | { t: "done"; ok: boolean; chat?: string; limit?: string }
+  | { t: "usage"; tokens: TokenUse }
+  | { t: "done"; ok: boolean; chat?: string; limit?: string; tokens?: TokenUse; value_usd?: number | null; model?: string }
 export type Heard = { t: "words" | "problem"; text: string } | { t: "end" }
 export type FileChange = { path: string; status: string; committed: boolean; from?: string }
 export type Commit = { id: string; title: string; author: string; time: number }
@@ -255,7 +265,7 @@ export const gyoza = {
   teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
-    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used> }>(until - 60 * 86400, until, "", "")
+    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used>; limits: PlanLimit[] }>(until - 60 * 86400, until, "", "")
   },
   copy: (folder: string, name: string, start = "") =>
     run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
@@ -500,6 +510,18 @@ export function ago(seconds: number) {
 
 export const isLive = (chat: { time: number; state?: string }) => chat.state ? chat.state === "live" : Date.now() / 1000 - chat.time < 30
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+/** A short time left until `at`, such as 2h 10m or 3d 4h. Empty once it has passed. */
+export function timeLeft(at: number, now = Date.now() / 1000) {
+  const seconds = at - now
+  if (seconds <= 0) return ""
+  const minutes = Math.ceil(seconds / 60)
+  if (minutes < 1) return "under a minute"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60), rest = minutes % 60
+  if (hours < 24) return rest ? `${hours}h ${rest}m` : `${hours}h`
+  const days = Math.floor(hours / 24), more = hours % 24
+  return more ? `${days}d ${more}h` : `${days}d`
+}
 /** A thread's first message as a name, without the tags tools add to it. */
 export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"

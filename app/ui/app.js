@@ -1412,7 +1412,7 @@ async function chat(id) {
   const one = (t, i) => {
     const cp = localStorage.getItem(`checkpoint:${id}:${t.time}:${folder}`);
     const on = liveAt(i), [work, said] = split(t, on);
-    const foot = [t.ms && dur(t.ms), t.tokens && `${kilo(t.tokens - t.out)} in · ${kilo(t.cached)} cached · ${kilo(t.out)} out`, t.usd && `${money(t.usd)} at API prices`].filter(Boolean).join(" · ");
+    const foot = [t.ms && dur(t.ms), t.tokens && t.tokens.input != null && `${kilo(t.tokens.input + t.tokens.cache_write)} in · ${kilo(t.tokens.cache_read)} cached · ${kilo(t.tokens.output)} out`, t.usd && `${money(t.usd)} at API prices`].filter(Boolean).join(" · ");
     return `<div class="msg"><div>${esc(t.request)}${thumbs(t.images)}</div>
       ${cp ? `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${esc(cp)}">Rewind to here</button>` : ""}
       ${folder && tool !== "grok" && t.request && (!i || t.through) ? '<button type="button" class="copy edit-message">Edit and resend</button>' : ""}</div>
