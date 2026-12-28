@@ -169,6 +169,59 @@ def _teams(ws: dict) -> tuple[bool, list]:
     return now != was, sorted(now)
 
 
+def _shared_scope(scope: str) -> bool:
+    from .knowledge import TEAM
+
+    return scope == "org" or (scope.startswith("team:") and bool(TEAM.fullmatch(scope[5:])))
+
+
+def shared_owners(scope: str) -> list[str]:
+    """Approvers listed for one scope in the last team repo sync."""
+    listed = _json(ROOT / "owners.json").get(scope, []) if _shared_scope(scope) else []
+    return [w for w in listed if isinstance(w, str) and w.strip()] if isinstance(listed, list) else []
+
+
+def _owners(ws: dict) -> list:
+    """Brings the approvers listed in kf.toml and the team repo to the same list on both sides,
+    keeping what either side added or removed."""
+    from . import knowledge
+
+    def pairs(rows: dict) -> set[tuple[str, str]]:
+        return {(scope, who) for scope, listed in rows.items() if _shared_scope(scope) and isinstance(listed, list)
+                for who in listed if isinstance(who, str) and who.strip()}
+
+    rows = {scope: who for scope, who in knowledge.owners().items() if _shared_scope(scope)}
+    file, here, there = ROOT / "owners.json", pairs(rows), pairs(_json(ROOT / "owners.json"))
+    old = {tuple(p) for p in ws["space"].get("owners", [])}
+    now = here & there | (here | there) - old
+    for scope in sorted({s for s, _ in now} | set(rows)):
+        want = sorted((who for s, who in now if s == scope), key=str.lower)
+        if sorted(rows.get(scope, []), key=str.lower) != want:
+            knowledge._set_row("owners", scope, want, drop=not want)
+    merged: dict[str, list[str]] = {}
+    for scope, who in sorted(now):
+        merged.setdefault(scope, []).append(who)
+    if merged != _json(file):
+        file.write_text(json.dumps(merged, indent=1, sort_keys=True))
+    return [list(p) for p in sorted(now)]
+
+
+def _promote_received(kb, take: dict[str, str], live: dict[str, str]) -> None:
+    """Makes the team's live files production here without promoting this computer's untested files."""
+    from knowledge_factory.hub import FILE
+
+    latest = kb.pull()
+    draft = {p: latest.files.get(p) for p in latest.files.keys() | live.keys()
+             if p not in take and FILE.match(p) and latest.files.get(p) != live.get(p)}
+    kb.push({**take, **{p: live.get(p) for p in draft}}, parent=latest.commit)
+    commit = kb.pull().commit
+    try:
+        kb.promote(commit)
+    finally:
+        if draft:
+            kb.push(draft, parent=commit)
+
+
 def _knowledge(ws: dict) -> dict:
     """Brings each shared level to the same live files on both sides. Whoever changed a file wins; if both did,
     the one already in the repo does. Returns what both sides now hold, to compare with next time."""
@@ -179,6 +232,7 @@ def _knowledge(ws: dict) -> dict:
     from .knowledge import _changed, _setup
 
     received, teams = _teams(ws)
+    owners = _owners(ws)
     org, store, _, me = _setup()
     base = dict(ws["space"].get("base", {}))
     for scope in ["org", *(f"team:{t}" for t in org.teams(me))]:
@@ -203,8 +257,7 @@ def _knowledge(ws: dict) -> dict:
                 (folder / p).parent.mkdir(parents=True, exist_ok=True)
                 (folder / p).write_text(mine)
         if take:
-            kb.push(take, parent=kb.pull().commit)
-            kb.promote(kb.pull().commit)
+            _promote_received(kb, take, live)
             _changed(scope)
             received = True
         base[scope] = {p: _hash(t) for p, t in ({**here, **take}).items() if t is not None}
@@ -212,7 +265,7 @@ def _knowledge(ws: dict) -> dict:
         from knowledge_factory import people
 
         people.refresh_all(org, store)
-    return {"base": base, "teams": teams}
+    return {"base": base, "teams": teams, "owners": owners}
 
 
 def sync() -> dict:

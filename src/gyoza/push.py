@@ -221,9 +221,9 @@ def needs() -> list[dict]:
         seen.add(url)
     for t in sorted(every, key=lambda x: -x.get("updated", 0)):
         note = str(t.get("note") or "")
-        if t.get("status") != "review" or t.get("from") or (t.get("project") in led and not note.startswith("Your check:")):
-            continue
         check = note.startswith("Your check:")
+        if t.get("status") != "review" or (t.get("from") and not (t.get("copy") or check)) or (t.get("project") in led and not check):
+            continue
         why = note[len("Your check:"):].strip() if check else "Finished, waiting for you to merge it or send it back"
         out.append({"key": f"ticket:{t['id']}",
                     "title": "Ticket needs your check" if check else "Ticket ready for you",
@@ -251,20 +251,46 @@ def _reports(views: list[dict], every: list[dict], now: float) -> list[dict]:
     return out
 
 
+def _delivered(targets: list[tuple[str, dict]]) -> dict[str, dict[str, str]]:
+    """Each item key and device endpoint it has already reached, from the saved state."""
+    saved = _read().get("active") or []
+    if isinstance(saved, list):  # old state: every target had it
+        return {key: {device: str(sub.get("endpoint") or "") for device, sub in targets} for key in saved}
+    return {key: {str(d): str(e) for d, e in done.items()} for key, done in saved.items() if isinstance(done, dict)}
+
+
 def notify_new() -> list[dict]:
-    """Sends each item that is newly in the needs list to every device that allowed notifications."""
+    """Sends each item that is newly in the needs list to every device that allowed notifications.
+    A failed send stays unsent, so the next call retries it; a delivered one is not sent again."""
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    with FILE.with_suffix(".scan.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return []
+        return _notify_new()
+
+
+def _notify_new() -> list[dict]:
     targets = devices.push_targets()
     if not targets:
         return []
     items = needs()
-    active = set(_read().get("active") or [])
-    fresh = [item for item in items if item["key"] not in active]
-    _change(lambda s: s.update(active=[item["key"] for item in items]))
+    delivered = _delivered(targets)
     sent = []
-    for item in fresh:
+    for item in items:
+        key = item["key"]
+        done = delivered.get(key, {})
         for device, subscription in targets:
+            endpoint = str(subscription.get("endpoint") or "")
+            if done.get(device) == endpoint:
+                continue
             status = send(subscription, item)
             if status in (404, 410):
-                devices.drop_push(device, str(subscription.get("endpoint") or ""))
-            sent.append({"device": device, "key": item["key"], "status": status})
+                devices.drop_push(device, endpoint)
+            if 200 <= status < 300 or status in (404, 410):
+                delivered.setdefault(key, {})[device] = endpoint
+            sent.append({"device": device, "key": key, "status": status})
+    keys = {item["key"] for item in items}
+    _change(lambda s: s.update(active={key: done for key, done in delivered.items() if key in keys and done}))
     return sent

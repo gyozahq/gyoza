@@ -248,12 +248,18 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     received = []
 
     class PushEndpoint(BaseHTTPRequestHandler):
+        fail = {"/flaky": 1}
+
         def log_message(self, *_):
             pass
 
         def do_POST(self):
             received.append((self.path, dict(self.headers), self.rfile.read(int(self.headers.get("Content-Length") or 0))))
-            self.send_response(201)
+            if self.fail.get(self.path):
+                self.fail[self.path] -= 1
+                self.send_response(503)
+            else:
+                self.send_response(201)
             self.end_headers()
 
     target = ThreadingHTTPServer(("127.0.0.1", 0), PushEndpoint)
@@ -328,7 +334,7 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     assert [path for path, _, _ in received] == ["/allowed", "/allowed", "/allowed"]
     assert not [path for path, _, _ in received if path == "/removed"]
 
-    def read_push(headers, body):
+    def read_push(headers, body, key=key_ua1, public=pub1, auth=auth1):
         token = headers["Authorization"].split("t=")[1].split(",")[0]
         head, claims, signature = token.split(".")
         key_part = headers["Authorization"].split("k=")[1]
@@ -340,8 +346,8 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
         salt, rest = body[:16], body[20:]
         as_pub = rest[1:1 + rest[0]]
         cipher = rest[1 + rest[0]:]
-        shared = key_ua1.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
-        ikm = HKDF(hashes.SHA256(), 32, salt=auth1, info=b"WebPush: info\x00" + pub1 + as_pub).derive(shared)
+        shared = key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+        ikm = HKDF(hashes.SHA256(), 32, salt=auth, info=b"WebPush: info\x00" + public + as_pub).derive(shared)
         cek = HKDF(hashes.SHA256(), 16, salt=salt, info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
         nonce = HKDF(hashes.SHA256(), 12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)
         return json.loads(AESGCM(cek).decrypt(nonce, cipher, b"")[:-1])
@@ -352,7 +358,26 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     assert second_msg == {"title": item2["title"], "body": item2["body"], "url": item2["url"]}
     assert read_push(received[2][1], received[2][2]) == {"title": item3["title"], "body": item3["body"], "url": item3["url"], "prompt": asked}
 
+    # A transient failure is retried for that device alone; a delivered notice is not sent twice.
+    code3 = devices.code()["url"].split("#")[1]
+    key3 = post("/pair", [code3, "Pixel"], "pair")[1]
+    key_ua3, pub3, auth3 = browser_keys()
+    assert post("/push", {"subscription": subscription(key_ua3, pub3, auth3, "flaky")}, key3) == (200, '{"subscribed": true}')
+    flaky_id = next(d for d, sub in devices.push_targets() if str(sub.get("endpoint", "")).endswith("/flaky"))
+    allowed_id = next(d for d, sub in devices.push_targets() if str(sub.get("endpoint", "")).endswith("/allowed"))
+    item4 = {"key": "thread:claude:/tmp/b.jsonl:failed", "title": "A thread failed", "body": "Fix the tests", "url": "/#/thread/claude%3A%2Ftmp%2Fb.jsonl"}
+    current[:] = [item4]
+    first_try = push.notify_new()
+    assert sorted((x["device"], x["status"]) for x in first_try) == sorted([(flaky_id, 503), (allowed_id, 201)])
+    retry = push.notify_new()
+    assert [(x["device"], x["key"], x["status"]) for x in retry] == [(flaky_id, item4["key"], 201)]
+    assert push.notify_new() == []
+    assert [path for path, _, _ in received].count("/flaky") == 2
+    assert [path for path, _, _ in received].count("/allowed") == 4
+    assert read_push(received[-1][1], received[-1][2], key_ua3, pub3, auth3) == {"title": item4["title"], "body": item4["body"], "url": item4["url"]}
+
     assert post("/push", {"subscription": None}, key1) == (200, '{"subscribed": false}')
+    assert post("/push", {"subscription": None}, key3) == (200, '{"subscribed": false}')
     assert devices.push_targets() == []
     server.shutdown()
     target.shutdown()

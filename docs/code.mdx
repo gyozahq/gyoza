@@ -27,7 +27,7 @@ The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token count
 - `tickets.py`: tickets, resuming, and the screenshots kept on each ticket.
 - `risk.py`: a change's risk tier (`tier`, `of_copy`) and the review ledger (`record`, `reverts`, `summary`). `tickets.end` tiers a finished copy, `pulls._item` tiers a pull request, and the lead and `pulls.take` record outcomes.
 - `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket. A lead loads only the connectors picked for it, on Claude Code and Codex.
-- `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
+- `lead.py`: a project lead's turn, including teammate tickets the person started here, and starting or sending back tickets at the person's word (`gyoza tickets go`).
 - `devices.py`: paired devices, the pairing code and keys, names from the browser's user agent, renaming, Tailscale lookup, the device server with HTTPS on the Tailscale address, push subscriptions, and `mac_only` for commands kept on the Mac, including agent model and settings. `_up` counts the port as running only when Gyoza's device server answers on it.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
 - `private.py`: the check for keys, vault values, home folder paths and your email before a push.
@@ -36,12 +36,13 @@ The app (`app/web/`) calls Rust. Rust does tickets, chat reading and token count
 - `team.py`: agent messages and server; a cloud agent the person links also reads their coding threads and tickets unless turned off. Keys are compared in constant time.
 - `jail.py`: locks a cloud agent's message run to its folder: `wrap` puts the command under sandbox-exec on macOS or bubblewrap on Linux, or says why it was not run; `prepare` gives Claude the vault's token and drops Codex's own sandbox. `chat.send(locked=True)` uses both.
 - `workspace.py`: members and sharing.
-- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals, export, weekly numbers, turning learning on and off, and sharing a skill or domain (saying to turn on learning first when it is off).
+- `space.py`: the shared team repo sync for members, teams, approvers, shared chats and live knowledge.
+- `knowledge.py`: levels as files and memory, who loads each file, waiting diffs, approvals (`[owners]` in `kf.toml`), export, weekly numbers, turning learning on and off, and sharing a skill or domain.
 - `run.py`: project commands.
 - `web.py`: the app in a browser; serves `app/web/dist` or a plain page with the build command when the screens are missing, allows only listed commands, caps request size (small before a device pairs), and receives per-agent webhooks at `/hook/TOKEN`. Its device server also takes a device's push subscription.
 - `devices.py`: paired phones and computers, their keys and push subscriptions, the device server, and HTTPS on the Tailscale address with the Mac's own certificate. Pairing codes use it by default; a plain HTTP code carries a `warning`.
 - `report.py`: what an unattended run did (commands, files, network, tools, cost, refusals) from its events, and the one-line summary its push notice uses. `tickets.run` keeps it on the ticket; an agent's turn logs it as a `report` row from `calls.jsonl` and `usage.jsonl`.
-- `push.py`: Web Push with VAPID keys, RFC 8291 payloads, and the needs list, including waiting permission prompts and each unattended run's report, and sends each new item once to every device that allowed notifications. A permission prompt's notice links to its card (`/needs?prompt=TOKEN`) and carries its folder, token and id for the Allow and Deny buttons.
+- `push.py`: Web Push and the needs list, including waiting permission prompts and each unattended run's report. Tracks delivery per device and retries failed sends on the next scan. A permission prompt's notice links to its card (`/needs?prompt=TOKEN`) and carries its folder, token and id for the Allow and Deny buttons.
 - `__init__.py`: empty package file.
 
 ## Rust, `app/src-tauri/src/`
