@@ -718,7 +718,7 @@ def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
     """Push this branch and open a pull request. Anything left uncommitted is committed first, and the
     commit message, title and body are written from the thread's ask and the diff when a model is
     available; otherwise the GitHub CLI fills them."""
-    from . import chat
+    from . import chat, private
 
     f = Path(folder).expanduser()
     if not shutil.which("gh"):
@@ -731,6 +731,8 @@ def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
         message = _asked(WRITE_COMMIT.format(diff=pending[:40_000]), f) or ""
         commit(f, message)
     ask = title or _ask_text(f)
+    if found := private.found(f):
+        raise SystemExit("Not pushed, private details: " + "; ".join(found[:3]))
     _git(f, "push", "-u", "origin", branch)
     args = ["gh", "pr", "create", "--head", branch, *(["--draft"] if draft else [])]
     if ask:
