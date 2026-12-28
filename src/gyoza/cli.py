@@ -86,10 +86,14 @@ def agent(argv: list[str]) -> int:
         agents.set_model(a.name, a.text)
         return 0
     if a.action in ("new", "set"):
+        folder = agents.root() / a.name
+        existed = folder.is_dir()
+        previous = (folder / "agent.json").read_text() if folder.parent == agents.root() and (folder / "agent.json").is_file() else None
+        made, hook = None, ""
         if a.action == "new":
             goal = a.goal or (agents.LEAD_GOAL if a.project else "")
             try:
-                print(f"made {agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)}")
+                made = agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)
             except ValueError as e:
                 raise SystemExit(str(e)) from e
         settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {}),
@@ -101,9 +105,21 @@ def agent(argv: list[str]) -> int:
             if on or off or a.at or a.trigger_action:
                 agents.configure(a.name, on=on, off=off, at=a.at, action=a.trigger_action)
                 if "webhook" in [k.strip().lower() for k in on.split(",")]:
-                    print(agents.hook_url(agents.load(a.name)))
+                    hook = agents.hook_url(agents.load(a.name))
         except (ValueError, OSError) as e:
+            if a.action == "new":
+                if not existed:
+                    import shutil
+                    shutil.rmtree(folder, ignore_errors=True)
+                elif previous is not None:
+                    (folder / "agent.json").write_text(previous)
+                else:
+                    (folder / "agent.json").unlink(missing_ok=True)
             raise SystemExit(str(e)) from e
+        if made is not None:
+            print(f"made {made}")
+        if hook:
+            print(hook)
         return 0
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
