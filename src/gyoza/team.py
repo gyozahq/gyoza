@@ -387,13 +387,15 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
                 out.append(f"{p['name']} ({p['path']}):")
                 for c in p["chats"]:
                     last = _last_text(c)
-                    out.append(f"- {c['title']} ({c['tool']}), last active "
+                    out.append(f"- {c['title']} ({c['tool']}, id {c['id']}), last active "
                                f"{time.strftime('%d %b %H:%M', time.localtime(c['time']))}" + (f": {last}" if last else ""))
             return "\n".join(out) or "No threads yet."
 
         @s.tool(name="read_thread", description="One thread's messages, text only (no tool calls or images). "
                 "Pass the thread id from list_threads.")
         def read_thread(thread_id: str) -> str:
+            if not any(c["id"] == thread_id for p in local.projects() for c in p["chats"]):
+                return f"No thread {thread_id}. Pass an id from list_threads."
             c = local.chat(thread_id)
             turns = c.get("turns") or []
             if not turns:
@@ -419,8 +421,8 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
             if not title.strip():
                 return "Not added: give the ticket a title."
             folder = str(Path(project).expanduser())
-            if not Path(folder).is_dir():
-                return f"Not added: no such project folder: {project}"
+            if folder not in {p["path"] for p in local.projects()}:
+                return f"Not added: {project} is not one of the person's projects."
             t = tickets.add(folder, title, body)
             return f"Added {t['id']} to {Path(t['project']).name} as to-do: {t['title']}"
 
