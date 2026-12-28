@@ -7,7 +7,7 @@ import { AddProject } from "@/app/add-project"
 import { needClass, needWords, useNeeds } from "@/app/attention"
 import { Composer, type Message } from "@/app/composer"
 import { ProjectPicker, AUTO } from "@/app/project-picker"
-import { agentState, projectPath, recent, threadPath, useAgents, useNewThread, useProjects, usePlans } from "@/app/data"
+import { agentState, isLoose, projectPath, recent, threadPath, useAgents, useNewThread, useProjects, usePlans } from "@/app/data"
 import { AgentMark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import { PlanRow } from "@/app/settings/plan-row"
@@ -106,6 +106,13 @@ export function HomePage() {
     ...failing.map((a) => <AgentLine key={a.name} agent={a} />),
   ]
 
+  // Reading the plans takes a moment, and which screen comes next depends on them.
+  if (plans.isPending) return (
+    <div data-page="" className="flex h-full items-center justify-center px-6">
+      <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Looking for your plans</p>
+    </div>
+  )
   if (plans.data && !plans.data.some((p) => p.signed_in || p.models.some((m) => m.id.includes("/")))) return (
     <div data-page="" className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
@@ -134,7 +141,7 @@ export function HomePage() {
               <ProjectPicker value={project} onPick={setProject} onAdd={() => setAdding(true)} />
             </Composer>
           )}
-          {projects.data?.length === 0 && (
+          {projects.data?.every((p) => isLoose(p.path)) && (
             <Button variant="outline" size="sm" className="self-center" onClick={() => setAdding(true)}><FolderPlusIcon /> Add a folder to start</Button>
           )}
           {projects.isError && <p className="text-sm text-destructive">Gyoza could not read your projects.</p>}

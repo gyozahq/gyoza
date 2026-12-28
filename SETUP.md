@@ -6,18 +6,34 @@ Gyoza runs from a clone and opens in the browser. The Mac app download is coming
 
 ## 1. Check what is installed
 
-You need `git`, [uv](https://docs.astral.sh/uv/) and Node 22. Note which agents exist: `claude`, `codex`, `grok`.
+You need `git`, [uv](https://docs.astral.sh/uv/) and Node 22 or newer. A new Mac has none of the last two, and may not have `git`. Install what is missing, and tell the person what you are installing:
+
+- **git:** run `xcode-select --install`. Ask the person to press **Install** in the window that opens, and tell them it takes several minutes.
+- **uv:** `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **Node**, into the home folder with no password:
+
+```bash
+mkdir -p ~/.local/node
+file=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-darwin-$(uname -m | sed s/x86_64/x64/).tar.gz")
+curl -fsSL "https://nodejs.org/dist/latest-v22.x/$file" | tar -xz --strip-components=1 -C ~/.local/node
+```
+
+Note which agents exist: `claude`, `codex`, `grok`. None is needed yet.
 
 ## 2. Start Gyoza
 
+The first run downloads packages and can take a few minutes. Say so.
+
 ```bash
+export PATH="$HOME/.local/node/bin:$HOME/.local/bin:$PATH"
 git clone https://github.com/gyozahq/gyoza && cd gyoza   # skip if already cloned
 uv sync
 npm --prefix app/web ci && npm --prefix app/web run build
-uv run gyoza web
+mkdir -p ~/.gyoza && (umask 077; nohup uv run gyoza web > ~/.gyoza/web.log 2>&1 &)
+sleep 5; cat ~/.gyoza/web.log
 ```
 
-`gyoza web` opens the screens in the browser and runs until stopped, so leave it running.
+`gyoza web` opens the screens in the browser and keeps running after you finish. Give the person the link in the log, and tell them that after a restart of the Mac they can ask you to start Gyoza again.
 
 ## 3. Connect a plan
 

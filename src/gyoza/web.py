@@ -242,8 +242,12 @@ def serve(port: int = 8790, open_browser: bool = True) -> int:
     if not screens():
         raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or run it from a copy of the gyoza repo.")
     token = secrets.token_urlsafe(24)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(
-        lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), handler(
+            lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
+    except OSError as e:
+        raise SystemExit(f"Gyoza could not use port {port} ({e.strerror}). If it is already running, use the tab it "
+                         "opened. Otherwise pick another with --port.") from None
     url = f"http://127.0.0.1:{port}/?t={token}"
     print(f"Gyoza is at {url}  (Ctrl+C to stop)", flush=True)
     if open_browser:
