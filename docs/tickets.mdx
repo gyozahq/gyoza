@@ -64,6 +64,8 @@ Choose numbers with the same base, or omit them for all open pull requests. Chec
 
 Gyoza starts one temporary copy at the remote base. At each step it picks the head with the fewest conflicting files against the joined result, breaking ties by remaining clashes and then number. An agent resolves conflicts. A fresh reviewer sees the outstanding checks and previous review notes for each linked ticket. The reviewer must report passing project checks and the real flow on the final commit. A **Must check** stops the push and appears under **Your check** on every linked ticket in the batch. A failed or incomplete review stops the push and the temporary copy is removed.
 
+When the review sends the batch back, each pull request without a ticket gets one, **Fix pull request #N**, with the review as what to fix. Its copy is on the pull request's branch, or on a new branch from it if that name is in use or the pull request comes from a fork. Run the ticket, then take the pull request again: the take includes the fix commits. They are not pushed to the pull request's branch. Another send-back updates the same ticket.
+
 The push keeps each head in the branch history and requires direct push access. Gyoza waits for GitHub to confirm each merge before marking tickets done. A clean checkout still at the original base fast-forwards. Other checkouts stay as they were.
 
 ## Private details

@@ -463,6 +463,37 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
               reviewer=lambda *a: pytest.fail("merged by hand"))
     assert tickets.all_tickets()[-1]["status"] == "done"
 
+    # A sent back take files one fix ticket for a pull request without a ticket; a second take updates it.
+    run("reset", "-q", "--hard", "origin/main")
+    run("switch", "-q", "-c", "outside/notes")
+    (repo / "NOTES").write_text("draft\n")
+    run("add", "NOTES")
+    run("commit", "-qm", "notes")
+    run("push", "-q", "origin", "HEAD:refs/pull/4/head")
+    head = run("rev-parse", "HEAD").strip()
+    rows.append(dict(number=4, title="Add notes", body="", draft=False, base=rows[0]["base"],
+                     head=dict(ref="outside/notes", sha=head, repo=dict(id=1))))
+    run("switch", "-q", "main")
+    take = json.dumps({"actions": [{"do": "take", "prs": [4]}]})
+    for notes in ("Finish the notes.", "Say what they are about."):
+        sent = json.dumps(dict(ok=False, ran="check.py", notes=notes))
+        lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: sent)
+    [fix] = [t for t in tickets.all_tickets() if t.get("pr")]
+    assert (fix["pr"], fix["review"], fix["branch"]) == (4, notes, "outside/notes") and notes in fix["note"]
+    assert git._git(fix["copy"], "rev-parse", "HEAD") == head
+    # It runs although its pull request is open, and the next take includes its commit.
+    spawned = []
+    lead.turn("app-lead", lead=lambda *a: json.dumps({"actions": [{"do": "run", "ticket": fix["id"]}]}),
+              spawn=lambda *a: spawned.append(a))
+    assert spawned, agents.log("app-lead")[-1]
+    (Path(fix["copy"]) / "NOTES").write_text("Notes on greeting.\n")
+    assert not tickets.finish(tickets.all_tickets()[-1], "Fixed.", "edit")
+    tickets.end(fix["id"], ok=True)
+    lead.turn("app-lead", lead=lambda *a: take, reviewer=lambda *a: json.dumps(
+        dict(ok=True, ran="check.py passed", flow="read NOTES")))
+    assert git._git(hub, "show", "main:NOTES") == "Notes on greeting." and merged(rows[3])
+    assert tickets.all_tickets()[-1]["status"] == "done"
+
     assert cli.main(["agent", "pause", "app-lead"]) == 0 and "app-lead" not in agents.due()
 
 

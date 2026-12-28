@@ -324,8 +324,11 @@ def _run_setup(dest: Path, command: str) -> str:
     return out
 
 
-def isolate(folder: str, name: str = "", start: str = "") -> dict:
-    """A new worktree of `folder`'s repo on its own branch, made from `start` or the current commit."""
+def isolate(folder: str, name: str = "", start: str = "", *, branch: str = "", base: str = "",
+            setup: bool = True) -> dict:
+    """A new worktree of `folder`'s repo on its own branch, made from `start` or the current commit.
+    `branch` is used instead of a new name when that loses no commits and nothing has it checked out.
+    With `setup` off, nothing is run for the new copy."""
     repo = main_repo(Path(folder).expanduser())
     if not repo:
         raise SystemExit("This folder is not a git repo, so it can't have its own copy.")
@@ -336,28 +339,41 @@ def isolate(folder: str, name: str = "", start: str = "") -> dict:
     # Copies of one repo are made one at a time: they share its branch names and git config.
     with (ROOT / f"{repo.name}.lock").open("w") as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)
+        own, kept, shared = branch, "", ""
         branch, dest = f"gyoza/{slug}", ROOT / repo.name / slug
         n = 2
         while dest.exists() or _git(repo, "branch", "--list", branch):
             branch, dest = f"gyoza/{slug}-{n}", ROOT / repo.name / f"{slug}-{n}"
             n += 1
         dest.parent.mkdir(parents=True, exist_ok=True)
-        base = start or _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
-        _git(repo, "worktree", "add", "-b", branch, str(dest), start or "HEAD")
+        base = base or start or _git(repo, "branch", "--show-current") or _git(repo, "rev-parse", "--short", "HEAD")
+        first = _git(repo, "rev-parse", f"{start or 'HEAD'}^{{commit}}")
+        if own and f"branch refs/heads/{own}" not in _git(repo, "worktree", "list", "--porcelain").splitlines():
+            kept = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{own}", check=False)
+            shared = _git(repo, "merge-base", first, kept, check=False) if kept else ""
+            if not kept or shared in (first, kept):
+                branch = own
+        had = branch == own and bool(kept)
+        if had and shared == first:  # it already holds `start`, maybe with more work
+            _git(repo, "worktree", "add", str(dest), branch)
+        else:
+            _git(repo, "worktree", "add", "-B" if had else "-b", branch, str(dest), first)
         _git(repo, "config", f"branch.{branch}.gyoza-base", base)  # git drops these with the branch
-        _git(repo, "config", f"branch.{branch}.gyoza-start", _git(dest, "rev-parse", "HEAD"))
+        _git(repo, "config", f"branch.{branch}.gyoza-start", first)
         _bring_included(repo, dest)
     setup_out = ""
     with copy_lock(dest):  # it can't be removed while it is being set up
         command = _git(repo, "config", "gyoza.setup", check=False)
         try:
-            if command:
+            if command and setup:
                 setup_out = _run_setup(dest, command)
         except SystemExit:
             _git(repo, "worktree", "remove", "--force", str(dest), check=False)
-            _git(repo, "branch", "-D", branch, check=False)
+            if not had:
+                _git(repo, "branch", "-D", branch, check=False)
             raise
-        prepare(dest)
+        if setup:
+            prepare(dest)
     return {"path": str(dest), "branch": branch, "base": base, "repo": str(repo), "setup": setup_out}
 
 

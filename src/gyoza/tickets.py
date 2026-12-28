@@ -66,13 +66,16 @@ def _code(project: str) -> str:
     return letters[:5] or "T"
 
 
-def add(project: str, title: str, body: str = "") -> dict:
+def add(project: str, title: str, body: str = "", pr: int = 0) -> dict:
+    """`pr` is the number of the pull request the ticket fixes."""
     code = _code(project)
     with _change() as d:
         n = d.setdefault("counts", {}).get(code, 0) + 1
         d["counts"][code] = n
         t = {"id": f"{code}-{n}", "title": title.strip(), "body": body.strip(), "project": str(Path(project).expanduser()),
              "status": "todo", "agent": "", "copy": "", "branch": "", "chat": "", "session": "", "note": "", "model": "", "created": time.time(), "updated": time.time()}
+        if pr:
+            t["pr"] = pr
         d["items"].append(t)
     return t
 
@@ -131,11 +134,18 @@ def begin(tid: str) -> dict:
     from . import git, pulls
 
     t = _find(_load(), tid)
-    for pr in pulls.list_open(t["project"], clashes=False):
-        if pr["ticket"] == t["id"]:
+    prs = pulls.list_open(t["project"], clashes=False)
+    for pr in prs:
+        if pr["ticket"] == t["id"] and pr["number"] != t.get("pr"):
             raise SystemExit(f"{tid} is covered by open pull request #{pr['number']}.")
     if not t["copy"] or not Path(t["copy"]).exists():
-        c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
+        if number := t.get("pr"):
+            fixed = next((p for p in prs if p["number"] == number), None)
+            if not fixed:
+                raise SystemExit(f"Pull request #{number} is not open.")
+            c = pulls.copy(t, fixed)
+        else:
+            c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
     with _change() as d:
         _find(d, tid).pop("pid", None)  # left by an earlier run; `run` sets its own

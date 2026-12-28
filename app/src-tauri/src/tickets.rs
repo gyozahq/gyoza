@@ -200,6 +200,10 @@ impl Tickets {
         let t = self.load()?.find(id)?.clone();
         let mut fields = Fields { status: Some("doing".into()), note: Some(String::new()), ..Fields::default() };
         if t.copy.is_empty() || !Path::new(&t.copy).exists() {
+            // Only the command line can make a copy on a pull request's branch.
+            if !t.other("pr").is_null() {
+                return Err(format!("This ticket fixes a pull request. Start it with `gyoza tickets go {}`.", t.id));
+            }
             let name: String = format!("{} {}", t.id, t.title).chars().take(40).collect();
             let made = isolate(&t.project, &name)?;
             fields.copy = Some(made.path);
