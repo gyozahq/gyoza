@@ -223,7 +223,9 @@ def add_project(where: str) -> Path:
     return folder
 
 
-REPOS = ["https://github.com/gyozahq/gyoza", "https://github.com/gyozahq/knowledge-factory"]
+# The knowledge factory archive is the one pyproject.toml pins; change both together.
+REPOS = ["git+https://github.com/gyozahq/gyoza",
+         "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz"]
 
 
 def update_steps() -> list[tuple[list[str], str | None]]:
@@ -241,14 +243,14 @@ def update_steps() -> list[tuple[list[str], str | None]]:
         repo = Path(info["url"].removeprefix("file://"))
         steps: list[tuple[list[str], str | None]] = [(["git", "pull", "--ff-only"], str(repo))]
         if uv and (repo / "uv.lock").exists():
-            return steps + [([uv, "sync", "--upgrade-package", "knowledge-factory"], str(repo))]
-        return steps + [([sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(repo), f"git+{REPOS[1]}"], None)]
+            return steps + [([uv, "sync"], str(repo))]
+        return steps + [([sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(repo), REPOS[1]], None)]
     if uv:
         tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True).stdout.strip()
         if tools and Path(sys.prefix).resolve().parent == Path(tools).resolve():
-            return [([uv, "tool", "install", "--force", "--reinstall", "--refresh", f"git+{REPOS[0]}"], None)]
-        return [([uv, "pip", "install", "--python", sys.executable, "--upgrade", "--refresh", *(f"git+{r}" for r in REPOS)], None)]
-    return [([sys.executable, "-m", "pip", "install", "--upgrade", *(f"git+{r}" for r in REPOS)], None)]
+            return [([uv, "tool", "install", "--force", "--reinstall", "--refresh", REPOS[0]], None)]
+        return [([uv, "pip", "install", "--python", sys.executable, "--upgrade", "--refresh", *REPOS], None)]
+    return [([sys.executable, "-m", "pip", "install", "--upgrade", *REPOS], None)]
 
 
 def update(dry: bool) -> int:
@@ -775,6 +777,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(git.branches(argv[2])))
         return 0
+    if argv[:2] == ["git", "save"] and len(argv) == 4:
+        from . import git
+
+        print(json.dumps(git.write_file(argv[2], argv[3], sys.stdin.read())))
+        return 0
     if argv[:1] == ["git"] and len(argv) >= 3:
         from . import git
 
@@ -790,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
               "checkpoint": lambda: git.checkpoint(argv[2]),
               "rewind": lambda: git.rewind(argv[2], argv[3])}.get(argv[1])
         if not do:
-            print("gyoza git copy|setup|branches|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
+            print("gyoza git copy|setup|branches|save|undo|commit|credit|pr|merge|update|checkpoint|rewind <folder> ...", file=sys.stderr)
             return 2
         print(json.dumps(do()))
         return 0

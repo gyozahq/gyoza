@@ -498,7 +498,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "knowledge-factory", git = "https://github.com/gyozahq/knowledge-factory" }]
+requires-dist = [{ name = "knowledge-factory", url = "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.0" }]
@@ -746,7 +746,7 @@ wheels = [
 [[package]]
 name = "knowledge-factory"
 version = "0.1.0"
-source = { git = "https://github.com/gyozahq/knowledge-factory#d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c" }
+source = { url = "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz" }
 dependencies = [
     { name = "deepagents" },
     { name = "langchain" },
@@ -756,6 +756,21 @@ dependencies = [
     { name = "mcp" },
     { name = "meteorjson" },
 ]
+sdist = { hash = "sha256:1c6889df1a9a9bbf3840d8db7b29e98f5f4fa29977ed33c3a94ebd9cec921bb3" }
+
+[package.metadata]
+requires-dist = [
+    { name = "deepagents", specifier = ">=0.7.44" },
+    { name = "langchain", specifier = ">=1.5" },
+    { name = "langchain-anthropic", marker = "extra == 'anthropic'", specifier = ">=1.8.0" },
+    { name = "langchain-core", specifier = ">=1.5" },
+    { name = "langchain-ollama", marker = "extra == 'ollama'", specifier = ">=1.2.0" },
+    { name = "langmem", specifier = ">=0.0.30" },
+    { name = "langsmith", specifier = ">=0.16.12" },
+    { name = "mcp", specifier = ">=2.3" },
+    { name = "meteorjson", specifier = ">=3.13.0" },
+]
+provides-extras = ["ollama", "anthropic"]
 
 [[package]]
 name = "langchain"

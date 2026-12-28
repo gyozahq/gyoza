@@ -285,7 +285,7 @@ export function AppSidebar() {
         }>
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
-          {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
+          {projects.data?.every((p) => isLoose(p.path)) && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
           {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
         </Group>
       </SidebarContent>
