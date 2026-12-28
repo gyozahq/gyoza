@@ -47,6 +47,20 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
   )
 }
 
+/** One saved permission request by its token, answered as Needs you answers it. A notification opens it here. */
+export function PromptCard({ token }: { token: string }) {
+  const pending = useQuery({ queryKey: ["prompts"], queryFn: gyoza.pendingPrompts, retry: false, refetchInterval: 4_000 })
+  const [answered, setAnswered] = useState(false)
+  const prompt = pending.data?.find(p => p.token === token)
+  if (!pending.data && !pending.error) return null
+  if (answered || !prompt) return <p className="text-sm text-muted-foreground">{answered ? "Answered." : "This request has ended."}</p>
+  return <Request prompt={prompt} reply={async message => {
+    await gyoza.answer(prompt.folder, { ...message, token, id: prompt.id })
+    setAnswered(true)
+    await pending.refetch()
+  }} />
+}
+
 export function TicketPrompts({ folder, thread }: { folder: string; thread?: string }) {
   const pending = useQuery({ queryKey: ["prompts", folder], queryFn: () => gyoza.prompts(folder), refetchInterval: 2000, enabled: !!folder })
   const shown = new Set(useThreadState(thread ?? "").prompts.map(p => p.id))

@@ -288,7 +288,8 @@ def claude(write, events, text, access, folder):
             if req.get("subtype") == "can_use_tool" and req.get("tool_name") == "AskUserQuestion":
                 pending[key] = data, None
                 yield question(key, data)
-            elif req.get("subtype") == "can_use_tool" and not (req.get("tool_name") == "ExitPlanMode" and access == "plan"):
+            # Before Claude names its session, a grant could not be kept to one thread, so the request is denied.
+            elif req.get("subtype") == "can_use_tool" and session and not (req.get("tool_name") == "ExitPlanMode" and access == "plan"):
                 name = req["tool_name"]
                 path = grant(session, name, data, folder)
                 if path.exists():
@@ -321,6 +322,8 @@ def codex(write, events, text, options, resume, fork, pictures):
     session = ""
     usage = {}
     totals = None
+    last_prompt = 0
+    window = 0
     changes = {}
     turn_id = ""
     waiting = []
@@ -427,13 +430,30 @@ def codex(write, events, text, options, resume, fork, pictures):
             snake = lambda s: re.sub(r"[A-Z]", lambda m: "_" + m[0].lower(), s)
             yield {"type": method.replace("/", "."), "item": {**{snake(k): v for k, v in item.items()}, "type": snake(item["type"])}}
         elif method == "thread/tokenUsage/updated":
-            total = params["tokenUsage"].get("total")
+            tw = params["tokenUsage"]
+            total = tw.get("total")
             if total and total == totals:
                 continue
             totals = total
-            u = params["tokenUsage"]["last"]
-            for field, key in (("input_tokens", "inputTokens"), ("cached_input_tokens", "cachedInputTokens"), ("output_tokens", "outputTokens")):
+            u = tw["last"]
+            for field, key in (("input_tokens", "inputTokens"), ("cached_input_tokens", "cachedInputTokens"),
+                               ("cache_write_input_tokens", "cacheWriteInputTokens"), ("output_tokens", "outputTokens")):
                 usage[field] = usage.get(field, 0) + u.get(key, 0)
+            last_prompt = int(u.get("inputTokens", 0) or 0)
+            if given := int(tw.get("modelContextWindow") or tw.get("model_context_window") or params.get("modelContextWindow") or 0):
+                window = given
+            prompt = usage.get("input_tokens", 0)
+            cached = usage.get("cached_input_tokens", 0)
+            write = usage.get("cache_write_input_tokens", 0)
+            output = usage.get("output_tokens", 0)
+            fresh = max(0, prompt - cached - write)
+            model = options.get("model", "")
+            from .local import hit_of, window_of
+            yield {"t": "usage", "tokens": {
+                "in": prompt, "input": fresh, "cache_write": write, "cached": cached, "cache_read": cached,
+                "out": output, "output": output, "context": last_prompt,
+                "hit": hit_of(cached, prompt), "window": window or window_of(model), "model": model, "by_model": {},
+            }}
         elif method == "hook/completed":
             yield {"method": method, **params}
         elif method == "turn/completed":
@@ -441,7 +461,8 @@ def codex(write, events, text, options, resume, fork, pictures):
                 yield {"t": "error", "text": "Run ended before steering was confirmed: " + words}
             turn = params["turn"]
             if turn["status"] == "completed":
-                yield {"type": "turn.completed", "usage": usage}
+                yield {"type": "turn.completed", "usage": usage, "context": last_prompt, "window": window,
+                       "model": options.get("model", "")}
             else:
                 yield {"type": "turn.failed", "error": turn.get("error") or turn["status"]}
             return

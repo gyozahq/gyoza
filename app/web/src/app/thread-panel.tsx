@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
+import { ago, desktop, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 const useChanges = (folder: string, busy: boolean) =>
@@ -245,6 +245,11 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
         {onWide && (
           <Button size="icon-xs" variant="ghost" aria-label={wide ? "Close full width" : "Open full width"} onClick={() => onWide(!wide)}>
             {wide ? <Minimize2Icon /> : <Maximize2Icon />}
+          </Button>
+        )}
+        {desktop && (
+          <Button size="sm" variant="ghost" onClick={() => { setProblem(""); gyoza.openFolder(folder).catch((e) => setProblem(sentence(e))) }}>
+            <SquareArrowOutUpRightIcon /> Open in your editor
           </Button>
         )}
         </div>
@@ -574,6 +579,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
   const [note, setNote] = useState("")
   const [url, setUrl] = useState("")
   const [draft, setDraft] = useState(false)
+  const [screens, setScreens] = useState(false)
   const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
   const pending = data.files.some((f) => !f.committed)
   const off = busy || !!doing
@@ -608,7 +614,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
   const openPullRequest = () => act("pr", async () => {
-    setUrl((await gyoza.pullRequest(folder, draft)).url)
+    setUrl((await gyoza.pullRequest(folder, draft, screens)).url)
     await queries.invalidateQueries({ queryKey: ["pull", folder] })
     if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
   })
@@ -660,6 +666,10 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Switch size="sm" checked={draft} onCheckedChange={setDraft} aria-label="Open as draft" />
             Draft
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input type="checkbox" checked={screens} onChange={(e) => setScreens(e.target.checked)} />
+            Add screenshots (uploaded as a secret gist)
           </label>
         </div>
       )}

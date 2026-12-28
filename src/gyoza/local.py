@@ -621,10 +621,87 @@ def _secs(stamp) -> float:
         return 0.0
 
 
+def window_of(model: str, given: int = 0) -> int:
+    """The model's context window in tokens, or 0 when it is not known."""
+    if given:
+        return int(given)
+    m = (model or "").lower().replace("_", "-")
+    if not m or m in ("opus", "sonnet", "haiku", "fable"):
+        return 0
+    if "gpt-5" in m or m.endswith("codex") or "-codex" in m:
+        return 272_000  # Codex CLI's default window for GPT-5 and Codex models
+    if "gpt-4.1" in m:
+        return 1_047_576
+    if "gpt-4o" in m or "gpt-4-turbo" in m:
+        return 128_000
+    if re.search(r"(^|-)o[134](-|$)", m):
+        return 200_000
+    if "claude" in m or any(x in m for x in ("opus", "sonnet", "haiku", "fable", "mythos")):
+        # 4.6 and later, and the 5.x line, keep 1M tokens. Earlier Claude models keep 200k.
+        return 1_000_000 if re.search(r"(?:opus|sonnet|haiku|fable|mythos)-(?:4-[6-9]|[5-9])", m) else 200_000
+    return 0
+
+
+def _n(u: dict, key: str) -> int:
+    return int(u.get(key, 0) or 0)
+
+
+def _blank() -> dict:
+    return {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+
+
+def _usage() -> dict:
+    return {**_blank(), "context": 0, "hit": 0, "window": 0, "model": "", "by_model": {}}
+
+
+def hit_of(read: int, total: int) -> int:
+    """Cache hit percent: cache reads over every input token of the turn."""
+    return (100 * read + total // 2) // total if total else 0
+
+
+def claude_call(u: dict) -> dict:
+    """Fresh input, cache write, cache read and output of one Claude API call."""
+    return {"input": _n(u, "input_tokens"), "cache_write": _n(u, "cache_creation_input_tokens"),
+            "cache_read": _n(u, "cache_read_input_tokens"), "output": _n(u, "output_tokens")}
+
+
+def codex_call(u: dict) -> dict:
+    """The same split for Codex, whose input_tokens already include cached and cache-write tokens."""
+    cached, write, total = _n(u, "cached_input_tokens"), _n(u, "cache_write_input_tokens"), _n(u, "input_tokens")
+    return {"input": max(0, total - cached - write), "cache_write": write, "cache_read": cached, "output": _n(u, "output_tokens")}
+
+
+def _shift(dst: dict, src: dict, sign: int) -> None:
+    for k in ("input", "cache_write", "cache_read", "output"):
+        dst[k] += sign * src[k]
+
+
+def apply_call(tokens: dict, call: dict, model: str, context: int, window: int = 0) -> None:
+    """Adds one API call to the turn and keeps that call's context size as the turn's context."""
+    _shift(tokens, call, 1)
+    if model:
+        slot = tokens["by_model"].setdefault(model, _blank())
+        _shift(slot, call, 1)
+        tokens["model"] = model
+    tokens["context"] = context
+    if window:
+        tokens["window"] = window
+
+
+def drop_call(tokens: dict, call: dict, model: str) -> None:
+    """Takes back a streaming chunk's usage so a later chunk of the same message can replace it."""
+    _shift(tokens, call, -1)
+    slot = tokens["by_model"].get(model)
+    if slot:
+        _shift(slot, call, -1)
+        if not any(slot.values()):
+            del tokens["by_model"][model]
+
+
 def _turn(time, request, cwd="", pics=()) -> dict:
     """`pics` are images inside the message itself, used when it does not list them as attached files."""
     request, listed = images.attached(request)
-    return {"time": time, "end": time, "request": request, "images": listed or list(pics), "cwd": cwd, "steps": [], "tokens": 0, "cached": 0, "out": 0}
+    return {"time": time, "end": time, "request": request, "images": listed or list(pics), "cwd": cwd, "steps": [], "tokens": _usage()}
 
 
 def _add_images(step: dict, t: dict, result, stamp, shown: set) -> None:
@@ -638,6 +715,11 @@ def _finish(out: list[dict]) -> list[dict]:
     for t in out:
         a, b = _secs(t["time"]), _secs(t.pop("end"))
         t["ms"] = int((b - a) * 1000) if a and b > a else 0
+        u = t["tokens"]
+        total = u["input"] + u["cache_write"] + u["cache_read"]
+        u["hit"] = hit_of(u["cache_read"], total)
+        if not u["window"]:
+            u["window"] = window_of(u["model"])
         last = next((s for s in reversed(t["steps"]) if s["t"] == "text"), None)
         if last and (pics := images.written(last["text"], t["cwd"], a, b)):
             last["images"] = pics
@@ -681,7 +763,7 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
     hooked: set[str] = set()  # lines from session-start hooks not yet checked against a reply
     shown: set = set()
     previous = ""
-    counted: dict = {}  # by message id
+    counted: dict = {}  # last usage and model of each message id
     for line in path.open(errors="replace"):
         try:
             d = json.loads(line)
@@ -703,7 +785,7 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
                 out.append(_turn(stamp, text, d.get("cwd", ""), pics))
                 if previous:
                     out[-1]["through"] = previous
-                shown = images.known(out[-1]["images"])
+                shown, counted = images.known(out[-1]["images"]), {}
                 continue
             for b in content if isinstance(content, list) else []:
                 k = calls.get(b.get("tool_use_id")) if isinstance(b, dict) and b.get("type") == "tool_result" else None
@@ -744,14 +826,14 @@ def _claude_turns(path: Path, sidechain: bool = False) -> list[dict]:
                     calls[b.get("id")] = k
                     t["steps"].append(k)
             if u := msg.get("usage"):
-                n = lambda k: int(u.get(k, 0) or 0)  # noqa: E731
-                now = (n("input_tokens") + n("cache_creation_input_tokens") + n("output_tokens"), n("cache_read_input_tokens"), n("output_tokens"))
-                # Each block of a reply is its own line with the same counts, so a call is counted once.
-                before = counted.get(msg.get("id"), (0, 0, 0))
-                if msg.get("id"):
-                    counted[msg["id"]] = now
-                for key, a, b in zip(("tokens", "cached", "out"), now, before):
-                    t[key] += a - b
+                call = claude_call(u)
+                if any(call.values()):
+                    model, mid = str(msg.get("model") or ""), str(msg.get("id") or "")
+                    if mid and mid in counted:
+                        drop_call(t["tokens"], *counted[mid])
+                    apply_call(t["tokens"], call, model, call["input"] + call["cache_write"] + call["cache_read"])
+                    if mid:
+                        counted[mid] = (call, model)
     return _finish(out)
 
 
@@ -764,7 +846,7 @@ def _codex_turns(path: Path) -> list[dict]:
     out: list[dict] = []
     calls: dict[str, list] = {}
     shown: set = set()
-    cwd = ""
+    cwd, model = "", ""
     previous = ""
     lines = _codex_history(path) + path.read_text(errors="replace").split("\n")
     items = any('"item_completed"' in line for line in lines)
@@ -780,6 +862,10 @@ def _codex_turns(path: Path) -> list[dict]:
             previous = p.get("turn_id") or ""
         if d.get("type") == "session_meta":
             cwd = p.get("cwd", "")
+            model = p.get("model") or model
+            continue
+        if d.get("type") == "turn_context":
+            model = p.get("model") or model
             continue
         if d.get("type") == "response_item" and kind == "message" and p.get("role") in ("user", "assistant"):
             text = "\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict))
@@ -804,11 +890,10 @@ def _codex_turns(path: Path) -> list[dict]:
         elif d.get("type") == "event_msg" and kind == "token_count":
             info = p.get("info") or {}
             u, total = info.get("last_token_usage"), info.get("total_token_usage")
-            if u and (total is None or total != last):  # else the same count reported again
-                last, cached, made = total, int(u.get("cached_input_tokens", 0)), int(u.get("output_tokens", 0))
-                t["tokens"] += int(u.get("input_tokens", 0)) - cached + made
-                t["cached"] += cached
-                t["out"] += made
+            call = codex_call(u or {})
+            if u and any(call.values()) and (total is None or total != last):  # else the same count reported again
+                apply_call(t["tokens"], call, model, _n(u, "input_tokens"), _n(info, "model_context_window"))
+                last = total
         elif items and d.get("type") == "event_msg" and kind == "item_completed":
             it = p.get("item") or {}
             k, had = it.get("type"), len(steps)

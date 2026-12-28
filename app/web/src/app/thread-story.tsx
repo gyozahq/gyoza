@@ -13,11 +13,101 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Trace } from "@/components/ui/trace"
 import type { Hit } from "@/lib/find"
-import { gyoza, type Tool } from "@/lib/gyoza"
+import { gyoza, type TokenCounts, type TokenUse, type Tool } from "@/lib/gyoza"
 import { chapters, describe, edited, leadOf, split, took, type Chapter } from "@/lib/steps"
 import { cn } from "@/lib/utils"
 
 const FOLD = 700 // letters of an older answer shown before the rest folds away
+const count = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n)
+
+type Use = TokenCounts & { context: number; hit: number; window: number; model: string; by_model: Record<string, TokenCounts> }
+
+/** Reads the token split from a saved turn or a live done event. */
+function usageOf(t?: TokenUse): Use | undefined {
+  if (!t) return undefined
+  const read = t.cache_read ?? t.cached ?? 0
+  const write = t.cache_write ?? 0
+  const input = t.input ?? Math.max(0, (t.in ?? 0) - read - write)
+  const output = t.output ?? t.out ?? 0
+  const total = input + write + read
+  const context = t.context ?? 0
+  if (!total && !output && !context) return undefined
+  const by_model = Object.fromEntries(Object.entries(t.by_model ?? {}).map(([name, m]) => [name, {
+    input: m.input ?? 0, cache_write: m.cache_write ?? 0, cache_read: m.cache_read ?? 0, output: m.output ?? 0,
+  }]))
+  return {
+    input, cache_write: write, cache_read: read, output, context,
+    hit: t.hit ?? (total ? Math.round((100 * read) / total) : 0),
+    window: t.window ?? 0, model: t.model ?? "", by_model,
+  }
+}
+
+const ctxLabel = (u: Use) => {
+  if (!u.context) return ""
+  if (!u.window) return `${count(u.context)} ctx`
+  const pct = Math.round((100 * u.context) / u.window)
+  return pct ? `${pct}% ctx` : `${count(u.context)} ctx`
+}
+
+const Metric = ({ k, v }: { k: string; v: string }) => (
+  <div className="flex justify-between gap-3 py-0.5"><span className="min-w-0 truncate">{k}</span><span className="shrink-0 text-right text-foreground">{v}</span></div>
+)
+
+/** The token line under a reply, opened for the context meter, split and totals by model. */
+function UsageLine({ tokens, usd, running }: { tokens?: TokenUse; usd?: number; running?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const u = usageOf(tokens)
+  if (!u) return null
+  const total = u.input + u.cache_write + u.cache_read
+  if (running) {
+    const seen = total + u.output
+    return seen > 0 ? <div className="mt-3 text-xs text-muted-foreground tabular-nums">{count(seen)} tokens so far</div> : null
+  }
+  const pct = u.window ? Math.min(100, Math.round((100 * u.context) / u.window)) : 0
+  const line = [ctxLabel(u), total > 0 && `${u.hit}% cache`, `${count(u.output)} out`].filter(Boolean).join(" · ")
+  const models = Object.entries(u.by_model)
+  return (
+    <div className="mt-3 text-xs text-muted-foreground">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex items-center gap-1.5 rounded-lg py-1 text-left transition-colors hover:text-foreground">
+        {line} <ChevronRightIcon className={cn("size-3 transition-transform duration-200", open && "rotate-90")} />
+      </button>
+      {open && (
+        <div className="mt-1 flex w-full max-w-sm flex-col rounded-xl border bg-card p-3">
+          {u.context > 0 && (
+            <>
+              <p className="mb-1 font-medium text-foreground">Context window</p>
+              <Metric k="This turn" v={u.window ? `${count(u.context)} / ${count(u.window)}` : count(u.context)} />
+              {u.window > 0 && (
+                <>
+                  <div className="my-1.5 h-1 overflow-hidden rounded-full bg-border">
+                    <div className="h-full rounded-full bg-foreground/50" style={{ width: `${u.context ? Math.max(pct, 1) : 0}%` }} />
+                  </div>
+                  <Metric k="Full" v={`${pct}%`} />
+                </>
+              )}
+            </>
+          )}
+          <p className="mt-2 mb-1 font-medium text-foreground">Tokens</p>
+          <Metric k="Cached" v={count(u.cache_read)} />
+          <Metric k="Cache write" v={count(u.cache_write)} />
+          <Metric k="Fresh input" v={count(u.input)} />
+          <Metric k="Output" v={count(u.output)} />
+          <Metric k="Cache hit" v={`${u.hit}%`} />
+          {models.length > 0 && (
+            <>
+              <p className="mt-2 mb-1 font-medium text-foreground">By model</p>
+              {models.map(([name, m]) => (
+                <Metric key={name} k={name} v={`${count(m.cache_read)} cached · ${count(m.input)} fresh · ${count(m.output)} out`} />
+              ))}
+            </>
+          )}
+          {usd ? <p className="mt-2">${usd.toFixed(2)} at API prices, covered by your plan</p> : null}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function ChapterRow({ chapter, running, step, onOpen }: { chapter: Chapter; running?: boolean; step?: number; onOpen: (step: number) => void }) {
   const [open, setOpen] = useState(false)
@@ -63,7 +153,13 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
   const now = tools.at(-1)
 
   // A plain answer stays plain text. Only work gets a card.
-  if (!tools.length && !running) return reply ? <div data-step={work.length} className="px-1"><Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed">{reply}</Streamdown>{children}</div> : null
+  if (!tools.length && !running) return reply ? (
+    <div data-step={work.length} className="px-1">
+      <Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed">{reply}</Streamdown>
+      {children}
+      <UsageLine tokens={turn.tokens} usd={turn.usd} running={running} />
+    </div>
+  ) : null
 
   const open = (path: string) => {
     const at = work.findLastIndex((s) => s.t === "tool" && s.input.file_path === path && describe(s).kind === "edit")
@@ -100,6 +196,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
           </div>
         )}
         {children}
+        <UsageLine tokens={turn.tokens} usd={turn.usd} running={running} />
       </section>
       {parts.length > 0 && (
         <div>

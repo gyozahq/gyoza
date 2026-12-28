@@ -102,6 +102,12 @@ def look(url: str, picture: str, script: str = "", size: str = "desktop", wait: 
                 value = got["result"].get("value")
                 page.read(1)
             Path(picture).write_bytes(base64.b64decode(page.ask("Page.captureScreenshot", format="png")["data"]))
+            from . import tickets
+
+            try:
+                tickets.picture_taken(os.getcwd(), str(Path(picture).resolve()))
+            except (OSError, SystemExit):
+                pass
             return {"result": value, "errors": page.errors, "picture": str(Path(picture).resolve())}
         finally:
             page.process.terminate()

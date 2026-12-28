@@ -191,31 +191,90 @@ def daytime(dry: bool) -> str:
     return f"cron: {line}"
 
 
-def open_file(folder: str, path: str, line: str | None = None) -> int:
+EDITORS = {"vscode": "VS Code", "cursor": "Cursor", "zed": "Zed", "xcode": "Xcode", "default": "System default"}
+EDITOR_FILE = Path.home() / ".gyoza" / "editor"
+
+
+def editor_choice() -> str:
+    """The editor picked in Settings, or the system default."""
+    try:
+        choice = EDITOR_FILE.read_text().strip()
+    except OSError:
+        choice = ""
+    return choice if choice in EDITORS else "default"
+
+
+def set_editor(choice: str) -> str:
+    """Saves the editor picked in Settings."""
+    if choice not in EDITORS:
+        raise SystemExit("Editor is one of: " + ", ".join(EDITORS) + ".")
+    EDITOR_FILE.parent.mkdir(parents=True, exist_ok=True)
+    EDITOR_FILE.write_text(choice)
+    return choice
+
+
+def _open_command(choice: str, target: Path, line: str | None) -> list[str]:
+    """The command that opens a file or folder in the chosen editor."""
     import shlex
     import shutil
+
+    configured = os.environ.get("GYOZA_EDITOR")
+    if configured:
+        cmd = shlex.split(configured)
+        if not cmd:
+            raise SystemExit("No editor found. Set GYOZA_EDITOR.")
+        if line and Path(cmd[0]).name in ("cursor", "code"):
+            cmd += ["-g", f"{target}:{line}"]
+        elif line and Path(cmd[0]).name not in ("open", "xdg-open"):
+            cmd.append(f"+{line}")
+        return [*cmd, str(target)]
+    if choice == "default":
+        opener = shutil.which("open") if sys.platform == "darwin" else (shutil.which("xdg-open") or "")
+        if not opener:
+            raise SystemExit("No editor found. Set GYOZA_EDITOR.")
+        return [opener, str(target)]
+    cli, app, label = {
+        "vscode": ("code", "Visual Studio Code", "VS Code"),
+        "cursor": ("cursor", "Cursor", "Cursor"),
+        "zed": ("zed", "Zed", "Zed"),
+        "xcode": ("xed", "Xcode", "Xcode"),
+    }[choice]
+    if choice == "xcode" and target.is_dir():
+        opener = shutil.which("open") if sys.platform == "darwin" else ""
+        if opener:
+            return [opener, "-a", app, str(target)]
+    if exe := shutil.which(cli):
+        if line:
+            if choice in ("vscode", "cursor"):
+                return [exe, "-g", f"{target}:{line}"]
+            if choice == "zed":
+                return [exe, f"{target}:{line}"]
+            if choice == "xcode":
+                return [exe, "--line", str(line), str(target)]
+        return [exe, str(target)]
+    opener = shutil.which("open") if sys.platform == "darwin" else ""
+    if opener:
+        return [opener, "-a", app, str(target)]
+    raise SystemExit(f"{label} is not installed. Choose another editor in Settings, or set GYOZA_EDITOR.")
+
+
+def open_file(folder: str, path: str | None = None, line: str | None = None) -> int:
+    """Opens a file at a line, or the folder itself, in the editor from Settings."""
     import subprocess
 
     root = Path(folder).expanduser().resolve()
-    target = (root / path).resolve()
-    if not root.is_dir() or not target.is_relative_to(root):
-        raise SystemExit("file is outside the folder")
-    if not target.is_file():
-        raise SystemExit(f"no such file: {path}")
-    if line is not None and not (line.isascii() and line.isdecimal() and int(line) > 0):
+    if not root.is_dir():
+        raise SystemExit("file is outside the folder" if path else f"no such folder: {folder}")
+    target = root
+    if path:
+        target = (root / path).resolve()
+        if not target.is_relative_to(root):
+            raise SystemExit("file is outside the folder")
+        if not target.is_file():
+            raise SystemExit(f"no such file: {path}")
+    if line is not None and (not path or not (line.isascii() and line.isdecimal() and int(line) > 0)):
         raise SystemExit("line must be a positive integer")
-
-    configured = os.environ.get("GYOZA_EDITOR")
-    fallback = "open" if sys.platform == "darwin" else (shutil.which("xdg-open") or "")
-    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or fallback]
-    if not cmd or not cmd[0]:
-        raise SystemExit("No editor found. Set GYOZA_EDITOR.")
-    if line and Path(cmd[0]).name in ("cursor", "code"):
-        cmd += ["-g", f"{target}:{line}"]
-    else:
-        if line and configured and Path(cmd[0]).name not in ("open", "xdg-open"):
-            cmd.append(f"+{line}")
-        cmd.append(str(target))
+    cmd = _open_command(editor_choice(), target, line)
     try:
         return subprocess.run(cmd).returncode
     except OSError as e:
@@ -358,9 +417,15 @@ def main(argv: list[str] | None = None) -> int:
         from . import ci
         return ci.main(argv[1:])
     if argv[:1] == ["open"]:
-        if len(argv) not in (3, 4):
-            raise SystemExit("usage: gyoza open <folder> <path> [line]")
+        if len(argv) not in (2, 3, 4):
+            raise SystemExit("usage: gyoza open <folder> [path] [line]")
         return open_file(*argv[1:])
+    if argv[:2] == ["view", "editor"]:
+        print(json.dumps({"editor": editor_choice()}))
+        return 0
+    if argv[:1] == ["editor"] and len(argv) == 2:
+        print(json.dumps({"editor": set_editor(argv[1])}))
+        return 0
     if argv[:1] == ["web"]:
         from . import web
 
@@ -867,8 +932,8 @@ def main(argv: list[str] | None = None) -> int:
               "undo": lambda: git.undo(argv[2], argv[3]),
               "commit": lambda: git.commit(argv[2], " ".join(argv[3:])),
               "credit": lambda: {"on": git.credit(argv[2], argv[3] if len(argv) > 3 else "")},
-              "pr": lambda: git.pull_request(argv[2], " ".join(a for a in argv[3:] if a != "--draft"),
-                                             draft="--draft" in argv[3:]),
+              "pr": lambda: git.pull_request(argv[2], " ".join(a for a in argv[3:] if a not in ("--draft", "--screens")),
+                                             draft="--draft" in argv[3:], screens="--screens" in argv[3:]),
               "merge": lambda: _merged(git.merge_back(argv[2], manual=True), argv[2]),
               "update": lambda: git.update(argv[2]),
               "checkpoint": lambda: git.checkpoint(argv[2]),
