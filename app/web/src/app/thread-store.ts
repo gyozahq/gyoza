@@ -154,7 +154,7 @@ async function turn(e: Entry, message: Message) {
     turns: [...e.state.turns, { time: new Date(from).toISOString(), request: text, cwd: folder, steps: [], files }],
   })
   try {
-    if (!e.state.session && message.own && !e.state.lead && !isCopy(folder)) {
+    if (!e.state.session && message.own && folder && !e.state.lead && !isCopy(folder)) {
       try {
         const copy = await gyoza.copy(folder, text.slice(0, 40), message.from)
         folder = copy.path
@@ -173,7 +173,7 @@ async function turn(e: Entry, message: Message) {
       if (ticket?.status === "done") ticket = undefined
       if (ticket) await gyoza.setTicket(ticket.id, { status: "doing", agent: tool, note: "" }).catch(problem)
     }
-    const snapshot = e.state.lead ? { id: "" } : await gyoza.checkpoint(folder).catch(() => ({ id: "" }))
+    const snapshot = e.state.lead || !folder ? { id: "" } : await gyoza.checkpoint(folder).catch(() => ({ id: "" }))
     if (snapshot.id) set(e, { marks: [...e.state.marks, { at: from, text, id: snapshot.id, folder }] })
 
     const resume = e.state.session
@@ -181,7 +181,7 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, off: message.off ?? [] }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, main: !e.state.lead && !isCopy(folder), off: message.off ?? [] }, (event) => {
         if (event.t === "question" || event.t === "approval") set(e, { prompts: [...e.state.prompts, event] })
         else if (event.t === "resolved") set(e, { prompts: e.state.prompts.filter(p => p.id !== event.id) })
         else if (event.t === "steered") note("You: " + event.text)

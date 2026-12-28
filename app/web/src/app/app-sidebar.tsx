@@ -1,32 +1,31 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpenIcon, BrainIcon, ChevronRightIcon, FolderIcon, HouseIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SproutIcon, SunIcon } from "lucide-react"
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
-import { DragLink } from "@/app/dock"
 import { AddProject } from "@/app/add-project"
-import { needClass, needOf, needWords, useNeeds, type Need } from "@/app/attention"
-import { projectPath, recent, threadPath, useProjects } from "@/app/data"
-import { countWaiting, useNotNow, useWaiting } from "@/app/knowledge/data"
-import { Mark, ToolLogo } from "@/app/marks"
+import { needClass, needOf, needWords } from "@/app/attention"
+import { agentState, isLoose, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
+import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/data"
+import { NewTeam, usePlaces } from "@/app/knowledge/levels"
+import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
 import { format, useChord, useShortcut } from "@/app/shortcuts"
-import { inOrder, ThreadMenu } from "@/app/thread-list"
+import { cloudLabel } from "@/app/settings/cloud"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Kbd } from "@/components/ui/kbd"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu,
-  SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
+  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { Spinner } from "@/components/ui/spinner"
-import { ago, chatTitle, gyoza, isLive, type Chat, type Project } from "@/lib/gyoza"
+import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "Home", HouseIcon], ["/knowledge", "Knowledge", BookOpenIcon], ["/memory", "Memory", BrainIcon], ["/learning", "Learning", SproutIcon]] as const
+const PAGES = [["/", "New chat"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -34,13 +33,12 @@ function toggleTheme() {
 }
 
 /** A sidebar group that folds, and stays folded after a restart. */
-function Group({ name, to, action, children }: { name: string; to?: string; action?: React.ReactNode; children: React.ReactNode }) {
+function Group({ name, to, action, folded, children }: { name: string; to?: string; folded?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
   const key = `folded:${name}`
-  const [open, setOpen] = useState(() => !localStorage.getItem(key))
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (folded ? "1" : "0")) !== "1")
   const here = useLocation().pathname === to
   const fold = (next: boolean) => {
-    if (next) localStorage.removeItem(key)
-    else localStorage.setItem(key, "1")
+    localStorage.setItem(key, next ? "0" : "1")
     setOpen(next)
   }
   return (
@@ -81,49 +79,138 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
   )
 }
 
-/** A project and, unfolded, its threads: the ones that need you, pinned ones, then the newest. */
-function ProjectItem({ project, at, openChat, chats, needs }: {
-  project: Project; at: string; openChat: string; chats: Chat[]; needs: Record<string, Need>
-}) {
-  const here = at === `/project/${project.path}`
-  const inside = project.chats.some((c) => c.id === openChat)
-  const [picked, setPicked] = useState(() => localStorage.getItem(`open:${project.path}`))
-  const wants = project.chats.some((c) => needs[c.id] === "waiting" || needs[c.id] === "failed")
-  const open = picked ? picked === "1" : here || inside || wants
-  const fold = () => { localStorage.setItem(`open:${project.path}`, open ? "0" : "1"); setPicked(open ? "0" : "1") }
-  const all = inOrder(project.chats)
-  const first = all.filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed" || c.pinned || c.id === openChat)
-  const listed = [...first, ...all.filter((c) => !first.includes(c)).slice(0, Math.max(0, 5 - first.length))]
+/** A project that opens to its latest chats, each with the logo of the agent in it. */
+function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: Project; at: string; chats: Chat[]; first: boolean; hidden: boolean; onHide: () => void }) {
+  const key = `open:${project.path}`
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1")
+  const toggle = () => {
+    localStorage.setItem(key, open ? "0" : "1")
+    setOpen(!open)
+  }
+  const own = project.chats.filter((c) => !c.archived && !isCopy(c.cwd))
+  const needs = own.map((c) => needOf(c, ""))
+  const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={here} className="pr-8" render={<Link to={projectPath(project.path)} />}>
-        <FolderIcon className="text-muted-foreground" />
-        <span>{project.name}</span>
+      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-14" render={<Link to={projectPath(project.path)} />}>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate">{project.name}</span>
+          <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
+            {need ? needWords(need) : own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${ago(project.time)}` : "No chats yet"}
+          </span>
+        </span>
       </SidebarMenuButton>
-      {!!all.length && (
-        <SidebarMenuAction onClick={fold} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} threads in ${project.name}`}>
-          <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} />
-        </SidebarMenuAction>
+      {!!own.length && (
+        <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} chats in ${project.name}`}
+          className="absolute top-3.5 right-2 rounded p-1 text-muted-foreground hover:text-sidebar-foreground">
+          <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} />
+        </button>
       )}
-      {open && !!listed.length && (
-        <SidebarMenuSub className="mr-0 pr-0">
-          {listed.map((c) => {
-            const need = needOf(c, openChat)
-            return (
-              <SidebarMenuSubItem key={c.id} className="group/thread flex items-center">
-                <SidebarMenuSubButton className="min-w-0 flex-1" isActive={c.id === openChat} render={<DragLink to={threadPath(c)} />}>
-                  {isLive(c) ? <Spinner /> : <ToolLogo tool={c.tool} />}
-                  <span className="truncate">{chatTitle(c.title)}</span>
-                  <span className={cn("ml-auto shrink-0 text-xs", need ? needClass(need) : "text-muted-foreground")}>{need ? needWords(need) : ago(c.time)}</span>
-                </SidebarMenuSubButton>
-                <ThreadMenu chat={c} trigger={<button type="button" className="shrink-0 px-1 text-muted-foreground opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100" aria-label="Thread actions">⋯</button>} />
-              </SidebarMenuSubItem>
-            )
-          })}
+      {open && !!own.length && (
+        <SidebarMenuSub className="mx-0 border-0 px-0">
+          {recent([{ ...project, chats: own }]).slice(0, 5).map((c) => (
+            <SidebarMenuSubItem key={c.id}>
+              <SidebarMenuSubButton isActive={at === `/thread/${c.id}`} render={<Link to={threadPath(c)} />}>
+                <span className="shrink-0"><ToolLogo tool={c.tool} /></span>
+                <span>{chatTitle(c.title)}</span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ))}
         </SidebarMenuSub>
       )}
+      <button type="button" onClick={onHide} aria-label={`${hidden ? "Keep" : "Hide"} ${project.name} in the sidebar`} title={hidden ? "Keep in the sidebar" : "Hide from the sidebar"}
+        className="absolute top-3.5 right-8 rounded p-1 text-muted-foreground opacity-0 group-hover/menu-item:opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100">
+        {hidden ? <EyeIcon className="size-3.5" /> : <EyeOffIcon className="size-3.5" />}
+      </button>
       <Panes project={project.path} chats={chats} />
     </SidebarMenuItem>
+  )
+}
+
+const FEW = 5
+
+/** The projects used last, then the rest and the hidden ones behind one button. */
+function Projects({ projects, at, chats }: { projects: Project[]; at: string; chats: Chat[] }) {
+  const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem("projects:hidden") ?? "[]"))
+  const [all, setAll] = useState(false)
+  const flip = (path: string) => {
+    const next = hidden.includes(path) ? hidden.filter((p) => p !== path) : [...hidden, path]
+    localStorage.setItem("projects:hidden", JSON.stringify(next))
+    setHidden(next)
+  }
+  const few = projects.filter((p) => !hidden.includes(p.path)).slice(0, FEW)
+  const shown = all ? projects : projects.filter((p) => few.includes(p) || at === `/project/${p.path}`)
+  return (
+    <>
+      {shown.map((p) => <ProjectItem key={p.path} first={p === few[0]} project={p} at={at} chats={chats} hidden={hidden.includes(p.path)} onHide={() => flip(p.path)} />)}
+      {projects.length > few.length && (
+        <Button variant="ghost" size="xs" className="self-start text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${projects.length}`}</Button>
+      )}
+    </>
+  )
+}
+
+/** The organization and the person's teams in it. */
+function Organization({ at }: { at: string }) {
+  const workspace = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, staleTime: 60_000 })
+  const places = usePlaces().data
+  const [naming, setNaming] = useState(false)
+  return (
+    <Group name="Organization" action={places?.person && (
+      <SidebarGroupAction className="top-2.5" onClick={() => setNaming(true)} aria-label="New team"><PlusIcon /></SidebarGroupAction>
+    )}>
+      <SidebarMenuItem>
+        <SidebarMenuButton isActive={at === "/team/org"} render={<Link to="/team/org" />}>
+          <span>{workspace.data?.name ?? "Organization"}</span>
+        </SidebarMenuButton>
+        {!!places?.teams.length && (
+          <SidebarMenuSub>
+            {places.teams.map((t) => (
+              <SidebarMenuSubItem key={t}>
+                <SidebarMenuSubButton isActive={at === `/team/${t}`} render={<Link to={`/team/${t}`} />}><UsersIcon /> <span>{teamName(t)}</span></SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            ))}
+          </SidebarMenuSub>
+        )}
+      </SidebarMenuItem>
+      <NewTeam open={naming} onOpenChange={setNaming} />
+    </Group>
+  )
+}
+
+/** The agents that keep at a job on a schedule. A project's lead is shown with its project instead. */
+function Agents({ at }: { at: string }) {
+  const agents = useAgents().data?.filter((a) => !a.project)
+  const cloud = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false }).data?.filter((m) => m.where === "cloud") ?? []
+  if (!agents) return null
+  return (
+    <Group name="Persistent agents" to="/agents">
+      {!agents.length && !cloud.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
+      {agents.map((a) => {
+        const { text, tone } = agentState(a)
+        return (
+          <SidebarMenuItem key={a.name}>
+            <SidebarMenuButton isActive={at === `/agent/${a.name}`} className="h-auto gap-3 py-2" render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />}>
+              <AgentMark name={a.name} busy={tone === "busy"} off={a.paused || tone === "wait"} className="h-auto! w-14!" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{a.name}</span>
+                <span className={cn("truncate text-xs text-muted-foreground", tone === "wait" && "text-wait")}>{text}</span>
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
+      })}
+      {cloud.map((m) => (
+        <SidebarMenuItem key={m.name}>
+          <SidebarMenuButton isActive={at === `/personal/${m.name}`} className="h-auto py-2" render={<Link to={`/personal/${m.name}`} />}>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{cloudLabel(m.name)}</span>
+              <span className="truncate text-xs text-muted-foreground">{m.wakes ? "Personal agent" : m.seen ? "Reads messages when it checks" : "Not connected yet"}</span>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </Group>
   )
 }
 
@@ -156,9 +243,7 @@ export function AppSidebar() {
   useShortcut("ask", () => navigate("/"))
   const waiting = countWaiting(useWaiting().data, useNotNow())
 
-  const needs = useNeeds()
   const chats = recent(projects.data)
-  const openChat = at.startsWith("/thread/") ? at.slice("/thread/".length) : ""
 
   return (
     <Sidebar>
@@ -171,29 +256,31 @@ export function AppSidebar() {
       <SidebarContent className="gap-0 scrollbar-thin">
         <SidebarGroup className="py-1">
           <SidebarMenu>
-            {PAGES.map(([to, name, Icon]) => (
+            {PAGES.map(([to, name]) => (
               <SidebarMenuItem key={to}>
                 <SidebarMenuButton isActive={at === to} render={<Link to={to} />}>
-                  <Icon /> {name}
+                  {name}
                 </SidebarMenuButton>
                 {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
             <SidebarMenuItem>
               <SidebarMenuButton onClick={() => setSearching(true)}>
-                <SearchIcon /> Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>
+                Search <Kbd className="ml-auto bg-transparent">{format(searchKeys)}</Kbd>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
 
-        <Group name="Projects" to="/threads" action={
+        <Organization at={at} />
+        <Agents at={at} />
+        <Group name="Projects" action={
           <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
         }>
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
           {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
-          {projects.data?.map((p) => <ProjectItem key={p.path} project={p} at={at} openChat={openChat} chats={chats} needs={needs} />)}
+          {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
         </Group>
       </SidebarContent>
       <SidebarFooter>

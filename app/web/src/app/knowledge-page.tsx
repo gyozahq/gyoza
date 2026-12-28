@@ -8,12 +8,13 @@ import { Find } from "@/app/knowledge/filter"
 import { levelOf, LEVELS, Levels, NewTeam, type LevelId } from "@/app/knowledge/levels"
 import { Loaded, Nothing } from "@/app/knowledge/parts"
 import { Tree } from "@/app/knowledge/tree"
-import { LearningOff } from "@/app/learning-setup"
+import { LearningOff, useLearningOn } from "@/app/learning-setup"
 import { Page } from "@/app/page"
 import { Button } from "@/components/ui/button"
 
 /** How your agents do things: goals, domains and skills. */
 export function KnowledgePage() {
+  const on = useLearningOn().data?.on !== false
   const levels = useLevels()
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState("")
@@ -32,7 +33,7 @@ export function KnowledgePage() {
   return (
     <Page wide title="Knowledge" about="How your agents do things: your goals, what they know about each domain, and the skills they follow." action={<Export />}>
       <LearningOff />
-      <Loaded view={levels} what="your knowledge">
+      {on && <Loaded view={levels} what="your knowledge">
         {all.length ? (
           <>
             <Levels value={where} onChange={setWhere} counts={(id) => all.filter((f) => levelOf(f.scope) === id).length} />
@@ -56,7 +57,7 @@ export function KnowledgePage() {
             <NewTeam open={naming} onOpenChange={setNaming} />
           </>
         ) : <Nothing title="No knowledge yet" about="Chat as usual, and what your agents learn shows up here." />}
-      </Loaded>
+      </Loaded>}
     </Page>
   )
 }

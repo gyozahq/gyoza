@@ -321,7 +321,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
         const owner = agents.data?.find((a) => a.name === agent)?.project || owners[n]
         const label = paneName(p, chats)
         const alone = all.length === 1 && !!id
-        const top = <Top id={p.id} folder={several || alone ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
+        const top = <Top id={p.id} folder={several && !alone && !id ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
           empty={p.kind === "empty"} cut={(side) => cut(side, p.id)} close={() => close(p.id)}
           toggle={() => { select(p.id); fill(!filled); focus(p.id) }} />
         return (
@@ -377,7 +377,7 @@ function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
     { name: "Close", Icon: XIcon, chord: keys.paneClose, run: close },
   ]
   return (
-    <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm">
+    <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm max-md:pl-12">
       <div ref={drag.setNodeRef} {...drag.listeners} onDoubleClick={toggle}
         className={cn("flex h-full min-w-0 flex-1 cursor-grab items-center gap-2 pl-2 select-none", !active && "text-muted-foreground")}>
         {title && <span className="truncate font-medium" title={title}>{title}</span>}

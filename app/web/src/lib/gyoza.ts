@@ -10,7 +10,7 @@ const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
@@ -26,10 +26,12 @@ export type AgentEntry = { at: number } & (
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
-  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
+  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
-export type PlanModel = { id: string; name: string; efforts?: string[] }
+/** A ready-made agent: what it does and the apps it can use. */
+export type Template = { id: string; name: string; about: string; jobs: string[]; apps: string; path: string }
+export type PlanModel = { id: string; name: string; older?: boolean; efforts?: string[] }
 export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type Account = { name: string; who: string; state: "ready" | "limited" | "signed out"; resets: number; current: boolean }
@@ -41,6 +43,7 @@ export type Ticket = {
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
   history?: TicketThread[]
   who?: string // the person it is given to
+  picture?: string // the app doing what the ticket asked, saved by its last review
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
@@ -79,15 +82,16 @@ export type Waiting = {
 }
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
-export type SharedChat = { id: string; tool: Tool; title: string; by?: string; at: number }
-export type Member = { name: string; where: string; seen?: number; unread?: number }
+export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
+export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean }
+export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
+export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
-  name: string; local_only: boolean; me: { name: string }
+  name: string; me: { name: string }
+  space: string; synced: number // the team's repo, empty while on this computer only
   members: { name: string; role: string; joined: number; you: boolean }[]
-  invites: { code: string; created: number }[]
-  sharing: Record<"chats" | "skills" | "knowledge", string>
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
 export type Usage = {
@@ -172,11 +176,14 @@ export const gyoza = {
     channel.onmessage = (p) => on(Number(p))
     return bridge().invoke("engine_open", { onEvent: channel }) as Promise<void>
   },
-  learningState: () => run<{ on: boolean }>("view", "learning"),
-  turnOnLearning: async (email: string, key: string, endpoint: string) =>
+  learningState: () => run<{ on: boolean; local: boolean }>("view", "learning"),
+  /** With no key, what Gyoza learns stays on this Mac. */
+  turnOnLearning: async (email = "", key = "", endpoint = "") =>
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
+  /** The project a first message is about, or an empty path. */
+  pickProject: (message: string) => run<{ path: string }>("view", "pick-project", message).then((r) => r.path),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
   allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
   addProject: (where: string) => run<{ path: string }>("project", "add", where),
@@ -184,10 +191,15 @@ export const gyoza = {
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string, since = 0) => bridge().invoke("threads_read", { id, since }) as Promise<Thread>,
   markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
-  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
+  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),
+  sharedChat: (id: string) => run<Partial<SharedChat> & { text?: string }>("share", "read", id),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
+  /** Sets who sees a chat: `org`, `team:<name>`, or `off` for only you. */
+  shareChat: (id: string, to: string, title: string) => run<unknown>("share", "chat", id, to, title),
+  /** Everyone in a team, and which teams each is in. */
+  teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
     return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
@@ -211,15 +223,17 @@ export const gyoza = {
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
-  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string }) =>
+  templates: () => run<Template[]>("view", "templates"),
+  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string }) =>
     text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
-      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`),
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : [])),
   agentTurn: (name: string) => text("agent", "turn", name),
   // "--" keeps a message that starts with a dash from being read as an option.
   agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
   agentModel: (name: string, model: string) => text("agent", "model", name, model),
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
+  agentConnectors: (name: string, connectors: string[]) => text("agent", "set", name, `--connectors=${JSON.stringify(connectors)}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
@@ -249,8 +263,18 @@ export const gyoza = {
   exportKnowledge: () => run<{ path: string }>("export"),
   reveal: (path: string) => text("export", "--reveal", path),
   team: () => run<Member[]>("team"),
+  teamMessages: () => run<TeamMessage[]>("team", "messages"),
+  teamRead: () => run<unknown>("team", "read"),
+  /** Sends a message, and returns what became of it in words. */
+  teamSend: (to: string, message: string) => text("team", "send", to, message),
+  /** How a message starts a cloud agent: the address and key of its webhook. Empty takes them away. */
+  teamWake: (name: string, url: string, key: string) => bridge().invoke("gyoza", { args: ["team", "wake", name], input: JSON.stringify({ url, key }) }),
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
+  devices: () => run<DeviceList>("devices"),
+  allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
+  deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
+  removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
   connectors: () => run<Connector[]>("view", "connectors"),
   addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
   removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
@@ -342,13 +366,13 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
-      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
     return stream("chat", o.run, args, on)
   },

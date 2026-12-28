@@ -413,3 +413,22 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"
+
+
+def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_path, monkeypatch):
+    from gyoza import local, mainchat
+
+    session = "11111111-2222-3333-4444-555555555555"
+    file = tmp_path / f"{session}.jsonl"
+    file.write_text("Set wake-1: first at 2026-01-01 09:00")
+    monkeypatch.setattr(mainchat, "WAKES", tmp_path / "wakes.json")
+    monkeypatch.setattr(local, "chats", lambda days: [{"id": f"claude:{file}", "cwd": "/work"}])
+    sent = []
+    monkeypatch.setattr(chat, "send", lambda tool, folder, text, resume, **kw: sent.append((tool, folder, text, resume)))
+    mainchat._save([{"id": "wake-1", "folder": "/work", "message": "run the tests", "next": 1000, "every": 1440, "chat": ""},
+                    {"id": "wake-2", "folder": "/other", "message": "later", "next": 9e9, "every": 0, "chat": ""}])
+    now = 1000 + 3 * 86400 + 5  # the Mac slept through three of them
+    mainchat.wake(now)
+    mainchat.wake(now)
+    assert sent == [("claude", "/work", "run the tests", session)]
+    assert next(w["next"] for w in mainchat.wakes() if w["id"] == "wake-1") == 1000 + 4 * 86400

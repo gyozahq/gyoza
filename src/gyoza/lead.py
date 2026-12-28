@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import agents, chat, git, private, recurring, shared, tickets
+from . import agents, chat, git, look, private, recurring, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 REVIEWS = 2  # reviews at once, only for tickets that changed different files
@@ -39,7 +39,7 @@ Actions:
 - {"do": "extend", "ticket": "ID", "body": "..."}: add to an open ticket's text.
 - {"do": "delete", "ticket": "ID"}: remove a ticket, only when the person's new message asks for it.
 - {"do": "file", "title": "...", "body": "..."}: a new ticket for a real problem you can see in what follows.
-  The body says what is wrong, where, and how to prove it fixed.
+  The body says what is wrong and where, and ends with "Done when:" and what a person can then do.
 Tickets that change the same files clash when merged, and a clash costs a second run. From each ticket's text
 and the files its copy has changed, judge what it will touch. Do not start a ticket likely to touch the same
 files as one that is running, stopped with work, waiting for review, or one you are starting this turn. Merge
@@ -53,14 +53,18 @@ Reply with JSON only: {"note": "one line on where things stand", "actions": [...
 REVIEW = """Review ticket {id} in this folder before it is merged. Do not change or commit any file.
 Read the diff against {base} (git diff {base}...HEAD). Run the project's tests, and run the real flow the
 ticket describes. Fail it for a bug, a missing part of the ticket or a failing test: things its agent can fix.
-A check you cannot run here (no network, no browser, no terminal, a file you may not read) is not a reason to fail it.
+If the ticket changes a web page, set "screen" to true, start the app from this folder on a free local port with
+made-up data, and use the look_at_page tool to do what the ticket's "Done when" line promises, or else its text, the
+way a person would. Fail it if that does not work. Give the picture that shows it working as "picture".
+A check you cannot run here (no network, no terminal, a file you may not read) is not a reason to fail it.
 Run everything else, and list that check with the steps to do it. {kinds}
 
 {ticket}
 
 {made}
 
-End with JSON only: {{"ok": true or false, {flow}"ran": "each command you ran and what it showed", "notes": "what to fix",
+End with JSON only: {{"ok": true or false, {flow}"screen": true or false, "picture": "path or empty",
+"ran": "each command you ran and what it showed", "notes": "what to fix",
 "person": ["each must check; else empty"], "later": ["each try later check; else empty"]}}"""
 RECHECK = """Ticket {id} passed its review in this folder. The base branch has moved since and is now merged in.
 Do not change or commit any file. Run the project's tests again, and the real flow where the new base changes
@@ -72,8 +76,8 @@ End with JSON only: {{"ok": true or false, "ran": "each command you ran and what
 "person": ["each must check; else empty"], "later": ["each try later check; else empty"]}}"""
 KINDS = """Put each one in the right list:
 "person" (must check): the project's tests, or the main thing the ticket promises, could not be run. This holds the merge.
-"later" (try later): an extra, such as a second tool, another account, a microphone or how a screen looks. You can't
-open a page in a browser here, so check a screen's code and build and leave its look for later. This does not hold the merge."""
+"later" (try later): an extra, such as a second tool, another account, a microphone or how the screen of an app
+that is not a web page looks: check its code and build. This does not hold the merge."""
 HELD = "Your check: "  # starts the note of a ticket that waits for the person
 PLANNED = "Planned: "  # in a plan the person has not started
 NEXT = "Next: "  # started by the person, waiting for a free slot; the rest of the note goes to its agent
@@ -217,6 +221,12 @@ def verdict(said: str, copy: str, tid: str = "", extras: list[str] | None = None
         return "failed", f"The reviewer gave no verdict.\n\n{said[-1500:]}", ""
     ran, notes = str(got.get("ran") or "").strip(), str(got.get("notes", "")).strip()
     person = _checks(got, "person")
+    picture = str(got.get("picture") or "")
+    if picture and Path(picture).parent == look.PICTURES and Path(picture).is_file():
+        if tid:
+            tickets.update(tid, picture=picture)
+    elif got.get("screen") is True and got["ok"] is True and not person:
+        person = ["Open the page and try it. The review has no picture of it working."]
     extras = [] if extras is None else extras
     extras += [x for x in _checks(got, "later") if x not in extras]
     checks = "Not merged. Check these yourself, then merge:\n" + "\n".join(f"- {x}" for x in person) if person else ""
