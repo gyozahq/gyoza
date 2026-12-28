@@ -20,7 +20,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from . import accounts, templates, tickets
+from . import accounts, templates, tickets, vault
 from .chat import NAMES, _keep_limit, _own, available_tool, limit_event, limits
 from .tickets import model_for
 
@@ -256,7 +256,7 @@ def log(name: str, limit: int | None = None) -> list[dict]:
 def _write(name: str, row: dict) -> None:
     with _log_lock(name):
         with (root() / name / "log.jsonl").open("a") as f:
-            f.write(json.dumps({"at": time.time(), **row}) + "\n")
+            f.write(json.dumps(vault.redact({"at": time.time(), **row})) + "\n")
 
 
 def seen(row: dict) -> str:
@@ -333,8 +333,9 @@ def _record(cwd: Path, step: str, tool: str, model: str, usage: dict) -> None:
 
 
 def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subprocess.CompletedProcess:
-    """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`."""
-    env = {**{k: v for k, v in accounts.use(os.environ).items() if not _own(k) and k != drop}, **env}
+    """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`.
+    It gets the vault's values for all projects."""
+    env = {**{k: v for k, v in accounts.use(os.environ).items() if not _own(k) and k != drop}, **vault.env(), **env}
     return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout,
                           stdin=subprocess.DEVNULL, check=False)
 

@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import workspace
+from . import vault, workspace
 
 ROOT = Path.home() / ".gyoza" / "space"
 EVERY = 120  # seconds between syncs while the app is open
@@ -124,7 +124,7 @@ def _chats(ws: dict) -> None:
         name = f"{me['id']}-{_hash(c['id'])}.json"
         keep.add(name)
         text = local.markdown(c["id"])["markdown"] if local._file(c["id"]) else _json(folder / name).get("text", "")
-        row = {"title": c.get("title", ""), "by": me["name"], "with": c.get("with", "org"), "at": c["at"], "text": text}
+        row = {"title": c.get("title", ""), "by": me["name"], "with": c.get("with", "org"), "at": c["at"], "text": vault.redact(text)}
         if row != _json(folder / name):
             (folder / name).write_text(json.dumps(row, indent=1, ensure_ascii=False))
     for f in folder.glob(f"{me['id']}-*.json"):

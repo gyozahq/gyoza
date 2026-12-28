@@ -24,7 +24,8 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
 - `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
-- `private.py`: the check for keys, home folder paths and your email before a push.
+- `private.py`: the check for keys, vault values, home folder paths and your email before a push.
+- `vault.py`: secrets per project in the macOS Keychain, or a 0600 file without one. `env` gives them to agent runs, `redact` and `redact_file` replace them with `[NAME]` before text is saved or sent.
 - `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server; a cloud agent the person links also reads their coding threads and tickets unless turned off.
 - `workspace.py`: members and sharing.
@@ -67,7 +68,7 @@ Change twins together.
 
 The Changes panel lives in `src/app/thread-panel.tsx`, with the pull request watch switch, file diffs, the plain-text file editor, block selection and inline findings in `src/app/diff.tsx`. `src/lib/gyoza.ts` is the only file that talks to the engine. `src/lib/text-size.ts` sets and saves the text size (the root font size). A project's chat with its lead is `project-chat.tsx`, the live work under it `project-work.tsx`, and its tabs `project-page.tsx`. `thread-store.ts` holds live replies and pending requests. `prompts.tsx` presents them in threads, project chats and running tickets. Home's box is `home-page.tsx` with `ask.tsx`. The Needs you list is `needs.tsx`, in full on `needs-page.tsx`; the sidebar counts it. Knowledge lives in `src/app/knowledge-page.tsx` and `src/app/knowledge/`.
 
-An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link.
+Settings › Vault is `src/app/settings/vault.tsx`. An agent's page and its settings, including triggers, are `agent-page.tsx` and `agents/settings.tsx`. `src/app/workspace.tsx` owns each project’s screen, keeps screens with a shell mounted, and opens `ThreadView` from `thread-page.tsx` for each chat. `pane-picker.tsx` is the list in a new half, `pane-label.tsx` names panes, `screen-store.ts` saves screens and `pages.tsx` lists the other pages. `dock.tsx` handles drag targets and resizable panels, `src/lib/layout.ts` changes the split tree, and `terminal.tsx` displays a desktop shell and says when it will end with the app. `voice.tsx` is the microphone button in the message box. `public/sw.js` receives push notices for a paired device and opens their link.
 
 ## `app/ui/app.js`
 

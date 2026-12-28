@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import agents, devices, local, tickets
+from . import agents, devices, local, tickets, vault
 
 FILE = Path.home() / ".gyoza" / "push.json"
 
@@ -117,7 +117,7 @@ def send(subscription: dict, item: dict) -> int:
     """Posts one encrypted notice. Returns the HTTP status, or 0 when it could not be sent."""
     endpoint = str(subscription.get("endpoint") or "")
     keys = subscription.get("keys") or {}
-    payload = json.dumps({"title": item["title"], "body": item.get("body", ""), "url": item["url"]}, ensure_ascii=False).encode()
+    payload = json.dumps(vault.redact({"title": item["title"], "body": item.get("body", ""), "url": item["url"]}), ensure_ascii=False).encode()
     try:
         body = encrypt(payload, str(keys.get("p256dh") or ""), str(keys.get("auth") or ""))
         request = urllib.request.Request(endpoint, data=body, method="POST", headers={

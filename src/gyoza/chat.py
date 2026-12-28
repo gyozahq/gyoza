@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, live, mainchat, providers
+from . import accounts, ask, grok, images, live, mainchat, providers, vault
 from .local import handover as handover_text, hook_lines, split_setup, trim, update_mark
 
 SHORT = 600  # characters of an error message shown live
@@ -839,7 +839,7 @@ def _records(lines):
         try:
             record = json.loads(line)
             if isinstance(record, dict):
-                yield record
+                yield vault.redact(record)  # what the agent says never carries a vault value
         except json.JSONDecodeError:
             continue
 
@@ -888,7 +888,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if tool == "grok" or asked or report:
         off = []
     account = accounts.current(tool)
-    env = _env()
+    env = _env() | vault.env(folder)
     if tool in accounts.TOOLS:  # the account this run's limit is filed under
         env = accounts.use(env, {tool: account})
     if tool == "claude" and reviewer:
@@ -1025,6 +1025,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if done["chat"]:
+        vault.redact_file(done["chat"].partition(":")[2])
     if handover and done["ok"] and done["chat"]:
         update_mark(handover, {"handed_to": done["chat"]})
         update_mark(done["chat"], {"handed_from": handover})
