@@ -119,3 +119,12 @@ def test_setup_schedules_with_cron_on_linux_and_degrades_when_cron_is_missing(mo
 
     monkeypatch.setattr(subprocess, "run", missing)
     assert "gyoza host --systemd" in cli.daytime(dry=False)
+
+
+def test_help_is_gyozas(capsys):
+    from gyoza import cli
+
+    for argv in ([], ["-h"], ["--help"]):
+        assert cli.main(argv) == 0
+        out = capsys.readouterr().out
+        assert out.startswith("usage: gyoza") and "web" in out and "kf" not in out.split()

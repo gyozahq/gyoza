@@ -14,9 +14,9 @@ A new Claude thread can start without your `~/.claude/rules`, or without connect
 
 A thread can also leave individual connectors off. They start on. Later turns in that thread keep those connectors' tools denied; everything else loads as usual.
 
-Model menu, **Thread loads**, or `--without rules,connectors`.
+On a new thread, open **More options** and untick **Load my rules** or **Load all connectors**, or pass `--without rules,connectors`.
 
-Nothing is left out by default. Ticket runs load your whole setup: the app follows your **Thread loads** choice, and `gyoza tickets run` takes `--without`.
+Nothing is left out by default. Ticket runs load your whole setup: the app follows the choice you made there, and `gyoza tickets run` takes `--without`.
 
 ## Usage numbers
 

@@ -415,8 +415,38 @@ def _apply_env() -> None:
             os.environ.setdefault(k, str(v))
 
 
+HELP = """usage: gyoza COMMAND
+
+Use your coding agents by project, from your own computer.
+
+Start
+  web                    open Gyoza in your browser
+  host                   keep Gyoza running on an always-on computer
+  devices on|off|code    use Gyoza from your phone or another computer
+
+Work
+  project add FOLDER     add a project (a folder or a git link)
+  chat TOOL FOLDER TEXT  send a message (TOOL: claude, codex or grok)
+  search TEXT            search inside your chats
+  tickets list FOLDER    a project's tickets
+  prs show FOLDER N      read a pull request
+  vault list             names of the secrets your agents get
+
+Learning
+  setup --local          turn learning on, kept on this computer
+  status                 what has been learned
+  learning off           stop learning
+
+  update                 update Gyoza
+
+All commands: https://github.com/gyozahq/gyoza/blob/main/docs/commands.mdx"""
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help"):
+        print(HELP)
+        return 0
     _apply_env()  # the person's settings from kf.toml, as for every kf command
     from . import accounts
 
