@@ -249,6 +249,10 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         with pytest.raises(SystemExit, match="outside the folder"):
             git.write_file(str(repo), path, "bad\n")
     assert outside.read_text() == "keep\n"
+    for folder, path in ((repo, ".git/config"), (tmp_path, "outside.txt")):
+        with pytest.raises(SystemExit, match="own working tree"):
+            git.write_file(str(folder), path, "bad\n")
+    assert outside.read_text() == "keep\n"
     (repo / "escape").unlink()
     (repo / "linkdir").unlink()
 

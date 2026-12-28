@@ -457,6 +457,8 @@ def file_text(folder: str, path: str, rev: str = "") -> dict:
     target = (f / path).resolve()
     if f not in target.parents:
         raise SystemExit("That file is outside the folder.")
+    if ".git" in target.relative_to(f).parts or _git(f, "rev-parse", "--show-toplevel", check=False) != str(f):
+        raise SystemExit("Only files in a project's own working tree can be saved.")
     if rev:
         if rev != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{4,40}\^?", rev):
             raise SystemExit("That commit is not in this folder.")
@@ -488,6 +490,8 @@ def write_file(folder: str, path: str, text: str) -> dict:
     target = (f / path).resolve()
     if f not in target.parents:
         raise SystemExit("That file is outside the folder.")
+    if ".git" in target.relative_to(f).parts or _git(f, "rev-parse", "--show-toplevel", check=False) != str(f):
+        raise SystemExit("Only files in a project's own working tree can be saved.")
     if not target.is_file():
         raise SystemExit("That file is not in the folder.")
     try:
