@@ -37,7 +37,8 @@ AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--
 
 def mac_only(args: list[str]) -> bool:
     """Whether a command is kept for the Mac. An agent's rights are, also when shortened or set as it is made."""
-    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"], ["team", "history"], ["vault", "set"], ["vault", "remove"]):
+    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"], ["team", "history"], ["prs", "merge"],
+                                           ["vault", "set"], ["vault", "remove"]):
         return True
     options = [a.split("=")[0] for a in args if a.startswith("--") and a != "--"]
     return args[:2] == ["agent", "new"] and any(right.startswith(o) for o in options for right in AGENT_RIGHTS)

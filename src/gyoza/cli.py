@@ -620,13 +620,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
         space.due(now=True)
         return 0
-    if argv in (["view", "learning"], ["learning", "on"]):
+    if argv == ["view", "learning"] or (argv[:1] == ["learning"] and len(argv) == 2 and argv[1] in ("on", "off")):
         from . import knowledge
 
         if argv[0] == "view":
             print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
-        else:  # the key comes on stdin, so it is never in a process list
+        elif argv[1] == "on":  # the key comes on stdin, so it is never in a process list
             print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
+        else:
+            print(knowledge.turn_off())
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
@@ -679,6 +681,21 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps(knowledge.activity(), default=str))
+        return 0
+    if argv[:2] == ["view", "usage"]:
+        from . import usage
+
+        rest = argv[2:]
+        since = float(rest[0]) if len(rest) > 0 and rest[0] else 0.0
+        until = float(rest[1]) if len(rest) > 1 and rest[1] else time.time() + 3600
+        project = rest[2] if len(rest) > 2 else ""
+        tool = rest[3] if len(rest) > 3 else ""
+        print(json.dumps(usage.report(since, until, project, tool)))
+        return 0
+    if argv[:2] == ["view", "pulls"]:
+        from . import pulls
+
+        print(json.dumps(pulls.list_all("--all" in argv[2:]), default=str))
         return 0
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local

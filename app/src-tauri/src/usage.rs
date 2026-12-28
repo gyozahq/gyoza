@@ -324,7 +324,9 @@ fn parsed(path: &Path, tool: &str) -> Option<Arc<FileUse>> {
 /// What persistent agents recorded: each one's name, its project or workspace, and its turns by tool.
 fn agent_calls(home: &Path) -> Vec<(String, String, &'static str, Call)> {
     let mut out = Vec::new();
-    for dir in fs::read_dir(home.join(".gyoza/agents")).into_iter().flatten().flatten().map(|e| e.path()) {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(home.join(".gyoza/agents")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    for dir in dirs {
         let Ok(text) = fs::read_to_string(dir.join("usage.jsonl")) else { continue };
         let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let cfg = fs::read_to_string(dir.join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -549,4 +551,146 @@ pub fn report(threads: &Threads, since: f64, until: f64, project: &str, tool: &s
         "limits": limits(codex_plan, claude_plan),
         "unpriced": unpriced,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn write(path: PathBuf, text: impl AsRef<str>) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text.as_ref()).unwrap();
+    }
+
+    fn lines(records: &[Value]) -> String {
+        records.iter().map(|r| format!("{r}\n")).collect()
+    }
+
+    /// The app and `gyoza view usage` give the same report for one home folder.
+    #[test]
+    fn matches_python() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let home = repo.join(format!("app/src-tauri/target/usage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let (site, other) = (home.join("site"), home.join("other"));
+        fs::create_dir_all(&site).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let at = "2026-01-02T03:04:05.250Z";
+        let later = "2026-01-02T03:05:05.500Z";
+
+        let instruction = json!({"type": "attachment", "attachment": {"type": "instructions", "files": [
+            {"path": site.join("CLAUDE.md"), "content": "Intro.\n<!-- knowledge-factory:start -->\nKnow it.\n<!-- knowledge-factory:end -->\nTail."},
+            {"path": site.join(".claude/rules/style.md"), "content": "Be brief."}]}});
+        let claude = home.join(".claude/projects/-site/chat-1.jsonl");
+        write(claude.clone(), lines(&[
+            instruction,
+            json!({"type": "attachment", "attachment": {"type": "skill_listing", "content": ["skill one", "two"]}}),
+            json!({"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedBlocks": ["Connector text"]}}),
+            json!({"type": "attachment", "attachment": {"type": "deferred_tools_delta", "addedLines": ["tool_a", "tool_b"]}}),
+            json!({"type": "attachment", "attachment": {"type": "agent_listing_delta", "addedLines": ["helper"]}}),
+            json!({"type": "attachment", "attachment": {"type": "hook_additional_context", "content": "Hook says hi"}}),
+            json!({"type": "user", "cwd": site, "timestamp": at, "message": {"content": "fix the header"}}),
+            json!({"type": "assistant", "timestamp": at, "requestId": "r1", "message": {"id": "m1", "model": "claude-sonnet-5-6[1m]",
+                "usage": {"input_tokens": 1000, "cache_creation_input_tokens": 500, "cache_creation": {"ephemeral_1h_input_tokens": 200},
+                          "cache_read_input_tokens": 300, "output_tokens": 100, "output_tokens_details": {"thinking_tokens": 40}}, "content": []}}),
+            json!({"type": "assistant", "timestamp": at, "requestId": "r1", "message": {"id": "m1", "model": "claude-sonnet-5-6[1m]",
+                "usage": {"input_tokens": 1000, "cache_creation_input_tokens": 500, "cache_creation": {"ephemeral_1h_input_tokens": 200},
+                          "cache_read_input_tokens": 300, "output_tokens": 150, "output_tokens_details": {"thinking_tokens": 40}}, "content": []}}),
+            json!({"type": "user", "timestamp": later, "message": {"content": "Bringing the footer into this branch left conflicts"}}),
+            json!({"type": "assistant", "timestamp": later, "requestId": "r2", "message": {"id": "m2", "model": "claude-haiku-5-5",
+                "usage": {"input_tokens": 100001, "cache_read_input_tokens": 200, "output_tokens": 50}, "content": []}}),
+            json!({"type": "assistant", "timestamp": later, "error": "rate_limit", "quotaLimits": {"rateLimitType": "seven_day", "resetsAt": 1767400000},
+                "message": {"id": "m3", "model": "<synthetic>", "usage": {}, "content": []}}),
+        ]));
+        let sub = home.join(".claude/projects/-site/chat-1/subagents/agent-a.jsonl");
+        write(sub, lines(&[
+            json!({"type": "user", "cwd": site, "timestamp": at, "message": {"content": "helper work"}}),
+            json!({"type": "assistant", "timestamp": at, "requestId": "r3", "message": {"id": "m4", "model": "claude-haiku-4-5",
+                "usage": {"input_tokens": 10, "output_tokens": 20}, "content": []}}),
+        ]));
+        let other_chat = home.join(".claude/projects/-other/chat-2.jsonl");
+        write(other_chat.clone(), lines(&[
+            json!({"type": "user", "cwd": other, "timestamp": at, "message": {"content": "other work"}}),
+            json!({"type": "assistant", "timestamp": at, "requestId": "r4", "message": {"id": "m5", "model": "claude-opus-5-20260101",
+                "usage": {"input_tokens": 4000, "output_tokens": 800}, "content": []}}),
+            json!({"type": "user", "timestamp": "2025-12-31T00:00:00Z", "message": {"content": "old work"}}),
+            json!({"type": "assistant", "timestamp": "2025-12-31T00:00:00Z", "requestId": "r5", "message": {"id": "m6", "model": "claude-opus-5",
+                "usage": {"input_tokens": 99999, "output_tokens": 999}, "content": []}}),
+        ]));
+
+        let said = |text: &str| json!({"type": "response_item", "timestamp": at, "payload": {"type": "message", "role": "user", "content": [{"text": text}]}});
+        let event = |payload: Value| json!({"type": "event_msg", "timestamp": at, "payload": payload});
+        let token = |input: i64, cached: i64, output: i64, total: Value, rate: Value| event(json!({"type": "token_count",
+            "rate_limits": rate, "info": {"last_token_usage": {"input_tokens": input, "cached_input_tokens": cached, "output_tokens": output},
+            "total_token_usage": total}}));
+        let codex = home.join(".codex/sessions/2026/01/02/rollout-1.jsonl");
+        write(codex, lines(&[
+            json!({"type": "session_meta", "timestamp": at, "payload": {"cwd": site}}),
+            json!({"type": "turn_context", "timestamp": at, "payload": {"model": "gpt-5.6-sol"}}),
+            said("add a footer"),
+            token(5000, 1000, 300, json!({"input_tokens": 5000}), json!({"primary": {"window_minutes": 300, "used_percent": 42.5, "resets_at": 1767400000}, "secondary": null})),
+            token(4000, 1000, 200, json!({"input_tokens": 5000}), json!({"primary": {"window_minutes": 300, "used_percent": 43, "resets_at": 1767400000}, "secondary": null})),
+            said("Bringing the footer into this branch left conflicts"),
+            token(300000, 10000, 1000, json!({"input_tokens": 305000}), json!({"primary": {"window_minutes": 300, "used_percent": 55, "resets_at": 1767410000}, "secondary": {"window_minutes": 10080, "used_percent": 10, "resets_at": 1767500000}})),
+            event(json!({"type": "task_complete", "error": {"message": "You've hit your usage limit."}})),
+        ]));
+
+        let source = home.join("source.txt");
+        write(source.clone(), "");
+        let thread_id = "12345678-1234-1234-1234-123456789012";
+        write(home.join(".codex/external_agent_session_imports.json"), json!([{"imported_thread_id": thread_id, "source_path": source}]).to_string());
+        let copied = home.join(format!(".codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-{thread_id}.jsonl"));
+        write(copied, lines(&[
+            json!({"type": "session_meta", "timestamp": at, "payload": {"cwd": site}}),
+            said("imported thread"),
+            token(1234, 0, 10, json!({"input_tokens": 1234}), Value::Null),
+            json!({"type": "turn_context", "timestamp": at, "payload": {"model": "gpt-5.3-codex"}}),
+            token(1000, 100, 50, json!({"input_tokens": 2234}), Value::Null),
+        ]));
+
+        let grok = home.join(".gyoza/grok/grok-1.jsonl");
+        write(grok, lines(&[
+            json!({"type": "user", "cwd": site, "timestamp": "2026-01-02T05:00:00Z", "message": {"role": "user", "content": "run grok"}}),
+            json!({"type": "assistant", "cwd": site, "timestamp": "2026-01-02T05:00:05Z", "message": {"role": "assistant", "content": [],
+                "model": "grok-example", "usage": {"input_tokens": 1200, "cache_read_input_tokens": 300, "output_tokens": 80}}}),
+        ]));
+
+        write(home.join(".gyoza/agents/scout/agent.json"), json!({"project": site}).to_string());
+        write(home.join(".gyoza/agents/scout/usage.jsonl"), lines(&[
+            json!({"tool": "claude", "at": 1767323100.5, "model": "claude-sonnet-5-6", "usage": {"input_tokens": 200,
+                "cache_read_input_tokens": 50, "cache_creation_input_tokens": 10, "cache_creation": {"ephemeral_1h_input_tokens": 4},
+                "output_tokens": 30, "output_tokens_details": {"thinking_tokens": 12}}}),
+            json!({"tool": "codex", "at": 1767323200.0, "model": "gpt-5.6-terra", "usage": {"input_tokens": 100,
+                "cached_input_tokens": 20, "cache_write_input_tokens": 5, "output_tokens": 15, "reasoning_output_tokens": 3}}),
+        ]));
+        write(home.join(".gyoza/agents/helper/usage.jsonl"), lines(&[
+            json!({"tool": "codex", "at": 1767323300.0, "model": "gpt-5.6-luna", "usage": {"input_tokens": 40, "output_tokens": 8}}),
+        ]));
+        write(home.join(".gyoza/tickets.json"), json!({"counts": {}, "items": [
+            {"id": "SITE-1", "title": "Fix header", "project": site, "status": "doing", "copy": site, "runs": [
+                {"at": 1767323400.0, "agent": "claude", "in": 100, "out": 20, "resumed": false, "limit": false, "failed": false},
+                {"at": 1767323500.0, "agent": "claude", "in": 50, "out": 10, "resumed": true, "limit": true, "failed": false},
+                {"at": 1767323600.0, "agent": "codex", "in": 30, "out": 5, "resumed": false, "limit": false, "failed": true},
+                {"at": 1767000000.0, "agent": "claude", "in": 999, "out": 999, "resumed": false, "limit": false, "failed": false},
+                {"at": 1767323700.0, "agent": "grok", "in": 7, "out": 3, "resumed": false, "limit": false, "failed": false}]},
+            {"id": "OTHER-1", "title": "Other", "project": other, "status": "todo", "copy": other},
+        ]}).to_string());
+
+        let threads = Threads::at(home.clone(), home.join(".codex"));
+        let python = |args: &[&str]| -> Value {
+            let out = Command::new(repo.join(".venv/bin/python"))
+                .args(["-m", "gyoza.cli", "view", "usage"]).args(args)
+                .env("HOME", &home).env("PYTHONPATH", repo.join("src")).env_remove("CODEX_HOME")
+                .output().unwrap();
+            serde_json::from_str(&String::from_utf8_lossy(&out.stdout))
+                .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)))
+        };
+        let (since, until) = (1767200000.0, 1767500000.0);
+        let (s, u) = (since.to_string(), until.to_string());
+        let rust = |project: &str, tool: &str| serde_json::to_value(report(&threads, since, until, project, tool).unwrap()).unwrap();
+        assert_eq!(rust("", ""), python(&[&s, &u, "", ""]));
+        assert_eq!(rust(site.to_str().unwrap(), "claude"), python(&[&s, &u, site.to_str().unwrap(), "claude"]));
+        assert_eq!(rust("", "codex"), python(&[&s, &u, "", "codex"]));
+    }
 }

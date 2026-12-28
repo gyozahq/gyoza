@@ -6,7 +6,7 @@ import { useLocation } from "react-router"
 
 import { Attachments, useAttach } from "@/app/attachments"
 import { Autocomplete, rankItems, triggerAt, type PickItem } from "@/app/autocomplete"
-import { useLimits, usePlans, useNewThread } from "@/app/data"
+import { useLimits, usePlans, useHandover } from "@/app/data"
 import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
@@ -92,7 +92,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const [accessOpen, setAccessOpen] = useState(false)
   const [connOpen, setConnOpen] = useState(false)
   const [handoff, setHandoff] = useState("")
-  const startNew = useNewThread()
+  const handoverTo = useHandover()
   useShortcut("modelMenu", () => active && setModelOpen(true))
   useShortcut("accessMenu", () => active && setAccessOpen(true))
   const box = useRef<HTMLTextAreaElement>(null)
@@ -266,9 +266,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     setModelOpen(false)
     setHandoff("")
     try {
-      const made = await gyoza.handover(chat)
-      const gave = to === "grok" && pickedAccess === "ask" ? "edit" : pickedAccess
-      startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: false, own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
+      await handoverTo(chat, folder, to, pickedAccess)
     } catch (e) { setHandoff(String(e).replace(/^Error: /, "")) }
   }
   const send = () => {

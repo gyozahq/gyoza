@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router"
 
 import { recent, threadPath, useProjects } from "@/app/data"
 import { inOrder } from "@/app/thread-list"
-import { stop, threadKey } from "@/app/thread-store"
+import { currentThreadId, stop, threadKey } from "@/app/thread-store"
 import {
   ACTIONS, binding, closeTop, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
 } from "@/app/shortcuts"
@@ -36,11 +36,9 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
   )
 }
 
-function currentThread(pathname: string) {
-  const active = document.querySelector<HTMLElement>("[data-pane][data-current]")
-  if (active) pathname = active.dataset.path ?? ""
-  const hit = pathname.match(/^\/thread\/(.+)$/)
-  return hit ? threadKey(decodeURIComponent(hit[1])) : ""
+const currentThread = (pathname: string) => {
+  const id = currentThreadId(pathname)
+  return id ? threadKey(id) : ""
 }
 
 /** One keydown listener for every action in the shared table. */

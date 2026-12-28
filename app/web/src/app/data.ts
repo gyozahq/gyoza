@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 
-import type { Message } from "@/app/thread-store"
+import type { Access, Message } from "@/app/thread-store"
 import { gyoza, type Agent, type Chat, type Project, type Thread, type Tool } from "@/lib/gyoza"
 
 const liveChat = (projects: Project[] = []) => projects.some((p) => p.chats.some((c) => c.state === "live" || Date.now() / 1000 - c.time < 30))
@@ -12,7 +12,7 @@ export const useProjects = () => useQuery({
   refetchInterval: (q) => (liveChat(q.state.data) ? 4_000 : 15_000),
 })
 export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: gyoza.agents, refetchInterval: 15_000 })
-export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000 })
+export const usePlans = (enabled = true) => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000, enabled })
 export const useLimits = () => useQuery({ queryKey: ["limits"], queryFn: gyoza.limits, refetchInterval: 60_000 })
 export const useTickets = (folder: string) => useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder) })
 export const useThread = (id: string) => {
@@ -67,4 +67,14 @@ export function useForkThread() {
   const navigate = useNavigate()
   return (from: Chat, folder: string) =>
     navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), { state: { forkFrom: from.id, folder, tool: from.tool } })
+}
+
+/** Starts a thread again on another tool with a summary of the old one, and links them. */
+export function useHandover() {
+  const startNew = useNewThread()
+  return async (chat: string, folder: string, to: Tool, access: Access) => {
+    const made = await gyoza.handover(chat)
+    const gave = to === "grok" && access === "ask" ? "edit" : access
+    startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: false, own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
+  }
 }
