@@ -600,6 +600,7 @@ sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False,
         monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
         server = devices.Server(("127.0.0.1", 0), None)
         port = server.server_port
+        monkeypatch.setattr(devices, "PORT", port)
         server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
