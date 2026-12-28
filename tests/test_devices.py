@@ -44,6 +44,13 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
             return e.code, e.read().decode()
 
     devices.turn(True)
+    other = devices.Server(("127.0.0.1", 0), web.handler(lambda key: False, lambda host: True))  # `gyoza web`, not a device server
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    monkeypatch.setattr(devices, "PORT", other.server_port)
+    with pytest.raises(SystemExit, match="Another program uses port"):
+        devices.code()
+    other.shutdown()
+    monkeypatch.setattr(devices, "PORT", port)
     url = devices.code()["url"]
     assert url.startswith("http://100.101.102.103:")
     code = url.split("#")[1]
@@ -151,6 +158,7 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
     monkeypatch.setattr(push, "FILE", tmp_path / "push.json")
     monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "_up", lambda: True)  # its device server is running
     monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
     monkeypatch.setattr(devices, "tailnet", lambda: ())
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -305,6 +313,7 @@ def test_device_server_serves_tailscale_https_when_certificate_is_ready(tmp_path
         tls_port = s.getsockname()[1]
     monkeypatch.setattr(devices, "TLS_PORT", tls_port)
     monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "_up", lambda: True)  # its device server is running
     devices.turn(True)
 
     server = devices.tls_server(devices.known)
