@@ -45,6 +45,7 @@ export type Agent = {
   triggers?: Partial<Record<TriggerKind, Trigger>>
   lead?: boolean; created?: number; auto?: boolean
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
+  budget?: Budget | null
 }
 /** A ready-made agent: what it does and the apps it can use. */
 export type Template = { id: string; name: string; about: string; jobs: string[]; apps: string; path: string }
@@ -65,8 +66,14 @@ export type Ticket = {
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
-  runs?: { ms?: number }[]
+  runs?: { ms?: number; in?: number; out?: number; usd?: number }[]
+  budget?: Budget // a ceiling the person set; reaching it stops the run
 }
+/** A ceiling in tokens or list-price dollars on one ticket or agent. */
+export type Budget = { tokens?: number; usd?: number; from?: number }
+export type Spent = { tokens: number; usd: number }
+/** A message or ticket held until its plan resets. */
+export type Later = { id: string; kind: "chat" | "ticket"; tool: Tool; folder: string; text: string; ticket: string; resets: number; added: number }
 export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
 export type KnowledgeFile = {
@@ -324,6 +331,14 @@ export const gyoza = {
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["vault", "set", name, ...(project ? ["--project", project] : [])], input: value }))) as VaultName,
   removeVault: (name: string, scope: string) => run<VaultName[]>("vault", "remove", name, ...(scope === "all" ? [] : ["--project", scope])),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
+  later: () => run<Later[]>("view", "later"),
+  /** Holds a message, or a ticket's run, until its plan resets. Empty values are left out. */
+  sendAtReset: (kind: Later["kind"], fields: Record<string, string | string[]>) =>
+    run<Later>("later", "add", kind, ...Object.entries(fields).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).filter(Boolean).map((x) => `${k}=${x}`))),
+  cancelLater: (id: string) => run<{ cancelled: string }>("later", "cancel", id),
+  budget: (kind: "ticket" | "agent", who: string) => run<{ budget?: Budget | null; spent: Spent }>("view", "budget", kind, who),
+  setBudget: (kind: "ticket" | "agent", who: string, b: { tokens?: string; usd?: string }) =>
+    run<{ budget?: Budget | null; spent: Spent }>("budget", kind, who, `tokens=${b.tokens ?? ""}`, `usd=${b.usd ?? ""}`),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),
   recurring: () => run<Recurring>("view", "recurring"),

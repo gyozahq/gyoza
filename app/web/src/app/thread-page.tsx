@@ -15,6 +15,7 @@ import { ProjectPicker } from "@/app/project-picker"
 import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
+import { TOOLS } from "@/app/settings/tools"
 import { ThreadFind } from "@/app/thread-find"
 import { ThreadTotal } from "@/app/thread-parts"
 import { markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
@@ -320,6 +321,20 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     navigate(threadPath({ id: next }))
   }
 
+  // Holds the message, and anything queued after it, until the plan resets; the engine sends it then.
+  const [held, setHeld] = useState("")
+  const holdForReset = async () => {
+    const m = limit!.message
+    const text = [m, ...state.queue].map((x) => x.text).join("\n\n")
+    const resume = state.session || (saved && !saved.startsWith("new:") ? sessionOf(saved) : "")
+    try {
+      const item = await gyoza.sendAtReset("chat", { tool: limit!.tool, folder, text, resume, model: m.model, effort: m.effort, access: m.access, attach: m.files })
+      update(key, { queue: [], limit: undefined })
+      setHeld(item.resets ? `Sends on its own when ${TOOLS[limit!.tool]} resets at ${new Date(item.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : `Sends on its own once ${TOOLS[limit!.tool]} works again.`)
+      void queries.invalidateQueries({ queryKey: ["later"] })
+    } catch (e) { setHeld(`Could not hold it: ${String(e).replace(/^Error: /, "")}`) }
+  }
+
   const toggle = () => review(true)
   // Until the second message a chat can move: its first message starts again in the other project.
   const move = (to: string) => {
@@ -372,10 +387,12 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
               {limit && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
                   <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
+                  <Button size="sm" variant="outline" onClick={() => void holdForReset()}>Send at reset</Button>
                   {other && <Button size="sm" onClick={() => moveTo(other.tool)}>Try with {other.name} in a new thread</Button>}
                   {limit.tool !== "grok" && <SwitchAccount tool={limit.tool} onAgain={() => submit(limit.message)} />}
                 </div>
               )}
+              {held && !limit && <p className="text-sm text-muted-foreground">{held}</p>}
               {plan && !running && (
                 <Button size="sm" className="self-start" onClick={() => {
                   update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })

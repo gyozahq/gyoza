@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import { FolderPlusIcon } from "lucide-react"
 import { useState } from "react"
 
@@ -8,13 +9,20 @@ import { isLoose, useLimits, useNewThread, usePlans, useProjects } from "@/app/d
 import { NeedRow } from "@/app/needs"
 import { useNeeds } from "@/app/needs-data"
 import { Rows, Section } from "@/app/page"
-import { PlanLimits } from "@/app/plan-limits"
+import { HeldForReset, PlanLimits } from "@/app/plan-limits"
 import { PlanRow } from "@/app/settings/plan-row"
 import { useUsed } from "@/app/thread-list-data"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 import { useNow } from "@/lib/now"
+
+/** What waits for a plan's reset, shown only while something does. */
+function HeldSection() {
+  const held = useQuery({ queryKey: ["later"], queryFn: gyoza.later, refetchInterval: 60_000, retry: false })
+  if (!held.data?.length) return null
+  return <Section title="Sends at reset"><HeldForReset /></Section>
+}
 
 export function HomePage() {
   const projects = useProjects()
@@ -89,6 +97,7 @@ export function HomePage() {
             <PlanLimits limits={limits} seen={false} />
           </Section>
         )}
+        <HeldSection />
 
         {lines.length > 0 && (
           <Section title="Needs you" action={lines.length > 3 && (
