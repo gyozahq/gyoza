@@ -2,17 +2,24 @@
 title: Teams and sharing
 ---
 
-## Workspace
+## Start or join a team
 
-Members, invite links, shared chats and sharing defaults live in `~/.gyoza/workspace.json`.
+A team shares one private git repo. There is no other server.
 
-<Note>
-Local only. Nothing is sent to anyone, and no code acts on the sharing defaults yet.
-</Note>
+1. One person makes an empty private repo and gives the others access to it.
+2. Everyone opens **Settings**, then **Workspace**, pastes the repo's address and presses **Connect**.
 
-The sidebar lists the organization and your teams. Each has a page with its people, its knowledge and the chats shared with it.
+Gyoza uses the git sign-in you already have, and refuses a repo that anyone can open. It syncs every two minutes while the app is open, and right after you share something.
 
-The button at the top of a chat says who can see it: only you, one of your teams, or the organization. The same from a terminal: `gyoza share chat ID org|team:NAME|off`.
+| In the repo | Not in the repo |
+| --- | --- |
+| Your name | Your own knowledge and memory |
+| Knowledge that is live for the organization and your teams | Chats you did not share |
+| The words of chats you share | Your plans, sign-ins and connectors |
+
+If two people change the same file between syncs, the one already in the repo stays. To remove someone, take away their access to the repo. Everyone with access can read all of it, including what is shared with one team.
+
+The button at the top of a chat says who can see it. The same from a terminal: `gyoza share chat ID org|team:NAME|off`, `gyoza workspace connect REPO`, `gyoza workspace sync`.
 
 ## Shared knowledge
 
@@ -28,7 +35,7 @@ Knowledge and memory live at five levels. An agent reads every level that applie
 
 **Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or the organization. It goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
 
-The levels live in LangSmith, so teammates need access to the same LangSmith workspace. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`).
+The organization and team levels reach teammates through the repo above. If you keep knowledge in LangSmith, a shared LangSmith workspace works too. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`).
 
 ## Agent messages
 
@@ -73,7 +80,7 @@ It also gets knowledge tools, but cannot approve or write on your Mac. Anyone wi
 
 ## Code
 
-`src/gyoza/workspace.py`, `team.py`.
+`src/gyoza/workspace.py`, `space.py`, `team.py`.
 
 ## Check it
 

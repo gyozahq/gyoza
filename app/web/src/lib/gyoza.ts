@@ -88,10 +88,9 @@ export type DeviceList = { on: boolean; address: string; devices: { id: string; 
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
-  name: string; local_only: boolean; me: { name: string }
+  name: string; me: { name: string }
+  space: string; synced: number // the team's repo, empty while on this computer only
   members: { name: string; role: string; joined: number; you: boolean }[]
-  invites: { code: string; created: number }[]
-  sharing: Record<"chats" | "skills" | "knowledge", string>
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
 export type Usage = {
@@ -194,6 +193,7 @@ export const gyoza = {
   markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),
+  sharedChat: (id: string) => run<Partial<SharedChat> & { text?: string }>("share", "read", id),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
   /** Sets who sees a chat: `org`, `team:<name>`, or `off` for only you. */
   shareChat: (id: string, to: string, title: string) => run<unknown>("share", "chat", id, to, title),

@@ -35,6 +35,7 @@ export function ChatAccess({ chat }: { chat: Chat }) {
   const queries = useQueryClient()
   const access = useAccess()(chat.id)
   const teams = usePlaces().data?.teams ?? []
+  const space = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, staleTime: 60_000 }).data?.space
   const change = useMutation({
     mutationFn: (to: string) => gyoza.shareChat(chat.id, to || "off", chatTitle(chat.title)),
     onSettled: () => queries.invalidateQueries({ queryKey: ["shared"] }),
@@ -53,7 +54,7 @@ export function ChatAccess({ chat }: { chat: Chat }) {
             ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">Teammates can't join yet, so for now it stays on this Mac.</p>
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">{space ? "The words of this chat go to your team's repo, and stay up to date there." : "You have no team yet, so it stays on this Mac. Add one in Settings, Workspace."}</p>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -71,10 +72,10 @@ export function SharedChats({ to }: { to?: string }) {
       {list.map((c) => {
         const chat = chats.find((x) => x.id === c.id)
         return (
-          <Item key={c.id} size="sm" className="rounded-none" render={<Link to={threadPath(c)} />}>
+          <Item key={c.id} size="sm" className="rounded-none" render={<Link to={c.id.startsWith("space:") ? `/shared/${encodeURIComponent(c.id)}` : threadPath(c)} />}>
             {chat && <ItemMedia variant="icon"><ToolLogo tool={chat.tool} /></ItemMedia>}
             <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{chatTitle(chat?.title || c.title)}</ItemTitle></ItemContent>
-            <ItemActions className="text-xs text-muted-foreground">{!to && <span>{whereName(c.with ?? "org")}</span>} {ago(c.at)}</ItemActions>
+            <ItemActions className="text-xs text-muted-foreground">{c.id.startsWith("space:") && <span>{c.by}</span>} {!to && <span>{whereName(c.with ?? "org")}</span>} {ago(c.at)}</ItemActions>
           </Item>
         )
       })}

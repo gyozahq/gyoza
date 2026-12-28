@@ -106,7 +106,7 @@ def allowed(args: list) -> bool:
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
             or (args[:2] == ["team", "send"] and len(args) >= 4)
-            or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 4)
+            or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 3)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["prompts"], ["reply"], ["share"], ["sync"], ["people"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))

@@ -104,9 +104,10 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
-    from . import devices, mainchat
+    from . import devices, mainchat, space
 
     devices.keep()
+    space.due()
 
     if any(w["next"] <= time.time() for w in mainchat.wakes()):
         subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -419,21 +420,29 @@ def main(argv: list[str] | None = None) -> int:
         if argv == ["view", "workspace"]:
             print(json.dumps(ws.view()))
         elif argv == ["view", "shared"]:
-            print(json.dumps(ws.shared()))
+            from . import space
+
+            rows = [{k: v for k, v in c.items() if k != "text"} for c in space.theirs()]
+            print(json.dumps({"chats": [*ws.shared()["chats"], *rows]}))
+        elif argv[:2] == ["share", "read"] and len(argv) == 3:
+            from . import space
+
+            print(json.dumps(next((c for c in space.theirs() if c["id"] == argv[2]), {})))
         elif argv[:2] == ["share", "chat"] and len(argv) >= 4:
+            from . import space
+
             ws.share_chat(argv[2], argv[3], " ".join(argv[4:]))
+            space.due(now=True)
             print(json.dumps(ws.shared()))
-        elif argv[1:2] == ["invite"]:
-            print(json.dumps(ws.invite()))
-        elif argv[1:2] in (["rename"], ["me"], ["revoke"], ["remove"]) and len(argv) >= 3:
-            fn = {"rename": ws.rename, "me": ws.set_me, "revoke": ws.revoke, "remove": ws.remove}[argv[1]]
-            fn(" ".join(argv[2:]) if argv[1] in ("rename", "me") else argv[2])
+        elif argv[1:2] in (["rename"], ["me"]) and len(argv) >= 3:
+            (ws.rename if argv[1] == "rename" else ws.set_me)(" ".join(argv[2:]))
             print(json.dumps(ws.view()))
-        elif argv[1:2] == ["sharing"] and len(argv) == 4:
-            ws.sharing(argv[2], argv[3])
-            print(json.dumps(ws.view()))
+        elif argv[1:2] == ["connect"] and len(argv) == 3 or argv[1:] in (["sync"], ["leave"]):
+            from . import space
+
+            print(json.dumps(space.connect(argv[2]) if argv[1] == "connect" else space.sync() if argv[1] == "sync" else space.leave()))
         else:
-            print("usage: gyoza workspace invite|rename <name>|me <name>|revoke <code>|remove <member>|sharing <chats|skills|knowledge> <value>;"
+            print("usage: gyoza workspace connect <repo>|sync|leave|rename <name>|me <name>;"
                   " gyoza share chat <id> org|team:<name>|off [title]; gyoza view workspace|shared", file=sys.stderr)
             return 2
         return 0
@@ -541,7 +550,10 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["teach", "share"] and len(argv) == 4:
         from . import knowledge
 
+        from . import space
+
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
+        space.due(now=True)
         return 0
     if argv in (["view", "learning"], ["learning", "on"]):
         from . import knowledge
