@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 
-import type { Access, Message } from "@/app/thread-store"
+import { accessFor, type Access, type Message } from "@/app/thread-store"
 import { gyoza, type Agent, type Chat, type Project, type Thread, type Tool } from "@/lib/gyoza"
 
 const liveChat = (projects: Project[] = []) => projects.some((p) => p.chats.some((c) => c.state === "live" || Date.now() / 1000 - c.time < 30))
@@ -74,7 +74,7 @@ export function useHandover() {
   const startNew = useNewThread()
   return async (chat: string, folder: string, to: Tool, access: Access) => {
     const made = await gyoza.handover(chat)
-    const gave = to === "grok" && access === "ask" ? "edit" : access
+    const gave = accessFor(to, access)
     startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: "", own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
   }
 }

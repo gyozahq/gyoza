@@ -106,6 +106,12 @@ def _project_env(folder: str) -> dict:
     return {"UV_NO_SYNC": "1", "UV_CACHE_DIR": str(venv / ".uv-cache")} if venv.is_dir() else {}
 
 
+def untrusted_env() -> dict:
+    env = _env()
+    env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if os.path.isabs(p))
+    return env
+
+
 def _short(v) -> str:
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
     return s if len(s) <= SHORT else s[:SHORT] + " …"
@@ -115,6 +121,20 @@ def _short(v) -> str:
 # edit (change files without asking), full (anything).
 ACCESS = {"ask": ("default", "read-only"), "plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
           "full": ("bypassPermissions", "danger-full-access")}
+
+
+def _access(tool: str, access: str, unattended: bool) -> str:
+    return "edit" if access == "inherit" and (tool != "claude" or unattended) else access
+
+
+def codex_project_flags(folder: str) -> list[str]:
+    from . import git
+
+    cwd = Path(folder).resolve()
+    paths = {cwd, git.main_repo(cwd) or cwd}
+    projects = ", ".join(f'{json.dumps(str(path))} = {{trust_level = "untrusted"}}' for path in sorted(paths))
+    return ["--ignore-user-config", "-c", f"projects={{{projects}}}", "--disable", "hooks"]
+
 
 CLAUDE_EDIT_SETTINGS = {
     "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True,
@@ -284,10 +304,10 @@ def _prompt(text, paths):
 
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
-            access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
+            access: str = "inherit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: str = "", asked: bool = False, report: bool = False, fork: bool = False,
             off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "",
-            main: bool = False, unattended: bool = False) -> list[str]:
+            main: bool = False, unattended: bool = False, untrusted: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level.
     In the person's own thread each level is only the tool's own mode. `unattended` is a run nobody
     watches (a ticket worker, a reviewer, a team message, a timer), where Edit files also gets the sandbox.
@@ -296,6 +316,12 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     `asked` is a message to the app itself, which gets only the app's own tools. `fork` starts a new
     session from `resume`. `main` is a chat the person started, which can start threads."""
     browser = "on" if browser is True else "off" if browser is False else (browser or "")
+    untrusted = untrusted or report
+    if untrusted:
+        browser, main, off, unattended = "off", False, [], True
+        if access == "full":
+            access = "edit"
+    access = _access(tool, access, unattended)
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     interactive = interactive or access == "ask"
@@ -334,8 +360,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 head += ask.flags(tool, project, True) + _codex_off(folder, _codex_servers(folder))
         else:
             head = ["codex", "exec", "--json", "--skip-git-repo-check", *(ask.flags(tool, project) if asked else []), "-s", codex_box, "-C", folder]
+        if untrusted:
+            head += codex_project_flags(folder)
         if report:
-            head += ["--ignore-user-config", "--disable", "shell_tool", "--disable", "multi_agent"]
+            head += ["--disable", "shell_tool", "--disable", "multi_agent"]
         if off and not asked and not report:
             head += _codex_off(folder, off)
         if main:
@@ -355,19 +383,24 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         if resume and fork:
             return head + ["fork", resume, text]
         return head + (["resume", resume, text] if resume else [text])
-    sandboxed = claude_mode == "acceptEdits" and unattended
+    sandboxed = (claude_mode == "acceptEdits" and unattended) or (untrusted and access == "ask")
     settings = _edit_settings(folder) if sandboxed else {}
+    if sandboxed and access == "ask":
+        settings["sandbox"]["autoAllowBashIfSandboxed"] = False
     if report:
         browser = "off"
     if browser == "on" and claude_mode not in ("plan", "default"):
         claude_mode = "auto"  # also in place of full access, which would skip every check
-    head += ["--permission-mode", claude_mode]
+    if access != "inherit":
+        head += ["--permission-mode", claude_mode]
     if browser == "on":
         head += ["--chrome"]
     elif browser == "off":
         head += ["--no-chrome"]
     if report:
         head += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", ""]
+    elif untrusted:
+        head += ["--setting-sources", "user", "--strict-mcp-config"]
     if "rules" in (without or []):
         account = accounts.current("claude")  # an added account reaches the same rules through its own folder
         roots = [Path.home() / ".claude", *([] if account == accounts.MAIN else [accounts.folder("claude", account)])]
@@ -379,7 +412,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         head += mainchat.flags(tool, folder, note)
     elif note:
         head += ["--append-system-prompt", note]
-    if not report and "connectors" in (without or []):
+    if not untrusted and "connectors" in (without or []):
         head += ["--strict-mcp-config", "--mcp-config", _own_servers()]
     refused = [*([mainchat.TIMERS] if main else []), *([_denied(folder, off)] if off and not report else [])]
     if refused:
@@ -930,11 +963,11 @@ def on_stop() -> None:
 
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
-         access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
+         access: str = "inherit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
          reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False,
-         unattended: bool = False) -> int:
+         unattended: bool = False, untrusted: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `unattended` is a run nobody watches; only then does Edit files add the sandbox. A reviewer is one.
     `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
@@ -957,6 +990,16 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         access, ticket, browser = "plan", False, "off"
     if reviewer:
         browser, unattended = "off", True
+    untrusted = untrusted or reviewer or (report and tool != "grok") or ((unattended or report) and git.pr_code(folder))
+    if untrusted:
+        if tool == "grok" or (locked and tool == "claude"):
+            print(json.dumps({"t": "error", "text": "This tool cannot run on untrusted code with this setup. "
+                              "Use Claude Code or Codex in a PR review or fix ticket."}), file=out, flush=True)
+            return 1
+        unattended = True
+        if access == "full":
+            access = "edit"
+    access = _access(tool, access, unattended)
     start, session, done = time.time(), ("" if fork else resume), None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
@@ -970,12 +1013,14 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if tool == "grok" or asked or report:
         off = []
     account = accounts.current(tool)
-    env = _env() | ({} if locked else vault.env(folder))  # a locked run gets no vault value but Claude's token
+    env = untrusted_env() if untrusted else _env()
+    if not (untrusted or locked or report):
+        env |= vault.env(folder)
     if tool in accounts.TOOLS:  # the account this run's limit is filed under
         env = accounts.use(env, {tool: account})
     if tool == "claude" and reviewer:
         env.setdefault("ENABLE_TOOL_SEARCH", "true")
-    if tool == "codex":
+    if tool == "codex" and not untrusted:
         env = providers.with_key(env, model)
     if access == "edit" and unattended:
         env |= _project_env(folder)
@@ -996,7 +1041,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             pass
     interactive = (interactive or background or access == "ask") and tool != "grok" and not report
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
-                  fork, off, project, interactive, through, main, unattended)
+                  fork, off, project, interactive, through, main, unattended, untrusted)
     if interactive:
         paths = [str(Path(a).expanduser()) for a in attach or []]
         prompt = _prompt(text, paths)
@@ -1013,7 +1058,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 options.update(approvalPolicy="untrusted", approvalsReviewer="user")
             pictures = [a for a in paths if a.lower().endswith(IMAGES)]
             protocol = lambda write, events: live.codex(write, events, prompt, options, resume, fork, pictures)
-    if "connectors" not in without and not report:  # a thread started without them stays without
+    if "connectors" not in without and not untrusted:  # a thread started without them stays without
         cmd[1:1] = accounts.connector_args(tool, account)
     if reviewer and tool in accounts.TOOLS:
         cmd[1:1] = look.flags(tool)
@@ -1542,13 +1587,14 @@ def review(folder: str, tool: str, scope: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "review"
         if tool == "claude":
-            cmd = ["claude", "-p", "--safe-mode", "--tools", "", "--no-session-persistence"]
+            cmd = ["claude", "-p", "--safe-mode", "--tools", "", "--no-session-persistence",
+                   "--setting-sources", "", "--strict-mcp-config"]
         else:
-            cmd = ["codex", "exec", "--sandbox", "read-only", "review", "--ignore-user-config", "--ephemeral",
+            cmd = ["codex", "exec", "--sandbox", "read-only", *codex_project_flags(folder), "review", "--ephemeral",
                    "-o", str(output), *(["--base", base] if base else ["--uncommitted"])]
         try:
             p = subprocess.run(cmd, cwd=folder, input=prompt if tool == "claude" else "",
-                               text=True, capture_output=True, timeout=600)
+                               env=untrusted_env(), text=True, capture_output=True, timeout=600)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"Could not run {tool}: {e}") from e
         if p.returncode:

@@ -18,7 +18,7 @@ import { SlashList } from "@/app/slash"
 import { useSlash, type Slash } from "@/app/slash-store"
 import { ticketModel } from "@/app/tickets/ticket"
 import { VoiceButton } from "@/app/voice"
-import { addFiles, drain, readBrowser, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
+import { accessFor, addFiles, drain, readBrowser, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils"
 export type { Message }
 
 const ACCESS = {
+  inherit: ["As in Claude Code", "Uses Claude Code’s own permission setting", SlidersHorizontalIcon],
   plan: ["Plan", "Reads and proposes a plan; changes nothing", EyeIcon],
   ask: ["Ask first", "Asks you before each command or file change your tool needs permission for", EyeIcon],
   edit: ["Edit files", "Changes files without asking; your tool's own rules decide the rest", PencilIcon],
@@ -161,7 +162,6 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const chosen = plan?.models.find((m) => m.id === model)
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
   const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
-  const pickedAccess: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
   const browser: Browser = tool === "claude" ? (state.settings.browser ?? readBrowser(state.session || key)) : ""
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
@@ -170,7 +170,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const keep = state.session || key
   const off = state.settings.off ?? (kept(`off:${keep}`) ?? kept(`off:${key}`))?.split(",").filter(Boolean) ?? []
   const listed = (connectors.data ?? []).filter((c) => (tool === "codex" ? c.codex : tool === "claude" ? c.claude : false))
-  const access = tool === "grok" && pickedAccess === "ask" ? "edit" : pickedAccess
+  const access = accessFor(tool, state.settings.access)
   const [accessName, , AccessIcon] = ACCESS[access]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
@@ -230,9 +230,10 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       return true
     }
     if (name === "access") {
-      const level = ({ ask: "ask", "ask first": "ask", plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
+      const level = ({ inherit: "inherit", ask: "ask", "ask first": "ask", plan: "plan", edit: "edit", "edit files": "edit", full: "full", "full access": "full" } as const)[arg.toLowerCase()]
+      if (level === "inherit" && tool !== "claude") { fail("The inherited permission level needs Claude Code."); return "fail" as const }
       if (level === "ask" && tool === "grok") { fail("Ask first needs Claude Code or Codex."); return "fail" as const }
-      if (!level) { fail("Access is plan, ask, edit, or full."); return "fail" as const }
+      if (!level) { fail("Access is plan, ask, edit, full, or inherit for Claude Code."); return "fail" as const }
       localStorage.setItem("pick:access", level)
       choose({ access: level })
       return true
@@ -275,7 +276,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     setModelOpen(false)
     setHandoff("")
     try {
-      await handoverTo(chat, folder, to, pickedAccess)
+      await handoverTo(chat, folder, to, accessFor(to, state.settings.access))
     } catch (e) { setHandoff(String(e).replace(/^Error: /, "")) }
   }
   const send = () => {
@@ -316,7 +317,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           {warning && <span className="text-wait">{warning}</span>}
         </div>
       )}
-      {context && chat && contextFull(percent) && <CheckpointBar chat={chat} folder={folder} tool={tool} access={pickedAccess} used={context.used} />}
+      {context && chat && contextFull(percent) && <CheckpointBar chat={chat} folder={folder} tool={tool} access={access} used={context.used} />}
       <div className="relative" ref={wrap}>
       {open && (
           <Autocomplete className={above ? "bottom-full mb-1" : "top-full mt-1"} maxHeight={room}
@@ -422,7 +423,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72">
               <DropdownMenuGroup>
-                {Object.entries(ACCESS).filter(([k]) => tool !== "grok" || k !== "ask").map(([value, [name, about, Icon]]) => (
+                {Object.entries(ACCESS).filter(([k]) => (tool === "claude" || k !== "inherit") && (tool !== "grok" || k !== "ask")).map(([value, [name, about, Icon]]) => (
                   <DropdownMenuItem key={value} onClick={() => {
                     localStorage.setItem("pick:access", value)
                     choose({ access: value as Access })

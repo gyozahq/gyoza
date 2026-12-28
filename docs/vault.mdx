@@ -6,7 +6,7 @@ The vault holds secrets your agents need, such as a test database URL. Each one 
 
 Every agent run in a project gets the vault's values as environment variables. That covers threads, ticket runs, a project's lead and persistent agents. A project's own value wins over the one for all projects. A persistent agent with no project gets the ones for all projects.
 
-The exception is a message from a [cloud agent](/teams-and-sharing) you linked. That run gets no vault values, except `CLAUDE_CODE_OAUTH_TOKEN` so Claude can sign in.
+Reviews, watch reports and unattended runs in pull-request fix copies get no vault values. A message from a [cloud agent](/teams-and-sharing) you linked also gets no vault values, except `CLAUDE_CODE_OAUTH_TOKEN` so Claude can sign in when the folder is trusted.
 
 ## Where values are kept
 

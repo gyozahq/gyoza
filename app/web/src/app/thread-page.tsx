@@ -18,7 +18,7 @@ import { SwitchAccount } from "@/app/settings/accounts"
 import { TOOLS } from "@/app/settings/tools"
 import { ThreadFind } from "@/app/thread-find"
 import { ThreadTotal } from "@/app/thread-parts"
-import { markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { accessFor, markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
 import { ChangesButton } from "@/app/thread-panel"
@@ -246,7 +246,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     const message: Sent = {
       model: "", effort: "", browser: readBrowser(key), from: "", without: [],
       off: localStorage.getItem(`off:${key}`)?.split(",").filter(Boolean) ?? [], ...state.settings,
-      tool, access: state.settings.access ?? (localStorage.getItem("pick:access") as Sent["access"]) ?? "edit",
+      tool, access: accessFor(tool, state.settings.access),
       text, files: turn.files ?? [], own: false,
     }
     update(next, { settings: message, tool, folder, through: turn.through, forkFrom: turn.through ? saved : "", session: turn.through ? key : "" })

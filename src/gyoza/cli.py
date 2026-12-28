@@ -1089,7 +1089,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv[:1] == ["chat"]:
         from . import ask, chat, mainchat
-        from .git import copy_lock
+        from .git import copy_lock, pr_code
 
         c = argparse.ArgumentParser(prog="gyoza chat", description="send one message to Claude Code, Codex or Grok Build in a folder")
         c.add_argument("tool", choices=["claude", "codex", "grok"])
@@ -1099,7 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--fork", action="store_true", help="start a new thread from the resumed session")
         c.add_argument("--model", default="", help="a model from `gyoza view models`")
         c.add_argument("--effort", default="", help="how hard the model thinks, e.g. low, high")
-        c.add_argument("--access", default="edit", choices=["plan", "ask", "edit", "full"])
+        c.add_argument("--access", default="inherit", choices=["inherit", "plan", "ask", "edit", "full"])
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
@@ -1110,6 +1110,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
         c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         c.add_argument("--main", action="store_true", help="a chat that can start threads; an empty folder means no project")
+        c.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
         a = c.parse_args(argv[1:])
         if a.through and (not a.fork or not a.live or a.tool == "grok" or a.lead or a.ask):
             c.error("--through needs a live Claude or Codex fork")
@@ -1130,7 +1131,8 @@ def main(argv: list[str] | None = None) -> int:
             mainchat.FOLDER.mkdir(parents=True, exist_ok=True)
         folder = Path(a.folder).expanduser() if a.folder or not a.main else mainchat.FOLDER
         with copy_lock(folder):
-            if folder.is_dir():  # a removed folder is reported by chat.send, and must not be made again
+            untrusted = a.scheduled and folder.is_dir() and pr_code(folder)
+            if folder.is_dir() and not untrusted:  # a removed folder is reported by chat.send, and must not be made again
                 try:  # the agent starts with what Gyoza knows today; a chat still runs if the hub can't be reached
                     note = _refresh(folder, "codex" if a.tool in ("codex", "grok") else "claude-code")
                     print(json.dumps({"t": "knowledge", "text": note or "No person set, so no knowledge was added."}), flush=True)
@@ -1139,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
             off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
                              without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through,
-                             main=a.main and a.tool != "grok", handover=a.handover)
+                             main=a.main and a.tool != "grok", handover=a.handover, untrusted=untrusted)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

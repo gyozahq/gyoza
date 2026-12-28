@@ -44,7 +44,7 @@ def items() -> list[dict]:
 
 
 def add(kind: str, tool: str, folder: str = "", text: str = "", resume: str = "", model: str = "", effort: str = "",
-        access: str = "edit", attach: list[str] | None = None, ticket: str = "") -> dict:
+        access: str = "", attach: list[str] | None = None, ticket: str = "") -> dict:
     """Holds one message (`chat`, in `folder`, continuing `resume` if set) or one ticket run until `tool`'s
     plan resets. The reset time is the one Gyoza saw when the limit was hit."""
     from . import chat, tickets
@@ -56,8 +56,9 @@ def add(kind: str, tool: str, folder: str = "", text: str = "", resume: str = ""
     if kind == "ticket":
         t = tickets._find(tickets._load(), ticket)
         ticket, folder, text = t["id"], t["project"], text or t["title"]
-    if access not in ("plan", "ask", "edit", "full"):
-        raise ValueError("access is plan, ask, edit or full")
+    access = access or ("inherit" if kind == "chat" and tool == "claude" else "edit")
+    if access not in ("plan", "ask", "edit", "full") and not (kind == "chat" and access == "inherit"):
+        raise ValueError("access is inherit (chat only), plan, ask, edit or full")
     held = chat.limits().get(tool) or {}
     item = {"id": uuid.uuid4().hex[:8], "kind": kind, "tool": tool, "folder": str(Path(folder).expanduser()),
             "text": text, "resume": resume, "model": model, "effort": effort, "access": access,
@@ -82,7 +83,7 @@ def command(item: dict) -> list[str]:
     if item["kind"] == "ticket":
         return [*base, "tickets", "run", item["ticket"], item["tool"], "--access", item["access"],
                 *(["--model", item["model"]] if item["model"] else [])]
-    out = [*base, "chat", "--access", item["access"]]
+    out = [*base, "chat", "--scheduled", "--access", item["access"]]
     for flag in ("resume", "model", "effort"):
         if item.get(flag):
             out += [f"--{flag}", item[flag]]

@@ -17,7 +17,7 @@ import { PAGE_PATHS } from "@/app/pages-routes"
 import { usePrWatch, usePullStatus } from "@/app/pull"
 import { PairDialog } from "@/app/settings/devices"
 import { format, useBindings } from "@/app/shortcuts"
-import { currentThreadId, threadKey, useThreadState } from "@/app/thread-store"
+import { accessFor, currentThreadId, threadKey, useThreadState } from "@/app/thread-store"
 import { Command, CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
 import { ago, chatTitle, desktop, gyoza, openLink, type Chat, type Template, type Tool } from "@/lib/gyoza"
 import { isPaired } from "@/lib/phone"
@@ -77,7 +77,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     ? (plans.data ?? []).filter((p) => (p.signed_in || p.models.some((m) => m.id.includes("/"))) && p.tool !== tool)
       .map((p) => ({ tool: p.tool, name: p.name }))
     : []
-  const access = threadState.settings.access ?? (localStorage.getItem("pick:access") as "ask" | "plan" | "edit" | "full" | null) ?? "edit"
+  const access = accessFor(tool ?? "claude", threadState.settings.access)
 
   const commands = paletteCommands({
     mac,

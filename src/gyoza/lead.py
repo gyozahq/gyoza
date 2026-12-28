@@ -278,7 +278,8 @@ def _update(copy: str) -> str:
     """Brings the base branch into the copy. Returns notes for the ticket's agent if that conflicts."""
     if files := git.update(copy)["conflicts"]:
         return f"Merging the base branch conflicts in {', '.join(files)}. Resolve the conflicts and run the tests."
-    git.prepare(copy)  # the base branch may have brought new packages
+    if not git.pr_code(copy):
+        git.prepare(copy)  # the base branch may have brought new packages
     return ""
 
 

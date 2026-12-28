@@ -493,7 +493,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     stream = Tee()
     before = report.head(t["copy"])
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
-                     without=without, background=background, unattended=True)
+                     without=without, background=background, unattended=True, untrusted=bool(t.get("pr") or t.get("fork")))
     last = stream.last
     ok = not code and last.get("ok", False)
     end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""), access=access)

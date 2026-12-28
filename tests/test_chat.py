@@ -472,12 +472,66 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
 
 
 
+def test_background_tasks_finish_and_the_follow_up_reaches_live_threads(tmp_path):
+    exe = tmp_path / "claude"
+    exe.write_text(f"""#!{sys.executable}
+import json, select, sys, time
+from pathlib import Path
+def emit(**event):
+    print(json.dumps(event), flush=True)
+def reply(text):
+    emit(type="assistant", message={{"content": [{{"type": "text", "text": text}}]}})
+    emit(type="result", subtype="success", usage={{"output_tokens": 1}})
+live = "--input-format" in sys.argv
+if live:
+    assert json.loads(input())["message"]["content"] == "run it"
+emit(type="system", subtype="init", session_id="test")
+emit(type="system", subtype="task_started", task_id="job", task_type="local_bash")
+reply("Started it.")
+if live:
+    assert not select.select([sys.stdin], [], [], 2.2)[0], "stdin closed during background work"
+else:
+    time.sleep(2.2)
+Path("finished").touch()
+emit(type="system", subtype="task_notification", task_id="job", status="completed")
+emit(type="system", subtype="background_tasks_changed", tasks=[])
+reply("It finished.")
+""")
+    exe.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+           "PYTHONPATH": str(Path(chat.__file__).parents[1])}
+    driver = """import os, sys
+from gyoza import chat, live
+live.FOLLOW_UP_SECONDS = .25
+chat._env = lambda: dict(os.environ)
+sys.exit(chat.send("claude", os.getcwd(), "run it", ticket=False, interactive=sys.argv[1] == "live"))
+"""
+    for mode in ("oneshot", "live"):
+        folder = tmp_path / mode
+        folder.mkdir()
+        with subprocess.Popen([sys.executable, "-c", driver, mode], cwd=folder, env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            try:
+                assert p.wait(timeout=10) == 0
+                events = [json.loads(line) for line in p.stdout]
+            finally:
+                if p.poll() is None:
+                    p.kill()
+        assert (folder / "finished").is_file()
+        assert [e["text"] for e in events if e["t"] == "text"] == ["Started it.", "It finished."]
+        assert events[-1]["t"] == "done" and events[-1]["tokens"]["out"] == 2
+
+
 def test_person_threads_keep_tools_and_browser_choice(tmp_path, monkeypatch, capsys):
     folder = str(tmp_path)
     plain = chat.command("claude", folder, "open the page")
     assert "--chrome" not in plain and "--no-chrome" not in plain
-    assert plain[plain.index("--permission-mode") + 1] == "acceptEdits"
+    assert "--permission-mode" not in plain
     assert "--strict-mcp-config" not in plain and "--setting-sources" not in plain
+    inherited = chat.command("claude", folder, "go on", resume="one", access="inherit", interactive=True, browser="on")
+    assert "--permission-mode" not in inherited and "--chrome" in inherited
+    unattended = chat.command("claude", folder, "go on", unattended=True)
+    assert unattended[unattended.index("--permission-mode") + 1] == "acceptEdits"
 
     on = chat.command("claude", folder, "open the page", access="edit", browser="on")
     assert "--chrome" in on and "--no-chrome" not in on
@@ -544,7 +598,7 @@ def test_person_threads_keep_tools_and_browser_choice(tmp_path, monkeypatch, cap
     claude_flags = look.flags("claude")
     assert claude_flags[claude_flags.index("--allowedTools") + 1] == "mcp__gyoza-look"
     servers = json.loads(claude_flags[claude_flags.index("--mcp-config") + 1])["mcpServers"]
-    assert servers["gyoza-look"]["args"] == ["-m", "gyoza.cli", "look-tools"]
+    assert servers["gyoza-look"]["args"] == ["-P", "-m", "gyoza.cli", "look-tools"]
     assert "mcp_servers.gyoza-look.command=" in " ".join(look.flags("codex"))
     with monkeypatch.context() as m:
         m.setattr(look, "BROWSERS", [])

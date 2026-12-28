@@ -116,7 +116,7 @@ def look(url: str, picture: str, script: str = "", size: str = "desktop", wait: 
 
 def flags(tool: str) -> list[str]:
     """What gives a reviewer the tool below. The browser runs outside the reviewer's sandbox, which cannot start one."""
-    args, env = ["-m", "gyoza.cli", "look-tools"], {"PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
+    args, env = ["-P", "-m", "gyoza.cli", "look-tools"], {"PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
     if tool == "claude":
         servers = {"mcpServers": {NAME: {"command": sys.executable, "args": args, "env": env}}}
         return ["--mcp-config", json.dumps(servers), "--allowedTools", f"mcp__{NAME}"]

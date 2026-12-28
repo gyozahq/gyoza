@@ -12,9 +12,10 @@ Claude Code:
 
 - `-p --output-format stream-json --verbose --include-hook-events` prints one event per line, so the thread shows steps and hook output.
 - `--input-format stream-json --permission-prompt-tool stdio --include-partial-messages` on a live thread lets Gyoza send the message, show partial text and pass permission prompts to you. `--resume-session-at` is added on a fork from a chosen message.
-- `--permission-mode` comes from the access level: Plan uses `plan`, Ask first uses `default`, Edit files uses `acceptEdits`, and Full access uses `bypassPermissions`.
+- **As in Claude Code** is the default for your threads and passes no `--permission-mode`, so Claude Code uses its own permission setting. Plan uses `plan`, Ask first uses `default`, Edit files uses `acceptEdits`, and Full access uses `bypassPermissions`.
 - `--chrome` when Browser is On, `--no-chrome` when Off. With As in Claude, Gyoza passes neither and Claude's own setting applies.
-- When Browser is On, Edit files and Full access use `auto` instead of `acceptEdits` or `bypassPermissions`. Browser actions keep permission checks. Ask first and Plan keep their own modes.
+- When Browser is On, Edit files and Full access use `auto` instead of `acceptEdits` or `bypassPermissions`. Ask first and Plan keep their own modes. As in Claude Code still leaves the mode to Claude Code.
+- Live threads wait for background task results and show follow-up replies, just like a one-shot run.
 - In your own threads, the access level is only Claude's own permission mode. Gyoza adds no sandbox, network block or extra system prompt, so Claude can do what it does when you run it yourself.
 - Runs Gyoza starts with nobody watching (ticket workers, reviewers, team messages, timers) add a sandbox in Edit files with `--settings`. Commands run inside the folder with no network, cannot ask to run outside it, and fail closed. It also lets Claude read the uv paths a project's `.venv` needs and blocks reads outside the working folders. `--append-system-prompt` tells Claude the sandbox's limits.
 - `--resume ID` continues a thread. `--fork-session` starts a fork from it.
@@ -50,6 +51,7 @@ Gyoza adds stricter limits when it runs an agent for you, not when you write in 
 
 - A persistent agent's lead uses only `Read`, `Grep`, `Glob` and `ToolSearch`, with `--permission-mode dontAsk` and only the connectors you pick for it. On Codex, a lead gets only those picked `mcp_servers` from your Codex config. A worker gets `Read`, `Write`, `Edit`, `Grep`, `Glob`, `WebSearch`, `WebFetch` and `Bash`, with `--permission-mode acceptEdits`, a sandbox that writes only in its workspace, and a refuse list for destructive commands.
 - A reviewer adds a browser tool for localhost pages and gets no Chrome. Report runs use no Chrome, an empty tool list on Claude (`--tools ""`, `--strict-mcp-config`, `--setting-sources ""`), or `--ignore-user-config --disable shell_tool --disable multi_agent` on Codex.
+- Reviews, pull-request watch reports, and unattended runs in pull-request fix copies do not load the branch's agent settings, hooks or connectors, or get vault values. A pull-request fix copy does not run project setup on the host. Grok Build is unavailable for these untrusted runs because its folder trust can persist across runs.
 - The app's own chat box and a project's lead chat use only Gyoza's tools and no Chrome.
 - Claude leads and agents planning a turn use ToolSearch to load connector tools on demand. Your own threads keep their usual connector settings.
 

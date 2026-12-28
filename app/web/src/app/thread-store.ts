@@ -4,7 +4,12 @@ import { useSyncExternalStore } from "react"
 import { gyoza, isCopy, type Browser, type Event, type Project, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
 import { place } from "@/lib/steps"
 
-export type Access = "ask" | "plan" | "edit" | "full"
+export type Access = "inherit" | "ask" | "plan" | "edit" | "full"
+export function accessFor(tool: Tool, access?: Access): Access {
+  const picked = access ?? (localStorage.getItem("pick:access") as Access | null)
+  if ((tool !== "claude" && picked === "inherit") || (tool === "grok" && picked === "ask")) return "edit"
+  return picked ?? (tool === "claude" ? "inherit" : "edit")
+}
 export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: Browser; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }

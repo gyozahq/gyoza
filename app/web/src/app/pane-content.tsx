@@ -3,7 +3,7 @@ import { lazy, Suspense, useState } from "react"
 
 import { useNewThread, useThread } from "@/app/data"
 import { ThreadPanel } from "@/app/thread-panel"
-import { send, threadKey, update, useThreadState } from "@/app/thread-store"
+import { accessFor, send, threadKey, update, useThreadState } from "@/app/thread-store"
 import { Input } from "@/components/ui/input"
 import { desktop, gyoza, isLive } from "@/lib/gyoza"
 import type { Pane } from "@/lib/layout"
@@ -48,9 +48,10 @@ function Review({ pane, replace, wide }: { pane: Extract<Pane, { kind: "changes"
   const queries = useQueryClient()
   const start = useNewThread()
   const ask = (text: string) => {
+    const tool = state.tool ?? chat.data?.tool ?? "claude"
     const message = {
-      text, tool: state.tool ?? chat.data?.tool ?? "claude", model: state.settings.model ?? "",
-      effort: state.settings.effort ?? "", access: "edit" as const, browser: "" as const, own: false, from: "", without: [], off: state.settings.off ?? [], files: [],
+      text, tool, model: state.settings.model ?? "",
+      effort: state.settings.effort ?? "", access: accessFor(tool, state.settings.access), browser: "" as const, own: false, from: "", without: [], off: state.settings.off ?? [], files: [],
     }
     if (!thread) return start(folder, message)
     if (saved && !state.session) update(key, { session: key })
