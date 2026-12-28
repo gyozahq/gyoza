@@ -460,7 +460,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-72">
                 {tool === "claude" && (
-                  <>
+                  <DropdownMenuGroup>
                     <DropdownMenuLabel className="font-normal">Browser</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={browser} onValueChange={(v: string) => choose({ browser: v as Browser })}>
                       <DropdownMenuRadioItem closeOnClick value="">
@@ -473,7 +473,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                         <span className="flex flex-col">Off<span className="text-xs text-muted-foreground">No Chrome for this thread</span></span>
                       </DropdownMenuRadioItem>
                     </DropdownMenuRadioGroup>
-                  </>
+                  </DropdownMenuGroup>
                 )}
                 <DropdownMenuGroup>
                   {!started && (
