@@ -667,20 +667,91 @@ def pull_status(folder: str) -> dict:
     return {**{k: pr[k] for k in ("number", "url", "title", "state")}, "checks": checks, "comments": comments}
 
 
-def pull_request(folder: str, title: str = "") -> dict:
-    """Push this branch and open a pull request with the GitHub CLI."""
+WRITE_PR = """Write a pull request title and body for this change. The thread asked: {ask}
+Say what changed and how it was checked, in a few short sentences with plain words.
+Return only a JSON object like {{"title": "Short title", "body": "Body text"}}.
+
+Diff:
+{diff}"""
+WRITE_COMMIT = "Write one short git commit message (imperative, plain words) for this diff:\n\n{diff}"
+
+
+def _json(text: str) -> dict:
+    """The JSON object in a model's answer, with or without code fences."""
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)\n\s*```", text, re.S)
+    try:
+        value = json.loads(fenced[1] if fenced else text)
+    except (ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _asked(prompt: str, folder: Path, timeout: int = 120) -> str:
+    """Asks the thread's plan for a short answer, headlessly, like a project pick. Empty when none can."""
+    from . import chat
+
+    tool = chat.available_tool("claude", chat.limits())
+    if not tool:
+        return ""
+    cmd = (["claude", "-p", prompt, "--model", "haiku", "--tools", "", "--strict-mcp-config",
+            "--setting-sources", "", "--no-session-persistence"] if tool == "claude" else
+           ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+            "--disable", "shell_tool", "-s", "read-only", prompt])
+    try:
+        done = subprocess.run(cmd, cwd=folder, env=chat._env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _ask_text(folder: Path) -> str:
+    """The thread's ask for this folder: its tickets' titles and the threads that ran in it."""
+    from . import local, tickets
+
+    owners, threads, _ = _owners(folder.resolve(), tickets.all_tickets(), local.chats(None))
+    asks = [t["title"] for t in owners if t.get("title")] + [c["title"] for c in threads if c.get("title")]
+    return " ".join(dict.fromkeys(asks))[:4000]
+
+
+def pull_request(folder: str, title: str = "", draft: bool = False) -> dict:
+    """Push this branch and open a pull request. Anything left uncommitted is committed first, and the
+    commit message, title and body are written from the thread's ask and the diff when a model is
+    available; otherwise the GitHub CLI fills them."""
+    from . import chat, private
+
     f = Path(folder).expanduser()
     if not shutil.which("gh"):
         raise SystemExit("Install the GitHub CLI (gh) and sign in to open pull requests.")
     branch = _git(f, "branch", "--show-current")
+    if not branch:
+        raise SystemExit("This folder is not on a branch.")
+    if _git(f, "status", "--porcelain"):
+        pending = chat.changes(str(f))["pending"]
+        message = _asked(WRITE_COMMIT.format(diff=pending[:40_000]), f) or ""
+        commit(f, message)
+    ask = title or _ask_text(f)
+    if found := private.found(f):
+        raise SystemExit("Not pushed, private details: " + "; ".join(found[:3]))
     _git(f, "push", "-u", "origin", branch)
-    args = ["gh", "pr", "create", "--head", branch] + (["--title", title, "--body", ""] if title else ["--fill"])
+    args = ["gh", "pr", "create", "--head", branch, *(["--draft"] if draft else [])]
+    if ask:
+        diff = chat.changes(str(f))["diff"]
+        written = _json(_asked(WRITE_PR.format(ask=ask, diff=diff[:40_000]), f))
+    else:
+        written = {}
+    if written.get("title") and written.get("body"):
+        args += ["--title", written["title"], "--body", written["body"]]
+    elif title:
+        args += ["--title", title, "--body", ""]
+    else:
+        args += ["--fill"]
     p = subprocess.run(args, cwd=f, capture_output=True, text=True, timeout=120)
     if p.returncode and "already exists" not in p.stderr:
         raise SystemExit((p.stderr or p.stdout).strip().splitlines()[-1])
     url = subprocess.run(["gh", "pr", "view", branch, "--json", "url", "-q", ".url"], cwd=f, capture_output=True,
                          text=True, timeout=60).stdout.strip()
-    return {"url": url}
+    return {"url": url, **pull_status(folder)}
 
 
 def stops_merge(folder: str | Path) -> str:

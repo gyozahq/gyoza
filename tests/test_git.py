@@ -307,6 +307,43 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     git.selected(folder, "commit", chat.changes(folder)["version"], {"math_ops.py": None}, "File")
     assert run("status", "--porcelain").stdout == b"M  blocks.txt\n"
 
+    # One click: commit what is left with a written message, push, and open a draft pull request whose
+    # title and body are written from the ask and the diff by a stand-in model, with its checks state.
+    calls: dict = {}
+    def opening(args, **kw):
+        if args[:3] == ["gh", "pr", "view"]:
+            if "-q" in args:
+                return subprocess.CompletedProcess(args, 0, "https://example.org/7\n", "")
+            return reviewer(args, **kw)
+        if args[:3] == ["gh", "pr", "create"]:
+            calls["create"] = args
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[0] == "claude" and "--model" in args:
+            calls["prompts"] = calls.get("prompts", []) + [args[2]]
+            if "git commit message" in args[2]:
+                return subprocess.CompletedProcess(args, 0, "Fix the sum\n", "")
+            return subprocess.CompletedProcess(args, 0, '{"title": "Add numbers correctly", "body": "Fixed the subtraction.\\nRan the tests."}', "")
+        if args[0] == "git" and len(args) > 3 and args[3] == "push":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return reviewer(args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", opening)
+        m.setattr(git.shutil, "which", lambda name: name)
+        made = git.pull_request(folder, "Add two numbers", draft=True)
+        create = calls["create"]
+        assert "--draft" in create and create[create.index("--title") + 1] == "Add numbers correctly"
+        assert "Ran the tests." in create[create.index("--body") + 1]
+        assert "Add two numbers" in calls["prompts"][1] and "+staged by hand" in calls["prompts"][1]
+        assert git._git(folder, "log", "-1", "--format=%s") == "Fix the sum"
+        assert made["url"] == "https://example.org/7" and made["checks"][0]["state"] == "FAILURE"
+        assert run("status", "--porcelain").stdout == b""
+        # With no model available, the GitHub CLI fills the pull request itself.
+        m.setattr(chat, "available_tool", lambda *a: "")
+        calls.clear()
+        git.pull_request(folder)
+        assert "--fill" in calls["create"] and "--draft" not in calls["create"]
+
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):
     repo, bins = tmp_path / "app", tmp_path / "bin"
