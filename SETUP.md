@@ -6,7 +6,7 @@ Gyoza runs from a clone and opens in the browser. The Mac app download is coming
 
 ## 1. Check what is installed
 
-You need `git`, [uv](https://docs.astral.sh/uv/) and Node 22 or newer. A new Mac has none of the last two, and may not have `git`. Install what is missing, and tell the person what you are installing:
+You need `git`, `uv` and Node 22 or newer. A new Mac has none of the last two, and may not have `git`. Install what is missing, and tell the person what you are installing:
 
 - **git:** run `xcode-select --install`. Ask the person to press **Install** in the window that opens, and tell them it takes several minutes.
 - **uv:** `curl -LsSf https://astral.sh/uv/install.sh | sh`
