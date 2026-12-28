@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { projectAgents } from "@/lib/agents"
 import { gyoza, paired, type Agent, type AgentEntry, type Tool, type Trigger, type TriggerAction, type TriggerKind } from "@/lib/gyoza"
 
 type Starts = "" | TriggerKind
@@ -294,8 +295,7 @@ function AutomationRow({ agent: a }: { agent: Agent }) {
 /** The project's persistent agents and their triggers, with pause and Run now. */
 export function Automations({ folder }: { folder: string }) {
   const agents = useAgents()
-  const list = agents.data?.filter((a) => a.project === folder).sort((a, b) =>
-    Number(!!b.lead) - Number(!!a.lead) || (a.created ?? 0) - (b.created ?? 0) || a.name.localeCompare(b.name)) ?? []
+  const list = projectAgents(agents.data ?? [], folder)
   return (
     <Section title="Automations" action={paired ? undefined : <NewAutomationDialog folder={folder} />}>
       <p className="text-sm text-muted-foreground">Persistent agents in this project that run on a timer or when something happens. {paired ? "Change their setup on your Mac." : ""}</p>
