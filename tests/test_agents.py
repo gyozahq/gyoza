@@ -206,6 +206,49 @@ echo '{"result":"{\"note\":\"ran\",\"tasks\":[],\"actions\":[]}"}'
     until(lambda: agents.load("other").get("good"))
 
 
+def test_a_teammate_ticket_started_here_is_reviewed_and_shown_only_where_actionable(monkeypatch, tmp_path):
+    from gyoza import live, push
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    monkeypatch.setattr(local, "projects", lambda: [])
+    monkeypatch.setattr(live, "pending", lambda: [])
+    repo = tmp_path / "app"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    run("commit", "-qm", "init", "--allow-empty")
+    tickets.add(str(repo), "Teammate change")
+    tickets.add(str(repo), "Worked elsewhere")
+    with tickets._change() as d:
+        for item in d["items"]:
+            item["from"], item["uid"] = "Bo", "shared-" + item["id"]
+        d["items"][1].update(status="review", copy="")  # its copy is on a teammate's computer
+    keys = lambda: {x["key"] for x in push.needs() if x["key"].startswith("ticket:")}  # noqa: E731
+    assert keys() == set()  # a ticket not started here is not this computer's work
+
+    begun = tickets.begin("APP-1")
+    (Path(begun["copy"]) / "done.txt").write_text("hello\n")
+    tickets.end("APP-1", True, "claude")
+    assert keys() == {"ticket:APP-1"}  # the started teammate ticket is waiting for a person
+
+    name = agents.lead_of(str(repo))
+    assert keys() == set()  # its lead reviews it, so it is not left to the person
+    shown = []
+    plan = '{"note": "review", "actions": [{"do": "review", "ticket": "APP-1"}]}'
+    lead.turn(name, lead=lambda *a: shown.append(a[1]) or plan, spawn=lambda *a: pytest.fail("no run"),
+              reviewer=lambda *a: '{"ok": true, "ran": "pytest: 1 passed", "notes": ""}')
+    assert shown and "APP-1" in shown[0]
+    assert next(t for t in tickets.all_tickets() if t["id"] == "APP-1")["status"] == "done"
+    assert (repo / "done.txt").read_text() == "hello\n"
+    assert lead.turn(name, lead=lambda *a: pytest.fail("idle"))["note"] == "Nothing to do."  # APP-2 has no copy here
+    tickets.update("APP-2", note="Your check: Read the diff")
+    assert keys() == {"ticket:APP-2"}  # a held teammate ticket still reaches the person
+
+
 def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_tickets(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(git, "ROOT", tmp_path / "copies")

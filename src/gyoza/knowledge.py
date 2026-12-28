@@ -562,7 +562,19 @@ def people() -> list[dict]:
     return [{"name": n, "teams": list(ts)} for n, ts in data.get("people", {}).items()]
 
 
-def _set_row(table: str, key: str, values: list[str]) -> None:
+def owners() -> dict[str, list[str]]:
+    """Approvers listed per scope in the company file."""
+    import tomllib
+
+    from knowledge_factory.config import HOME
+
+    f = HOME / "kf.toml"
+    data = tomllib.loads(f.read_text()) if f.exists() else {}
+    return {str(scope): [str(w) for w in (who if isinstance(who, list) else [who]) if w]
+            for scope, who in data.get("owners", {}).items()}
+
+
+def _set_row(table: str, key: str, values: list[str], *, drop: bool = False) -> None:
     """Sets one line of a table in the company file, keeping a copy and the rest of the file."""
     import re
     import time
@@ -575,12 +587,14 @@ def _set_row(table: str, key: str, values: list[str]) -> None:
         shutil.copy(f, HOME / f"kf.toml.bak-{time.strftime('%Y%m%d-%H%M%S')}")
     line, title = f"{json.dumps(key)} = {json.dumps(values)}", f"[{table}]"
     if title not in text:
-        text = text.rstrip() + f"\n\n{title}\n{line}\n"
+        if not drop:
+            text = text.rstrip() + f"\n\n{title}\n{line}\n"
     else:
         head, _, rest = text.partition(f"{title}\n")
         body, sep, tail = rest.partition("\n[")
         rows = [r for r in body.splitlines() if r.strip() and not re.match(rf'^\s*"?{re.escape(key)}"?\s*=', r)]
-        text = head + f"{title}\n" + "\n".join([*rows, line]) + "\n" + (("\n[" + tail) if sep else "")
+        lines = rows if drop else [*rows, line]
+        text = head + (f"{title}\n" if lines else "") + ("\n".join(lines) + "\n" if lines else "") + (("\n[" + tail) if sep else "")
     f.write_text(text)
 
 
@@ -625,7 +639,9 @@ def share(path: str, to: str) -> str:
         raise SystemExit(f"You are not in {to}. Join or create a team in Settings › Team and copies first.")
     org, store, who, me = _setup()
     if not org.approvers(to):
-        _set_row("owners", to, [who])
+        from . import space
+
+        _set_row("owners", to, space.shared_owners(to) or [who])
         org = load_org()
     said = kf.share(org, store, me, parts[1].removesuffix(".md"), to)
     _changed(to)
