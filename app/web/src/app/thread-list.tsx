@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, FolderInputIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
 import { needClass, needOf, needWords, useNeeds } from "@/app/attention"
-import { threadPath, useForkThread } from "@/app/data"
+import { isLoose, threadPath, useForkThread, useProjects } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
@@ -25,6 +25,7 @@ export const useUsed = () => useQuery({ queryKey: ["used"], queryFn: gyoza.used,
 export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.ReactElement }) {
   const queries = useQueryClient()
   const fork = useForkThread()
+  const projects = useProjects().data
   const [name, setName] = useState<string>()
   const [forkNote, setForkNote] = useState("")
   const mark = useMutation({
@@ -66,6 +67,15 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
           <DropdownMenuItem onClick={() => mark.mutate({ archived: !chat.archived })}>
             {chat.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />} {chat.archived ? "Bring back" : "Archive"}
           </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><FolderInputIcon /> Move to project</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 w-52">
+              {projects?.filter((p) => !isLoose(p.path) && !p.chats.some((c) => c.id === chat.id)).map((p) => (
+                <DropdownMenuItem key={p.path} onClick={() => mark.mutate({ project: p.path })}>{p.name}</DropdownMenuItem>
+              ))}
+              {chat.project && <DropdownMenuItem onClick={() => mark.mutate({ project: "" })}>Back to its own folder</DropdownMenuItem>}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
           <DropdownMenuItem onClick={() => void startFork(false)}><GitForkIcon /> Fork</DropdownMenuItem>
           {!isCopy(chat.cwd) && <DropdownMenuItem onClick={() => void startFork(true)}>Fork in a new copy</DropdownMenuItem>}
         </DropdownMenuContent>

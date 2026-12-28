@@ -138,10 +138,10 @@ def _head(path: Path, tool: str) -> dict | None:
         return None
     key, cache = str(path), _load_heads()
     hit = cache.get(key)
-    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
-        cwd, title, ended, closed = hit[2], hit[3], hit[4], hit[5]
+    if hit and len(hit) == 7 and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        cwd, title, ended, closed, script = hit[2:]
     else:
-        cwd, title = "", ""
+        cwd, title, script = "", "", False
         history = _codex_history(path) if tool == "codex" else []
         with path.open(errors="replace") as f:
             for i, line in enumerate(chain([f.readline()], history, f)):
@@ -154,12 +154,14 @@ def _head(path: Path, tool: str) -> dict | None:
                 if tool == "codex":
                     p = d.get("payload") or {}
                     if d.get("type") == "session_meta":
+                        script = script if cwd else p.get("source") == "exec"
                         cwd = cwd or p.get("cwd", "")  # the file's own comes before its history's
                     elif p.get("type") == "message" and p.get("role") == "user":
                         text = importer.clean("\n".join(b.get("text", "") for b in p.get("content") or [] if isinstance(b, dict)))
                         if text and not text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
                             title = text
                 elif d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+                    script = script if cwd else d.get("entrypoint") == "sdk-cli"
                     cwd = cwd or d.get("cwd", "")
                     raw = importer.clean(importer._text((d.get("message") or {}).get("content")))
                     text = person_said(raw)
@@ -170,11 +172,11 @@ def _head(path: Path, tool: str) -> dict | None:
             return None
         title = title.splitlines()[0][:120] if title else "(no message)"
         ended, closed = _ending(path, tool)
-        cache[key] = [st.st_mtime, st.st_size, cwd, title, ended, closed]
+        cache[key] = [st.st_mtime, st.st_size, cwd, title, ended, closed, script]
         _heads_dirty = True
     at = st.st_mtime
     return {"id": f"{tool}:{path}", "tool": tool, "cwd": cwd, "title": title,
-            "time": at, "state": _state(ended, closed, at)}
+            "time": at, "state": _state(ended, closed, at), **({"script": True} if script else {})}
 
 
 def marks(*, internal=False) -> dict:
@@ -197,13 +199,16 @@ def _file(chat_id: str) -> Path | None:
 
 
 def mark(chat_id: str, **changes: str) -> dict:
-    """Renames (title), pins (pinned) or archives (archived) a thread; an empty value undoes it.
+    """Renames (title), pins (pinned), archives (archived) or moves (project) a thread; an empty value undoes it.
     Only Gyoza's own file is written, never the chat."""
     if not _file(chat_id):
         raise ValueError(f"no such thread: {chat_id}")
-    if unknown := set(changes) - {"title", "pinned", "archived"}:
-        raise ValueError(f"a thread has a title, pinned and archived, not {', '.join(unknown)}")
-    return update_mark(chat_id, {k: " ".join(v.split())[:120] if k == "title" else v == "on" for k, v in changes.items()})
+    if unknown := set(changes) - {"title", "pinned", "archived", "project"}:
+        raise ValueError(f"a thread has a title, pinned, archived and project, not {', '.join(unknown)}")
+    if (folder := changes.get("project")) and not Path(folder).is_dir():
+        raise ValueError(f"no such folder: {folder}")
+    return update_mark(chat_id, {k: " ".join(v.split())[:120] if k == "title" else v if k == "project" else v == "on"
+                                 for k, v in changes.items()})
 
 
 def update_mark(chat_id: str, changes: dict, expected_ci=None) -> dict:
@@ -452,7 +457,8 @@ def state(path: Path, tool: str, at: float) -> str:
 
 
 def projects(days: int | None = 60) -> list[dict]:
-    """Project folders with their chats, most recently used first."""
+    """Project folders with their chats, most recently used first. A chat the person moved is listed where they
+    put it. A folder where only scripts ran an agent is not a project, unless the person added it."""
     by: dict[str, list] = {}
     found = chats(days)
     if days is not None:  # a pinned thread stays listed however old it is
@@ -464,12 +470,14 @@ def projects(days: int | None = 60) -> list[dict]:
         found.sort(key=lambda c: -c["time"])
         _save_heads()
     for c in found:
-        by.setdefault(_home_of(c["cwd"]), []).append(c)
+        by.setdefault(moved if (moved := c.get("project")) and Path(moved).is_dir() else _home_of(c["cwd"]), []).append(c)
     try:
         ticketed = {t["project"] for t in tickets.all_tickets()}
     except SystemExit:
         ticketed = set()  # a damaged tickets file still lists the other projects
     folders = _added() | ticketed
+    by = {path: cs for path, cs in by.items() if path in folders or path == str(CHATS)
+          or any(not c.get("script") or c.get("pinned") or c.get("project") for c in cs)}
     for folder in sorted(folders - by.keys()):
         if Path(folder).is_dir():
             by[folder] = []
