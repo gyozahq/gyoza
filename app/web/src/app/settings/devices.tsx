@@ -27,7 +27,7 @@ export function Devices() {
     <>
       <Section title="Use Gyoza from your phone or another computer">
         <Rows>
-          <Row title="Allow other devices" about={`They must be on ${away ? "Tailscale or " : ""}the same Wi-Fi. Turn this on only on a network you trust, since what is sent over Wi-Fi is not encrypted.`}>
+          <Row title="Allow other devices" about={`${away ? "A new device needs Tailscale too, even on the same Wi-Fi." : "They must be on the same Wi-Fi."} Turn this on only on a network you trust, since what is sent over Wi-Fi is not encrypted.`}>
             <Switch aria-label="Allow other devices" checked={on} disabled={change.isPending} onCheckedChange={(next) => change.mutate(() => gyoza.allowDevices(next))} />
           </Row>
           {on && address && (

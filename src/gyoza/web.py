@@ -186,7 +186,7 @@ def handler(known, host_ok, device: bool = False):
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
             if self.path == "/api" and isinstance(args, list) and allowed(args):
-                if device and (args[0] in devices.MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"])):
+                if device and devices.mac_only(args):
                     return self.send(403, b"Do this on your Mac.")
                 p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 out, err = p.communicate(data.encode())

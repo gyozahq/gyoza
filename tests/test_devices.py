@@ -56,6 +56,7 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
         assert post("/api", see, key, host)[0] == 403
     assert post("/api", {"args": ["devices", "code"]}, key) == (403, "Do this on your Mac.")
     assert post("/api", ["devices", "view"], key) == (403, "Do this on your Mac.")
+    assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--push=on", "--runs=9"))
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()
