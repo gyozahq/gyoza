@@ -2,7 +2,7 @@
 title: Overview
 ---
 
-Gyoza is a Mac app and a `gyoza` command on top of Claude Code and Codex, on your own plans.
+Gyoza is a Mac app and a `gyoza` command on top of Claude Code, Codex and Grok Build, on your own plans.
 
 - [Threads and projects](/threads-and-projects): your chats in one place.
 - [Tickets](/tickets): work that runs in its own copy of a repo.
@@ -11,15 +11,17 @@ Gyoza is a Mac app and a `gyoza` command on top of Claude Code and Codex, on you
 
 ## Set up
 
-For the Mac app, [open it](/app) and connect a plan. The rest of this section sets up the command line and learning.
+For the Mac app, download the `.dmg` from the [latest release](https://github.com/gyozahq/gyoza/releases/latest) (Apple silicon), [open it](/app#install-and-first-open) and [connect a plan](/app#connect-a-plan).
 
-Paste into Claude Code or Codex:
+Or paste into Claude Code or Codex:
 
 ```text
 Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
 
-Press **Turn on learning**. What it learns stays on this Mac, or in your LangSmith account if you give a key. Setup:
+## Learning
+
+Press **Turn on learning** on the Learning page, or run `gyoza setup --local --nightly`. What it learns stays on this Mac, or in your LangSmith account if you give a key. Setup:
 
 1. Writes `~/.knowledge-factory/kf.toml`.
 2. Connects Claude Code, Codex and OpenCode: knowledge tools, and tracing if you use LangSmith.
@@ -27,7 +29,7 @@ Press **Turn on learning**. What it learns stays on this Mac, or in your LangSmi
 
 With LangSmith in Codex: type `/hooks` once and trust its hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).
 
-Build the Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build` (needs uv; it packs the engine with `app/engine.sh`).
+Build the Mac app: `cd app/web && npm ci`, then `cd ../src-tauri && npx @tauri-apps/cli@2 build` (needs Rust, Node 22 and uv).
 
 ## Where your data is
 
