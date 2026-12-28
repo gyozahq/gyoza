@@ -3,13 +3,15 @@ skills/. The copy on this Mac is refreshed when the gallery opens and is at most
 
 from __future__ import annotations
 
+import io
 import re
 import shutil
-import subprocess
+import tarfile
 import time
+import urllib.request
 from pathlib import Path
 
-REPO = "https://github.com/gyozahq/awesome-managed-deep-agents.git"
+REPO = "https://codeload.github.com/gyozahq/awesome-managed-deep-agents/tar.gz/refs/heads/main"
 ROOT = Path.home() / ".gyoza" / "templates"
 FRESH = 24 * 3600
 
@@ -20,13 +22,15 @@ def _fetch() -> None:
         return
     new = ROOT.with_name("templates.new")
     shutil.rmtree(new, ignore_errors=True)
-    new.parent.mkdir(parents=True, exist_ok=True)
+    new.mkdir(parents=True)
     try:
-        subprocess.run(["git", "clone", "-q", "--depth", "1", REPO, str(new)], check=True, capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
+        with urllib.request.urlopen(REPO, timeout=30) as got, tarfile.open(fileobj=io.BytesIO(got.read())) as tar:
+            tar.extractall(new, filter="data")
+        [repo] = new.iterdir()  # the archive holds one folder
+    except (OSError, ValueError, tarfile.TarError):
         return
     shutil.rmtree(ROOT, ignore_errors=True)
-    new.replace(ROOT)
+    repo.replace(ROOT)
     ROOT.touch()
 
 

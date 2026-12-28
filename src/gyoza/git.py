@@ -217,7 +217,11 @@ def remove(folder: str, seen: str = "") -> dict:
 
 
 def manifests(folder: str | Path) -> list[Path]:
-    """The Rust packages committed in a folder's repo, as paths to their Cargo.toml."""
+    """The Rust packages committed in a folder's repo, as paths to their Cargo.toml. A folder outside any repo
+    never calls git, which a new Mac answers by offering to install it."""
+    here = Path(folder).expanduser().absolute()
+    if not any((d / ".git").exists() for d in (here, *here.parents)):
+        return []
     return [Path(folder) / f for f in _git(folder, "ls-files", "*Cargo.toml", check=False).splitlines()]
 
 
