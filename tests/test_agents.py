@@ -19,7 +19,7 @@ import pytest
 from knowledge_factory import importer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from gyoza import agents, chat, ci, cli, devices, git, jail, lead, local, look, pulls, team, tickets, vault, web
+from gyoza import agents, chat, ci, cli, devices, git, jail, lead, local, look, pulls, risk, team, tickets, vault, web
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -249,9 +249,14 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert len(fixes) == 2 and fixing["review"] == "Fix the title."
     assert not tickets.finish(fixing, "Fixed the title.", "edit")
     tickets.end("APP-1", ok=True)
+    # A small tested or docs-only change is low risk, and the person can give it a lighter review.
+    agents.update("app-lead", light=True)
     for _ in range(2):
         lead.turn("app-lead", lead=lambda *a: again, spawn=None, reviewer=lambda *a: asked.append(a[2]) or unrun)
+    agents.update("app-lead", light=False)
     held = tickets.all_tickets()[0]
+    assert held["risk"]["tier"] == "low" and "low-risk" in asked[0] and "real flow" not in asked[0]
+    assert risk.summary(str(repo))["claude"]["low"]["sent back"] == 2  # the merge conflict and the title
     assert len(asked) == 1 and "No file changed" not in asked[0]
     assert "Open Settings" in asked[0] and "unrun" not in held
     assert (held["status"], held["note"]) == ("review", "Your check: Open Settings") and (repo / "done.txt").read_text() == "main\n"
@@ -287,6 +292,18 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
     assert (repo / "done.txt").read_text() == "resolved\n" and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
     assert started == [("APP-2", "claude", "")]  # one run at once; the run picks the ticket's model
+    assert risk.summary(str(repo))["claude"]["low"]["merged"] == 1  # the ledger keeps each outcome per agent and tier
+    run("commit", "--allow-empty", "-qm", 'Revert "Finished (APP-1)"')
+    assert risk.reverts(str(repo)) == ["APP-1"] and not risk.reverts(str(repo))
+    assert risk.summary(str(repo))["claude"]["low"] == {"merged": 1, "sent back": 2, "reverted": 1}
+    # A WIP cap holds new tickets while enough are started and not merged, even with free run slots.
+    assert cli.main(["agent", "set", "app-lead", "--runs", "3", "--wip", "1"]) == 0
+    lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or '{"note": "go", "actions": [{"do": "run", "ticket": "APP-3"}]}',
+              spawn=lambda *a: started.append(a))
+    assert len(started) == 1 and "1 tickets are already started" in agents.log("app-lead")[-1]["result"]
+    assert "Work in progress (started, not merged): 1 of 1" in shown[-1]
+    assert cli.main(["agent", "set", "app-lead", "--runs", "1", "--wip", "0"]) == 0
+    assert agents.overview()[0]["ledger"]["claude"]["low"]["reverted"] == 1
     # A run started from the app is known to be alive however long it takes.
     tickets.note(tickets.all_tickets()[1]["copy"] or tickets.begin("APP-2")["copy"], "claude", "s1")
     assert lead.alive({**tickets.all_tickets()[1], "updated": 0})

@@ -507,11 +507,13 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         dict(number=21, title="APP-1 Ready pull request", body="Ready body", url="https://example.org/21", state="OPEN",
              isDraft=False, headRefName="feat/ready", headRefOid=head, baseRefName="main", mergeable="MERGEABLE",
              mergeStateStatus="CLEAN", reviewDecision="APPROVED", additions=12, deletions=3,
+             files=[dict(path="src/app.py"), dict(path="tests/test_app.py")],
              createdAt=iso(now - 172800), updatedAt=iso(now - 3600), mergedAt=None,
              statusCheckRollup=[dict(name="test", conclusion="SUCCESS", detailsUrl="https://example.org/runs/1")]),
         dict(number=22, title="Needs work", body="", url="https://example.org/22", state="OPEN",
              isDraft=False, headRefName="feat/needs", headRefOid="b" * 40, baseRefName="main", mergeable="MERGEABLE",
              mergeStateStatus="CLEAN", reviewDecision="CHANGES_REQUESTED", additions=4, deletions=1,
+             files=[dict(path=".github/workflows/release.yml")],
              createdAt=iso(now - 7200), updatedAt=iso(now - 1800), mergedAt=None,
              statusCheckRollup=[dict(name="test", conclusion="FAILURE", detailsUrl="https://example.org/runs/2")]),
         dict(number=23, title="Draft one", body="", url="https://example.org/23", state="OPEN",
@@ -569,6 +571,10 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         assert by[21]["checks_state"] == "passing" and by[22]["checks_state"] == "failing"
         assert (by[21]["additions"], by[21]["deletions"]) == (12, 3)
         assert by[21]["ticket"] == "APP-1" and by[21]["thread"] == thread and by[21]["watching"]
+        # Each pull request carries a risk tier from its size, the paths it touches and its tests.
+        assert by[21]["risk"] == {"tier": "low", "why": ["15 lines", "tests changed"]}
+        assert by[22]["risk"]["tier"] == "high" and "touches CI" in by[22]["risk"]["why"]
+        assert by[23]["risk"]["tier"] == "low" and by[23]["risk"]["why"] == ["8 lines"]
         assert 25 not in by and 26 not in by and len(list_calls) == 1
         assert cli.main(["view", "pulls", "--all"]) == 0 and len(list_calls) == 1
         assert len(json.loads(capsys.readouterr().out)) == len(board)

@@ -11,7 +11,8 @@ The sidebar starts with what you steer and keeps memory lower down.
 - **New chat**, **Needs you**, **Pull requests**, **All chats**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
 - **Projects**, each with its agents and latest chats inside. A lead Gyoza made by itself is not listed.
-- **Agents**: persistent agents with no project, personal agents, and a count of the agents in projects. The Agents page lists both.
+- **Agents**: persistent agents with no project, personal agents.
+- **Team** and a count of the agents in projects. The Agents page lists both.
 - **Team**: the organization and its teams.
 - **Memory**: **Knowledge**, **Memory** and **Learning**, each still its own page. **Learning** carries a count of what waits for your yes.
 - **Settings**, light or dark, updates.
@@ -112,7 +113,7 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 
 One page lists pull requests across your projects that have a GitHub remote. It is in the sidebar beside **Needs you**, in `⌘K`, and in `gyoza view pulls [--all]` (`--all` includes projects last used over 60 days ago). The list is cached for 60 seconds.
 
-- **Left:** rows are grouped as **Ready to merge**, **Needs attention**, **Draft** and **Recently merged** (last 7 days). Ready means checks passed, mergeable and not a draft. Needs attention covers failing checks, changes requested and conflicts. Each row shows the title, `repo#number`, checks state, additions and deletions, age, and a ticket or thread mark when one owns it. Tickets match through the same rule as `gyoza prs list`.
+- **Left:** rows are grouped as **Ready to merge**, **Needs attention**, **Draft** and **Recently merged** (last 7 days). Ready means checks passed, mergeable and not a draft. Needs attention covers failing checks, changes requested and conflicts. Each row shows the title, `repo#number`, checks state, [risk tier](/persistent-agents#risk-tiers), additions and deletions, age, and a ticket or thread mark when one owns it. Tickets match through the same rule as `gyoza prs list`. The menu at the top sorts each group newest first or highest risk first, and remembers the choice.
 - **Right:** the selected pull request has **Overview** (description, checks with links and states, review comments) and **Diff** (same viewer as Changes). On a phone the list comes first and a tap opens the detail with a back button.
 - **Review** joins the pull request into its base in a temporary copy, runs Gyoza's reviewer, and pushes if it passes. If it fails, it files a fix ticket. The confirm dialog says this before it starts.
 - **Watch** toggles the existing pull request watch on the thread that owns it. New failing checks and review comments go to that thread. It needs a thread on the pull request.
@@ -154,6 +155,17 @@ The app is not notarized by Apple yet, so macOS blocks the first open of a downl
 ## Learning
 
 Chats, tickets and agents work without it. **Turn on learning** on Memory, Knowledge or Learning turns it on. What it learns stays on this Mac, or in your LangSmith account if you give a key. It does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed. **Turn off learning** in Settings › General, or **Stop learning** in Search, stops the jobs that learn and removes the learning settings. What was already learned stays.
+
+## Get started
+
+A new person opens on **Get started** (`/start`), four steps that read what is already on the computer:
+
+1. **Connect an agent**: Claude Code, Codex and Grok Build, each shown installed or not and signed in or not, with **Install** or **Sign in**.
+2. **Pick or add a project**: a folder, or a GitHub repo to copy here.
+3. **Run a starter task**: **Run it** opens a chat in that project that asks the agent to explain the project, how to run it and its tests, and one small first fix, asking before any change.
+4. **Know where results show up**: **Needs you** and **Pull requests**.
+
+It opens by itself until an agent is signed in and a first chat exists, or until **Skip for now**. After that, **New chat** shows **Finish setting up** while steps are left, and **More › Get started** opens it any time.
 
 ## Connect a plan
 

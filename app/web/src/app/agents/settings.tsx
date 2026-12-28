@@ -15,6 +15,10 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { gyoza, paired, type Agent, type TriggerAction, type TriggerKind } from "@/lib/gyoza"
+import { outcomeWords, RISK_WORDS, type RiskTier } from "@/lib/risk"
+
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok Build" }
+const TIER_ORDER = ["high", "medium", "low", "unknown"]
 
 function Row({ title, about, children }: { title: string; about: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -48,6 +52,9 @@ export function Settings({ agent: a }: { agent: Agent }) {
   if (!models.some((m) => m.value === a.model)) models.push({ value: a.model, label: a.model || "Default" })
   const runs = a.runs ?? 2
   const counts = [...new Set([1, 2, 3, 4, 5, runs])].sort((x, y) => x - y)
+  const wip = a.wip ?? 0
+  const caps = [...new Set([0, 2, 3, 4, 6, 8, wip])].sort((x, y) => x - y).map((n) => ({ value: n, label: n ? String(n) : "No cap" }))
+  const ledger = Object.entries(a.ledger ?? {})
   const triggers = a.triggers ?? {}
   const active = Object.values(triggers).some((t) => t?.on)
   const action = Object.values(triggers).find((t) => t?.on)?.action ?? "turn"
@@ -98,6 +105,16 @@ export function Settings({ agent: a }: { agent: Agent }) {
                 <SelectContent>{counts.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent>
               </Select>
             </Row>
+            <Row title="Work in progress" about="Most tickets started and not yet merged. New ones wait until one merges.">
+              <Select items={caps} value={wip} onValueChange={(v) => v !== null && change.mutate(() => gyoza.agentWip(a.name, v))}>
+                <SelectTrigger size="sm" className="min-w-24" aria-label="Work in progress cap" disabled={locked}><SelectValue /></SelectTrigger>
+                <SelectContent>{caps.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </Row>
+            <Row title="Light review for low risk" about="A small change with tests, or docs only, is reviewed by its diff and tests, without the real flow.">
+              <Switch aria-label="Light review for low risk" checked={!!a.light} disabled={locked}
+                onCheckedChange={(on) => change.mutate(() => gyoza.agentLight(a.name, on))} />
+            </Row>
             <Row title="Push" about="Send finished work to your remote repository after merging it.">
               <Switch aria-label="Push after merging" checked={!!a.push} disabled={locked}
                 onCheckedChange={(on) => change.mutate(() => gyoza.agentPush(a.name, on))} />
@@ -106,6 +123,19 @@ export function Settings({ agent: a }: { agent: Agent }) {
         )}
       </Rows>
     </Section>
+    {a.project && (
+      <Section title="Review outcomes">
+        {!ledger.length ? <p className="text-sm text-muted-foreground">Merged, sent back and reverted tickets show here by agent and risk.</p> : (
+          <Rows>
+            {ledger.map(([agent, tiers]) => (
+              <Row key={agent} title={AGENT_NAMES[agent] ?? agent} about={
+                TIER_ORDER.filter((t) => tiers[t]).map((t) => `${RISK_WORDS[t as RiskTier] ?? "No tier"}: ${outcomeWords(tiers[t])}`).join(" · ")
+              }>{null}</Row>
+            ))}
+          </Rows>
+        )}
+      </Section>
+    )}
     <Section title="Triggers">
       <Rows>
         <Row title="When CI fails" about={!a.project ? "Needs a project to watch its repository."

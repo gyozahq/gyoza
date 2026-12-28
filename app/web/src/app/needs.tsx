@@ -6,6 +6,7 @@ import { AgentMark } from "@/app/marks"
 import type { Need } from "@/app/needs-data"
 import { STATUS } from "@/app/tickets/ticket"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
+import { RISK_WORDS, riskClass } from "@/lib/risk"
 
 /** One row of the needs list: what it is, in the colour it already uses. */
 export function NeedRow({ need }: { need: Need }) {
@@ -19,7 +20,10 @@ export function NeedRow({ need }: { need: Need }) {
           <ItemTitle className="line-clamp-1 font-normal">{need.ticket.title}</ItemTitle>
           <ItemDescription className="line-clamp-1">{why}</ItemDescription>
         </ItemContent>
-        <ItemActions className="shrink-0 text-xs text-muted-foreground">{need.ticket.project.split("/").pop()} · Answer</ItemActions>
+        <ItemActions className="shrink-0 text-xs text-muted-foreground">
+          {need.ticket.risk && <span className={riskClass(need.ticket.risk.tier)} title={need.ticket.risk.why.join(", ")}>{RISK_WORDS[need.ticket.risk.tier]} ·</span>}
+          {need.ticket.project.split("/").pop()} · Answer
+        </ItemActions>
       </Item>
     )
   }

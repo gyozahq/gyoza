@@ -37,7 +37,7 @@ sleep 5; cat ~/.gyoza/web.log
 
 ## 3. Connect a plan
 
-With no plan connected, Gyoza opens on **Connect a plan to start**. The person presses **Sign in** (or **Install** first) for Claude Code, Codex or Grok Build, and signs in on that company's page. Never ask for their login. If a plan is already signed in, there is nothing to do.
+A new person opens on **Get started**, which lists the agents found and walks through a project and a starter task. The person presses **Sign in** (or **Install** first) for Claude Code, Codex or Grok Build, and signs in on that company's page. Never ask for their login. If a plan is already signed in, there is nothing to do.
 
 ## 4. Add a project
 

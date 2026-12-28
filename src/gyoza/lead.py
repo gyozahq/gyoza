@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import agents, chat, git, look, private, recurring, shared, tickets
+from . import agents, chat, git, look, private, recurring, risk, shared, tickets
 
 RUNS = 2  # ticket runs at once on this Mac, unless the lead's settings say otherwise
 REVIEWS = 2  # reviews at once, only for tickets that changed different files
@@ -71,6 +71,17 @@ Do not change or commit any file. Run the project's tests again, and the real fl
 could affect it. Fail it only for something its agent can fix. List each check you cannot run here. {kinds}
 
 {ticket}
+
+End with JSON only: {{"ok": true or false, "ran": "each command you ran and what it showed", "notes": "what to fix",
+"person": ["each must check; else empty"], "later": ["each try later check; else empty"]}}"""
+LIGHT = """Review ticket {id} in this folder before it is merged. Do not change or commit any file.
+It is a small, low-risk change. Read the diff against {base} (git diff {base}...HEAD) and run the project's tests.
+Fail it for a bug, a missing part of the ticket or a failing test: things its agent can fix.
+A check you cannot run here is not a reason to fail it: list it with the steps to do it. {kinds}
+
+{ticket}
+
+{made}
 
 End with JSON only: {{"ok": true or false, "ran": "each command you ran and what it showed", "notes": "what to fix",
 "person": ["each must check; else empty"], "later": ["each try later check; else empty"]}}"""
@@ -365,6 +376,9 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
     covered = {p["ticket"] for p in prs}
     fixes = {t["id"] for t in queue for p in prs if t.get("pr") == p["number"]}  # these may run, to fix their own
     free = max(0, runs - sum(alive(t) for t in tickets.all_tickets()))
+    wip = cfg.get("wip", 0)  # tickets started and not yet merged, 0 for no cap
+    open_work = lambda: sum(x["status"] in ("doing", "review") for x in tickets.all_tickets(project) if not x.get("from"))  # noqa: E731
+    risk.reverts(project)
     # A lead made on its own costs nothing while there is nothing to do.
     busy = any(t["status"] != "done" and not t.get("note", "").startswith((HELD, PLANNED))
                and (t["status"] != "todo" or t.get("note", "").startswith(NEXT)) for t in queue)
@@ -381,7 +395,9 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
     past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] != "person")
     prompt = (agents.conversation(history)
-              + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\nPlans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
+              + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\n"
+              + (f"Work in progress (started, not merged): {open_work()} of {wip}. At the cap, start no new ticket; finish and review first.\n" if wip else "")
+              + f"Plans at their limit: {', '.join(chat.limits()) or 'none'}\n\n"
               + f"Open pull requests (push {'on' if cfg.get('push') else 'off'}): {json.dumps(prs)}\n\n"
               + "Open tickets:\n" + ("\n".join(lines) or "(none)") + f"\n\nAlready done:\n{done}\n\nYour recent turns:\n{past or '(none)'}" + recurring.for_lead(project))
     plan = agents._plan_json(lead(cfg["plan"], prompt, agents.root() / name / "workspace", agents.model(cfg)))
@@ -428,6 +444,10 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
             say = a.get("say") or (waiting[len(NEXT):] if waiting.startswith(NEXT) else "")
             tool = _tool(a.get("tool") or now["agent"] or "claude")
             if now["status"] == "done" or alive(now):
+                return
+            if wip and now["status"] == "todo" and not waiting.startswith(NEXT) and open_work() >= wip:
+                why = f"{wip} tickets are already started and not merged."
+                log(f"Run {t['id']}", "waiting", why, start)
                 return
             if not tool or sum(alive(x) for x in tickets.all_tickets()) >= runs:
                 why = "Both plans are at their limit." if not tool else f"{runs} runs are already going."
@@ -511,6 +531,9 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
         try:
             status, text, notes = outcome()
             log(f"Review {t['id']}: {t['title']}", status, text, start)
+            if status in ("done", "sent back"):
+                risk.record(project, t.get("agent", ""), "merged" if status == "done" else "sent back",
+                            (t.get("risk") or {}).get("tier", ""), t["id"])
             if status != "failed" and (ran_review or notes):
                 tickets.update(t["id"], review=notes)
             if notes:
@@ -538,8 +561,11 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
                     if stuck:
                         reviewed(t, lambda: stuck, start, ran_review=False)
                         continue
-                    prompt = REVIEW.format(flow="", id=t["id"], base=git.base(t["copy"]), ticket=tickets.prompt(t), made=_made(t),
-                                           kinds=KINDS)
+                    level = risk.of_copy(t["copy"])
+                    t = tickets.update(t["id"], risk=level)
+                    form = LIGHT if cfg.get("light") and level["tier"] == "low" else REVIEW
+                    prompt = form.format(flow="", id=t["id"], base=git.base(t["copy"]), ticket=tickets.prompt(t), made=_made(t),
+                                         kinds=KINDS)
                     going[pool.submit(reviewer, tool, t["copy"], prompt, model)] = (t, head, start)
                 except (Exception, SystemExit) as e:  # noqa: BLE001
                     failed("review", t["id"], e, start)

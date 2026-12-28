@@ -70,6 +70,8 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
     p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
+    p.add_argument("--wip", type=int, help="a lead's tickets started and not merged at once (0, the default, for no cap)")
+    p.add_argument("--light", choices=["on", "off"], help="a lead reviews low-risk tickets with tests only, no real flow (default off)")
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
     p.add_argument("--model", default="", help="the model its lead and workers use (Claude: sonnet unless set)")
@@ -96,7 +98,8 @@ def agent(argv: list[str]) -> int:
                 made = agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)
             except ValueError as e:
                 raise SystemExit(str(e)) from e
-        settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"push": a.push == "on"} if a.push else {}),
+        settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"wip": max(0, a.wip)} if a.wip is not None else {}),
+                    **({"light": a.light == "on"} if a.light else {}), **({"push": a.push == "on"} if a.push else {}),
                     **({"connectors": json.loads(a.connectors)} if a.connectors else {})}
         try:
             if settings:

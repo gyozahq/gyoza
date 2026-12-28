@@ -10,6 +10,7 @@ import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/d
 import { NewTeam } from "@/app/knowledge/levels"
 import { usePlaces } from "@/app/knowledge/levels-data"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
+import { useShown } from "@/app/more-data"
 import { madeAgents, projectAgents } from "@/lib/agents"
 import { useNeeds } from "@/app/needs-data"
 import { PaneIcon } from "@/app/pane-label"
@@ -28,11 +29,30 @@ import {
 import { useSidebar } from "@/components/ui/sidebar-context"
 import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
 import { arranged, panes } from "@/lib/layout"
+import { ADVANCED, type Surface } from "@/lib/onboarding"
 import { toggleTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
 const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/pulls", "Pull requests"], ["/threads", "All chats"]] as const
-const MEMORY = [["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const MEMORY = [["/knowledge", "Knowledge", "knowledge"], ["/memory", "Memory", "knowledge"], ["/learning", "Learning", "learning"]] as const
+/** Where each advanced page opens from More while it is not turned on. */
+const MORE: Record<Surface, string> = { knowledge: "/knowledge", learning: "/learning", team: "/team/org", host: "/settings/devices", vault: "/settings/vault" }
+
+/** The advanced pages not turned on yet, one click each, and the switches for them. */
+function More({ at, off }: { at: string; off: Surface[] }) {
+  return (
+    <Group name="More" folded>
+      {ADVANCED.filter(([key]) => off.includes(key)).map(([key, name]) => (
+        <SidebarMenuItem key={key}>
+          <SidebarMenuButton isActive={at === MORE[key]} className="text-muted-foreground" render={<Link to={MORE[key]} />}>{name}</SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+      <SidebarMenuItem>
+        <SidebarMenuButton isActive={at === "/start"} className="text-muted-foreground" render={<Link to="/start" />}>Get started</SidebarMenuButton>
+      </SidebarMenuItem>
+    </Group>
+  )
+}
 
 /** A sidebar group that folds, and stays folded after a restart. */
 function Group({ name, to, action, folded, children }: { name: string; to?: string; folded?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
@@ -263,6 +283,9 @@ export function AppSidebar() {
   const needed = useNeeds().length
 
   const chats = recent(projects.data)
+  const on = useShown()
+  const off = ADVANCED.map(([key]) => key).filter((key) => !on.includes(key) && !(key === "learning" && waiting > 0))
+  const memory = MEMORY.filter(([to, , key]) => on.includes(key) || (to === "/learning" && waiting > 0))
 
   return (
     <Sidebar>
@@ -300,16 +323,17 @@ export function AppSidebar() {
           {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
         </Group>
         <Agents at={at} />
-        <Organization at={at} />
+        {on.includes("team") && <Organization at={at} />}
         {/* What agents know and learn, kept lower and quieter than what needs steering. */}
-        <Group name="Memory">
-          {MEMORY.map(([to, name]) => (
+        {!!memory.length && <Group name="Memory">
+          {memory.map(([to, name]) => (
             <SidebarMenuItem key={to}>
               <SidebarMenuButton isActive={at === to} className="text-muted-foreground" render={<Link to={to} />}>{name}</SidebarMenuButton>
               {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
             </SidebarMenuItem>
           ))}
-        </Group>
+        </Group>}
+        <More at={at} off={off} />
       </SidebarContent>
       <SidebarFooter>
         <Update />

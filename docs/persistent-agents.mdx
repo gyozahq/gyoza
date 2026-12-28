@@ -95,11 +95,23 @@ A turn reads the queue and your [conversation](#messages). The model then picks:
 
    For a change to a web page, the reviewer starts the app with made-up data, uses it in a hidden browser (Chrome, Chromium, Edge or Brave) and saves a picture. The picture stays on the ticket with the screenshots its runs took. A pass with no picture waits for your check. A ticket you already merged yourself, with a merge or a squash, is marked done and not reviewed again.
 2. **Extend** an open ticket or **file** a new one. It checks for overlap first.
-3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files.
+3. **Run** tickets, 2 at once unless `--runs` says otherwise. It is told not to start two likely to change the same files. With `--wip N` (**Work in progress** in the lead's settings), it starts no new ticket while N are started and not yet merged. Fixes to those and tickets you started yourself still run. `--wip 0` removes the cap.
 
 Runs start before the reviews, so a long review does not hold them up. A run that touches the same files as a ticket under review waits for that ticket to merge. Merges happen one at a time. If the base branch moved after a review started, it is brought into the copy and the tests run again before the merge. A lead runs one turn at a time, so a run slot that frees up during a review is filled on a later turn.
 
 The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) and their conflicts. It skips covered tickets. With push enabled it can spend its review on a group of pull requests to the same branch. Drafts, forks and pull requests matched to another person's tickets need manual intake.
+
+### Risk tiers
+
+Each finished ticket and each pull request gets a risk tier from its size, the paths it touches and whether it changes tests:
+
+- **High**: touches auth, secrets, payments, CI or migrations, judged by folder and file names, or changes over 600 lines.
+- **Medium**: changes over 80 lines, or changes code with no test.
+- **Low**: the rest, such as a small change with tests, or docs only.
+
+The tier shows on the [Pull requests](/app#pull-requests) page and in **Needs you**, which lists the highest risk first. With `--light on` (**Light review for low risk**), the reviewer of a low-risk ticket reads the diff and runs the tests, without the real flow or a screen check. Everything else gets the full review.
+
+Each review outcome is kept in `~/.gyoza/review-ledger.json`: merged, sent back, or reverted, with the ticket's agent and tier. A turn records a merged ticket as reverted once a `Revert "… (ID)"` commit lands. The lead's page shows the counts under **Review outcomes**, so you can see whether low-risk work from an agent really comes back less.
 
 It never pushes unless you allow it with `--push on` or on the project's To-do tab. Before a push it [checks for private details](/tickets#private-details). `gyoza agent pause NAME` and `resume` stop and start its schedule.
 
