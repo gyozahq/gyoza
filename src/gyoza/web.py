@@ -105,7 +105,7 @@ def allowed(args: list) -> bool:
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
-            or (args[:2] == ["team", "send"] and len(args) >= 4)
+            or (args[:2] == ["team", "send"] and len(args) >= 4) or (args[:2] == ["team", "wake"] and len(args) == 3)
             or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 3)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["prompts"], ["reply"], ["share"], ["sync"], ["people"]))
@@ -174,7 +174,7 @@ def handler(known, host_ok, device: bool = False):
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
-                if device and isinstance(args, list) and args[:1] and (args[0] in devices.MAC_ONLY or args[:2] == ["agent", "set"]):
+                if device and isinstance(args, list) and args[:1] and (args[0] in devices.MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"])):
                     return self.send(403, b"Do this on your Mac.")
             if self.path == "/api" and isinstance(args, list) and allowed(args):
                 p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

@@ -13,6 +13,7 @@ import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
 import { format, useChord, useShortcut } from "@/app/shortcuts"
+import { cloudLabel } from "@/app/settings/cloud"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Kbd } from "@/components/ui/kbd"
@@ -180,10 +181,11 @@ function Organization({ at }: { at: string }) {
 /** The agents that keep at a job on a schedule. A project's lead is shown with its project instead. */
 function Agents({ at }: { at: string }) {
   const agents = useAgents().data?.filter((a) => !a.project)
+  const cloud = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false }).data?.filter((m) => m.where === "cloud") ?? []
   if (!agents) return null
   return (
     <Group name="Persistent agents" to="/agents">
-      {!agents.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
+      {!agents.length && !cloud.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
       {agents.map((a) => {
         const { text, tone } = agentState(a)
         return (
@@ -198,6 +200,16 @@ function Agents({ at }: { at: string }) {
           </SidebarMenuItem>
         )
       })}
+      {cloud.map((m) => (
+        <SidebarMenuItem key={m.name}>
+          <SidebarMenuButton isActive={at === `/personal/${m.name}`} className="h-auto py-2" render={<Link to={`/personal/${m.name}`} />}>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{cloudLabel(m.name)}</span>
+              <span className="truncate text-xs text-muted-foreground">{m.wakes ? "Personal agent" : m.seen ? "Reads messages when it checks" : "Not connected yet"}</span>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
     </Group>
   )
 }

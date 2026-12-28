@@ -83,7 +83,8 @@ export type Waiting = {
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
-export type Member = { name: string; where: string; seen?: number; unread?: number }
+export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean }
+export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
 export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
@@ -262,6 +263,12 @@ export const gyoza = {
   exportKnowledge: () => run<{ path: string }>("export"),
   reveal: (path: string) => text("export", "--reveal", path),
   team: () => run<Member[]>("team"),
+  teamMessages: () => run<TeamMessage[]>("team", "messages"),
+  teamRead: () => run<unknown>("team", "read"),
+  /** Sends a message, and returns what became of it in words. */
+  teamSend: (to: string, message: string) => text("team", "send", to, message),
+  /** How a message starts a cloud agent: the address and key of its webhook. Empty takes them away. */
+  teamWake: (name: string, url: string, key: string) => bridge().invoke("gyoza", { args: ["team", "wake", name], input: JSON.stringify({ url, key }) }),
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
   devices: () => run<DeviceList>("devices"),

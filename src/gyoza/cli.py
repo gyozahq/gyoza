@@ -405,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
             print(team.send("you", argv[2], " ".join(argv[3:])))
+        elif sub == ["wake"] and len(argv) == 3:  # the key comes on stdin, so it is never in a process list
+            given = json.loads(sys.stdin.read())
+            team.set_wake(argv[2], given.get("url", ""), given.get("key", ""))
+            print(json.dumps(team.members()))
         elif sub == ["link"] and len(argv) == 3:
             print(team.link(argv[2]))
         elif sub == ["messages"]:
