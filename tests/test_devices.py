@@ -234,7 +234,11 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     assert push.notify_new() == []
     current[:] = [item1, item2]
     assert len(push.notify_new()) == 1
-    assert [path for path, _, _ in received] == ["/allowed", "/allowed"]
+    asked = {"folder": "/work/site", "token": "t1", "id": "r1"}
+    item3 = {"key": "prompt:t1", "title": "A thread needs permission", "body": "Bash", "url": "/#/needs?prompt=t1", "prompt": asked}
+    current[:] = [item1, item2, item3]
+    assert len(push.notify_new()) == 1
+    assert [path for path, _, _ in received] == ["/allowed", "/allowed", "/allowed"]
     assert not [path for path, _, _ in received if path == "/removed"]
 
     def read_push(headers, body):
@@ -259,6 +263,7 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     second_msg = read_push(received[1][1], received[1][2])
     assert first == {"title": item1["title"], "body": item1["body"], "url": item1["url"]}
     assert second_msg == {"title": item2["title"], "body": item2["body"], "url": item2["url"]}
+    assert read_push(received[2][1], received[2][2]) == {"title": item3["title"], "body": item3["body"], "url": item3["url"], "prompt": asked}
 
     assert post("/push", {"subscription": None}, key1) == (200, '{"subscribed": false}')
     assert devices.push_targets() == []
