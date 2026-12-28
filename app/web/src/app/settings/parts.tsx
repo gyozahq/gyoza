@@ -10,12 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 
 /** One row of a list: what it is, a grey line under it, and its control on the right. */
-export function Row({ title, about, children }: { title: React.ReactNode; about?: React.ReactNode; children?: React.ReactNode }) {
+export function Row({ title, about, extra, children }: { title: React.ReactNode; about?: React.ReactNode; extra?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <Item size="sm" role="listitem" className="rounded-none">
       <ItemContent className="min-w-0">
         <ItemTitle>{title}</ItemTitle>
         {about && <ItemDescription className="line-clamp-none">{about}</ItemDescription>}
+        {extra}
       </ItemContent>
       {children && <ItemActions>{children}</ItemActions>}
     </Item>

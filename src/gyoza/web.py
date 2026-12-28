@@ -288,7 +288,7 @@ def handler(known, host_ok, device: bool = False):
 
         def stream(self, run: str, args: list[str]):
             """Passes each line a command prints to the page as it arrives."""
-            p = gyoza(args, stdin=subprocess.PIPE if args[0] == "chat" else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            p = gyoza(args, stdin=subprocess.PIPE if args[0] in ("chat", "connect") else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             RUNNING[run] = p
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")

@@ -17,4 +17,5 @@ def step(tool: str, name: str, out=sys.stdout) -> int:
     """Runs one step, printing its lines as events. Stopping this process stops the step."""
     if name not in STEPS.get(tool, {}):
         raise SystemExit("usage: gyoza connect claude|codex|grok install|login")
-    return run.run(str(Path.home()), STEPS[tool][name], out, chat._env())
+    feed = None if name == "install" else sys.stdin  # a sign-in may ask for a code
+    return run.run(str(Path.home()), STEPS[tool][name], out, chat._env(), feed)
