@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -36,9 +37,22 @@ def scripts(folder: str) -> list[dict]:
     return found
 
 
-def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None) -> int:
+def _forward(feed, to) -> None:
+    """Types the code from each `{"code": ...}` line the app sends into the running command."""
+    with open(feed.fileno(), "rb", buffering=0, closefd=False) as lines:
+        for line in lines:
+            try:
+                to.write(str(json.loads(line)["code"]).strip() + "\n")
+                to.flush()
+            except (ValueError, KeyError, TypeError):
+                continue
+            except OSError:
+                return
+
+
+def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=None) -> int:
     """Runs one shell command in the folder, printing each output line as an event, then how it ended.
-    Stopping this process stops the command and anything it started."""
+    Stopping this process stops the command and anything it started. `feed` carries the app's replies to it."""
     t0 = time.time()
     emit = lambda e: (out.write(json.dumps(e) + "\n"), out.flush())  # noqa: E731
     if not Path(folder).expanduser().is_dir():
@@ -47,11 +61,13 @@ def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None) -> int:
         return 0
     shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
     p = subprocess.Popen([shell, "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
+                         stderr=subprocess.STDOUT, stdin=subprocess.PIPE if feed else subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
                          env={**(env or os.environ), "FORCE_COLOR": "0", "NO_COLOR": "1"})
     stop = lambda *_: os.killpg(p.pid, signal.SIGTERM)  # noqa: E731
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if feed:
+        threading.Thread(target=_forward, args=(feed, p.stdin), daemon=True).start()
     for line in p.stdout:
         emit({"t": "out", "text": line.rstrip("\n")})
     code = p.wait()

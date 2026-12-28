@@ -141,3 +141,35 @@ def test_help_is_gyozas(capsys):
         assert cli.main(argv) == 0
         out = capsys.readouterr().out
         assert out.startswith("usage: gyoza") and "web" in out and "kf" not in out.split()
+
+
+def test_a_sign_in_shows_its_address_and_takes_the_pasted_code(tmp_path, monkeypatch):
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from gyoza import web
+
+    # Stands in for the tool: it prints the address, asks for the code without a newline and reads one line.
+    claude = tmp_path / "claude"
+    claude.write_text('#!/bin/sh\necho "visit: https://claude.example/authorize?x=1"\nprintf "Paste code > "\nread code\necho "got $code"\n')
+    shell = tmp_path / "shell"
+    shell.write_text(f'#!/bin/sh\n[ "$1" = -lc ] && exec printf %s "{tmp_path}"\nexec /bin/sh "$@"\n')
+    claude.chmod(0o755)
+    shell.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SHELL", str(shell))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web.handler(lambda key: True, lambda host: True))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(path, body):
+        ask = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{path}", json.dumps(body).encode())
+        return urllib.request.urlopen(ask, timeout=30)
+
+    with post("/connect", ["run1", "claude", "login"]) as lines:
+        assert "https://claude.example/authorize?x=1" in json.loads(lines.readline())["text"]
+        post("/reply", ["run1", {"code": "abc#def"}]).close()
+        rest = [json.loads(line) for line in lines]
+    server.shutdown()
+    assert "got abc#def" in rest[0]["text"] and rest[-1]["code"] == 0

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useRef, useState } from "react"
 
 import { ToolLogo } from "@/app/marks"
+import { SignInSteps } from "@/app/settings/sign-in"
 import { Command, Row } from "@/app/settings/parts"
 import { TOOLS } from "@/app/settings/tools"
 import {
@@ -26,12 +27,19 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
   const queries = useQueryClient()
   const [asking, setAsking] = useState(false)
   const now = useNow()
+  const [url, setUrl] = useState("")
   const run = useRef("")
   const go = useMutation({
     mutationFn: async (step: "install" | "login" | "key") => {
       const id = run.current = crypto.randomUUID()
       let last = ""
-      await gyoza.connect(id, tool, step, (e) => { if (e.t === "out" && e.text.trim() && !e.text.includes("http")) last = e.text.trim() })
+      setUrl("")
+      await gyoza.connect(id, tool, step, (e) => {
+        if (e.t !== "out") return
+        const link = e.text.match(/https:\/\/\S+/)?.[0]
+        if (link) { if (step !== "install") setUrl(link) }
+        else if (e.text.trim()) last = e.text.replace("Paste code here if prompted >", "").trim()
+      })
       if (run.current !== id) return // cancelled
       const now = (await queries.fetchQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 0 })).find((p) => p.tool === tool)
       if (step === "install" ? !now?.installed : !now?.signed_in) throw new Error(last)
@@ -53,6 +61,7 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
         {plan.signed_in && !!limit && limit * 1000 > now && <span className="block text-wait">At its limit until {clock(limit)}</span>}
         {go.isError && <span role="alert" className="block text-destructive">{step === "install" ? "It did not install." : "Sign-in did not finish."} {go.error.message}</span>}
       </>}
+      extra={go.isPending && step !== "install" && url && <SignInSteps key={url} url={url} send={tool === "claude" ? (code) => gyoza.reply(run.current, { code }) : undefined} />}
     >
       {go.isPending ? <><Spinner /><Button variant="ghost" size="sm" onClick={cancel}>Cancel</Button></>
         : plan.signed_in ? <Badge variant="outline" className="text-good">Signed in</Badge>

@@ -138,7 +138,7 @@ async fn pipe(sub: &'static str, args: Vec<String>, id: String, on_event: Channe
         let mut child = Command::new(engine::bin()?)
             .arg(sub)
             .args(&args)
-            .stdin(if sub == "chat" { Stdio::piped() } else { Stdio::null() })
+            .stdin(if sub == "chat" || sub == "connect" { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
