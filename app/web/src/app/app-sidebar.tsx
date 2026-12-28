@@ -9,6 +9,7 @@ import { agentState, isLoose, projectPath, recent, threadPath, useAgents, usePro
 import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { NewTeam, usePlaces } from "@/app/knowledge/levels"
 import { AgentMark, Mark, ToolLogo } from "@/app/marks"
+import { useNeeds } from "@/app/needs"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
@@ -25,7 +26,7 @@ import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gy
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -245,6 +246,7 @@ export function AppSidebar() {
   useShortcut("search", () => setSearching(true))
   useShortcut("ask", () => navigate("/"))
   const waiting = countWaiting(useWaiting().data, useNotNow())
+  const needed = useNeeds().length
 
   const chats = recent(projects.data)
 
@@ -265,6 +267,7 @@ export function AppSidebar() {
                   {name}
                 </SidebarMenuButton>
                 {to === "/learning" && waiting > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${waiting} waiting for you`}>{waiting}</SidebarMenuBadge>}
+                {to === "/needs" && needed > 0 && <SidebarMenuBadge className="text-wait" aria-label={`${needed} need you`}>{needed}</SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
             <SidebarMenuItem>
