@@ -9,7 +9,6 @@ import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@
 import { AgentMark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import { PageHeader } from "@/app/page-header"
-import { ProjectChat } from "@/app/project-chat"
 import { inOrder, ThreadList } from "@/app/thread-list"
 import { useTicketList } from "@/app/tickets/ticket"
 import { Tickets } from "@/app/tickets/tickets"
@@ -21,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { gyoza, isCopy } from "@/lib/gyoza"
+import { cn } from "@/lib/utils"
 
 /** The command that runs in each new copy of this project. */
 function CopySetup({ folder }: { folder: string }) {
@@ -108,7 +108,7 @@ function Scheduled() {
   )
 }
 
-const TABS = [["chat", "Chat"], ["threads", "Threads"], ["todo", "To-do"], ["scheduled", "Scheduled"]] as const
+const TABS = [["chats", "Chats"], ["todo", "To-do"], ["scheduled", "Scheduled"]] as const
 
 export function ProjectPage() {
   const path = decodeURIComponent(useParams().path!)
@@ -118,30 +118,29 @@ export function ProjectPage() {
   const start = useNewThread()
   const every = useTicketList("")
   const [params, setParams] = useSearchParams()
-  const tab = params.get("ticket") ? "todo" : params.get("tab") ?? "chat"
+  const tab = params.get("ticket") ? "todo" : params.get("tab") ?? "chats"
   // A thread's own copy of a repo is not a project; show the one its ticket belongs to.
   const owner = isCopy(path) && every.data?.find((t) => t.copy === path)?.project
   if (owner) return <Navigate replace to={projectPath(owner)} />
-  const chats = inOrder(project?.chats ?? [])
+  const chats = inOrder(project?.chats ?? []).filter((c) => !isCopy(c.cwd))
 
   return (
     <>
       <PageHeader title={name} />
-      <Tabs value={tab} onValueChange={(next) => setParams(next === "chat" ? {} : { tab: String(next) }, { replace: true })} className="items-center">
+      <Tabs value={tab} onValueChange={(next) => setParams(next === "chats" ? {} : { tab: String(next) }, { replace: true })} className="items-center">
         <TabsList>{TABS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
       </Tabs>
-      {tab === "chat" ? <ProjectChat key={path} folder={path} name={name} /> : (
-        <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-8 pb-12">
-            {tab === "threads" && (
+      <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
+          <div className={cn("mx-auto flex w-full flex-col gap-8 pt-8 pb-12", tab === "todo" ? "max-w-6xl" : "max-w-2xl")}>
+            {tab === "chats" && (
               <>
-                <Composer placeholder="Start a thread yourself, on any plan" folder={path} onSend={(m) => start(path, m)} />
-                <Section title="Threads">
+                <Composer placeholder={`Start a chat in ${name}`} folder={path} onSend={(m) => start(path, m)} />
+                <Section title="Chats">
                   {projects.isPending ? <Skeleton className="h-24" /> : projects.isError ? (
-                    <p className="text-sm text-destructive">Gyoza could not read your threads.</p>
+                    <p className="text-sm text-destructive">Gyoza could not read your chats.</p>
                   ) : chats.length ? <ThreadList chats={chats} /> : (
                     <Empty className="border">
-                      <EmptyHeader><EmptyTitle>No threads yet</EmptyTitle><EmptyDescription>Type above to start one.</EmptyDescription></EmptyHeader>
+                      <EmptyHeader><EmptyTitle>No chats yet</EmptyTitle><EmptyDescription>Type above to start one.</EmptyDescription></EmptyHeader>
                     </Empty>
                   )}
                 </Section>
@@ -158,7 +157,6 @@ export function ProjectPage() {
             {tab === "scheduled" && <Scheduled />}
           </div>
         </div>
-      )}
     </>
   )
 }

@@ -4,16 +4,17 @@ import { useState } from "react"
 import { Link } from "react-router"
 
 import { AddProject } from "@/app/add-project"
-import { Answers, useAskGyoza } from "@/app/ask"
 import { needClass, needWords, useNeeds } from "@/app/attention"
-import { Composer } from "@/app/composer"
-import { agentState, projectPath, recent, threadPath, useAgents, useProjects, usePlans } from "@/app/data"
+import { Composer, type Message } from "@/app/composer"
+import { ProjectPicker, AUTO } from "@/app/project-picker"
+import { agentState, projectPath, recent, threadPath, useAgents, useNewThread, useProjects, usePlans } from "@/app/data"
 import { AgentMark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import { PlanRow } from "@/app/settings/plan-row"
 import { PLANNED } from "@/app/project-work"
 import { STATUS, useTicketList } from "@/app/tickets/ticket"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { chatTitle, clock, gyoza, type Agent, type Ticket, type Tool } from "@/lib/gyoza"
 
@@ -21,7 +22,7 @@ function TicketLine({ ticket }: { ticket: Ticket }) {
   const [, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
   const why = ticket.note?.startsWith("Your check:") ? ticket.note.replace("Your check: ", "") : "Finished, waiting for you to merge it or send it back"
   return (
-    <Item size="sm" className="flex-nowrap rounded-none" render={<Link to={projectPath(ticket.project)} />}>
+    <Item size="sm" className="flex-nowrap rounded-none" render={<Link to={`${projectPath(ticket.project)}?ticket=${ticket.id}`} />}>
       <ItemMedia variant="icon"><Icon className={color} /></ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="line-clamp-1 font-normal">{ticket.title}</ItemTitle>
@@ -62,7 +63,15 @@ export function HomePage() {
   const plans = usePlans()
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
-  const askGyoza = useAskGyoza()
+  const start = useNewThread()
+  const [project, setProject] = useState(AUTO)
+  const [picking, setPicking] = useState("")
+  const begin = async (m: Message) => {
+    if (project !== AUTO) return start(project, m)
+    setPicking(m.text)
+    const path = await gyoza.pickProject(m.text).catch(() => "")
+    start(path, m)
+  }
 
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
@@ -90,7 +99,7 @@ export function HomePage() {
         <ItemActions className={`shrink-0 text-xs ${needClass(needs[c.id])}`}>{needWords(needs[c.id])}</ItemActions>
       </Item>
     )),
-    ...[...planned].map(([path, n]) => <Waiting key={`plan:${path}`} to={projectPath(path)} text={`${path.split("/").pop()}: a plan of ${n} ${n === 1 ? "part" : "parts"} waits for your go`} />),
+    ...[...planned].map(([path, n]) => <Waiting key={`plan:${path}`} to={`${projectPath(path)}?tab=todo`} text={`${path.split("/").pop()}: a plan of ${n} ${n === 1 ? "part" : "parts"} waits for your go`} />),
     ...approvals.map((w, n) => <Waiting key={`yes${n}`} to="/learning" text={w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live"} />),
     ...(unread > 0 ? [<Waiting key="unread" to="/agents" text={`${unread} unread from your agents`} />] : []),
     ...review.map((t) => <TicketLine key={t.id} ticket={t} />),
@@ -115,8 +124,16 @@ export function HomePage() {
       <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-8 pb-12">
         <div className="flex flex-col gap-5">
           <h1 className="text-center text-4xl font-semibold tracking-tight">What should we work on?</h1>
-          <Answers />
-          <Composer words placeholder="Ask anything, or say what to do" onSend={(m) => askGyoza(m.text, m.files)} />
+          {picking ? (
+            <div className="flex flex-col gap-4">
+              <p className="max-w-[85%] self-end rounded-2xl bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap">{picking}</p>
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Finding the right project</p>
+            </div>
+          ) : (
+            <Composer placeholder="Ask anything, or say what to do" folder={project === AUTO ? "" : project} onSend={(m) => void begin(m)}>
+              <ProjectPicker value={project} onPick={setProject} onAdd={() => setAdding(true)} />
+            </Composer>
+          )}
           {projects.data?.length === 0 && (
             <Button variant="outline" size="sm" className="self-center" onClick={() => setAdding(true)}><FolderPlusIcon /> Add a folder to start</Button>
           )}

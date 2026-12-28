@@ -73,6 +73,10 @@ pub struct Thread {
     pinned: bool,
     #[serde(skip_serializing_if = "is_false")]
     archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    script: bool,
 }
 
 /// What the person set on a thread, kept by `gyoza thread` in ~/.gyoza/threads.json.
@@ -87,6 +91,8 @@ pub struct Mark {
     pinned: bool,
     #[serde(skip_serializing_if = "is_false")]
     archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -100,6 +106,7 @@ impl Thread {
                 self.title.clone_from(title);
             }
             self.watching.clone_from(&m.watching);
+            self.project.clone_from(&m.project);
             (self.pinned, self.archived) = (m.pinned, m.archived);
         }
         self
@@ -225,7 +232,8 @@ impl Threads {
         &self.codex
     }
 
-    /// Project folders with their chats, most recently used first, then added folders without any.
+    /// Project folders with their chats, most recently used first, then added folders without any. A chat the
+    /// person moved is listed where they put it. A folder where only scripts ran an agent is left out.
     pub fn projects(&self, older: bool) -> Vec<Project> {
         let mut found: Vec<(String, Vec<Thread>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
@@ -247,14 +255,18 @@ impl Threads {
         settle(&mut chats, &Tickets::at(&self.home).list("").unwrap_or_default());
         self.once(&mut chats);
         for c in chats {
-            let path = self.home_of(&c.cwd);
+            let moved = c.project.clone().filter(|p| Path::new(p).is_dir());
+            let path = moved.unwrap_or_else(|| self.home_of(&c.cwd));
             let i = *at.entry(path.clone()).or_insert_with(|| {
                 found.push((path, vec![]));
                 found.len() - 1
             });
             found[i].1.push(c);
         }
-        for folder in self.added() {
+        let (added, loose) = (self.added(), self.home.join(".gyoza/chats"));
+        found.retain(|(path, chats)| added.contains(path) || Path::new(path) == loose
+            || chats.iter().any(|c| !c.script || c.pinned || c.project.is_some()));
+        for folder in added {
             if !at.contains_key(&folder) && Path::new(&folder).is_dir() {
                 found.push((folder, vec![]));
             }
@@ -369,7 +381,8 @@ impl Threads {
     pub(crate) fn is_project(&self, folder: &Path) -> bool {
         let own = [self.home.join(".gyoza"), self.home.join(".knowledge-factory")];
         let skip = own.iter().any(|o| folder.starts_with(o)) || TEMP.iter().any(|t| folder.starts_with(t));
-        (!skip || self.is_copy(folder)) && folder.is_dir()
+        let loose = folder == self.home.join(".gyoza/chats"); // chats that belong to no project
+        (!skip || loose || self.is_copy(folder)) && folder.is_dir()
     }
 
     /// Whether a thread works here in its own copy of a repo.
@@ -479,6 +492,7 @@ struct Head {
     title: String,
     ended: &'static str,
     closed: bool,
+    script: bool,
 }
 
 static HEADS: LazyLock<Mutex<HashMap<PathBuf, Head>>> = LazyLock::new(Mutex::default);
@@ -491,11 +505,11 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         if hit.mtime == time && hit.size == size {
             return Some(Thread {
                 id: format!("{tool}:{}", path.display()), tool, title: hit.title.clone(), cwd: hit.cwd.clone(),
-                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None,
+                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None, project: None, script: hit.script,
             });
         }
     }
-    let (mut cwd, mut title) = (String::new(), String::new());
+    let (mut cwd, mut title, mut script) = (String::new(), String::new(), false);
     let history = if tool == "codex" { codex_history(path, &mut HashSet::new()) } else { String::new() };
     let mut own = BufReader::new(File::open(path).ok()?).split(b'\n');
     let first = own.next();
@@ -508,6 +522,7 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
             let p = &d["payload"];
             if d["type"] == "session_meta" {
                 if cwd.is_empty() {
+                    script = p["source"] == "exec";
                     cwd = text(&p["cwd"]); // the file's own comes before its history's
                 }
                 continue;
@@ -515,6 +530,7 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
             if p["type"] == "message" && p["role"] == "user" { codex_request(p) } else { None }
         } else if d["type"] == "user" && !yes(&d["isMeta"]) && !yes(&d["isSidechain"]) {
             if cwd.is_empty() {
+                script = d["entrypoint"] == "sdk-cli";
                 cwd = text(&d["cwd"]);
             }
             // A bare command such as /clear says nothing about the thread, so it is not its title.
@@ -531,8 +547,8 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
     let title = if title.is_empty() { "(no message)".into() } else { cut(split_lines(&title).next().unwrap_or_default(), 120).to_string() };
     let records = tail(path);
     let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
-    HEADS.lock().unwrap().insert(path.into(), Head { mtime: time, size, cwd: cwd.clone(), title: title.clone(), ended, closed });
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None })
+    HEADS.lock().unwrap().insert(path.into(), Head { mtime: time, size, cwd: cwd.clone(), title: title.clone(), ended, closed, script });
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None, project: None, script })
 }
 
 /// The last records of a chat file, enough to see how the latest turn ended.
@@ -1396,11 +1412,21 @@ mod tests {
         let mut marks = Map::new();
         marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true, "watching": "Watching: CI on main", "ci": {}}));
         marks.insert(format!("codex:{}", old.display()), json!({"title": "Old run", "pinned": true}));
+        // Two folders where only a script ran an agent: one is left out, and one's chat was moved to a project.
+        for name in ["left-out", "moved"] {
+            let path = home.join(format!(".claude/projects/{name}/{name}.jsonl"));
+            write(home.join(name).join("a"), "");
+            write(path.clone(), lines(&[json!({"type": "user", "entrypoint": "sdk-cli", "cwd": home.join(name), "message": {"content": "Run it"}})]));
+            File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+            if name == "moved" {
+                marks.insert(format!("claude:{}", path.display()), json!({"project": home.join("added")}));
+            }
+        }
         write(home.join(".gyoza/threads.json"), Value::Object(marks).to_string());
         let projects = serde_json::to_value(threads.projects(false)).unwrap();
         assert_eq!(projects, python(&["projects"]));
         assert_eq!(projects.as_array().unwrap().iter().map(|p| (text(&p["name"]), list(&p["chats"]).len())).collect::<Vec<_>>(),
-            [("site".into(), 3), ("added".into(), 0), ("board".into(), 0)]);
+            [("site".into(), 3), ("added".into(), 1), ("board".into(), 0)]);
         let all = serde_json::to_value(threads.projects(true)).unwrap();
         assert_eq!(all, python(&["projects", "--all"]));
         assert_eq!(list(&all[0]["chats"]).len(), 3);

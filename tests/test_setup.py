@@ -28,9 +28,16 @@ def test_setup_schedules_watch_and_agent_turns_independently(monkeypatch, tmp_pa
     # Turning learning on from the app or the browser installs the same job, and names each step that failed.
     (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").unlink()
     monkeypatch.setenv("KF_CONFIG", str(tmp_path / "kf.toml"))
-    monkeypatch.setattr("langsmith.Client", lambda **_: type("Ok", (), {"list_projects": lambda self, **_: []})())
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    monkeypatch.setattr("gyoza.chat._env", lambda: {"PATH": "/usr/bin"})
     monkeypatch.setattr("knowledge_factory.setup.setup", lambda *_, **__: ["$ claude plugin install x", "  (failed: no git)"])
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"email": "a@b.co", "key": "k"}'))
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    with pytest.raises(SystemExit, match="Connect Claude Code or Codex first"):
+        cli.main(["learning", "on"])
+    monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))  # no key: it stays on this computer
     assert web.allowed(["learning", "on"]) and cli.main(["learning", "on"]) == 0
     assert "claude plugin install x (failed: no git)" in capsys.readouterr().out
     assert (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists()

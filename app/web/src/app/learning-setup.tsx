@@ -1,50 +1,61 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { Link } from "react-router"
 
 import { Section } from "@/app/page"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 
-const useLearningOn = () => useQuery({ queryKey: ["learning-on"], queryFn: gyoza.learningState })
+export const useLearningOn = () => useQuery({ queryKey: ["learning-on"], queryFn: gyoza.learningState })
 
-/** One line on a screen that needs learning, while it is off. */
-export function LearningOff() {
-  const state = useLearningOn()
-  if (state.data?.on !== false) return null
-  return <p className="text-sm text-muted-foreground">Learning is off. <Link to="/settings/general" className="underline underline-offset-4">Turn it on in Settings</Link>.</p>
-}
-
-export function LearningSettings() {
-  const state = useLearningOn()
+/** One button to start, and LangSmith for people who want it. */
+function TurnOn() {
   const queries = useQueryClient()
   const [email, setEmail] = useState("")
   const [key, setKey] = useState("")
   const [endpoint, setEndpoint] = useState("")
   const turnOn = useMutation({
-    mutationFn: () => gyoza.turnOnLearning(email, key, endpoint),
+    mutationFn: (own: boolean) => own ? gyoza.turnOnLearning(email, key, endpoint) : gyoza.turnOnLearning(),
     onSuccess: () => { setKey(""); void queries.invalidateQueries() },
   })
+  return (
+    <div className="flex max-w-lg flex-col items-start gap-3">
+      <p className="text-sm text-muted-foreground">
+        Correct an agent once, and your next chats know it. Gyoza reads your chats with your own plan, also at night, which uses some of
+        its limit. What it learns is kept on this Mac.
+      </p>
+      <Button size="sm" disabled={turnOn.isPending} onClick={() => turnOn.mutate(false)}>{turnOn.isPending && <Spinner />} Turn on learning</Button>
+      <Collapsible className="w-full">
+        <CollapsibleTrigger className="text-xs text-muted-foreground underline underline-offset-4">Keep it in LangSmith instead</CollapsibleTrigger>
+        <CollapsibleContent>
+          <form className="flex flex-col gap-2 pt-3" onSubmit={(e) => { e.preventDefault(); if (!turnOn.isPending) turnOn.mutate(true) }}>
+            <p className="text-sm text-muted-foreground">Works across your Macs. Your chats and what Gyoza learns are saved in your own LangSmith account.</p>
+            <Input type="email" required aria-label="Your email" placeholder="Your email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input type="password" required aria-label="LangSmith API key" placeholder="LangSmith API key" value={key} onChange={(e) => setKey(e.target.value)} />
+            <Input aria-label="Regional address" placeholder="Regional address, only if you have one" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
+            <Button type="submit" variant="outline" size="sm" className="self-start" disabled={turnOn.isPending}>Use LangSmith</Button>
+          </form>
+        </CollapsibleContent>
+      </Collapsible>
+      {turnOn.isError && <p role="alert" className="text-sm text-destructive">{String(turnOn.error)}</p>}
+      {turnOn.data?.failed.map((line) => <p key={line} className="text-sm text-wait">{line}</p>)}
+    </div>
+  )
+}
+
+/** The way to turn learning on, on a screen that needs it. */
+export function LearningOff() {
+  return useLearningOn().data?.on === false ? <TurnOn /> : null
+}
+
+export function LearningSettings() {
+  const state = useLearningOn()
   if (!state.data) return null
   return (
     <Section title="Learning">
-      {state.data.on ? <p className="text-sm text-muted-foreground">Learning is on.</p> : (
-        <form className="flex max-w-md flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (!turnOn.isPending) turnOn.mutate() }}>
-          <p className="text-sm text-muted-foreground">
-            Gyoza can learn from your chats and keep what it learns across your Macs. That is stored in your own LangSmith account, along with
-            traces of your chats, and the lessons are written and tested on your plan, also at night. To get a key, sign up at smith.langchain.com
-            (the free plan works), open Settings, then API Keys, then Create API Key.
-          </p>
-          <Input type="email" required aria-label="Your email" placeholder="Your email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Input type="password" required aria-label="LangSmith API key" placeholder="LangSmith API key" value={key} onChange={(e) => setKey(e.target.value)} />
-          <Input aria-label="Regional address" placeholder="Regional address, only if you have one: https://eu.api.smith.langchain.com" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-          <Button type="submit" size="sm" className="self-start" disabled={turnOn.isPending}>{turnOn.isPending && <Spinner />} Turn on learning</Button>
-          {turnOn.isError && <p role="alert" className="text-sm text-destructive">{String(turnOn.error)}</p>}
-        </form>
-      )}
-      {turnOn.data?.failed.map((line) => <p key={line} className="text-sm text-wait">{line}</p>)}
+      {state.data.on ? <p className="text-sm text-muted-foreground">Learning is on. What Gyoza learns is kept {state.data.local ? "on this Mac" : "in your LangSmith account"}.</p> : <TurnOn />}
     </Section>
   )
 }

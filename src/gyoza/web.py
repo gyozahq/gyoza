@@ -4,6 +4,7 @@ same `gyoza` commands the desktop app runs. Bound to 127.0.0.1, and every call n
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 import subprocess
@@ -23,8 +24,10 @@ RUNNING: dict = {}  # chat messages in progress by the page's id for each, so St
 SHIM = """<script>(() => {
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
-  const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
+  const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
   class Channel { onmessage() {} }
+  // Browsers leave this out on a plain network address.
+  crypto.randomUUID ??= () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
   const own = {
     tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
     tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
@@ -59,11 +62,41 @@ SHIM = """<script>(() => {
 """
 
 
+# What a new device opens from its code. It pairs on a press, so a link preview cannot use the code up.
+PAIR = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gyoza</title><style>
+:root { color-scheme: light dark } body { font: 17px system-ui; display: grid; place-content: center; min-height: 90vh; gap: 16px; padding: 24px; text-align: center }
+h1 { font-size: 24px; margin: 0 } p { margin: 0; opacity: .7 } button { font: inherit; padding: 12px 20px; border-radius: 12px; border: 0; background: #d9ff3d; color: #111 }
+</style></head><body><h1>Use Gyoza here</h1><p>Your Mac keeps doing the work.</p><button>Connect this device</button><script>
+document.querySelector("button").onclick = async (e) => {
+  e.target.disabled = true;
+  const u = navigator.userAgent, name = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "Device";
+  const r = await fetch("/pair", { method: "POST", headers: { "X-Gyoza-Token": "pair" }, body: JSON.stringify([location.hash.slice(1), name]) });
+  if (!r.ok) return document.querySelector("p").textContent = "This code was used or is too old. Make a new one on your Mac.";
+  localStorage.setItem("gyoza-device", await r.text());
+  location.replace("/");
+};
+</script></body></html>"""
+
+
+def local_network(port: int):
+    """Accepts this Mac's own addresses only as numbers or its .local name, which no outside site can point here."""
+    def ok(host: str) -> bool:
+        name, _, at = (host or "").rpartition(":")
+        if at != str(port):
+            return False
+        try:
+            return ipaddress.ip_address(name).is_private
+        except ValueError:
+            return name.lower().endswith(".local")
+    return ok
+
+
 def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
+    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
@@ -72,8 +105,8 @@ def allowed(args: list) -> bool:
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
-            or (args[:2] == ["team", "send"] and len(args) >= 4)
-            or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 4)
+            or (args[:2] == ["team", "send"] and len(args) >= 4) or (args[:2] == ["team", "wake"] and len(args) == 3)
+            or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 3)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["prompts"], ["reply"], ["share"], ["sync"], ["people"]))
             or (args[:1] == ["teach"] and len(args) >= 3 and args[1] in ("remember", "wrong", "share"))
@@ -94,8 +127,10 @@ def gyoza(args: list[str], **kw) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-m", "gyoza.cli", *args], **kw)
 
 
-def handler(token: str, port: int):
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+def handler(known, host_ok, device: bool = False):
+    """`known` says whether a key may use this server. A `device` is a paired phone or computer: it cannot do
+    what is kept for the Mac, and an answer goes on when its screen locks."""
+    from . import devices
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -110,8 +145,10 @@ def handler(token: str, port: int):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.headers.get("Host") not in hosts:
+            if not host_ok(self.headers.get("Host") or ""):
                 return self.send(403, b"forbidden")
+            if device and self.path.split("?")[0] == "/pair":
+                return self.send(200, PAIR.encode(), "text/html; charset=utf-8")
             path = (UI / self.path.split("?")[0].lstrip("/")).resolve()
             if path == UI:
                 path = UI / "index.html"
@@ -123,15 +160,22 @@ def handler(token: str, port: int):
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
-            if self.headers.get("Host") not in hosts or not secrets.compare_digest(self.headers.get("X-Gyoza-Token", ""), token):
-                return self.send(403, b"forbidden")
+            key = self.headers.get("X-Gyoza-Token", "")
+            pairing = device and self.path == "/pair" and key == "pair"
+            if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
+                return self.send(403, b"This device is not connected. Pair it again from your Mac." if device else b"forbidden")
             try:
                 args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
             except ValueError:
                 return self.send(400, b"bad request")
+            if pairing:
+                made = devices.pair(*args) if isinstance(args, list) and len(args) == 2 and all(isinstance(a, str) for a in args) else ""
+                return self.send(200, made.encode()) if made else self.send(403, b"forbidden")
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
+                if device and isinstance(args, list) and args[:1] and (args[0] in devices.MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"])):
+                    return self.send(403, b"Do this on your Mac.")
             if self.path == "/api" and isinstance(args, list) and allowed(args):
                 p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 out, err = p.communicate(data.encode())
@@ -140,7 +184,7 @@ def handler(token: str, port: int):
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
                 return self.stream(args[0], ["chat", *args[1:]])
-            if self.path == "/connect" and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
+            if self.path == "/connect" and not device and isinstance(args, list) and len(args) == 3 and all(isinstance(a, str) for a in args):
                 return self.stream(args[0], ["connect", *args[1:]])
             if self.path == "/reply" and isinstance(args, list) and len(args) == 2 and isinstance(args[0], str) and isinstance(args[1], dict):
                 p = RUNNING.get(args[0])
@@ -166,12 +210,17 @@ def handler(token: str, port: int):
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            try:
-                for line in p.stdout:
+            gone = False
+            for line in p.stdout:
+                if gone:
+                    continue  # a device that locked or lost the network finds the answer in the thread later
+                try:
                     self.wfile.write(line)
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                p.terminate()  # the page closed; the chat process ends its agent too
+                except OSError:
+                    gone = True
+                    if not device:
+                        p.terminate()  # the page closed; the chat process ends its agent too
             p.wait()
             RUNNING.pop(run, None)
 
@@ -182,7 +231,8 @@ def serve(port: int = 8790, open_browser: bool = True) -> int:
     if not (UI / "index.html").is_file():
         raise SystemExit(f"gyoza web needs the app's screens at {UI}. Run it from a copy of the gyoza repo.")
     token = secrets.token_urlsafe(24)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(token, port))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(
+        lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
     url = f"http://127.0.0.1:{port}/?t={token}"
     print(f"Gyoza is at {url}  (Ctrl+C to stop)", flush=True)
     if open_browser:

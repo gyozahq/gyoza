@@ -127,7 +127,8 @@ def server():
         from . import lead
 
         @tool("Files the plan for a goal as tickets that wait for the person's go. `parts` is a list of "
-              "{title, details, agent}, agent being claude or codex. Details say what to do and how to check it.")
+              "{title, details, agent}, agent being claude or codex. Details say what to do, and end with "
+              "'Done when:' and what a person can then do.")
         def plan(parts: list[dict]) -> str:
             filed = []
             for part in parts[:12]:

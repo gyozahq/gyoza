@@ -1,7 +1,7 @@
 import { threadKey } from "@/app/thread-store"
 import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleIcon } from "lucide-react"
+import { ChevronRightIcon, CircleIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { Streamdown } from "streamdown"
@@ -18,6 +18,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza, isLive, type Ticket } from "@/lib/gyoza"
 import { describe, edited, leadOf, split } from "@/lib/steps"
+import { cn } from "@/lib/utils"
 
 export const PLANNED = "Planned: " // as in lead.py
 const NEXT = "Next: "
@@ -187,6 +188,30 @@ function Plan({ parts }: { parts: Ticket[] }) {
 }
 
 const RECENT = 2 // finished tickets shown before the rest fold away
+
+/** A thread a chat started: one line, which opens to its progress, result and choices. */
+export function StartedThread({ id }: { id: string }) {
+  const ticket = useTicketList("").data?.find((t) => t.id === id)
+  const chat = useTicketThread()
+  const [open, setOpen] = useState(false)
+  if (!ticket) return null
+  const at = chat(ticket)
+  const [label, Icon, color] = STATUS[ticket.status] ?? STATUS.todo
+  const waits = ticket.status === "todo"
+  return (
+    <div className="flex flex-col gap-2">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-left text-sm hover:bg-muted">
+        {ticket.status === "doing" ? <Spinner /> : <Icon className={cn("size-4 shrink-0", color)} />}
+        <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
+        {ticket.agent && <span className="text-xs text-muted-foreground">{ticket.agent === "codex" ? "Codex" : "Claude"}</span>}
+        <span className="text-xs text-muted-foreground">{waits ? "Waiting" : label}</span>
+        <ChevronRightIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+      </button>
+      {open && (ticket.status === "doing" ? <Running ticket={ticket} chat={at} /> : ticket.status === "review" ? <Review ticket={ticket} chat={at} verdict="" />
+        : waits ? <Stuck ticket={ticket} chat={at} /> : <Done ticket={ticket} chat={at} />)}
+    </div>
+  )
+}
 
 /** The project's work as it stands, shown under the conversation. */
 export function Work({ folder }: { folder: string }) {
