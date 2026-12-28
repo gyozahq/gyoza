@@ -542,9 +542,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(knowledge.people()))
         return 0
     if argv[:1] == ["teams"] and len(argv) >= 2:
-        from . import knowledge
+        from . import knowledge, space
 
         print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        space.due(now=True)
         return 0
     if argv[:2] == ["view", "places"]:
         from . import knowledge

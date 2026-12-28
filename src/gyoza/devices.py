@@ -118,6 +118,10 @@ def keep() -> None:
 
 def code() -> dict:
     """A link that pairs one device, once, within a few minutes."""
+    from . import web
+
+    if not web.screens():
+        raise SystemExit("Other devices have no screens to open yet. Quit the installed Gyoza app, open it again, then try again.")
     if not (at := next(iter(tailnet()), "") or address()):
         raise SystemExit("This Mac is not on a network.")
     made = secrets.token_urlsafe(16)

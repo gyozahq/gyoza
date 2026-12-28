@@ -37,7 +37,7 @@ function Connect({ onDone }: { onDone: () => void }) {
         <Button type="submit" disabled={!url.trim() || connect.isPending}>{connect.isPending ? "Connecting…" : "Connect"}</Button>
       </form>
       {connect.isError && <Failed text={String(connect.error).replace(/^Error: /, "")} />}
-      <p className="text-muted-foreground">They will see your name, everything you have under Organization in Knowledge, and the chats you share. Nothing else.</p>
+      <p className="text-muted-foreground">They will see your name, the email or login learning uses, who is in your teams, what you have under Organization and your teams in Knowledge, and the chats you share. Nothing else.</p>
     </div>
   )
 }

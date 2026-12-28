@@ -6,6 +6,8 @@ import threading
 import urllib.error
 import urllib.request
 
+import pytest
+
 
 def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     from gyoza import devices, web
@@ -19,6 +21,13 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     tool.write_text(f"#!/bin/sh\necho '{json.dumps(status)}'\n")
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(web, "APP", tmp_path / "none")  # a gyoza installed on its own, without the repo
+    with pytest.raises(SystemExit, match="no screens"):
+        devices.code()
+    for folder in ("Gyoza.app", ".gyoza"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
+    (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
     server = devices.Server(("127.0.0.1", 0), None)
     port = server.server_port
     server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
@@ -38,6 +47,7 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     assert post("/pair", ["wrong", "x"], "pair")[0] == 403
     status, key = post("/pair", [code, "iPhone"], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
+    assert "the app" in urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
     see = {"args": ["tickets", "list"]}
     assert post("/api", see, key)[0] == 200 and post("/api", see, "guess")[0] == 403
     away = [f"100.101.102.103:{port}", f"mac.tail1.ts.net:{port}"]
