@@ -74,6 +74,14 @@ export function sessionOf(id: string) {
 }
 export const threadKey = (id: string) => (id.startsWith("new:") ? id : sessionOf(id))
 
+/** The thread in the focused pane, or the one in the address when no pane is focused. */
+export function currentThreadId(pathname: string) {
+  const active = document.querySelector<HTMLElement>("[data-pane][data-current]")
+  if (active) pathname = active.dataset.path ?? ""
+  const hit = pathname.match(/^\/thread\/(.+)$/)
+  return hit ? decodeURIComponent(hit[1]) : ""
+}
+
 export async function ticketIn(folder: string) {
   const all = (await gyoza.tickets("")).filter((t) => t.copy === folder)
   return all.find((t) => t.status !== "done") ?? all.at(-1)
