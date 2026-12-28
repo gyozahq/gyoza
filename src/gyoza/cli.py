@@ -578,7 +578,19 @@ def main(argv: list[str] | None = None) -> int:
         elif sub == ["add"] and len(argv) >= 3:
             print(team.add_cloud(argv[2], " ".join(argv[3:])))
         elif sub == ["send"] and len(argv) >= 4:
-            print(team.send("you", argv[2], " ".join(argv[3:])))
+            sender, reply_to, words, rest = "you", "", [], argv[3:]
+            while rest:
+                if rest[0] == "--from" and len(rest) >= 2:
+                    sender, rest = rest[1], rest[2:]
+                elif rest[0] == "--reply-to" and len(rest) >= 2:
+                    reply_to, rest = rest[1], rest[2:]
+                else:
+                    words.append(rest[0])
+                    rest = rest[1:]
+            said = team.send(sender, argv[2], " ".join(words), reply_to=reply_to)
+            print(said)
+            if said.startswith("Not sent:"):
+                return 1
         elif sub == ["wake"] and len(argv) == 3:  # the key comes on stdin, so it is never in a process list
             given = json.loads(sys.stdin.read())
             team.set_wake(argv[2], given.get("url", ""), given.get("key", ""))
@@ -590,8 +602,14 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(team.members()))
         elif sub == ["messages"]:
             print(json.dumps(team.messages()))
-        elif sub == ["read"]:  # the person's own unread messages, marked read
-            print(json.dumps(team.inbox("you")))
+        elif sub == ["read"]:  # the person's or a member's unread messages, marked read
+            if len(argv) == 4 and argv[2] == "--member":
+                print(json.dumps(team.inbox(argv[3])))
+            elif len(argv) == 2:
+                print(json.dumps(team.inbox("you")))
+            else:
+                print("usage: gyoza team read [--member NAME]", file=sys.stderr)
+                return 2
         else:
             print(json.dumps(team.members()))
         return 0
@@ -618,12 +636,16 @@ def main(argv: list[str] | None = None) -> int:
         elif argv[1:2] in (["rename"], ["me"]) and len(argv) >= 3:
             (ws.rename if argv[1] == "rename" else ws.set_me)(" ".join(argv[2:]))
             print(json.dumps(ws.view()))
+        elif argv[1:2] == ["messages"] and len(argv) == 3 and argv[2] in ("on", "off"):
+            from . import space
+
+            print(json.dumps(space.set_messages(argv[2] == "on")))
         elif argv[1:2] == ["connect"] and len(argv) == 3 or argv[1:] in (["sync"], ["leave"]):
             from . import space
 
             print(json.dumps(space.connect(argv[2]) if argv[1] == "connect" else space.sync() if argv[1] == "sync" else space.leave()))
         else:
-            print("usage: gyoza workspace connect <repo>|sync|leave|rename <name>|me <name>;"
+            print("usage: gyoza workspace connect <repo>|sync|leave|rename <name>|me <name>|messages on|off;"
                   " gyoza share chat <id> org|team:<name>|off [title]; gyoza view workspace|shared", file=sys.stderr)
             return 2
         return 0

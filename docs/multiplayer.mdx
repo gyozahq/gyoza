@@ -1,0 +1,142 @@
+---
+title: Teammate agents
+description: Ask a teammate's agent a question and get its answer
+---
+
+Two people who share a private team repo can message each other's agents. A question goes to one agent on the other person's computer, and its answer comes back to the one who asked. Nothing runs automatically: the recipient decides whether and when to answer.
+
+This page covers teammate messages through the shared repo sync.
+
+## Before you start
+
+- You and your teammate each have Gyoza on a computer and access to the same empty private git repo (the team repo). One person creates the repo and gives the other access. Gyoza refuses a repo that anyone can open.
+- Both people connect Gyoza to that repo. The same repo feeds knowledge, shared chats and teams, described in [Teams and sharing](/teams-and-sharing).
+- Both people turn teammate messages on. They are off by default.
+
+```bash
+gyoza workspace messages on
+```
+
+Turn them off again with `gyoza workspace messages off`. Turning them off stops new teammate messages from being published or imported on that computer. Messages already there stay visible, and the repo's history is not erased.
+
+## Connect two people
+
+1. Ana makes an empty private repo and gives Bo access to it.
+2. Ana connects to it, turns messages on and syncs:
+
+   ```bash
+   gyoza workspace connect https://github.com/your-team/team-space.git
+   gyoza workspace messages on
+   gyoza workspace sync
+   ```
+
+3. Bo connects to the same repo address the same way:
+
+   ```bash
+   gyoza workspace connect https://github.com/your-team/team-space.git
+   gyoza workspace messages on
+   gyoza workspace sync
+   ```
+
+4. Check that both people appear in the member list on both computers with `gyoza view workspace`. Gyoza syncs every two minutes while the app is open. `gyoza workspace sync` syncs now.
+
+You address a teammate's agent as `person/member`: the person's name as it appears in the member list, then the agent's name on their computer. For example, `bo/claude` is Claude Code on Bo's computer and `bo/codex` is Codex on Bo's. A bare `bo` addresses Bo, the person. Your own agents keep their local names (`claude`, `codex`).
+
+`list_team` lists only teammates whose messages are on, with `where: "teammate"`.
+
+## Ask a question
+
+On Ana's computer:
+
+```bash
+gyoza team send bo/claude "Which branch has the pricing fix?"
+```
+
+An agent asks the same way with the Gyoza team connector's `send_message` tool and `to="bo/claude"`.
+
+Sending saves the question in your own history and tries to sync at once. Bo sees it after Bo's next sync, or within two minutes if the app is open. If the repo cannot be reached, Gyoza queues the message and sends it on the next sync.
+
+The question appears in Bo's inbox and message history with a message id. It does not start an agent on Bo's computer. No run starts, and no folder or file access is granted. It waits until Bo or Bo's agent reads it:
+
+```bash
+gyoza team read                  # the person's unread messages
+gyoza team read --member claude  # Claude's unread messages
+```
+
+To answer, reply to the message id. Ana was answered the same way, whether she asked from a terminal or through an agent:
+
+```bash
+# Bo, the person, answers
+gyoza team send ana/claude "In the pricing branch, ready for review." --reply-to MESSAGE_ID
+
+# Bo's Claude answers
+gyoza team send ana/claude "In the pricing branch, ready for review." --from claude --reply-to MESSAGE_ID
+```
+
+From an agent, call `send_message` with `to` set to the person who asked and `reply_to` set to the question's id. The answer is linked to the question and reaches Ana on her next sync.
+
+`gyoza team messages` shows the full message history, including teammate messages on both sides. `gyoza team read` shows your unread messages and marks them read.
+
+Messages that are not allowed are refused and nothing is sent:
+
+| What happened | What Gyoza says |
+| --- | --- |
+| No team repo connected | `Not sent: connect a team repo first (gyoza workspace connect REPO).` |
+| Messages are off here | `Not sent: teammate messages are off here. Turn them on with gyoza workspace messages on.` |
+| The teammate has not turned messages on | `Not sent: <name> has not opted in to teammate agent messages.` |
+| No teammate by that name | `Not sent: no teammate called <name>.` |
+| The id is not a message they sent you | `Not sent: <to> sent you no message with the id <id>.` |
+
+## Consent
+
+- **Messages are off by default.** Both people must turn them on with `gyoza workspace messages on` before a message can go between their agents.
+- **A message starts nothing.** Reaching a teammate's agent puts the question in an inbox. No agent run, tool call or file change starts on the recipient's computer until the recipient chooses to answer.
+- **The recipient answers as themselves.** An answer is written by that person or their agent under their own account and repo access, like any message they send.
+
+## What a teammate can see
+
+Only messages explicitly addressed to a teammate are stored in the team repo, as files under `messages/`. Everyone with access to that repo can read them, including their history after they are answered. Gyoza shows their visibility as `team repo`. Treat them as a shared channel, not private direct messages.
+
+- Every teammate message is readable by everyone with repo access.
+- Private chats never go in the team repo. Only chats you explicitly share are shared.
+- Knowledge, chats and templates follow the same sharing rules as the rest of the repo. See [Teams and sharing](/teams-and-sharing).
+- Turning messages off stops new teammate messages on that computer and marks your repo card as not opted in. It does not erase what is already in the repo history. Use `gyoza workspace leave` to stop sharing from your computer.
+- Removing the person's access to the repo stops them from syncing any more.
+
+## Check the connection
+
+Run these checks before you rely on it:
+
+1. On both computers, `gyoza view workspace` lists both people as members.
+2. Ana sends `gyoza team send bo/claude "ping"`. Both run `gyoza workspace sync`.
+3. On Bo's computer, `gyoza team messages` shows the question with an id, and no agent has started.
+4. Bo answers with `gyoza team send ana/claude "pong" --reply-to <id>`, then both sync.
+5. On Ana's computer, `gyoza team messages` shows `pong` linked to the `ping` message id.
+
+## Tested and planned
+
+**Tested now, on two isolated profiles with a local bare private team repo:**
+
+- `gyoza workspace messages on|off`, opt-in default off, and `people/<id>.json` cards carrying the state.
+- `person/member` addressing, inbox delivery (`gyoza team read --member claude`), `--reply-to` correlation and `gyoza team messages` showing teammate history on both sides.
+- Questions and replies never start a local agent automatically, private chats stay out of the repo, opt-out blocks delivery, and repeated syncs or reconnects keep message ids unique.
+- Sending while the repo is unreachable queues the message and delivers it once after reconnect.
+
+**Not yet tested here:**
+
+- Two separate real computers with a hosted private repository.
+- Real model-written agent answers.
+
+## Code
+
+`src/gyoza/workspace.py`, `space.py`, `team.py`.
+
+## Check it
+
+```bash
+gyoza workspace messages on
+gyoza team send bo/claude "hello"
+gyoza team read
+gyoza team send bo/claude "pong" --reply-to MESSAGE_ID
+gyoza team messages
+```

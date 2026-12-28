@@ -149,6 +149,154 @@ def _post(to: str, row: dict) -> None:
         f.write(json.dumps(row) + "\n")
 
 
+def _remote_dir() -> Path:
+    d = root() / "remote"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _outbox_dir() -> Path:
+    d = _remote_dir() / "outbox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _sent_rows() -> list[dict]:
+    p = _remote_dir() / "sent.jsonl"
+    return [json.loads(ln) for ln in p.read_text().split("\n")[:-1] if ln.strip()] if p.exists() else []
+
+
+def _append_sent(row: dict) -> None:
+    if any(r.get("id") == row["id"] for r in _sent_rows()):
+        return
+    with (_remote_dir() / "sent.jsonl").open("a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def _qualified(person: str, member: str = "you") -> str:
+    return f"{person}/{member or 'you'}"
+
+
+def _addr_parts(addr: str) -> tuple[str, str]:
+    person, _, member = addr.partition("/")
+    return person, member or "you"
+
+
+def _workspace() -> dict | None:
+    from . import workspace
+
+    return workspace.load() if workspace.path().exists() else None
+
+
+def _space_on(ws: dict | None = None) -> bool:
+    ws = _workspace() if ws is None else ws
+    return bool(ws and ws.get("space") and ws["space"].get("messages"))
+
+
+def _teammates() -> list[dict]:
+    ws = _workspace()
+    if not ws or not ws.get("space"):
+        return []
+    me = ws["me"].get("id") or ws["me"]["name"]
+    return [m for m in ws.get("members", []) if m.get("messages") and m.get("id") != me and m.get("name") != ws["me"]["name"]]
+
+
+def _local_members() -> set[str]:
+    return {"you", *LOCAL, *(c["name"] for c in agents._all()), *(v["name"] for v in keys().values())}
+
+
+def _all_local_rows() -> list[dict]:
+    rows = []
+    for f in root().glob("*.jsonl"):
+        rows += _rows(f.stem)
+    return rows + _sent_rows()
+
+
+def _message_id_set() -> set[str]:
+    ids = {r.get("id") for r in _all_local_rows() if r.get("id")}
+    ids |= {f.stem for f in _outbox_dir().glob("*.json")}
+    return ids
+
+
+def pull_messages(ws: dict) -> None:
+    """Takes in addressed messages from the team repo, once per id. Never starts an agent."""
+    if not ws.get("space") or not ws["space"].get("messages"):
+        return
+    from . import space
+
+    folder = space.ROOT / "messages"
+    if not folder.is_dir():
+        return
+    me, known = ws["me"]["name"], _message_id_set()
+    for f in sorted(folder.glob("*.json")):
+        if not f.is_file() or f.is_symlink():
+            continue
+        try:
+            payload = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        mid, text = payload.get("id"), payload.get("text")
+        if not isinstance(mid, str) or not mid or not isinstance(text, str) or mid in known:
+            continue
+        if payload.get("to_person") != me or payload.get("from_person") == me:
+            continue
+        member = payload.get("to_member") or "you"
+        target = member if member in _local_members() else "you"
+        row = {"id": mid, "at": payload.get("at", time.time()),
+               "from": payload.get("from") or _qualified(payload.get("from_person", ""), payload.get("from_member", "you")),
+               "to": payload.get("to") or _qualified(me, member), "text": text,
+               "from_person": payload.get("from_person", ""), "to_person": me,
+               "from_member": payload.get("from_member", ""), "to_member": member,
+               "remote": True, "visibility": "team repo"}
+        if payload.get("reply_to"):
+            row["reply_to"] = payload["reply_to"]
+        _post(target, row)
+        known.add(mid)
+
+
+def publish_messages(ws: dict) -> None:
+    """Puts queued cross-user messages into the team repo, never replacing an existing id."""
+    if not ws.get("space") or not ws["space"].get("messages"):
+        return
+    from . import space
+
+    folder = space.ROOT / "messages"
+    folder.mkdir(parents=True, exist_ok=True)
+    cards = {m.get("name"): m for m in ws.get("members", [])}
+    for f in sorted(_outbox_dir().glob("*.json")):
+        try:
+            payload = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        mid = payload.get("id") if isinstance(payload, dict) else ""
+        if not isinstance(mid, str) or not mid:
+            continue
+        who = cards.get(payload.get("to_person"))
+        if not who or not who.get("messages"):
+            continue
+        target = folder / f"{mid}.json"
+        if not target.exists():
+            target.write_text(json.dumps(payload, indent=1, ensure_ascii=False))
+
+
+def prune_outbox(ws: dict) -> None:
+    """Removes queued copies once their id is in the team repo."""
+    if not ws.get("space"):
+        return
+    from . import space
+
+    folder = space.ROOT / "messages"
+    for f in _outbox_dir().glob("*.json"):
+        try:
+            mid = json.loads(f.read_text()).get("id")
+        except (OSError, ValueError):
+            continue
+        if isinstance(mid, str) and (folder / f"{mid}.json").exists():
+            f.unlink(missing_ok=True)
+
+
 def _read_to(name: str) -> int:
     p = root() / f"{name}.read"
     return int(p.read_text() or 0) if p.exists() else 0
@@ -175,7 +323,8 @@ def messages(limit: int = 50) -> list[dict]:
     rows = []
     for f in root().glob("*.jsonl"):
         read = _read_to(f.stem)
-        rows += [{**r, "to": f.stem, "new": i >= read} for i, r in enumerate(_rows(f.stem))]
+        rows += [{**r, "to": r.get("to") or f.stem, "new": i >= read} for i, r in enumerate(_rows(f.stem))]
+    rows += [{**r, "new": False} for r in _sent_rows()]
     rows.sort(key=lambda r: r["at"])
     answered = {r["reply_to"] for r in rows if "reply_to" in r}
     working = {f.read_text() for f in root().glob("*.working") if _running(f.stem)}
@@ -190,6 +339,7 @@ def messages(limit: int = 50) -> list[dict]:
             r["status"] = "unread"
         else:  # read, and perhaps answered with a message of its own
             r["status"] = "replied" if later and "reply_to" not in r else ""
+        r["remote"] = bool(r.get("remote"))
     return rows[-limit:]
 
 
@@ -199,8 +349,10 @@ def members() -> list[dict]:
     out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0), "wakes": "wake" in v,
              "history": v.get("history", True)} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
+    out += [{"name": m["name"], "about": f"Teammate on another computer. Address an agent as {m['name']}/claude or "
+             f"{m['name']}/codex, or {m['name']} for the person.", "where": "teammate"} for m in _teammates()]
     for m in out:
-        m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] != "always-on agent" else 0
+        m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] in ("person", "this Mac", "cloud") else 0
     return out
 
 
@@ -225,10 +377,74 @@ def _start(name: str) -> None:
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
+def _looks_remote(to: str) -> bool:
+    if to in _local_members():
+        return False
+    ws = _workspace()
+    if not ws or not ws.get("space"):
+        return "/" in to
+    person, _ = _addr_parts(to)
+    return person != ws["me"]["name"] and any(m.get("name") == person for m in ws.get("members", []))
+
+
+def _send_remote(sender: str, to: str, text: str, reply_to: str = "") -> str:
+    ws = _workspace()
+    if not ws or not ws.get("space"):
+        return "Not sent: connect a team repo first (gyoza workspace connect REPO)."
+    if not _space_on(ws):
+        return "Not sent: teammate messages are off here. Turn them on with gyoza workspace messages on."
+    me = ws["me"]["name"]
+    if "/" in sender:
+        person, member = _addr_parts(sender)
+        if person != me:
+            return f"Not sent: {sender} is not on this computer's team."
+        sender = member
+    refreshed = True
+    try:
+        from . import space
+
+        space.sync()
+        ws = _workspace() or ws
+    except (Exception, SystemExit):
+        refreshed = False
+    person, member = _addr_parts(to)
+    target = next((m for m in ws.get("members", []) if m.get("name") == person), None)
+    if person == me or not target:
+        return f"Not sent: no teammate called {person}."
+    if refreshed and not target.get("messages"):
+        return f"Not sent: {person} has not opted in to teammate agent messages."
+    if not text.strip():
+        return "Not sent: the message is empty."
+    row = {"id": secrets.token_hex(8), "at": time.time(), "from": _qualified(me, sender),
+           "to": _qualified(person, member), "text": text.strip(), "from_person": me,
+           "to_person": person, "from_member": sender, "to_member": member,
+           "remote": True, "visibility": "team repo"}
+    if reply_to:
+        if not any(r.get("id") == reply_to and r.get("from") == _qualified(person, member) for r in _all_local_rows()):
+            return f"Not sent: {to} sent you no message with the id {reply_to}."
+        row["reply_to"] = reply_to
+    (_outbox_dir() / f"{row['id']}.json").write_text(json.dumps(row, indent=1, ensure_ascii=False))
+    _append_sent(row)
+    try:
+        from . import space
+
+        space.sync()
+        synced = True
+    except (Exception, SystemExit):
+        synced = False
+    said = "Answered" if reply_to else "Sent to"
+    tail = "Stored in the team repo; everyone with access to it can read it."
+    if synced:
+        return f"{said} {to}. Message id: {row['id']}. {tail}"
+    return f"Queued for {to}. Message id: {row['id']}. It will sync when the team repo is reachable. {tail}"
+
+
 def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False, reply_to: str = "") -> str:
     """Delivers a message. To a local agent it also starts a run, with the access the sender gets:
     edit for the person and local agents, read only for a cloud member, who cannot choose the folder.
     An answer to a message goes to the one who asked and starts nothing."""
+    if _looks_remote(to):
+        return _send_remote(sender, to, text, reply_to)
     team = {m["name"]: m["where"] for m in members()}
     if to not in team:
         return f"No one called {to}. On the team: {', '.join(sorted(team))}."
@@ -348,15 +564,18 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
         s.remove_tool(t)
 
     @s.tool(name="list_team", description="Everyone on the team: the person's agents on their Mac, "
-            "in the cloud and always-on, what each is for, and how many messages wait for each.")
+            "in the cloud and always-on, and opted-in teammates, what each is for, and how many messages wait "
+            "for each. Address a teammate's agent as person/claude or person/codex.")
     def list_team() -> str:
         return "\n".join(f"{m['name']} ({m['where']}): {m['about']}" + (f", {m['unread']} unread" if m["unread"] else "")
                          for m in members())
 
     @s.tool(name="send_message", description="Send a message or a task to another member by name "
             "(from list_team). Claude Code and Codex on this Mac start on it right away and their reply arrives "
-            "in your inbox; others read it when they next check theirs. `folder` is where a local agent "
-            "should work, if not your current folder. To answer a message, give its id as `reply_to`.")
+            "in your inbox; others read it when they next check theirs. For a teammate's agent use person/member, "
+            "such as bo/claude: it goes into the shared team repo and never starts an agent automatically. "
+            "`folder` is where a local agent should work, if not your current folder. To answer a message, give "
+            "its id as `reply_to`.")
     def send_message(to: str, text: str, folder: str = "", reply_to: str = "") -> str:
         return send(me, to, text, folder, cloud, reply_to)
 

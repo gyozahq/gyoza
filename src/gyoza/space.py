@@ -70,6 +70,19 @@ def connect(url: str) -> dict:
     return sync()
 
 
+def set_messages(on: bool) -> dict:
+    """Turns teammate agent messages through the team repo on or off for this computer."""
+    ws = workspace.load()
+    if not ws.get("space"):
+        raise SystemExit("Connect a team repo first (gyoza workspace connect REPO).")
+    ws["space"]["messages"] = bool(on)
+    workspace.save(ws)
+    try:
+        return sync()
+    except SystemExit:
+        return workspace.view()
+
+
 def leave() -> dict:
     """Stops sharing on this computer. What was shared stays in the repo; what was received stays here."""
     ws = workspace.load()
@@ -101,10 +114,12 @@ def _people(ws: dict) -> None:
     first = not any(folder.glob("*.json"))
     was = _json(mine)
     card = {"name": me["name"], "role": was.get("role") or ("owner" if first else "member"), "joined": was.get("joined") or int(time.time()),
-            "person": os.environ.get("KF_PERSON") or was.get("person", "")}  # what teams.json calls them
+            "person": os.environ.get("KF_PERSON") or was.get("person", ""),
+            "messages": bool(ws.get("space", {}).get("messages"))}
     if card != was:
         mine.write_text(json.dumps(card, indent=1))
-    ws["members"] = sorted(({**{k: p.get(k) for k in ("name", "role", "joined", "person")}, "id": f.stem} for f in folder.glob("*.json")
+    ws["members"] = sorted(({**{k: p.get(k) for k in ("name", "role", "joined", "person")},
+                            "messages": bool(p.get("messages")), "id": f.stem} for f in folder.glob("*.json")
                             if (p := _json(f)).get("name")), key=lambda p: p["joined"] or 0)
     about = ROOT / "workspace.json"
     if card["role"] == "owner" and _json(about).get("name") != ws["name"]:
@@ -296,9 +311,12 @@ def sync() -> dict:
                 _git("reset", "-q", "--hard", "origin/main")
                 _git("clean", "-fdq")
             _people(ws)
+            from . import team
+            team.pull_messages(ws)
             _chats(ws)
             _templates(ws)
             both = _knowledge(ws)
+            team.publish_messages(ws)
             _git("add", "-A")
             if _git("status", "--porcelain"):
                 _git("commit", "-q", "-m", f"From {ws['me']['name']}")
@@ -312,6 +330,8 @@ def sync() -> dict:
                 raise SystemExit(f"Could not send to the team's repo: {done.stderr.strip().splitlines()[-1]}")
         else:
             raise SystemExit("The team's repo kept changing. Gyoza tries again shortly.")
+        from . import team
+        team.prune_outbox(ws)
         ws["space"].update(both)  # only once it is sent, so a retry still knows which changes are this person's
         now = workspace.load()  # the person may have changed something meanwhile
         now.update(space={**ws["space"], "at": time.time()}, members=ws["members"], me={**now["me"], "id": ws["me"]["id"]})
