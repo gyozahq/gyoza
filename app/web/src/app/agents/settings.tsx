@@ -3,8 +3,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Failed } from "@/app/agents/details"
 import { every } from "@/app/agents/words"
 import { usePlans } from "@/app/data"
+import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -22,6 +25,9 @@ function Row({ title, about, children }: { title: string; about: string; childre
 export function Settings({ agent: a }: { agent: Agent }) {
   const queries = useQueryClient()
   const plans = usePlans()
+  const all = useConnectors()
+  const connectors = all.data?.filter((c) => c.claude === "on" && c.claude_name) ?? []
+  const allowed = a.connectors ?? []
   const change = useMutation({
     mutationFn: (apply: () => Promise<unknown>) => apply(),
     onSettled: () => queries.invalidateQueries({ queryKey: ["agents"] }),
@@ -30,7 +36,7 @@ export function Settings({ agent: a }: { agent: Agent }) {
   // An agent stays on its plan; only the model within it can change.
   const models = [
     ...(tool === "codex" ? [{ value: "", label: "Codex's own" }] : []),
-    ...(plans.data?.find((p) => p.tool === tool)?.models.map((m) => ({ value: m.id, label: m.name })) ?? []),
+    ...(plans.data?.find((p) => p.tool === tool)?.models.filter((m) => !m.older).map((m) => ({ value: m.id, label: m.name })) ?? []),
   ]
   if (!models.some((m) => m.value === a.model)) models.push({ value: a.model, label: a.model || "Default" })
   const runs = a.runs ?? 2
@@ -48,6 +54,22 @@ export function Settings({ agent: a }: { agent: Agent }) {
             <SelectContent>{models.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
           </Select>
         </Row>
+        {tool === "claude" && (
+          <Row title="Connectors" about="It can do anything a picked one allows, without asking you first.">
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={change.isPending} />}>{allowed.length ? `${allowed.length} picked` : "None"}</DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                {!connectors.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">{all.isFetching ? "Asking Claude Code…" : "No connectors are on. Add one in Settings."}</p>}
+                {connectors.map((c) => (
+                  <DropdownMenuCheckboxItem key={c.name} checked={allowed.includes(c.claude_name!)}
+                    onCheckedChange={(on) => change.mutate(() => gyoza.agentConnectors(a.name, on ? [...allowed, c.claude_name!] : allowed.filter((n) => n !== c.claude_name)))}>
+                    {c.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Row>
+        )}
         {a.project && (
           <>
             <Row title="Runs at once" about="How many tickets it works on at the same time.">

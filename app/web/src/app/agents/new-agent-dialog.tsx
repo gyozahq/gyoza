@@ -80,7 +80,7 @@ function Form({ template }: { template?: Template }) {
           {template.jobs.map((j) => <li key={j}>{j}</li>)}
         </ul>
       )}
-      {template && <p className="text-xs text-muted-foreground">Made for {template.apps}. It cannot open these itself yet, so paste in what it should work on.</p>}
+      {template && <p className="text-xs text-muted-foreground">Made for {template.apps}. Paste in what it should work on, or pick connectors in its settings after it starts.</p>}
       <Field label={template ? "Anything it should know?" : "What should it do?"} hint={template ? "You can leave this empty." : project ? "Leave empty to keep the project's tickets moving." : undefined}>
         <Textarea autoFocus className={template ? "max-h-40 min-h-16" : "max-h-40 min-h-24"} value={goal} onChange={(e) => setGoal(e.target.value)} />
       </Field>

@@ -26,7 +26,7 @@ export type AgentEntry = { at: number } & (
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
-  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
+  workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 /** A ready-made agent: what it does and the apps it can use. */
@@ -230,6 +230,7 @@ export const gyoza = {
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
   agentModel: (name: string, model: string) => text("agent", "model", name, model),
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
+  agentConnectors: (name: string, connectors: string[]) => text("agent", "set", name, `--connectors=${JSON.stringify(connectors)}`),
   agentPush: (name: string, push: boolean) => text("agent", "set", name, `--push=${push ? "on" : "off"}`),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
   plans: () => run<Plan[]>("view", "models"),
