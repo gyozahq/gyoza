@@ -1,6 +1,6 @@
-import { useNavigate, useParams } from "react-router"
+import { Navigate, useNavigate, useParams } from "react-router"
 
-import { SETTINGS_TABS } from "@/app/palette"
+import { SETTINGS_TABS, settingsTab } from "@/app/palette"
 import { Page } from "@/app/page"
 import { Connections } from "@/app/settings/connections"
 import { Copies } from "@/app/settings/copies"
@@ -14,7 +14,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { isPaired } from "@/lib/phone"
 
-const BODIES = { general: General, connections: Connections, devices: Devices, workspace: WorkspaceSection, copies: Copies, vault: VaultSection, usage: UsageSection, privacy: Privacy }
+/** The team and its names, then the copies made on this Mac. */
+function TeamAndCopies() {
+  return <><WorkspaceSection /><Copies /></>
+}
+
+const BODIES = { general: General, connections: Connections, devices: Devices, team: TeamAndCopies, vault: VaultSection, usage: UsageSection, privacy: Privacy }
 const SECTIONS = SETTINGS_TABS.map(([key, name]) => [key, name, BODIES[key]] as const)
 
 /** The vault is kept for the Mac, so a paired device does not show it. */
@@ -25,7 +30,9 @@ export function SettingsPage() {
   const navigate = useNavigate()
   const mobile = useIsMobile()
   const sections = shown()
-  const at = sections.find(([key]) => key === section)?.[0] ?? "general"
+  const tab = settingsTab(section)
+  const at = sections.find(([key]) => key === tab)?.[0] ?? sections[0][0]
+  if (section && section !== at) return <Navigate replace to={`/settings/${at}`} />
 
   return (
     <Page title="Settings">
