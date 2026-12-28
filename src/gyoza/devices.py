@@ -9,6 +9,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -227,7 +228,40 @@ def code() -> dict:
     return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS}
 
 
-def pair(made: str, name: str) -> str:
+def device_name(user_agent: str) -> str:
+    """A short name from a browser's user agent: the device and the browser."""
+    ua = user_agent or ""
+    touch = re.search(r"maxTouchPoints=(\d+)", ua)
+    if "iPhone" in ua:
+        device = "iPhone"
+    elif "iPad" in ua or ("Macintosh" in ua and touch and int(touch.group(1)) > 1):
+        device = "iPad"
+    elif "Android" in ua:
+        device = "Android"
+    elif "Windows" in ua:
+        device = "Windows"
+    elif "Linux" in ua:
+        device = "Linux"
+    elif re.search(r"Macintosh|Mac OS X|Mac", ua):
+        device = "Mac"
+    else:
+        device = "Device"
+    if re.search(r"Edg/|EdgA/|EdgiOS/", ua):
+        browser = "Edge"
+    elif "OPR/" in ua:
+        browser = "Opera"
+    elif re.search(r"CriOS|Chrome/|Chromium", ua):
+        browser = "Chrome"
+    elif re.search(r"FxiOS|Firefox/", ua):
+        browser = "Firefox"
+    elif "Safari/" in ua and "Version/" in ua:
+        browser = "Safari"
+    else:
+        browser = ""
+    return f"{device} · {browser}" if browser else device
+
+
+def pair(made: str, user_agent: str) -> str:
     """Trades a code for a key. Returns nothing for a wrong, used or old code."""
     key = secrets.token_urlsafe(32)
 
@@ -236,7 +270,7 @@ def pair(made: str, name: str) -> str:
         if not s.get("on") or want.get("until", 0) < time.time() or not secrets.compare_digest(want.get("hash", ""), _hash(made)):
             return ""
         s["code"] = None
-        s.setdefault("devices", []).append({"id": secrets.token_hex(4), "name": " ".join(name.split())[:40] or "Device",
+        s.setdefault("devices", []).append({"id": secrets.token_hex(4), "name": device_name(user_agent)[:40],
                                             "hash": _hash(key), "added": time.time(), "seen": time.time()})
         return key
     return _change(use)
@@ -254,6 +288,22 @@ def known(key: str) -> bool:
 
 def remove(device: str) -> dict:
     _change(lambda s: s.update(devices=[d for d in s.get("devices", []) if d["id"] != device]))
+    return view()
+
+
+def rename(device: str, name: str) -> dict:
+    """Gives one paired device another name."""
+    clean = " ".join(name.split())[:40]
+    if not clean:
+        raise SystemExit("A device needs a name.")
+
+    def use(s: dict) -> None:
+        hit = next((d for d in s.get("devices", []) if d["id"] == device), None)
+        if not hit:
+            raise SystemExit("No such device.")
+        hit["name"] = clean
+
+    _change(use)
     return view()
 
 

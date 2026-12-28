@@ -89,7 +89,7 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 - [Tokens and cost](/token-use) show under each reply, while it runs and after, and for the whole thread. A context meter above the message box shows how full the model's window is and warns above 85%. Thread and ticket rows show tokens and cost too.
 - **Run this plan** after a Plan reply switches to Edit files.
 - A thread that finished, failed, or is waiting for an answer since you last opened it is marked in **New chat**, the sidebar and the thread lists. Opening it clears the mark.
-- A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed.
+- A thread stays running while a message, tool call or tool result has no reply yet. After an hour with nothing written it counts as failed. A reply that ended counts as done as soon as it is written, so a finished thread stops showing **Working** at once.
 - A run that stopped at a plan limit is **Waiting**, not **Failed**.
 - A ticket's thread stops asking for you once the ticket is done or has been run again.
 - A Claude chat that Codex imported is listed once: the side you carried on, or the original. If you carried on both, both are listed.
@@ -130,7 +130,7 @@ Settings opens on **Plans and connections**. Old links to `/settings/workspace` 
 
 - **Plans and connections:** plans, accounts, Grok Bot link, custom Codex providers, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. The key comes from the [vault](/vault), else your login shell. **Add** puts a connector on Claude Code, Codex or both. **Check again** rereads.
 - **General:** theme, text size, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, editor (VS Code, Cursor, Zed, Xcode or system default), shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
-- **Devices:** phones and other computers that may use this Gyoza, and notifications on them.
+- **Devices:** phones and other computers that may use this Gyoza, their names, and notifications on them.
 - **Team and copies:** your team, its shared repo and your names, then the copies made for tickets and threads on this Mac.
 - **Usage:** [tokens, cost and plan limits](/token-use), then weekly chats and problems.
 - **Privacy:** what stays on this Mac.

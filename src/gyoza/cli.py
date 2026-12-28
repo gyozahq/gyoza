@@ -725,6 +725,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(devices.turn(argv[1] == "on")))
         elif argv[1:] == ["code"]:
             print(json.dumps(devices.code()))
+        elif len(argv) >= 4 and argv[1] == "rename":
+            print(json.dumps(devices.rename(argv[2], " ".join(argv[3:]))))
         elif len(argv) == 3 and argv[1] == "remove":
             print(json.dumps(devices.remove(argv[2])))
         else:

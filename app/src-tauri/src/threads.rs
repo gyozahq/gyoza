@@ -16,8 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const DAYS: f64 = 60.0; // how far back the thread list goes
-const LIVE: f64 = 30.0; // seconds after its last write that a chat still counts as running
-const STUCK: f64 = 3600.0; // the same, while a tool call has no result yet; after this it counts as stopped
+const STUCK: f64 = 3600.0; // seconds after its last write that a chat with no reply still counts as running
 // user records nothing replies to: an interrupt, and what a local command printed
 const QUIET: [&str; 4] = ["[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>"];
 const ASKS: [&str; 3] = ["AskUserQuestion", "ask_user_question", "ExitPlanMode"]; // tools that wait for the person
@@ -744,9 +743,6 @@ fn state_of(ended: &'static str, closed: bool, at: f64) -> &'static str {
     }
     if ended == "running" {
         return if now() - at < STUCK { "live" } else { "failed" };
-    }
-    if now() - at < LIVE {
-        return "live";
     }
     ended
 }
