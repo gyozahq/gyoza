@@ -47,9 +47,12 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     assert post("/pair", ["wrong", "x"], "pair")[0] == 403
     status, key = post("/pair", [code, "iPhone"], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
-    assert "the app" in urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    html = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    assert "the app" in html and "usage_report" in html
     see = {"args": ["tickets", "list"]}
     assert post("/api", see, key)[0] == 200 and post("/api", see, "guess")[0] == 403
+    usage_status, usage_body = post("/api", {"args": ["view", "usage", "0", "2000000000", "", ""]}, key)
+    assert usage_status == 200 and "all" in json.loads(usage_body)
     away = [f"100.101.102.103:{port}", f"mac.tail1.ts.net:{port}"]
     assert [post("/api", see, key, h)[0] for h in away] == [200, 200]
     for host in (f"outside.example:{port}", f"other.tail1.ts.net:{port}", f"100.101.102.104:{port}"):

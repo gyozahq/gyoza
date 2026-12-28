@@ -31,6 +31,7 @@ SHIM = """<script>(() => {
     tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
     tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
     threads_projects: ({ older }) => older ? ["view", "projects", "--all"] : ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
+    usage_report: ({ since, until, project, tool }) => ["view", "usage", String(since), String(until), project || "", tool || ""],
   };
   async function invoke(cmd, opts = {}) {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));

@@ -638,6 +638,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.activity(), default=str))
         return 0
+    if argv[:2] == ["view", "usage"]:
+        from . import usage
+
+        rest = argv[2:]
+        since = float(rest[0]) if len(rest) > 0 and rest[0] else 0.0
+        until = float(rest[1]) if len(rest) > 1 and rest[1] else time.time() + 3600
+        project = rest[2] if len(rest) > 2 else ""
+        tool = rest[3] if len(rest) > 3 else ""
+        print(json.dumps(usage.report(since, until, project, tool)))
+        return 0
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 

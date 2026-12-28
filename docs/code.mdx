@@ -17,6 +17,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `commands.py`: the `/` list for one agent in one folder.
 - `setup.py`: instruction files, skills, subagents and hooks Claude Code and Codex load for one project. Names and paths only.
 - `images.py`: images in chats.
+- `usage.py`: tokens and cost from chat files, persistent agents' usage and ticket runs. Twin of `usage.rs`; list prices are at the top.
 - `git.py`: copies, rewind, merge, pull requests (opened with a written title and body, drafts, status), selected files and blocks, commit history, one file's text and saving it, and the file list for `@`.
 - `pulls.py`: open GitHub pull requests, ticket matches, conflict previews, joining and publishing a reviewed batch.
 - `tickets.py`: tickets and resuming.
@@ -40,7 +41,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `images.rs`: twin of `images.py`.
 - `voice.rs` and `voice.m`: speech to text for the message box, on the device. `GYOZA_VOICE_CLIP=<audio file>` plays a recording in place of the microphone.
 - `tickets.rs`: twin of `tickets.py`, same file and lock.
-- `usage.rs`: tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top. No Python twin.
+- `usage.rs`: twin of `usage.py`. Tokens and cost from chat files, persistent agents' `usage.jsonl` and ticket runs. List prices are at the top.
 
 Change twins together.
 
@@ -50,7 +51,7 @@ Change twins together.
 - `gyoza`: run any `gyoza` command.
 - `tickets_list`, `tickets_add`, `tickets_set`, `tickets_begin`.
 - `threads_projects`, `threads_live`, `threads_read`.
-- `usage_report`: tokens and cost between two times, for one project or agent, or all.
+- `usage_report`: tokens and cost between two times, for one project or agent, or all. Browsers and phones read the same report from `gyoza view usage`.
 - `chat`, `exec`: stream `gyoza chat` or `gyoza exec`.
 - `reply` sends a JSON answer or steering message to one running chat.
 - `stop`: end one.

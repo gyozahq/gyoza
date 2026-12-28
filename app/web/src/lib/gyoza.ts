@@ -7,6 +7,7 @@ type Bridge = {
 
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
+export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
@@ -159,6 +160,10 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+const usageReport = <T,>(since: number, until: number, project: string, tool: string): Promise<T> =>
+  desktop
+    ? (bridge().invoke("usage_report", { since, until, project, tool }) as Promise<T>)
+    : run<T>("view", "usage", String(since), String(until), project, tool)
 
 /** Whether a thread works in this folder as its own copy of a repo. */
 export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
@@ -211,8 +216,7 @@ export const gyoza = {
   teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
-    return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
-      Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
+    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used> }>(until - 60 * 86400, until, "", "")
   },
   copy: (folder: string, name: string, start = "") =>
     run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
@@ -300,7 +304,7 @@ export const gyoza = {
   /** The version of a newer app, if there is one. With `install`, the app replaces itself and restarts. */
   appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
   usage: (days: number, project: string, tool: string) =>
-    bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
+    usageReport<Usage>(Date.now() / 1000 - days * 86400, Date.now() / 1000 + 3600, project, tool),
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
   /** Runs a tool's own installer or sign-in, which opens the browser. */
   connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
@@ -438,8 +442,6 @@ export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
-
-export const desktop = "__TAURI_INTERNALS__" in window
 
 export function openShell(folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void) {
   const id = crypto.randomUUID()
