@@ -6,7 +6,7 @@ Gyoza runs from a clone and opens in the browser. The Mac app download is coming
 
 ## 1. Check what is installed
 
-You need `git`, [uv](https://docs.astral.sh/uv/) and Node 22. Note which agents exist: `claude`, `codex`, `grok`.
+You need `git`, `uv` and Node 22. Note which agents exist: `claude`, `codex`, `grok`.
 
 ## 2. Start Gyoza
 
