@@ -15,6 +15,9 @@ export const contextPercent = (used: number, window: number) =>
 
 export const contextWords = (used: number, window: number) => `Context ${contextPercent(used, window)}% of ${windowCount(window)}`
 
+/** Above this the meter warns and the thread keeps a checkpoint to continue from. */
+export const contextFull = (percent: number) => percent > 85
+
 /** A plain warning above 85%, or empty while there is room. */
 export const contextWarning = (percent: number) =>
-  percent > 85 ? "The context is almost full. Start a new thread, or hand this one off." : ""
+  contextFull(percent) ? "The context is almost full. Continue from its checkpoint in a new thread." : ""

@@ -187,6 +187,7 @@ def marks(*, internal=False) -> dict:
             for mark in every.values():
                 mark.pop("ci", None)
                 mark.pop("pr", None)
+                mark.pop("checkpoint", None)
         return every
     except (FileNotFoundError, ValueError):
         return {}
@@ -561,6 +562,100 @@ def markdown(chat_id: str) -> dict:
     return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
 
 
+DECIDED = re.compile(r"\b(decided|decision|chose|chosen|going with|went with|settled on|agreed|instead of|switched to|we will use|i will use|will keep)\b", re.IGNORECASE)
+NEXT = re.compile(r"^\W*(next( steps?)?|to ?do|remaining|still to do|left to do|follow[- ]ups?)\b", re.IGNORECASE)
+EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit", "patch", "edit", "write", "create_file", "str_replace")
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip(" -*•\t") for x in re.split(r"(?<=[.!?])\s+|\n+", text or "") if x.strip(" -*•\t")]
+
+
+def _touched(steps: list) -> list[str]:
+    """The files a reply's tools wrote, from their inputs."""
+    out = []
+    for s in steps:
+        if s.get("t") != "tool" or s.get("name") not in EDITS or not isinstance(s.get("input"), dict):
+            continue
+        i = s["input"]
+        out += [str(f) for f in (i.get("files") or [])] + [str(i[k]) for k in ("file_path", "path", "notebook_path") if i.get(k)]
+    return out
+
+
+def checkpoint(chat_id: str, changed: list[str] | None = None) -> dict:
+    """A short summary of where a thread stands: its goal, the decisions its replies state, the files
+    it touched and the next steps its last reply lists. Raises ValueError for an empty thread."""
+    from . import chat as chatm
+
+    c = chat(chat_id)
+    turns = c.get("turns") or []
+    if not turns:
+        raise ValueError(f"nothing to sum up: {chat_id}")
+    goal = (c.get("title") or turns[0].get("request") or "").strip().splitlines()
+    decisions, files, steps = [], [], []
+    for t in turns:
+        for s in t.get("steps") or []:
+            if s.get("t") == "text":
+                decisions += [x[:200] for x in _sentences(s.get("text")) if DECIDED.search(x)]
+        files += _touched(t.get("steps") or [])
+    cwd = next((t.get("cwd") for t in turns if t.get("cwd")), "")
+    files = [f[len(cwd) + 1:] if cwd and f.startswith(cwd + "/") else f for f in files]
+    if changed is None:
+        try:
+            changed = [x["path"] for x in chatm.changes(cwd)["files"]] if cwd and Path(cwd).is_dir() else []
+        except (OSError, ValueError):
+            changed = []
+    files += changed
+    last = turns[-1]
+    reply = next((s.get("text") or "" for s in reversed(last.get("steps") or []) if s.get("t") == "text"), "")
+    listing = False
+    for line in reply.splitlines():
+        if NEXT.match(line):
+            listing = True
+            if rest := line.split(":", 1)[1].strip() if ":" in line else "":
+                steps.append(rest[:200])
+        elif listing and re.match(r"^\s*([-*•]|\d+[.)])\s+", line):
+            steps.append(re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line).strip()[:200])
+        elif listing and line.strip():
+            listing = False
+    if not steps and (asked := (last.get("request") or "").strip().splitlines()):
+        steps.append(f"Carry on from the last request: {asked[0][:160]}" if reply else f"Answer the last request: {asked[0][:160]}")
+    once = lambda xs: list(dict.fromkeys(xs))
+    return {"goal": goal[0][:200] if goal else "", "decisions": once(decisions)[-8:], "files": once(files)[:30],
+            "next": once(steps)[:8], "turns": len(turns), "at": int(time.time())}
+
+
+FULL = 85  # percent of the context window above which a thread keeps a checkpoint, as the meter warns
+
+
+def nearly_full(tokens: dict) -> bool:
+    """Whether a reply's tokens left the model's context window above FULL percent."""
+    window = int(tokens.get("window") or 0)
+    return bool(window) and 100 * int(tokens.get("context") or 0) > FULL * window
+
+
+def save_checkpoint(chat_id: str) -> dict:
+    """Works out the thread's checkpoint and keeps it with the thread's mark."""
+    made = checkpoint(chat_id)
+    update_mark(chat_id, {"checkpoint": made})
+    return made
+
+
+def saved_checkpoint(chat_id: str) -> dict:
+    """The checkpoint kept with a thread, or an empty one."""
+    return marks(internal=True).get(chat_id, {}).get("checkpoint") or {}
+
+
+def checkpoint_lines(cp: dict) -> list[str]:
+    """A checkpoint as plain sections for the first message of the next thread."""
+    out = []
+    for head, key in (("Goal", "goal"), ("Decisions made", "decisions"), ("Files touched", "files"), ("Next steps", "next")):
+        v = cp.get(key)
+        if v:
+            out += ["", f"{head}:", *([f"- {x}" for x in v] if isinstance(v, list) else [v])]
+    return out
+
+
 def handover(chat_id: str) -> dict:
     """The message that hands a thread to the other tool: its title, each exchange as one line,
     and the files the folder has changed. Raises ValueError when there is nothing to hand over."""
@@ -588,11 +683,9 @@ def handover(chat_id: str) -> dict:
             files = [x["path"] for x in chatm.changes(cwd)["files"]]
         except (OSError, ValueError):
             files = []
-    bits = [f"Continue the thread “{title}” here."]
+    bits = [f"Continue the thread “{title}” here.", *checkpoint_lines(checkpoint(chat_id, files))]
     if lines:
         bits += ["", "What happened so far:", "", *lines]
-    if files:
-        bits += ["", "The files changed so far:", *(f"- {f}" for f in files[:50])]
     bits += ["", "Pick up where that thread left off."]
     return {"text": "\n".join(bits)}
 

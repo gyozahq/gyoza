@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 
 import { Attachments } from "@/app/attachments"
+import { CheckpointBar } from "@/app/checkpoint"
 import { useAttach } from "@/app/attachments-hook"
 import { Autocomplete } from "@/app/autocomplete"
 import { rankItems, triggerAt, type PickItem } from "@/app/autocomplete-logic"
@@ -27,7 +28,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
 import { gyoza, isCopy, type Browser, type Plan, type PlanModel, type Tool } from "@/lib/gyoza"
-import { contextPercent, contextWarning, contextWords } from "@/lib/tokens"
+import { contextFull, contextPercent, contextWarning, contextWords } from "@/lib/tokens"
 import { cn } from "@/lib/utils"
 
 export type { Message }
@@ -309,12 +310,13 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       {context && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground" data-context-meter="">
           <span aria-hidden className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
-            <span className={cn("block h-full rounded-full", percent > 85 ? "bg-wait" : "bg-foreground/45")} style={{ width: `${percent}%` }} />
+            <span className={cn("block h-full rounded-full", contextFull(percent) ? "bg-wait" : "bg-foreground/45")} style={{ width: `${percent}%` }} />
           </span>
           <span className="tabular-nums">{contextWords(context.used, context.window)}</span>
           {warning && <span className="text-wait">{warning}</span>}
         </div>
       )}
+      {context && chat && contextFull(percent) && <CheckpointBar chat={chat} folder={folder} tool={tool} access={pickedAccess} used={context.used} />}
       <div className="relative" ref={wrap}>
       {open && (
           <Autocomplete className={above ? "bottom-full mb-1" : "top-full mt-1"} maxHeight={room}
