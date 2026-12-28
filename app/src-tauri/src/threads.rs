@@ -7,7 +7,7 @@ use crate::usage::{self, Tokens};
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -152,6 +152,29 @@ pub enum Chat {
     Missing { id: String, turns: [(); 0] },
 }
 
+/// Fresh input, cache write, cache read and output of one API call or of a whole turn.
+#[derive(Clone, Default, Serialize)]
+struct Counts {
+    input: i64,
+    cache_write: i64,
+    cache_read: i64,
+    output: i64,
+}
+
+/// One turn's token use: the four counts, the last call's context size, cache hit percent and window.
+#[derive(Clone, Default, Serialize)]
+struct Usage {
+    input: i64,
+    cache_write: i64,
+    cache_read: i64,
+    output: i64,
+    context: i64,
+    hit: i64,
+    window: i64,
+    model: String,
+    by_model: BTreeMap<String, Counts>,
+}
+
 /// One request with everything the agent did after it.
 #[derive(Serialize)]
 pub struct Turn {
@@ -164,10 +187,7 @@ pub struct Turn {
     images: Vec<String>,
     cwd: String,
     steps: Vec<Step>,
-    /// New input and output; `cached` is what was read from the cache, `out` the output.
-    tokens: i64,
-    cached: i64,
-    out: i64,
+    tokens: Usage,
     #[serde(skip_serializing_if = "is_zero")]
     usd: f64,
     ms: i64,
@@ -864,12 +884,92 @@ pub(crate) fn seconds(stamp: &Option<String>) -> Option<f64> {
     Some((at.unix_timestamp_nanos() / 1000) as f64 / 1e6)
 }
 
+/// The model's context window in tokens, or 0 when it is not known.
+fn window_of(model: &str, given: i64) -> i64 {
+    if given > 0 {
+        return given;
+    }
+    let m = model.to_ascii_lowercase().replace('_', "-");
+    if m.is_empty() || ["opus", "sonnet", "haiku", "fable"].contains(&m.as_str()) {
+        return 0;
+    }
+    if m.contains("gpt-5") || m.ends_with("codex") || m.contains("-codex") {
+        return 272_000; // Codex CLI's default window for GPT-5 and Codex models
+    }
+    if m.contains("gpt-4.1") {
+        return 1_047_576;
+    }
+    if m.contains("gpt-4o") || m.contains("gpt-4-turbo") {
+        return 128_000;
+    }
+    if m.split('-').any(|p| matches!(p, "o1" | "o3" | "o4")) {
+        return 200_000;
+    }
+    if m.contains("claude") || ["opus", "sonnet", "haiku", "fable", "mythos"].iter().any(|x| m.contains(x)) {
+        // 4.6 and later, and the 5.x line, keep 1M tokens. Earlier Claude models keep 200k.
+        let wide = ["opus", "sonnet", "haiku", "fable", "mythos"].iter().any(|family| {
+            m.find(family).is_some_and(|i| {
+                let rest = &m[i + family.len()..];
+                let rest = rest.strip_prefix('-').unwrap_or(rest);
+                rest.starts_with('5') || ["4-6", "4-7", "4-8", "4-9"].iter().any(|v| rest.starts_with(v))
+            })
+        });
+        return if wide { 1_000_000 } else { 200_000 };
+    }
+    0
+}
+
+fn hit_of(read: i64, total: i64) -> i64 {
+    if total > 0 { (100 * read + total / 2) / total } else { 0 }
+}
+
+fn counts(t: &Tokens) -> Counts {
+    Counts { input: t.input.max(0), cache_write: t.write5m + t.write1h, cache_read: t.read, output: t.output }
+}
+
+fn any_count(c: &Counts) -> bool {
+    c.input != 0 || c.cache_write != 0 || c.cache_read != 0 || c.output != 0
+}
+
+fn shift(dst: &mut Counts, src: &Counts, sign: i64) {
+    dst.input += sign * src.input;
+    dst.cache_write += sign * src.cache_write;
+    dst.cache_read += sign * src.cache_read;
+    dst.output += sign * src.output;
+}
+
+/// Adds or takes back one API call, keeping the last call's context size as the turn's context.
+fn apply_usage(tokens: &mut Usage, model: &str, call: &Counts, sign: i64, context: Option<i64>, window: i64) {
+    let mut total = Counts { input: tokens.input, cache_write: tokens.cache_write, cache_read: tokens.cache_read, output: tokens.output };
+    shift(&mut total, call, sign);
+    tokens.input = total.input;
+    tokens.cache_write = total.cache_write;
+    tokens.cache_read = total.cache_read;
+    tokens.output = total.output;
+    if !model.is_empty() {
+        let slot = tokens.by_model.entry(model.into()).or_default();
+        shift(slot, call, sign);
+        if sign > 0 {
+            tokens.model = model.into();
+        }
+    }
+    if sign < 0 && tokens.by_model.get(model).is_some_and(|c| !any_count(c)) {
+        tokens.by_model.remove(model);
+    }
+    if let Some(context) = context {
+        tokens.context = context;
+    }
+    if window > 0 {
+        tokens.window = window;
+    }
+}
+
 impl Turn {
     /// `pics` are images inside the message itself, used when it does not list them as attached files.
     fn new(stamp: Option<String>, request: String, cwd: String, pics: Vec<String>) -> Self {
         let (request, listed) = images::attached(&request);
         let images = if listed.is_empty() { pics } else { listed };
-        Self { through: String::new(), end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: 0, cached: 0, out: 0, usd: 0.0, ms: 0 }
+        Self { through: String::new(), end: stamp.clone(), time: stamp, request, images, cwd, steps: vec![], tokens: Usage::default(), usd: 0.0, ms: 0 }
     }
 
     /// The times the turn started and now ends, in seconds.
@@ -886,14 +986,15 @@ impl Turn {
     }
 
     /// Adds one model call, taking off what was counted for an earlier line of the same call.
-    fn used(&mut self, model: &str, now: Tokens, before: Option<Tokens>) {
-        for (t, sign) in [(Some(now), 1), (before, -1)] {
-            let Some(t) = t else { continue };
-            self.tokens += i64::from(sign) * (t.input + t.write5m + t.write1h + t.output);
-            self.cached += i64::from(sign) * t.read;
-            self.out += i64::from(sign) * t.output;
-            self.usd += f64::from(sign) * usage::price(model, &t).map_or(0.0, |p| p.0);
+    fn used(&mut self, model: &str, now: Tokens, before: Option<(Tokens, String)>, context: i64, window: i64) {
+        if let Some((old, old_model)) = before {
+            let done = counts(&old);
+            apply_usage(&mut self.tokens, &old_model, &done, -1, None, 0);
+            self.usd -= usage::price(&old_model, &old).map_or(0.0, |p| p.0);
         }
+        let call = counts(&now);
+        apply_usage(&mut self.tokens, model, &call, 1, Some(context), window);
+        self.usd += usage::price(model, &now).map_or(0.0, |p| p.0);
     }
 
     fn say(&mut self, text: String) {
@@ -973,6 +1074,11 @@ fn finish(mut turns: Vec<Turn>, home: &Path) -> Vec<Turn> {
         if let Some((text, pics)) = last {
             *pics = images::written(&json!(text), &t.cwd, span, home);
         }
+        let total = t.tokens.input + t.tokens.cache_write + t.tokens.cache_read;
+        t.tokens.hit = hit_of(t.tokens.cache_read, total);
+        if t.tokens.window == 0 {
+            t.tokens.window = window_of(&t.tokens.model, 0);
+        }
     }
     turns
 }
@@ -989,7 +1095,7 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
     let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
     let mut hooked: HashSet<String> = HashSet::new(); // hook lines not yet checked against a reply
     let mut previous = String::new();
-    let mut counted: HashMap<String, Tokens> = HashMap::new(); // by message id
+    let mut counted: HashMap<String, (Tokens, String)> = HashMap::new(); // last usage and model by message id
     for d in file.lines().filter_map(record) {
         if d["attachment"]["hookEvent"] == "SessionStart" {
             hooked.extend(hook_lines(&d["attachment"]["content"]));
@@ -1008,6 +1114,7 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
                 out.push(Turn::new(stamp, said.unwrap_or_default(), text(&d["cwd"]), pics));
                 out.last_mut().unwrap().through = previous.clone();
                 shown = images::known(&out[out.len() - 1].images);
+                counted.clear();
                 continue;
             }
             for b in list(content).iter().filter(|b| b["type"] == "tool_result") {
@@ -1064,8 +1171,13 @@ fn claude_turns_from(path: &Path, file: &str, home: &Path, sidechain: bool) -> V
             }
             if !msg["usage"].is_null() {
                 let now = Tokens::claude(&msg["usage"]);
-                let before = msg["id"].as_str().and_then(|id| counted.insert(id.to_string(), now));
-                t.used(msg["model"].as_str().unwrap_or_default(), now, before);
+                let model = text(&msg["model"]);
+                if any_count(&counts(&now)) {
+                    let mid = text(&msg["id"]);
+                    let before = if mid.is_empty() { None } else { counted.insert(mid, (now, model.clone())) };
+                    let context = now.input + now.read + now.write5m + now.write1h;
+                    t.used(&model, now, before, context, 0);
+                }
             }
         }
     }
@@ -1091,10 +1203,13 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
         let (group, kind) = (d["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default());
         if group == "session_meta" {
             cwd = text(&p["cwd"]);
+            if !text(&p["model"]).is_empty() {
+                model = text(&p["model"]);
+            }
             continue;
         }
         if group == "event_msg" && kind == "task_complete" { previous = text(&p["turn_id"]); }
-        if group == "turn_context" {
+        if group == "turn_context" && !text(&p["model"]).is_empty() {
             model = text(&p["model"]);
         }
         if group == "response_item" && kind == "message" && p["role"] == "user" {
@@ -1116,9 +1231,11 @@ fn codex_turns(path: &Path, file: &str, home: &Path, root: &Path) -> Vec<Turn> {
             ("event_msg", "task_complete") if p["error"].is_object() => t.say(clean(&text(&p["error"]["message"]))),
             ("event_msg", "token_count") => {
                 let (u, total) = (&p["info"]["last_token_usage"], &p["info"]["total_token_usage"]);
-                if !u.is_null() && (total.is_null() || *total != last) {
+                let call = Tokens::codex(u);
+                let window = number(&p["info"]["model_context_window"]);
+                if !u.is_null() && any_count(&counts(&call)) && (total.is_null() || *total != last) {
                     last = total.clone();
-                    t.used(&model, Tokens::codex(u), None);
+                    t.used(&model, call, None, number(&u["input_tokens"]), window);
                 }
             }
             ("event_msg", "item_completed") => {
@@ -1460,6 +1577,42 @@ mod tests {
             assert_eq!(list(&chat["turns"][0]["steps"]).len(), steps);
             assert_eq!(read(&id, chat["time"].as_f64().unwrap())["same"], true);
         }
+
+        // Cache reads stay separate, context is the last call, and a repeated chunk or token_count counts once.
+        let usage = claude.with_file_name("usage.jsonl");
+        write(usage.clone(), lines(&[
+            json!({"type": "user", "cwd": &site, "message": {"content": "count the tokens"}}),
+            json!({"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Working."}],
+                "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}}),
+            json!({"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}],
+                "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}),
+            json!({"type": "assistant", "message": {"id": "m2", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Done."}],
+                "usage": {"input_tokens": 8, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 101, "output_tokens": 3}}}),
+        ]));
+        let usage2 = codex.join("rollout-usage.jsonl");
+        write(usage2.clone(), lines(&[
+            json!({"type": "session_meta", "payload": {"cwd": &site, "model": "gpt-5.2-codex"}}),
+            said("user", "count the tokens"),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+                "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}})),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+                "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}})),
+            event(json!({"type": "token_count", "info": {"last_token_usage": {"input_tokens": 120, "cached_input_tokens": 110, "output_tokens": 6},
+                "total_token_usage": {"input_tokens": 220, "cached_input_tokens": 190, "output_tokens": 10}, "model_context_window": 272000}})),
+        ]));
+        let claude_chat = read(&format!("claude:{}", usage.display()), 0.0);
+        assert_eq!(claude_chat, python(&["chat", &format!("claude:{}", usage.display())]));
+        let tok = claude_chat["turns"][0]["tokens"].clone();
+        assert_eq!((&tok["input"], &tok["cache_write"], &tok["cache_read"], &tok["output"], &tok["context"], &tok["hit"], &tok["window"]),
+            (&json!(18), &json!(20), &json!(171), &json!(8), &json!(109), &json!(82), &json!(200000)));
+        let codex_chat = read(&format!("codex:{}", usage2.display()), 0.0);
+        assert_eq!(codex_chat, python(&["chat", &format!("codex:{}", usage2.display())]));
+        let tok = codex_chat["turns"][0]["tokens"].clone();
+        assert_eq!((&tok["input"], &tok["cache_write"], &tok["cache_read"], &tok["output"], &tok["context"], &tok["hit"], &tok["window"]),
+            (&json!(30), &json!(0), &json!(190), &json!(10), &json!(120), &json!(86), &json!(272000)));
+        fs::remove_file(&usage).unwrap();
+        fs::remove_file(&usage2).unwrap();
         let grok = home.join(".gyoza/grok/example.jsonl");
         write(grok.clone(), lines(&[
             json!({"type":"user","cwd":site,"message":{"content":"Check it"}}),

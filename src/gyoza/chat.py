@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 from knowledge_factory import importer
 
 from . import accounts, ask, grok, images, live, mainchat, providers
-from .local import handover as handover_text, hook_lines, split_setup, trim, update_mark
+from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, split_setup, trim, update_mark, window_of
 
 SHORT = 600  # characters of an error message shown live
 
@@ -632,11 +632,17 @@ def _claude(d: dict, hooked: set[str]):
         u = d.get("usage") or {}
         if d.get("is_error") and d.get("result"):
             yield {"t": "error", "text": _short(d["result"])}
-        model = next(iter(d.get("modelUsage") or {}), "")
+        usage = d.get("modelUsage") or {}
+        model = next(iter(usage), "")
+        call = claude_call(u)
+        total = call["input"] + call["cache_write"] + call["cache_read"]
+        by_model = {name: claude_call({"input_tokens": m.get("inputTokens", 0), "cache_creation_input_tokens": m.get("cacheCreationInputTokens", 0),
+                                       "cache_read_input_tokens": m.get("cacheReadInputTokens", 0), "output_tokens": m.get("outputTokens", 0)})
+                    for name, m in usage.items()}
         yield {"t": "done", "ok": d.get("subtype") == "success" and not d.get("is_error"), "ms": d.get("duration_ms", 0),
-               "tokens": {"in": u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
-                          "out": u.get("output_tokens", 0), "cached": u.get("cache_read_input_tokens", 0),
-                          "cache_write": u.get("cache_creation_input_tokens", 0)},
+               "tokens": {"in": total, "input": call["input"], "cache_write": call["cache_write"], "cached": call["cache_read"],
+                          "cache_read": call["cache_read"], "out": call["output"], "output": call["output"], "context": 0,
+                          "hit": hit_of(call["cache_read"], total), "window": window_of(model), "model": model, "by_model": by_model},
                "value_usd": reply_cost(model, u), "model": model}
 
 
@@ -736,8 +742,12 @@ def _codex(d: dict, state: dict | None = None):
                       "result": it.get("result")}, parent)
     elif t == "turn.completed":
         u = d.get("usage") or {}
-        yield {"t": "done", "ok": True, "tokens": {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0),
-                                                   "cached": u.get("cached_input_tokens", 0)}, "value_usd": None}
+        call = codex_call(u)
+        total = call["input"] + call["cache_write"] + call["cache_read"]
+        yield {"t": "done", "ok": True, "tokens": {"in": total, "input": call["input"], "cache_write": call["cache_write"],
+                                                   "cached": call["cache_read"], "cache_read": call["cache_read"], "out": call["output"],
+                                                   "output": call["output"], "context": 0, "hit": hit_of(call["cache_read"], total),
+                                                   "window": 0, "model": "", "by_model": {}}, "value_usd": None}
     elif t in ("turn.failed", "error"):
         e = d.get("error") or d.get("message") or d
         yield {"t": "error", "text": _short(e.get("message") or e if isinstance(e, dict) else e)}
@@ -782,14 +792,32 @@ def _codex_usage(chat: str, offset: int) -> dict:
     return {k: max(0, v - before.get(k, 0)) for k, v in total.items()}
 
 
+def _sum_tokens(a: dict, b: dict) -> dict:
+    """Adds two token splits. Counts add up, and the later event keeps the context and model."""
+    out = {}
+    for k in set(a) | set(b):
+        x, y = a.get(k), b.get(k)
+        if k == "by_model":
+            merged = {name: dict(counts) for name, counts in (x or {}).items()}
+            for name, counts in (y or {}).items():
+                slot = merged.setdefault(name, {})
+                for field in ("input", "cache_write", "cache_read", "output"):
+                    slot[field] = slot.get(field, 0) + counts.get(field, 0)
+            out[k] = merged
+        elif k in ("in", "input", "cache_write", "cached", "cache_read", "out", "output"):
+            out[k] = (x or 0) + (y or 0)
+        else:
+            out[k] = y if y not in (None, "", 0) else x
+    return out
+
+
 def _add_done(done: dict | None, ev: dict) -> dict:
     """Adds one result to the run. Tokens, time and cost add up, and a failure stays."""
     if done is None:
         return ev
     a, b = done.get("tokens") or {}, ev.get("tokens") or {}
-    keys = set(a) | set(b)
     costs = [x["value_usd"] for x in (done, ev) if x.get("value_usd")]
-    out = {**ev, "ok": done["ok"] and ev["ok"], "tokens": {k: a.get(k, 0) + b.get(k, 0) for k in keys},
+    out = {**ev, "ok": done["ok"] and ev["ok"], "tokens": _sum_tokens(a, b),
            "value_usd": round(sum(costs), 4) if costs else None, "model": ev.get("model") or done.get("model", "")}
     if "ms" in done or "ms" in ev:
         out["ms"] = done.get("ms", 0) + ev.get("ms", 0)
@@ -879,6 +907,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     start, session, done = time.time(), ("" if fork else resume), None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
+    last_ctx, last_model = 0, model  # last API call's context size, and the model that made it
     without = _skipped().get(resume, []) if resume else [x for x in SKIPS if x in (without or [])]
     without = without if tool == "claude" else []
     if off is None:
@@ -961,9 +990,14 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         info = d.get("rate_limit_info") or {}  # Claude sends the reset time on its own, before the error
         if info.get("status") == "rejected":
             resets = info.get("resetsAt") or 0
-        if tool == "claude" and not resume and not started and d.get("type") == "assistant" and not d.get("parent_tool_use_id"):
-            u = (d.get("message") or {}).get("usage") or {}
-            started = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        if tool == "claude" and d.get("type") == "assistant" and not d.get("parent_tool_use_id"):
+            msg = d.get("message") or {}
+            u = msg.get("usage") or {}
+            n = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if n:
+                last_ctx, last_model = n, msg.get("model") or last_model
+            if not resume and not started:
+                started = n
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
@@ -1034,6 +1068,23 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         code, done["ok"] = 1, False
     done["start"], done["without"] = started, without
     used = done.get("tokens") or {}
+    if done["chat"]:
+        from . import local
+
+        turns = local.chat(done["chat"]).get("turns") or []
+        tok = turns[-1]["tokens"] if turns and isinstance(turns[-1].get("tokens"), dict) else None
+        if tok and (tok.get("input") or tok.get("cache_read") or tok.get("output") or tok.get("context")):
+            used = {**used, **tok, "in": tok["input"] + tok["cache_write"] + tok["cache_read"],
+                    "cached": tok["cache_read"], "out": tok["output"]}
+            done["tokens"] = used
+            if tok.get("model"):
+                done["model"] = tok["model"]
+    if last_ctx and not used.get("context"):
+        used["context"] = last_ctx
+        used["window"] = used.get("window") or window_of(used.get("model") or last_model)
+        done["tokens"] = used
+    if last_model and not done.get("model"):
+        done["model"] = last_model
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume) and not fork, "ms": done["ms"],
                                       "failed": not done["ok"], "limit": bool(limit),

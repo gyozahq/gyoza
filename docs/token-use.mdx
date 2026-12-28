@@ -22,7 +22,7 @@ Nothing is left out by default. Ticket runs load your whole setup: the app follo
 
 Tokens come from the chat files on your Mac. Gyoza estimates cost at API list prices where available. Grok Build reports token totals at the end of each run. Gyoza has no list price for it.
 
-- **Under a reply:** time, new input, cached input, output, cost. Cost is that reply's own tokens at list price, including a resumed reply. A reply you just ran also shows tokens before any work.
+- **Under a reply:** time and steps, then context size, cache hit and output. Open that line for cached tokens, cache writes, fresh input, output, totals by model, and cost at list price. A reply you just ran also shows tokens before any work.
 - **Thread:** a total under the chat, helper agents included.
 - **Thread and ticket rows:** total tokens and cost. Ticket rows add run time.
 
@@ -42,6 +42,6 @@ Grok Bot has no token counts. A model with no list price is named and left out o
 
 Below that: weekly chats, problems and tokens from LangSmith. Factory runs also total their tokens at the end of `nightly.log`.
 
-Code: `app/src-tauri/src/usage.rs`, `app/web/src/app/settings/usage.tsx`.
+Code: `app/src-tauri/src/usage.rs`, `app/web/src/app/settings/usage.tsx`. The token split on each chat turn lives in `src/gyoza/local.py` and `app/src-tauri/src/threads.rs`. Change both together.
 
 Check: `cargo test` in `app/src-tauri`.
