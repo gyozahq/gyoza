@@ -79,6 +79,17 @@ In **Uncommitted**, check files or individual blocks in modified text files. **C
 
 For a GitHub branch with a pull request, Changes uses the signed-in GitHub CLI to refresh its state, checks and comments when you reopen the panel and every minute. Send a failed check or a comment to the thread for follow-up. Web links in the panel and replies open in your browser.
 
+Next to the pull request link, turn on **Watch** to have the thread's agent get each new failing check and each new review comment. When a failing check points to an Actions run, the message carries the run link, failed jobs and log excerpts, the same report the CI watch sends. A new comment sends the comment and its link. Each failure and comment is sent once, and the watch stops when the pull request merges or closes. The switch and the list of what was sent stay in Gyoza's marks file, not in the chat. The background poll checks all watched pull requests every two minutes while the app is open.
+
+From a terminal, use the thread ID from `gyoza view projects`.
+
+```bash
+gyoza ci pr "<thread-id>" on
+gyoza ci pr "<thread-id>"
+gyoza ci pr "<thread-id>" poll
+gyoza ci pr "<thread-id>" off
+```
+
 ## Grok Build
 
 Install it and sign in from **Settings, Plans and connections**, then choose **Grok Build** in a new thread or ticket. Gyoza uses the CLI login or inherited environment. It never passes a key as an argument.

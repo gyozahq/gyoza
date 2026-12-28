@@ -127,6 +127,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["git", "branches"] and len(args) == 3)
             or (args[:2] == ["git", "setup"] and len(args) >= 3)
             or (args[:1] == ["git"] and len(args) >= 3 and args[1] in ("copy", "selected", "pr-status", "undo", "commit", "credit", "pr", "merge", "update", "checkpoint", "rewind"))
+            or (args[:2] == ["ci", "pr"] and len(args) in (3, 4))
             or (args[:1] == ["connectors"] and (
                 (args[1:2] == ["add"] and len(args) == 5) or (args[1:2] in (["remove"], ["on"], ["off"]) and len(args) == 4)
                 or (args[1:2] == ["login"] and len(args) == 4))))

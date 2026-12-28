@@ -396,6 +396,11 @@ export const gyoza = {
     run<{ findings: { file: string; line: number; text: string }[]; summary: string }>("view", "review", folder, tool, scope),
   pullStatus: (folder: string) => run<{ number?: number; state: string; url: string; title: string
     checks: { name: string; state: string; url?: string }[]; comments: { text: string; url: string }[] }>("git", "pr-status", folder),
+  /** The thread's pull request watch; `on` turns it on or off when given. */
+  prWatch: (thread: string, on?: boolean) =>
+    run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, ...(on === undefined ? [] : [on ? "on" : "off"])),
+  /** One pull request watch check: new failures and comments go to the thread's agent. */
+  prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
