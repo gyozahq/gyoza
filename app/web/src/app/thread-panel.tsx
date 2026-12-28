@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, FileDiffIcon, Maximize2Icon, Minimize2Icon,
-  SquareArrowOutUpRightIcon, SquareIcon, Undo2Icon,
+  PencilIcon, SquareArrowOutUpRightIcon, SquareIcon, Undo2Icon,
 } from "lucide-react"
 import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 
 import { threadKey, useThreadState } from "@/app/thread-store"
 import { WebLink } from "@/app/web-link"
-import { Diff, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
+import { Diff, Editor, FindingRow, Findings, Selection, type Finding, type Picks, parseDiff, readView, saveView, type FileDiff, type Note, type View } from "@/app/diff"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -435,6 +435,7 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
 }) {
   const queries = useQueryClient()
   const [error, setError] = useState("")
+  const [editing, setEditing] = useState(false)
   const selection = useContext(Selection)
   const review = useContext(Findings)
   const found = review?.items.some((item) => item.file === file.path)
@@ -446,15 +447,22 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
   const source = useQuery({
     queryKey: ["file", folder, file.path, rev ?? ""],
     queryFn: () => gyoza.file(folder, file.path, rev),
-    enabled: shown || !!wide,
+    enabled: shown || !!wide || editing,
   })
   useEffect(() => { if (open || found) setShown(true) }, [open, found])
   const name = file.path.slice(file.path.lastIndexOf("/") + 1)
   const isNew = file.status === "A"
+  const editable = file.status !== "D" && !rev
   const act = async (work: () => Promise<unknown>) => {
     setError("")
     try { await work() } catch (problem) { setError(sentence(problem)) }
     await queries.invalidateQueries({ queryKey: ["changes", folder] })
+  }
+  const save = async (text: string) => {
+    if (busy) throw new Error("Stop the agent to edit files.")
+    await gyoza.saveFile(folder, file.path, text)
+    await queries.invalidateQueries({ queryKey: ["changes", folder] })
+    await queries.invalidateQueries({ queryKey: ["file", folder, file.path] })
   }
   const label = (
     <>
@@ -485,6 +493,13 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
             <SquareArrowOutUpRightIcon />
           </Button>
         )}
+        {editable && (
+          <Button size="icon-xs" variant="ghost" disabled={busy || !!diff?.binary} aria-label="Edit this file"
+            title={busy ? "Stop the agent to edit files" : "Edit this file"} aria-pressed={editing}
+            onClick={() => { setError(""); setEditing(!editing); setShown(true) }}>
+            <PencilIcon />
+          </Button>
+        )}
         {selection && !file.committed && (
           <Confirm
             title={`Undo ${name}?`}
@@ -498,17 +513,24 @@ function FileRow({ folder, file, diff, busy, notes, onNote, view, open, picked, 
       </div>
       {error && <p className="px-3 pb-2 text-destructive">{error}</p>}
       <CollapsibleContent className="border-t">
-        {diff
-          ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
-          : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
+        {editing
+          ? source.isPending ? <div className="p-3"><Skeleton className="h-40" /></div>
+            : source.data?.binary ? <p className="px-3 py-2 text-xs text-muted-foreground">Not a text file, so it can't be edited here.</p>
+            : source.error ? <p className="px-3 py-2 text-xs text-destructive">{sentence(source.error)}</p>
+            : <Editor text={source.data?.text ?? ""} busy={busy} onSave={save} onClose={() => setEditing(false)} />
+          : diff
+            ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
+            : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
       </CollapsibleContent>
     </Collapsible>
   )
 }
 
-function Picked({ folder, file, diffs, notes, onNote, view, rev }: {
-  folder: string; file?: FileChange; diffs: Map<string, FileDiff>; notes: Note[]; onNote: (n: Note) => void; view: View; rev?: string
+function Picked({ folder, file, diffs, busy, notes, onNote, view, rev }: {
+  folder: string; file?: FileChange; diffs: Map<string, FileDiff>; busy: boolean; notes: Note[]; onNote: (n: Note) => void; view: View; rev?: string
 }) {
+  const queries = useQueryClient()
+  const [editing, setEditing] = useState("")
   const source = useQuery({
     queryKey: ["file", folder, file?.path, rev ?? ""],
     queryFn: () => gyoza.file(folder, file!.path, rev),
@@ -516,12 +538,34 @@ function Picked({ folder, file, diffs, notes, onNote, view, rev }: {
   })
   if (!file) return <Nothing title="Pick a file">Choose a file on the left to read its diff.</Nothing>
   const diff = diffs.get(file.path)
+  const editable = file.status !== "D" && !rev
+  const open = editing === file.path
+  const save = async (text: string) => {
+    if (busy) throw new Error("Stop the agent to edit files.")
+    await gyoza.saveFile(folder, file.path, text)
+    await queries.invalidateQueries({ queryKey: ["changes", folder] })
+    await queries.invalidateQueries({ queryKey: ["file", folder, file.path] })
+  }
   return (
     <div className="min-h-0 overflow-hidden rounded-xl border bg-card">
-      <p className="truncate border-b px-3 py-2 font-mono text-xs">{file.from ? `${file.from} → ${file.path}` : file.path}</p>
-      {diff
-        ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
-        : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
+      <div className="flex items-center gap-2 border-b pr-1.5">
+        <p className="min-w-0 flex-1 truncate px-3 py-2 font-mono text-xs">{file.from ? `${file.from} → ${file.path}` : file.path}</p>
+        {editable && (
+          <Button size="icon-xs" variant="ghost" disabled={busy || !!diff?.binary} aria-label="Edit this file"
+            title={busy ? "Stop the agent to edit files" : "Edit this file"} aria-pressed={open}
+            onClick={() => setEditing(open ? "" : file.path)}>
+            <PencilIcon />
+          </Button>
+        )}
+      </div>
+      {open
+        ? source.isPending ? <div className="p-3"><Skeleton className="h-40" /></div>
+          : source.data?.binary ? <p className="px-3 py-2 text-xs text-muted-foreground">Not a text file, so it can't be edited here.</p>
+          : source.error ? <p className="px-3 py-2 text-xs text-destructive">{sentence(source.error)}</p>
+          : <Editor key={file.path} text={source.data?.text ?? ""} busy={busy} onSave={save} onClose={() => setEditing("")} />
+        : diff
+          ? <Diff file={file.path} diff={diff} notes={notes} onNote={onNote} view={view} source={source.data?.text} />
+          : <p className="px-3 py-2 text-xs text-muted-foreground">Too long to show here.</p>}
     </div>
   )
 }

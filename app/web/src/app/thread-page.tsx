@@ -231,7 +231,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   }, [saved, state.chat, state.run, savedAs])
 
   const running = !!state.run
-  const busy = running || (!!saved && !state.turns.length && !!thread.data && isLive(thread.data)) // running here, or in another window
+  const busy = running || (!!saved && !state.turns.length && !!chat && isLive(chat)) // running here, or in another window
   useEffect(() => {
     if (active && saved) lookAt(saved, thread.data?.time ?? chat?.time ?? Date.now() / 1000)
   }, [active, saved, thread.data?.time, chat?.time])

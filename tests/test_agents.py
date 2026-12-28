@@ -737,19 +737,33 @@ def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeyp
         {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done, the header is fixed."}]}}]) + "\n")
     team.add_cloud("grok")
 
-    def tools(on: bool) -> list[str]:  # the MCP tool names the agent's server exposes
-        team.set_history("grok", "on" if on else "off")
-        return [t.name for t in asyncio.run(team.server("grok", cloud=True).list_tools())]
+    def tools(name: str = "grok", cloud: bool = True, team_only: bool = False) -> list[str]:
+        return [t.name for t in asyncio.run(team.server(name, cloud=cloud, team_only=team_only).list_tools())]
 
-    # Off by default: the agent cannot see or call the history tools, and they are not on the app's command list.
-    assert "list_threads" not in tools(False)
+    def member(name: str = "grok") -> dict:
+        return next(m for m in team.members() if m["name"] == name and m["where"] == "cloud")
+
+    # A new agent has the history tools, with nothing written in keys.json yet.
+    assert "history" not in next(v for v in team.keys().values() if v["name"] == "grok")
+    assert member()["history"] and "list_threads" in tools()
+    monkeypatch.setenv("GYOZA_TEAM_URL", "https://team.example.com/mcp")
+    assert team.link("muse").startswith("https://team.example.com/mcp?key=")
+    assert member("muse")["history"] and "list_threads" in tools("muse")
+    # A teammate's agent is not one of the person's cloud agents, so it gets none of these tools.
+    assert "list_threads" not in tools("teammate") and "list_threads" not in tools("grok", cloud=False, team_only=True)
+    assert web.allowed(["team", "history", "grok", "on"]) and devices.mac_only(["team", "history", "grok", "on"])
+
+    # Turned off it stores an explicit off, so the switch and older agents both see it as off.
+    assert cli.main(["team", "history", "grok", "off"]) == 0
+    assert next(v for v in team.keys().values() if v["name"] == "grok")["history"] is False
+    assert not member()["history"] and "list_threads" not in tools()
     with pytest.raises(ToolError):
         asyncio.run(team.server("grok", cloud=True).call_tool("list_threads", {}))
-    assert web.allowed(["team", "history", "grok", "on"]) and devices.mac_only(["team", "history", "grok", "on"])
-    assert cli.main(["team", "history", "grok", "on"]) == 0 and team.members()[-1]["history"]
 
-    # On: it lists the threads under the project, reads one, and its ticket shows in the tickets list.
-    assert "list_threads" in tools(True)
+    # Turned on again it works: lists the threads under the project, reads one, and files a ticket.
+    assert cli.main(["team", "history", "grok", "on"]) == 0 and member()["history"]
+    assert "history" not in next(v for v in team.keys().values() if v["name"] == "grok")
+    assert "list_threads" in tools()
     listed = str(asyncio.run(team.server("grok", cloud=True).call_tool("list_threads", {})))
     thread_id = next(c["id"] for c in local.projects()[0]["chats"])
     assert "site" in listed and "fix the header" in listed and "Done, the header is fixed." in listed and thread_id in listed
