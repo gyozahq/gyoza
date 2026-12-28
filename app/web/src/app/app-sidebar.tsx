@@ -7,10 +7,10 @@ import { DragLink } from "@/app/dock"
 import { AccessIcon, useAccess } from "@/app/access"
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords } from "@/app/attention"
-import { isLoose, projectName, projectPath, recent, threadPath, useProjects } from "@/app/data"
+import { agentState, isLoose, projectName, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { countWaiting, teamName, useNotNow, useWaiting, whereName } from "@/app/knowledge/data"
 import { NewTeam, usePlaces } from "@/app/knowledge/levels"
-import { Mark, ToolLogo } from "@/app/marks"
+import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
@@ -143,6 +143,30 @@ function Organization({ at }: { at: string }) {
   )
 }
 
+/** The agents that keep at a job on a schedule. A project's lead is shown with its project instead. */
+function Agents({ at }: { at: string }) {
+  const agents = useAgents().data?.filter((a) => !a.project)
+  if (!agents?.length) return null
+  return (
+    <Group name="Agents" to="/agents">
+      {agents.map((a) => {
+        const { text, tone } = agentState(a)
+        return (
+          <SidebarMenuItem key={a.name}>
+            <SidebarMenuButton isActive={at === `/agent/${a.name}`} className="h-auto gap-2.5 py-1.5" render={<Link to={`/agent/${encodeURIComponent(a.name)}`} />}>
+              <AgentMark name={a.name} busy={tone === "busy"} off={a.paused || tone === "wait"} className="h-auto! w-8!" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{a.name}</span>
+                <span className={cn("truncate text-xs text-muted-foreground", tone === "wait" && "text-wait")}>{text}</span>
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
+      })}
+    </Group>
+  )
+}
+
 /** Offers a newer app once there is one, and installs it together with the engine. */
 function Update() {
   const newer = useQuery({ queryKey: ["update"], queryFn: () => gyoza.appUpdate(false), refetchInterval: 6 * 3600_000, retry: false })
@@ -184,8 +208,8 @@ export function AppSidebar() {
   return (
     <Sidebar>
       <SidebarHeader className="gap-2 px-3 pt-10">
-        <Link to="/" className="mb-1 flex items-center gap-2 px-1 text-base font-semibold tracking-tight">
-          <Mark className="text-foreground dark:text-live" />
+        <Link to="/" className="mb-2 flex items-center gap-2.5 px-1 text-2xl font-semibold tracking-tight">
+          <Mark className="w-11 text-foreground dark:text-live" />
           gyoza
         </Link>
       </SidebarHeader>
@@ -209,6 +233,7 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <Organization at={at} />
+        <Agents at={at} />
         <Group name="Chats" to="/threads">
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {listed.map((c) => <ChatItem key={c.id} chat={c} project={home.get(c.id)!} openChat={openChat} />)}
