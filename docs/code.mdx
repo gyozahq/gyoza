@@ -23,7 +23,7 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents, the lead each project gets on its own, other agents attached to a project as automations, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket.
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
-- `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server.
+- `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server. `_up` counts the port as running only when Gyoza's device server answers on it.
 - `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
 - `private.py`: the check for keys, vault values, home folder paths and your email before a push.
 - `vault.py`: secrets per project in the macOS Keychain, or a 0600 file without one. `env` gives them to agent runs, `redact` and `redact_file` replace them with `[NAME]` before text is saved or sent.
