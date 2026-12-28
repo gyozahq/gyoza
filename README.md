@@ -2,14 +2,9 @@
 
 # Gyoza
 
-Your own agents, learning from how you use them.
+Gyoza is a Mac app for Claude Code, Codex and Grok Build that keeps your chats and to-dos by project, on the plans you already pay for. Turn on learning, and when you correct an agent once, your next chats know it.
 
-Gyoza sits between your coding agents (Claude Code, Codex) and a personal agent. It uses the agents and plans you already have, and adds two things:
-
-- **They learn you.** When an agent gets something wrong in your chats, Gyoza writes the lesson, and your agents load it the same day. The night run tests it.
-- **They keep working.** A persistent agent holds one goal. On each turn it picks the next tasks and small workers do them on your plan.
-
-Everything runs on your Mac. Your chats and lessons stay in your own accounts.
+![Gyoza's New chat screen](docs/app.png)
 
 ## Set it up
 
@@ -19,20 +14,21 @@ Paste this into Claude Code or Codex:
 Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
 
-## What is inside
+It clones the repo, builds the screens and opens Gyoza in your browser.
 
-- `app/`: the Mac app. Agents, Traces, Lessons and Connect. Build it with `cd app/src-tauri && npx @tauri-apps/cli@2 build`.
-- `src/gyoza/`: persistent agents and the `gyoza` command. Every other command is the [knowledge factory](https://github.com/gyozahq/knowledge-factory)'s, which does the learning: `gyoza watch`, `gyoza run`, `gyoza sync claude`.
+## Mac app
 
-## Use it
+The Mac download is coming. The app will not be notarized by Apple at first, so macOS will block the first open. You will open **System Settings**, then **Privacy & Security**, and click **Open Anyway** next to Gyoza.
 
-| Command | What happens |
-|---|---|
-| `gyoza agent new repo-watch --goal "..." --every 180` | makes a persistent agent |
-| `gyoza agent turn` | gives every agent that is due its turn |
-| `gyoza agent turn repo-watch` | runs that agent now |
-| `gyoza agent model repo-watch opus` | changes its model (Claude agents use Sonnet unless set) |
-| `gyoza watch` | learns from today's chats, the same day |
-| `gyoza view lessons` | what your agents have learned |
+## Try first
+
+1. Connect a plan if Gyoza asks for one.
+2. Click the plus next to **Projects** and add a folder.
+3. In **New chat**, ask "What does this project do?"
+4. Open the project's **To-do** tab, add one small job and press **Start**.
+
+## More
+
+[App](docs/app.mdx), [tickets](docs/tickets.mdx), [persistent agents](docs/persistent-agents.mdx), [learning](docs/knowledge-factory.mdx), [commands](docs/commands.mdx), [code map](docs/code.mdx).
 
 MIT licensed.

@@ -13,13 +13,13 @@ import { clock, gyoza, type Plan, type Tool } from "@/lib/gyoza"
 
 export const TOOLS: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
 const FROM: Record<Tool, [plan: string, maker: string, install: string]> = {
-  claude: ["your Claude plan", "Anthropic", "curl -fsSL https://claude.ai/install.sh | bash"],
-  codex: ["your ChatGPT plan", "OpenAI", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"],
-  grok: ["your Grok plan", "xAI", "curl -fsSL https://x.ai/cli/unified/install.sh | bash"],
+  claude: ["your Claude subscription", "Anthropic", "curl -fsSL https://claude.ai/install.sh | bash"],
+  codex: ["your ChatGPT subscription", "OpenAI", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"],
+  grok: ["your Grok subscription", "xAI", "curl -fsSL https://x.ai/cli/unified/install.sh | bash"],
 }
 
 /** One agent: installed or not, signed in or not, with the button for the next step. */
-export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
+export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; billing?: boolean }) {
   const { tool } = plan
   const [name, maker, command] = FROM[tool]
   const queries = useQueryClient()
@@ -41,7 +41,7 @@ export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
   const step = go.variables
   const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a few minutes.` : "Finish signing in in your browser. This page updates by itself.")
     : plan.signed_in ? plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1)
-      : plan.installed ? `Sign in with ${name}.` : `Not on this Mac yet. Uses ${name}.`
+      : plan.installed ? `Uses ${name}.` : `Not on this Mac yet. Uses ${name}.`
 
   return (
     <Row
@@ -55,7 +55,7 @@ export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
       {go.isPending ? <><Spinner /><Button variant="ghost" size="sm" onClick={cancel}>Cancel</Button></>
         : plan.signed_in ? <Badge variant="outline" className="text-good">Signed in</Badge>
           : plan.installed ? <>
-            {tool === "claude" && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => go.mutate("key")}>Use API billing</Button>}
+            {billing && tool === "claude" && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => go.mutate("key")}>Use API billing</Button>}
             <Button size="sm" onClick={() => go.mutate("login")}>Sign in</Button>
           </> : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Install</Button>}
       <AlertDialog open={asking} onOpenChange={setAsking}>

@@ -1,25 +1,40 @@
-"""Phones and other computers that use this Gyoza over the same network. Off until the person turns it on.
+"""Phones and other computers that use this Gyoza over the same network or Tailscale. Off until the person turns it on.
 Each device pairs once with a short-lived code and gets its own key, which can be removed at any time."""
 
 from __future__ import annotations
 
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+from functools import lru_cache
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 FILE = Path.home() / ".gyoza" / "devices.json"
 PORT = int(os.environ.get("GYOZA_DEVICES_PORT") or 8791)
 CODE_LASTS = 300
+# The command line tool inside the Tailscale app, for when none is on PATH.
+TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 # What only the Mac itself may do: accounts, connectors, providers, and other devices.
 MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
+AGENT_RIGHTS = ("--connectors", "--push", "--runs")
+
+
+def mac_only(args: list[str]) -> bool:
+    """Whether a command is kept for the Mac. An agent's rights are, also when shortened or set as it is made."""
+    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"]):
+        return True
+    options = [a.split("=")[0] for a in args if a.startswith("--") and a != "--"]
+    return args[:2] == ["agent", "new"] and any(right.startswith(o) for o in options for right in AGENT_RIGHTS)
 
 
 def _hash(key: str) -> str:
@@ -57,6 +72,27 @@ def address() -> str:
             return ""
 
 
+@lru_cache(maxsize=1)
+def _tailscale(tool: str, tick: int) -> tuple:
+    try:
+        out = subprocess.run([tool, "status", "--json"], capture_output=True, timeout=3, check=True,
+                             env={**os.environ, "TAILSCALE_BE_CLI": "1"}).stdout
+        state = json.loads(out)
+        me = state["Self"]
+        ip = next(a for a in me["TailscaleIPs"] if ipaddress.ip_address(a) in ipaddress.ip_network("100.64.0.0/10"))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, StopIteration):
+        return ()
+    if state.get("BackendState") != "Running":
+        return ()
+    return tuple(a for a in (ip, str(me.get("DNSName") or "").rstrip(".").lower()) if a)
+
+
+def tailnet() -> tuple:
+    """This Mac's Tailscale address, then its Tailscale name. Empty unless Tailscale is running."""
+    tool = shutil.which("tailscale") or (TAILSCALE if os.path.exists(TAILSCALE) else "")
+    return _tailscale(tool, int(time.monotonic() // 10)) if tool else ()
+
+
 def _up() -> bool:
     with socket.socket() as s:
         s.settimeout(0.5)
@@ -64,8 +100,8 @@ def _up() -> bool:
 
 
 def view() -> dict:
-    state = _read()
-    return {"on": bool(state.get("on")), "address": address(),
+    state, away = _read(), tailnet()
+    return {"on": bool(state.get("on")), "address": away[0] if away else address(), "away": bool(away),
             "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "seen": d.get("seen", 0)}
                         for d in state.get("devices", [])]}
 
@@ -95,7 +131,7 @@ def code() -> dict:
 
     if not web.screens():
         raise SystemExit("Other devices have no screens to open yet. Quit the installed Gyoza app, open it again, then try again.")
-    if not (at := address()):
+    if not (at := next(iter(tailnet()), "") or address()):
         raise SystemExit("This Mac is not on a network.")
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))
@@ -132,12 +168,18 @@ def remove(device: str) -> dict:
     return view()
 
 
-def serve() -> None:
-    from http.server import ThreadingHTTPServer
+class Server(ThreadingHTTPServer):
+    """Drops a connection that arrives on any address but this Mac's private ones and its Tailscale one."""
 
+    def verify_request(self, request, client_address) -> bool:
+        at = request.getsockname()[0]
+        return ipaddress.ip_address(at).is_private or at in tailnet()
+
+
+def serve() -> None:
     from . import web
 
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), web.handler(known, web.local_network(PORT), device=True))
+    server = Server(("0.0.0.0", PORT), web.handler(known, web.local_network(PORT), device=True))
 
     def watch() -> None:
         while _read().get("on"):
