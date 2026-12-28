@@ -26,7 +26,7 @@ The first row names the project the new pane opens in. Pick it to choose another
 
 Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
 
-Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
+Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and it stays running when you quit and reopen the app, with its scrollback. Closing its pane ends the shell. This needs tmux installed; without tmux, a terminal ends when Gyoza quits and the pane says so.
 
 Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show the sidebar.
 
