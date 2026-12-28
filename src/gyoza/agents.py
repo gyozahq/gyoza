@@ -18,7 +18,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from . import accounts, tickets
+from . import accounts, templates, tickets
 from .chat import _keep_limit, _own, available_tool, limit_event, limits
 from .tickets import model_for
 
@@ -82,8 +82,9 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
         raise ValueError(f"{other} already leads this project")
     d = root() / name
     (d / "workspace").mkdir(parents=True, exist_ok=True)
+    kept = templates.keep(template, d) if template else ""
     (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan, "model": model,
-                                              "template": str(Path(template).expanduser()) if template else "",
+                                              "template": kept,
                                               "project": project, "created": time.time()}, indent=2))
     return d
 
@@ -291,7 +292,9 @@ def _instructions(cfg: dict) -> str:
         return ""
     parts = [(t / "instructions.md").read_text()] if (t / "instructions.md").exists() else []
     parts += [f"Skill {p.parent.name}:\n{p.read_text()}" for p in sorted(t.glob("skills/*/SKILL.md"))]
-    return "\n\n".join(parts)
+    here = ("You run in Gyoza, not Slack: the person reads your note here, and your timer is already set. "
+            "Where a skill says /memories, use the memories folder in your workspace.")
+    return "\n\n".join([*parts, here]) if parts else ""
 
 
 # The calls are made here, not through the factory's helpers, which do not hand back what a call used.

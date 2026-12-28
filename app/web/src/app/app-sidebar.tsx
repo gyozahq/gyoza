@@ -180,9 +180,10 @@ function Organization({ at }: { at: string }) {
 /** The agents that keep at a job on a schedule. A project's lead is shown with its project instead. */
 function Agents({ at }: { at: string }) {
   const agents = useAgents().data?.filter((a) => !a.project)
-  if (!agents?.length) return null
+  if (!agents) return null
   return (
     <Group name="Persistent agents" to="/agents">
+      {!agents.length && <SidebarMenuItem><SidebarMenuButton className="text-muted-foreground" render={<Link to="/agents" />}>Start one</SidebarMenuButton></SidebarMenuItem>}
       {agents.map((a) => {
         const { text, tone } = agentState(a)
         return (

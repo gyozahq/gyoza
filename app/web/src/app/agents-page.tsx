@@ -5,12 +5,36 @@ import { Failed } from "@/app/agents/details"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
 import { status } from "@/app/agents/words"
 import { useAgents } from "@/app/data"
+import { useKept } from "@/app/knowledge/data"
 import { AgentMark } from "@/app/marks"
 import { Page, Rows } from "@/app/page"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import { gyoza } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
+
+/** Ready-made agents to start from. Without a network and a saved copy there are none to show. */
+function Templates() {
+  const templates = useKept("templates", gyoza.templates, ["templates"], 3600_000)
+  if (!templates.data?.length) return null
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-sm font-medium text-muted-foreground">Start from a template</h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {templates.data.map((t) => (
+          <NewAgentDialog key={t.id} template={t}>
+            <button type="button" className="flex flex-col items-start gap-2 rounded-xl border bg-card p-4 text-left hover:bg-accent">
+              <AgentMark name={t.id} className="w-10" />
+              <span className="font-medium">{t.name}</span>
+              <span className="text-sm text-muted-foreground">{t.about}</span>
+            </button>
+          </NewAgentDialog>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 export function AgentsPage() {
   const all = useAgents()
@@ -46,6 +70,7 @@ export function AgentsPage() {
           })}
         </Rows>
       )}
+      <Templates />
     </Page>
   )
 }

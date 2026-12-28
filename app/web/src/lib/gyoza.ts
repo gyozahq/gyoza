@@ -29,6 +29,8 @@ export type Agent = {
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
+/** A ready-made agent: what it does and the apps it can use. */
+export type Template = { id: string; name: string; about: string; jobs: string[]; apps: string; path: string }
 export type PlanModel = { id: string; name: string; older?: boolean; efforts?: string[] }
 export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
@@ -218,9 +220,10 @@ export const gyoza = {
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
-  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string }) =>
+  templates: () => run<Template[]>("view", "templates"),
+  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string }) =>
     text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
-      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`),
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : [])),
   agentTurn: (name: string) => text("agent", "turn", name),
   // "--" keeps a message that starts with a dash from being read as an option.
   agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),

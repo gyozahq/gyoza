@@ -552,6 +552,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.curator(), default=str))
         return 0
+    if argv[:2] == ["view", "templates"]:
+        from . import templates
+
+        print(json.dumps(templates.listed()))
+        return 0
     if argv[:2] == ["view", "waiting"]:
         from . import knowledge
 

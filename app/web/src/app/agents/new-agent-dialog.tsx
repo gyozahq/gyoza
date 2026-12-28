@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { gyoza, type Tool } from "@/lib/gyoza"
+import { gyoza, type Template, type Tool } from "@/lib/gyoza"
 
 const TIMES = [15, 30, 60, 180, 360, 1440]
 
@@ -37,7 +37,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
-function Form() {
+function Form({ template }: { template?: Template }) {
   const projects = useProjects()
   const plans = usePlans()
   const agents = useAgents()
@@ -45,25 +45,25 @@ function Form() {
   const queries = useQueryClient()
   const [goal, setGoal] = useState("")
   const [project, setProject] = useState("")
-  const [minutes, setMinutes] = useState(60)
+  const [minutes, setMinutes] = useState(template ? 1440 : 60)
   const [picked, setPicked] = useState("")
   const [typed, setTyped] = useState("")
 
   const models = (plans.data?.filter((p) => p.signed_in && p.tool !== "grok") ?? []).flatMap((p) => [
     ...(p.tool === "codex" ? [{ key: "codex:", label: "Codex's own", tool: p.tool as Tool, model: "" }] : []),
-    ...p.models.map((m) => ({ key: `${p.tool}:${m.id}`, label: m.name, tool: p.tool, model: m.id })),
+    ...p.models.filter((m) => !m.older).map((m) => ({ key: `${p.tool}:${m.id}`, label: m.name, tool: p.tool, model: m.id })),
   ])
   const model = models.find((m) => m.key === picked) ?? models.find((m) => m.key === "claude:sonnet") ?? models[0]
 
   const taken = agents.data?.map((a) => a.name) ?? []
-  const name = typed || suggest(goal, project, taken)
+  const name = typed || suggest(template?.name ?? goal, project, taken)
   const lead = agents.data?.find((a) => project && a.project === project)
   // Making an agent under a name in use would replace that agent.
   const problem = lead ? `${lead.name} already leads this project.` : taken.includes(name) ? "Another agent has this name." : ""
-  const ready = !!model && !!agents.data && !problem && !!(goal.trim() || project)
+  const ready = !!model && !!agents.data && !problem && !!(goal.trim() || project || template)
 
   const make = useMutation({
-    mutationFn: () => gyoza.newAgent({ name, goal: goal.trim(), project, every: minutes, tool: model!.tool, model: model!.model }),
+    mutationFn: () => gyoza.newAgent({ name, goal: goal.trim() || template?.about || "", template: template?.path, project, every: minutes, tool: model!.tool, model: model!.model }),
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: ["agents"] })
       navigate(`/agent/${encodeURIComponent(name)}`)
@@ -75,15 +75,21 @@ function Form() {
 
   return (
     <form className="flex min-w-0 flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (ready && !make.isPending) make.mutate() }}>
-      <Field label="What should it do?" hint={project ? "Leave empty to keep the project's tickets moving." : undefined}>
-        <Textarea autoFocus className="max-h-40 min-h-24" value={goal} onChange={(e) => setGoal(e.target.value)} />
+      {template && (
+        <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground">
+          {template.jobs.map((j) => <li key={j}>{j}</li>)}
+        </ul>
+      )}
+      {template && <p className="text-xs text-muted-foreground">Made for {template.apps}. It cannot open these itself yet, so paste in what it should work on.</p>}
+      <Field label={template ? "Anything it should know?" : "What should it do?"} hint={template ? "You can leave this empty." : project ? "Leave empty to keep the project's tickets moving." : undefined}>
+        <Textarea autoFocus className={template ? "max-h-40 min-h-16" : "max-h-40 min-h-24"} value={goal} onChange={(e) => setGoal(e.target.value)} />
       </Field>
-      <Field label="Project" hint={project ? "It leads this project: it starts, reviews and merges its tickets." : "It works in a folder of its own."}>
+      {!template && <Field label="Project" hint={project ? "It leads this project: it starts, reviews and merges its tickets." : "It works in a folder of its own."}>
         <Select items={places} value={project} onValueChange={(v) => setProject(v ?? "")}>
           <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
           <SelectContent>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectContent>
         </Select>
-      </Field>
+      </Field>}
       <div className="grid grid-cols-2 gap-3">
         <Field label="How often">
           <Select items={times} value={minutes} onValueChange={(v) => v && setMinutes(v)}>
@@ -111,16 +117,17 @@ function Form() {
   )
 }
 
-export function NewAgentDialog() {
+/** Makes an agent, from nothing or from a template. `children` is what opens it. */
+export function NewAgentDialog({ template, children }: { template?: Template; children?: React.ReactElement }) {
   return (
     <Dialog>
-      <DialogTrigger render={<Button />}><PlusIcon /> New agent</DialogTrigger>
+      <DialogTrigger render={children ?? <Button><PlusIcon /> New agent</Button>} />
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New agent</DialogTitle>
-          <DialogDescription>It keeps at one job on a schedule, on your own plan.</DialogDescription>
+          <DialogTitle>{template?.name ?? "New agent"}</DialogTitle>
+          <DialogDescription>{template?.about ?? "It keeps at one job on a schedule, on your own plan."}</DialogDescription>
         </DialogHeader>
-        <Form />
+        <Form template={template} />
       </DialogContent>
     </Dialog>
   )
