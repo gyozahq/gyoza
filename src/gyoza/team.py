@@ -281,7 +281,7 @@ def _run(name: str, row: dict) -> str:
               + "Do what it asks, or answer it. Your final answer is sent back as the reply, so do not reply with send_message.")
     out = io.StringIO()
     try:
-        chat.send(name, row["run"]["folder"], prompt, out=out, access=access, ticket=False)
+        chat.send(name, row["run"]["folder"], prompt, out=out, access=access, ticket=False, locked=access == "plan")
     except Exception as e:  # the sender still gets a reply, and later messages are still handled
         return f"The run failed: {e}"
     events = [json.loads(ln) for ln in out.getvalue().splitlines()]
