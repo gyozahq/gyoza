@@ -22,6 +22,8 @@ The app (`app/ui/` and `app/web/`) calls Rust. Rust does tickets, chat reading a
 - `tickets.py`: tickets and resuming.
 - `agents.py`: persistent agents, the lead each project gets on its own, and event triggers (`configure`, `poll_triggers`, `hook`) that start a turn or file a ticket.
 - `lead.py`: a project lead's turn, and starting or sending back tickets at the person's word (`gyoza tickets go`).
+- `devices.py`: paired devices, the pairing code and keys, Tailscale lookup, and the device server.
+- `host.py`: `gyoza host` on an always-on computer: screens check, device server, minute loop (agent turns, CI poll, push scan), keep awake, and the user systemd unit.
 - `private.py`: the check for keys, home folder paths and your email before a push.
 - `recurring.py`: raven-1 reads finished runs; what keeps going wrong. Its screens are `src/app/knowledge/recurring.tsx` in `app/web/`, and `src/app/pointed-at.ts` opens a thread at a quoted message.
 - `team.py`: agent messages and server; a cloud agent the person links also reads their coding threads and tickets unless turned off.
@@ -59,7 +61,7 @@ Change twins together.
 - `voice_start`, `voice_stop`: listen for the message box.
 - `term_open`, `term_write`, `term_resize`, `term_close` control a desktop shell. `term_open` says whether tmux keeps it after the app quits.
 - `app_update`: check for or install a new app.
-- `keep_awake`: keep the Mac awake while agents work, or let it sleep.
+- `keep_awake`: keep the computer awake while agents work, or let it sleep.
 
 ## `app/web/`
 

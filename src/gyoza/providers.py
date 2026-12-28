@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -128,8 +129,9 @@ def with_key(env: dict, model: str) -> dict:
     name = found[0]["env_key"]
     if env.get(name) or not ENV.match(name):
         return env
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
     try:
-        value = subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lc", f'printf %s "${{{name}}}"'],
+        value = subprocess.run([shell, "-lc", f'printf %s "${{{name}}}"'],
                                capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return env

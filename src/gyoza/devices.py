@@ -1,5 +1,6 @@
 """Phones and other computers that use this Gyoza over the same network or Tailscale. Off until the person turns it on.
-Each device pairs once with a short-lived code and gets its own key, which can be removed at any time."""
+Each device pairs once with a short-lived code and gets its own key, which can be removed at any time.
+`gyoza host` runs the same server in the foreground, with the minute loop, on an always-on computer."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ TLS_ON = False
 CODE_LASTS = 300
 # The command line tool inside the Tailscale app, for when none is on PATH.
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
 # What only the Mac itself may do: accounts, connectors, providers, and other devices.
 MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
 AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
@@ -91,9 +93,17 @@ def _tailscale(tool: str, tick: int) -> tuple:
     return tuple(a for a in (ip, str(me.get("DNSName") or "").rstrip(".").lower()) if a)
 
 
+def tailscale_tool() -> str:
+    """The tailscale tool on PATH, else the Mac app or the usual Linux places."""
+    if found := shutil.which("tailscale"):
+        return found
+    places = ((TAILSCALE,) if sys.platform == "darwin" else ()) + LINUX_TAILSCALE
+    return next((path for path in places if os.path.exists(path)), "")
+
+
 def tailnet() -> tuple:
-    """This Mac's Tailscale address, then its Tailscale name. Empty unless Tailscale is running."""
-    tool = shutil.which("tailscale") or (TAILSCALE if os.path.exists(TAILSCALE) else "")
+    """This computer's Tailscale address, then its Tailscale name. Empty unless Tailscale is running."""
+    tool = tailscale_tool()
     return _tailscale(tool, int(time.monotonic() // 10)) if tool else ()
 
 
@@ -110,7 +120,7 @@ def _tls_up(at: str) -> bool:
 
 
 def _tailscale_tool() -> str:
-    return shutil.which("tailscale") or (TAILSCALE if os.path.exists(TAILSCALE) else "")
+    return tailscale_tool()
 
 
 def certificate() -> tuple[Path, Path] | None:
@@ -161,10 +171,10 @@ def view() -> dict:
                         for d in state.get("devices", [])]}
 
 
-def turn(on: bool) -> dict:
+def turn(on: bool, start: bool = True) -> dict:
     """Starts or stops listening. The running server sees the change itself."""
     _change(lambda s: s.update(on=on, code=None))
-    if on:
+    if on and start:
         keep()
     return view()
 
@@ -185,14 +195,20 @@ def code() -> dict:
     from . import web
 
     if not web.screens():
-        raise SystemExit("Other devices have no screens to open yet. Quit the installed Gyoza app, open it again, then try again.")
+        raise SystemExit("Other devices have no screens to open yet. Open the installed Gyoza app once, or in the gyoza repo run: "
+                         "npm --prefix app/web ci && npm --prefix app/web run build")
     away = tailnet()
-    base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else ""
-    if not base:
-        host = (away[0] if away else "") or address()
-        if not host:
-            raise SystemExit("This Mac is not on a network.")
-        base = f"http://{host}:{PORT}"
+    at = (away[0] if away else "") or address()
+    try:
+        local = ipaddress.ip_address(at).is_private
+    except ValueError:
+        local = at.lower().endswith(".local")
+    if not at or not (local or at in away):
+        raise SystemExit("This computer has no private or Tailscale address. Run `tailscale up` first.")
+    if not _read().get("on"):
+        turn(True, start=False)
+    keep()
+    base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else f"http://{at}:{PORT}"
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))
     return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS}
@@ -295,18 +311,25 @@ def drop_push(device: str, endpoint: str) -> None:
 
 
 class Server(ThreadingHTTPServer):
-    """Drops a connection that arrives on any address but this Mac's private ones and its Tailscale one."""
+    """Drops a connection that arrives on any address but this computer's private ones and its Tailscale one."""
 
     def verify_request(self, request, client_address) -> bool:
         at = request.getsockname()[0]
         return ipaddress.ip_address(at).is_private or at in tailnet()
 
 
-def serve() -> None:
+def make_server(port: int = PORT) -> Server:
+    """The device server. The host check uses the port it really bound, so port 0 works too."""
     from . import web
 
+    server = Server(("0.0.0.0", port), None)
+    server.RequestHandlerClass = web.handler(known, web.local_network(server.server_port), device=True)
+    return server
+
+
+def serve() -> None:
     global TLS_ON
-    server = Server(("0.0.0.0", PORT), web.handler(known, web.local_network(PORT), device=True))
+    server = make_server()
     extra: list[Server] = []
 
     def tls() -> None:
