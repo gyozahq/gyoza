@@ -471,7 +471,7 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     text = "\n\n".join(x for x in (first, say) if x) or "Continue this ticket."
     stream = Tee()
     code = chat.send(tool, t["copy"], text, resume, out=stream, model=model or model_for(t, tool), access=access,
-                     without=without, background=background)
+                     without=without, background=background, unattended=True)
     last = stream.last
     ok = not code and last.get("ok", False)
     end(tid, ok, tool, last.get("chat", ""), stream.session, last.get("limit", ""), access=access)

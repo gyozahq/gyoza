@@ -33,10 +33,10 @@ import { cn } from "@/lib/utils"
 export type { Message }
 
 const ACCESS = {
-  plan: ["Plan", "Reads and proposes; changes nothing", EyeIcon],
-  ask: ["Ask first", "Review commands and file changes that need permission", EyeIcon],
-  edit: ["Edit files", "Changes files in this folder", PencilIcon],
-  full: ["Full access", "Can run anything, inside or outside the folder", UnlockIcon],
+  plan: ["Plan", "Reads and proposes a plan; changes nothing", EyeIcon],
+  ask: ["Ask first", "Asks you before each command or file change your tool needs permission for", EyeIcon],
+  edit: ["Edit files", "Changes files without asking; your tool's own rules decide the rest", PencilIcon],
+  full: ["Full access", "Runs anything without asking, inside or outside the folder", UnlockIcon],
 } as const
 const word = (effort: string) => (!effort ? "Default" : effort === "xhigh" ? "Extra high" : effort[0].toUpperCase() + effort.slice(1))
 const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: string[] } | undefined) =>

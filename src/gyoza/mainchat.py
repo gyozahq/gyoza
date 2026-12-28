@@ -176,4 +176,5 @@ def wake(now: float | None = None) -> None:
         if w["chat"]:
             tool, _, path = w["chat"].partition(":")
             session = Path(path).stem[-36:]
-            chat.send(tool, w["folder"], w["message"], session, out=open(os.devnull, "w"), ticket=False, main=True)
+            chat.send(tool, w["folder"], w["message"], session, out=open(os.devnull, "w"), ticket=False, main=True,
+                      unattended=True)
