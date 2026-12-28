@@ -4,7 +4,7 @@ import { Link } from "react-router"
 
 import { recent, threadPath, useProjects } from "@/app/data"
 import { whereName } from "@/app/knowledge/data"
-import { usePlaces } from "@/app/knowledge/levels"
+import { usePlaces } from "@/app/knowledge/levels-data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,7 @@ import { ago, chatTitle, gyoza, type Chat } from "@/lib/gyoza"
 const useShared = () => useQuery({ queryKey: ["shared"], queryFn: gyoza.shared, retry: false, staleTime: 30_000 })
 
 /** Who a chat is shared with: "org", "team:<name>", or "" for only you. */
-export function useAccess() {
+function useAccess() {
   const shared = useShared().data
   return (id: string) => {
     const found = shared?.find((c) => c.id === id)

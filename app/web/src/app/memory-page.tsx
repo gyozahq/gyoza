@@ -3,9 +3,11 @@ import { useState } from "react"
 import { Add } from "@/app/knowledge/add"
 import { has, MEMORIES, memoriesIn, useLevels, whereName, type Memory } from "@/app/knowledge/data"
 import { Chips, Find } from "@/app/knowledge/filter"
-import { levelOf, Levels, type LevelId } from "@/app/knowledge/levels"
+import { Levels } from "@/app/knowledge/levels"
+import { levelOf, type LevelId } from "@/app/knowledge/levels-data"
 import { From, Loaded, Nothing, Wrong } from "@/app/knowledge/parts"
-import { LearningOff, useLearningOn } from "@/app/learning-setup"
+import { LearningOff } from "@/app/learning-setup"
+import { useLearningOn } from "@/app/learning-setup-store"
 import { Page, Section } from "@/app/page"
 
 /** The words that were searched for, marked in the text. */

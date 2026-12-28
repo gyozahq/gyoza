@@ -1,13 +1,15 @@
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
-import { Row, past } from "@/app/settings/parts"
-import { TOOLS } from "@/app/settings/plan-row"
+import { past } from "@/app/settings/past"
+import { Row } from "@/app/settings/parts"
+import { TOOLS } from "@/app/settings/tools"
 import { timeLeft, type PlanLimit } from "@/lib/gyoza"
+import { useNow } from "@/lib/now"
 import { cn } from "@/lib/utils"
 
 /** Each plan's window: how much is used and how long until it resets. */
 export function PlanLimits({ limits, seen = true }: { limits: PlanLimit[]; seen?: boolean }) {
-  const now = Date.now() / 1000
+  const now = useNow() / 1000
   return (
     <Rows>
       {limits.map((l, i) => {

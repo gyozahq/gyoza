@@ -3,10 +3,11 @@ import { ArrowLeftIcon, PauseIcon, PlayIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Streamdown } from "streamdown"
 
-import { replyLinks } from "@/app/web-link"
+import { replyLinks } from "@/app/reply-links"
 
 import { useEscape } from "@/app/shortcuts"
-import { Count, tone } from "@/app/thread-parts"
+import { Count } from "@/app/thread-parts"
+import { tone } from "@/app/thread-tone"
 import type { SentTurn } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import type { Step } from "@/lib/gyoza"
@@ -92,6 +93,7 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
   const all = parts.flatMap((c, chapter) => c.steps.map((s) => ({ ...s, chapter })))
   const [at, setAt] = useState(() => Math.max(0, all.findIndex((s) => s.n >= start)))
   const [play, setPlay] = useState(false)
+  const playing = play && at < all.length - 1
   const count = useRef(all.length)
   useEscape(usePaneFocus(), onClose)
 
@@ -101,11 +103,14 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
     count.current = all.length
   }, [running, all.length, at])
   useEffect(() => {
-    if (!play) return
-    if (at >= all.length - 1) { setPlay(false); return }
-    const t = setTimeout(() => setAt(at + 1), 700)
+    if (!playing) return
+    const t = setTimeout(() => {
+      const next = at + 1
+      setAt(next)
+      if (next >= all.length - 1) setPlay(false)
+    }, 700)
     return () => clearTimeout(t)
-  }, [play, at, all.length])
+  }, [playing, at, all.length])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const box = (e.target as Element).closest<HTMLInputElement>("input,textarea")
@@ -163,8 +168,8 @@ export function Stage({ turn, title, start, running, folder, onClose, composer }
           <Sheet rows={rows} />
         </section>
         <div className="glass-card flex items-center gap-4 rounded-2xl px-3.5 py-2.5">
-          <Button size="icon" aria-label={play ? "Pause" : "Replay"} className="rounded-full bg-yuzu text-black hover:bg-yuzu/85"
-            onClick={() => { if (!play && at >= all.length - 1) setAt(0); setPlay(!play) }}>{play ? <PauseIcon className="fill-current" /> : <PlayIcon className="translate-x-px fill-current" />}</Button>
+          <Button size="icon" aria-label={playing ? "Pause" : "Replay"} className="rounded-full bg-yuzu text-black hover:bg-yuzu/85"
+            onClick={() => { if (!playing && at >= all.length - 1) setAt(0); setPlay(!playing) }}>{playing ? <PauseIcon className="fill-current" /> : <PlayIcon className="translate-x-px fill-current" />}</Button>
           <div className="flex h-9 min-w-0 flex-1 items-end" role="group" aria-label="Every step">
             {all.map(({ step: s, chapter }, n) => {
               const { kind, title: said } = describe(s)

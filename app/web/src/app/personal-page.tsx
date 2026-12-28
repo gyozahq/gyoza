@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router"
 import { Streamdown } from "streamdown"
 
 import { Page } from "@/app/page"
-import { cloudLabel } from "@/app/settings/cloud"
+import { cloudLabel } from "@/app/settings/cloud-list"
 import { Switch } from "@/components/ui/switch"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { ago, gyoza } from "@/lib/gyoza"

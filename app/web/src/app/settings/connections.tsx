@@ -12,9 +12,11 @@ import notion from "@/app/settings/logos/notion.svg"
 import slack from "@/app/settings/logos/slack.svg"
 import vercel from "@/app/settings/logos/vercel.svg"
 import { Accounts } from "@/app/settings/accounts"
-import { PlanRow, TOOLS } from "@/app/settings/plan-row"
+import { PlanRow } from "@/app/settings/plan-row"
+import { TOOLS } from "@/app/settings/tools"
 import { CustomProviders } from "@/app/settings/providers"
-import { CLOUD, CloudRow } from "@/app/settings/cloud"
+import { CLOUD } from "@/app/settings/cloud-list"
+import { CloudRow } from "@/app/settings/cloud"
 import { Confirm, Failed, Loading } from "@/app/settings/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -140,7 +142,7 @@ function ConnectorRow({ connector }: { connector: Connector }) {
     <Collapsible role="listitem">
       <CollapsibleTrigger className="group flex w-full items-center gap-2.5 max-md:flex-wrap px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:bg-muted">
         <Logo name={connector.name} />
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 flex-1 flex-col max-md:min-w-36">
           <span className="truncate font-medium">{connector.name}</span>
           {from && <span className="truncate text-xs text-muted-foreground">{from}</span>}
         </span>

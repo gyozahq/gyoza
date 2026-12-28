@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router"
 
 import { threadPath } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
-import { useUsed } from "@/app/thread-list"
+import { useUsed } from "@/app/thread-list-data"
 import { TicketDialog } from "@/app/tickets/dialog"
 import { Person, Sharing } from "@/app/tickets/sharing"
 import { STATUS, useStartTicket, useTicketList, useTicketThread } from "@/app/tickets/ticket"

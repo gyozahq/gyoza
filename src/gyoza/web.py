@@ -1,4 +1,4 @@
-"""`gyoza web`: the app's screens in a normal browser. A local server that serves app/ui and runs the
+"""`gyoza web`: the app's screens in a normal browser. A local server that serves app/web/dist and runs the
 same `gyoza` commands the desktop app runs. Bound to 127.0.0.1, and every call needs the start token.
 """
 
@@ -19,6 +19,14 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".s
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
 BODY = 64_000_000  # the largest request: a pasted image or a saved file
+BUILD = "npm --prefix app/web ci && npm --prefix app/web run build"
+
+# Shown when the screens have not been built yet.
+NEED_SCREENS = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gyoza</title><style>
+:root { color-scheme: light dark } body { font: 17px system-ui; display: grid; place-content: center; min-height: 90vh; gap: 12px; padding: 24px; text-align: center }
+h1 { font-size: 24px; margin: 0 } p { margin: 0; opacity: .7 } pre { font: 14px ui-monospace, monospace; margin: 0; padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, currentColor 8%, transparent) }
+</style></head><body><h1>Build the screens</h1><p>In the gyoza folder, run:</p><pre>npm --prefix app/web ci &amp;&amp; npm --prefix app/web run build</pre></body></html>"""
 
 # Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
@@ -107,8 +115,8 @@ def screens() -> Path | None:
     """The app's built screens: a repo copy's own, else the ones the installed app links to each time it opens."""
     if built := repo_screens():
         return built
-    found = (Path.home() / ".gyoza" / "screens", APP / "ui")
-    return next((d.resolve() for d in found if (d / "index.html").is_file()), None)
+    found = Path.home() / ".gyoza" / "screens"
+    return found.resolve() if (found / "index.html").is_file() else None
 
 
 def allowed(args: list) -> bool:
@@ -139,6 +147,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["provider", "remove"] and len(args) == 3)
             or args == ["git", "copies"]
             or (args[:2] == ["vault", "list"] and len(args) <= 3)
+            or (args[:2] in (["vault", "set"], ["vault", "remove"]) and len(args) >= 3)
             or (args[:2] == ["git", "remove"] and (len(args) == 3 or (len(args) == 5 and args[3] == "--confirm")))
             or (args[:2] == ["git", "branches"] and len(args) == 3)
             or (args[:2] == ["git", "setup"] and len(args) >= 3)
@@ -178,7 +187,7 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(200, PAIR.encode(), "text/html; charset=utf-8")
             ui = screens()
             if not ui:
-                return self.send(404, b"not found")
+                return self.send(200, NEED_SCREENS.encode(), "text/html; charset=utf-8")
             path = (ui / self.path.split("?")[0].lstrip("/")).resolve()
             if path == ui:
                 path = ui / "index.html"
@@ -303,9 +312,6 @@ def handler(known, host_ok, device: bool = False):
 
 
 def serve(port: int = 8790, open_browser: bool = True) -> int:
-    if not screens():
-        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or in a copy of the gyoza repo run: "
-                         "npm --prefix app/web ci && npm --prefix app/web run build")
     token = secrets.token_urlsafe(24)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), handler(

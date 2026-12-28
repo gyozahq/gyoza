@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from gyoza import chat, git, grok, lead, local, tickets
 
 
@@ -444,7 +446,7 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
 
 
 
-def test_person_threads_keep_tools_and_browser_choice(tmp_path):
+def test_person_threads_keep_tools_and_browser_choice(tmp_path, monkeypatch, capsys):
     folder = str(tmp_path)
     plain = chat.command("claude", folder, "open the page")
     assert "--chrome" not in plain and "--no-chrome" not in plain
@@ -474,6 +476,66 @@ def test_person_threads_keep_tools_and_browser_choice(tmp_path):
     assert "--ignore-user-config" in codex and "shell_tool" in codex and "multi_agent" in codex
     codex_plain = chat.command("codex", folder, "hi")
     assert "--ignore-user-config" not in codex_plain and "shell_tool" not in codex_plain
+
+    # Reviewer look: only pages on this computer open, in desktop or phone size, and the tool is given to reviewers.
+    import asyncio
+    import base64
+    from types import SimpleNamespace
+
+    from gyoza import cli, look
+
+    pages = []
+    shot = b"\x89PNG\r\n\x1a\nfake"
+
+    class FakePage:
+        def __init__(self, profile):
+            pages.append(self)
+            self.profile, self.calls, self.errors, self.ended = profile, [], [], False
+            self.process = SimpleNamespace(terminate=lambda: setattr(self, "ended", True), wait=lambda timeout: 0)
+
+        def ask(self, method, seconds=30, **params):
+            self.calls.append((method, params))
+            if method == "Runtime.evaluate":
+                return {"result": {"value": "Page title"}}
+            if method == "Page.captureScreenshot":
+                return {"data": base64.b64encode(shot).decode()}
+            return {}
+
+        def read(self, seconds, wanted=0):
+            return {}
+
+    monkeypatch.setattr(look, "_Page", FakePage)
+    picture = tmp_path / "shot.png"
+    got = look.look("http://127.0.0.1:3000", str(picture), "document.title", "phone", wait=0)
+    assert got == {"result": "Page title", "errors": [], "picture": str(picture.resolve())}
+    assert picture.read_bytes() == shot and pages[0].ended
+    metrics = dict(pages[0].calls)["Emulation.setDeviceMetricsOverride"]
+    assert (metrics["width"], metrics["height"], metrics["mobile"]) == (390, 844, True)
+    for url in ("https://example.com", "http://192.168.1.5:3000", "file:///etc/passwd"):
+        with pytest.raises(SystemExit, match="running on this computer"):
+            look.look(url, str(picture))
+
+    claude_flags = look.flags("claude")
+    assert claude_flags[claude_flags.index("--allowedTools") + 1] == "mcp__gyoza-look"
+    servers = json.loads(claude_flags[claude_flags.index("--mcp-config") + 1])["mcpServers"]
+    assert servers["gyoza-look"]["args"] == ["-m", "gyoza.cli", "look-tools"]
+    assert "mcp_servers.gyoza-look.command=" in " ".join(look.flags("codex"))
+    with monkeypatch.context() as m:
+        m.setattr(look, "BROWSERS", [])
+        m.setattr(look.shutil, "which", lambda name: "/usr/bin/chromium" if name == "chromium" else None)
+        assert look.browser() == "/usr/bin/chromium"
+        m.setattr(look.shutil, "which", lambda name: None)
+        with pytest.raises(SystemExit, match="No Chrome"):
+            look.browser()
+
+    monkeypatch.setattr(look, "PICTURES", tmp_path / "proof")
+    saved = {"result": "ok", "errors": [], "picture": str(picture.resolve())}
+    monkeypatch.setattr(look, "look", lambda url, picture, script="", size="desktop": saved)
+    capsys.readouterr()
+    assert cli.main(["look", "http://localhost:3000", str(picture), "--script", "1+1", "--size", "phone"]) == 0
+    assert json.loads(capsys.readouterr().out) == saved
+    called = asyncio.run(look.server().call_tool("look_at_page", {"url": "http://localhost:3000", "script": "1+1"}))
+    assert called.content[0].text == json.dumps(saved) and called.content[1].type == "image"
 
 
 def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path, monkeypatch):
@@ -534,10 +596,12 @@ sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False,
         monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
         monkeypatch.setattr(devices, "keep", lambda: None)
         monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+        monkeypatch.setattr(web, "screens", lambda: tmp_path)
         monkeypatch.setattr(devices, "tailnet", lambda: ())
         monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
         server = devices.Server(("127.0.0.1", 0), None)
         port = server.server_port
+        monkeypatch.setattr(devices, "PORT", port)
         server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -685,7 +749,7 @@ esac
     assert url not in listed and token not in listed
     assert json.loads(listed)["names"] == [{"name": "SHARED_TOKEN", "scope": "all"},
                                            {"name": "TEST_DATABASE_URL", "scope": str(repo.resolve())}]
-    assert web.allowed(["vault", "list"]) and not web.allowed(["vault", "set", "X"])
+    assert web.allowed(["vault", "list"]) and web.allowed(["vault", "set", "X"]) and web.allowed(["vault", "remove", "X"])
     assert devices.mac_only(["vault", "set", "X"]) and devices.mac_only(["vault", "remove", "X"])
     assert not devices.mac_only(["vault", "list"])
 

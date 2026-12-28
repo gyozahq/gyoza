@@ -2,19 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { Failed, past, Row } from "@/app/settings/parts"
+import { CLOUD } from "@/app/settings/cloud-list"
+import { past } from "@/app/settings/past"
+import { Failed, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { gyoza } from "@/lib/gyoza"
-
-/** Personal agents that run in their maker's cloud. */
-export const CLOUD = [
-  { name: "grok", label: "Grok Bot", join: "In Grok Bot: Connect apps, Add a custom connector, Remote HTTPS, then paste the link.",
-    wake: "To let messages wake it: in Grok Bot's desktop app make a routine with a Webhook trigger that says \"Do what the message asks, then answer the way it says\". Paste its address and key here." },
-  { name: "muse", label: "Muse", join: "In Muse: Settings, Connectors, add a custom one, then paste the link.",
-    wake: "" },
-]
-export const cloudLabel = (name: string) => CLOUD.find((c) => c.name === name)?.label ?? name
 
 /** Joins through one link that holds the agent's key, and says how a message can wake it. */
 export function CloudRow({ name, label, join, wake }: (typeof CLOUD)[number]) {

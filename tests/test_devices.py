@@ -25,16 +25,19 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch, capsys):
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setattr(web, "APP", tmp_path / "none")  # a gyoza installed on its own, without the repo
+    server = devices.Server(("127.0.0.1", 0), None)
+    port = server.server_port
+    server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Without built screens there is no old fallback, only a plain page with the build command.
+    page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    assert "Build the screens" in page and web.BUILD.replace("&", "&amp;") in page
     with pytest.raises(SystemExit, match="no screens"):
         devices.code()
     for folder in ("Gyoza.app", ".gyoza"):
         (tmp_path / folder).mkdir()
     (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
     (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
-    server = devices.Server(("127.0.0.1", 0), None)
-    port = server.server_port
-    server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def post(path, body, key, host=f"127.0.0.1:{port}"):
         ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Gyoza-Token": key, "Host": host})
@@ -44,6 +47,13 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch, capsys):
             return e.code, e.read().decode()
 
     devices.turn(True)
+    other = devices.Server(("127.0.0.1", 0), web.handler(lambda key: False, lambda host: True))  # `gyoza web`, not a device server
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    monkeypatch.setattr(devices, "PORT", other.server_port)
+    with pytest.raises(SystemExit, match="Another program uses port"):
+        devices.code()
+    other.shutdown()
+    monkeypatch.setattr(devices, "PORT", port)
     url = devices.code()["url"]
     assert url.startswith("http://100.101.102.103:")
     code = url.split("#")[1]
@@ -78,7 +88,27 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch, capsys):
         assert post("/api", see, key, host)[0] == 403
     assert post("/api", {"args": ["devices", "code"]}, key) == (403, "Do this on your Mac.")
     assert post("/api", ["devices", "view"], key) == (403, "Do this on your Mac.")
-    assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--push=on", "--runs=9"))
+    assert post("/api", ["agent", "model", "x", "opus"], key) == (403, "Do this on your Mac.")
+    assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--model=opus", "--push=on", "--runs=9"))
+    # A browser and a device may run only the commands the screens use.
+    assert web.allowed(["tickets", "list"]) and web.allowed(["git", "save", "/app", "a.txt"])
+    assert not web.allowed([]) and not web.allowed(["tickets", "list", 1])
+    assert web.allowed(["vault", "set", "X"]) and not web.allowed(["git", "remove", "/app", "--force"])
+    assert post("/api", ["vault", "set", "X"], key)[0] == 403
+    assert post("/api", {"args": ["vault", "set", "X"]}, key)[0] == 403
+    # Only the Mac may change accounts, connectors, providers, devices, workspace and other Mac-only work.
+    assert all(devices.mac_only(cmd) for cmd in (
+        ["accounts", "add", "claude", "work"], ["connectors", "add", "g", "cmd", "claude"], ["devices", "code"],
+        ["import", "x"], ["learning", "on"], ["open", "x", "y"], ["open-url", "https://example.com"],
+        ["provider", "remove", "p"], ["workspace", "rename", "x"], ["agent", "set", "a", "--push", "on"],
+        ["agent", "model", "a", "opus"], ["agent", "new", "a", "--runs", "2"], ["agent", "new", "a", "--model", "opus"],
+        ["team", "wake", "a", "https://x", "k"], ["team", "history", "a", "off"],
+        ["prs", "merge", "/app", "1", "abc"], ["vault", "set", "X"], ["vault", "remove", "X"]))
+    assert not any(devices.mac_only(cmd) for cmd in (
+        ["tickets", "list"], ["view", "pulls"], ["prs", "show", "/app", "1"], ["prs", "review", "/app", "1"],
+        ["vault", "list"], ["agent", "new", "a", "--goal", "g"], ["agent", "pause", "a"], ["agent", "turn", "a"],
+        ["git", "save", "/app", "a.txt"], ["team", "send", "x", "y"]))
+    assert post("/api", ["learning", "on"], key) == (403, "Do this on your Mac.")
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()
@@ -163,6 +193,7 @@ def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monke
     monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
     monkeypatch.setattr(push, "FILE", tmp_path / "push.json")
     monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "_up", lambda: True)  # its device server is running
     monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
     monkeypatch.setattr(devices, "tailnet", lambda: ())
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -317,6 +348,7 @@ def test_device_server_serves_tailscale_https_when_certificate_is_ready(tmp_path
         tls_port = s.getsockname()[1]
     monkeypatch.setattr(devices, "TLS_PORT", tls_port)
     monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "_up", lambda: True)  # its device server is running
     devices.turn(True)
 
     server = devices.tls_server(devices.known)

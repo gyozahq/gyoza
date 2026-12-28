@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 type Line = { kind: "add" | "del" | "same"; text: string }
 
 /** Line changes from the earlier text to the later one. */
-export function changedLines(before: string, after: string): Line[] {
+function changedLines(before: string, after: string): Line[] {
   const a = before.replace(/\n$/, "").split("\n")
   const b = after.replace(/\n$/, "").split("\n")
   if (!before && !after) return []

@@ -55,13 +55,16 @@ export function settingsTab(section?: string) {
 
 /** Every command the ⌘K search can run, before filtering by what was typed. */
 export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
-  const actions: PaletteCommand[] = [
-    { id: "newChat", group: "Actions", title: "New chat", about: "Start a chat on any project.", keywords: ["home", "thread", "ask"], shortcut: "newThread" },
-    { id: "newAgent", group: "Actions", title: "New agent", about: "Start an agent on a schedule.", keywords: ["create", "bot", "template"] },
+  const creating: PaletteCommand[] = [
+    { id: "newAgent", group: "Actions", title: "New agent", about: "Start an agent on a schedule.", keywords: ["create", "bot", "template"], macOnly: true },
     ...(ctx.templates ?? []).map((t): PaletteCommand => ({
       id: `newAgent:${t.id}`, group: "Actions", title: `New agent from ${t.name}`, about: t.about,
-      keywords: ["new agent", "template", t.id], template: t.path,
+      keywords: ["new agent", "template", t.id], template: t.path, macOnly: true,
     })),
+  ]
+  const actions: PaletteCommand[] = [
+    { id: "newChat", group: "Actions", title: "New chat", about: "Start a chat on any project.", keywords: ["home", "thread", "ask"], shortcut: "newThread" },
+    ...(ctx.mac ? creating : []),
     { id: "addProject", group: "Actions", title: "Add project", about: "Add a folder or GitHub repo.", keywords: ["folder", "repo", "github", "open"] },
   ]
   if (ctx.mac) {

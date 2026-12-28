@@ -43,7 +43,7 @@ const PRICES: &[(&str, [f64; 5])] = &[
     ("gpt-5.3-codex", [1.75, 1.75, 1.75, 0.175, 14.0]),
 ];
 
-/// The message Gyoza sends an agent to sort out a merge clash (app.js).
+/// The message Gyoza sends an agent to sort out a merge clash (the screens).
 const CLASH: &str = "into this branch left conflicts";
 const KNOWLEDGE: (&str, &str) = ("<!-- knowledge-factory:start -->", "<!-- knowledge-factory:end -->");
 

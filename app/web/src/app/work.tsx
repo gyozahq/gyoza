@@ -1,5 +1,4 @@
 import { BrainIcon, FileTextIcon, GlobeIcon, MessageSquareIcon, PencilIcon, SearchIcon, TerminalIcon, UsersIcon, WrenchIcon } from "lucide-react"
-import { useEffect, useState } from "react"
 
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
@@ -7,6 +6,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Badge } from "@/components/ui/badge"
 import type { Step } from "@/lib/gyoza"
+import { useOpened } from "@/lib/opened"
 import { connectorOf, describe, isHelper, type Kind } from "@/lib/steps"
 
 const ICONS: Record<Kind, typeof WrenchIcon> = {
@@ -23,8 +23,7 @@ function PlainStep({ step, running, open, at }: LineProps) {
   const { kind, title, detail } = describe(step)
   const Icon = ICONS[kind]
   const connector = connectorOf(step)
-  const [shown, setShown] = useState(!!open)
-  useEffect(() => { if (open) setShown(true) }, [open])
+  const [shown, setShown] = useOpened(!!open)
   const line = (
     <TraceLine data-step={at} status={running ? "running" : step.t === "tool" && step.error ? "error" : undefined}>
       <TraceIcon><Icon /></TraceIcon>
@@ -58,8 +57,7 @@ function Helper({ step, running, open, at }: { step: Extract<Step, { t: "tool" }
   const live = !!running && step.out == null
   const kids = step.steps ?? []
   const said = [...kids].reverse().find((s) => s.t === "text")
-  const [shown, setShown] = useState(live || !!open)
-  useEffect(() => { if (open) setShown(true) }, [open])
+  const [shown, setShown] = useOpened(!!open, live || !!open)
   return (
     <TraceCollapsible open={shown} onOpenChange={setShown}>
       <TraceCollapsibleTrigger>

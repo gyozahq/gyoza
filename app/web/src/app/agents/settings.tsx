@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { gyoza, type Agent, type TriggerAction, type TriggerKind } from "@/lib/gyoza"
+import { gyoza, paired, type Agent, type TriggerAction, type TriggerKind } from "@/lib/gyoza"
 
 function Row({ title, about, children }: { title: string; about: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -38,6 +38,7 @@ export function Settings({ agent: a }: { agent: Agent }) {
     mutationFn: (apply: () => Promise<unknown>) => apply(),
     onSettled: () => queries.invalidateQueries({ queryKey: ["agents"] }),
   })
+  const locked = paired || change.isPending
   // An agent stays on its plan; only the model within it can change.
   const models = [
     ...(tool === "codex" ? [{ value: "", label: "Codex's own" }] : []),
@@ -60,19 +61,20 @@ export function Settings({ agent: a }: { agent: Agent }) {
   return (
     <>
     <Section title="Settings">
+      {paired && <p className="text-sm text-muted-foreground">Change settings on your Mac.</p>}
       <Rows>
         <Row title="How often" about="Chosen when the agent was made.">
           <span className="text-muted-foreground">{every(a.every)}</span>
         </Row>
         <Row title="Model" about="Used from its next turn.">
           <Select items={models} value={a.model} onValueChange={(v) => change.mutate(() => gyoza.agentModel(a.name, v ?? ""))}>
-            <SelectTrigger size="sm" className="min-w-36" aria-label="Model" disabled={change.isPending}><ToolLogo tool={tool} /><SelectValue /></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-36" aria-label="Model" disabled={locked}><ToolLogo tool={tool} /><SelectValue /></SelectTrigger>
             <SelectContent>{models.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
           </Select>
         </Row>
         <Row title="Connectors" about="It can do anything a picked one allows, without asking you first.">
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={change.isPending} />}>{allowed.length ? `${allowed.length} picked` : "None"}</DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} />}>{allowed.length ? `${allowed.length} picked` : "None"}</DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               {!connectors.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">{all.isFetching ? `Asking ${tool === "codex" ? "Codex" : "Claude Code"}…` : "No connectors are on. Add one in Settings."}</p>}
               {connectors.map((c) => (
@@ -88,12 +90,12 @@ export function Settings({ agent: a }: { agent: Agent }) {
           <>
             <Row title="Runs at once" about="How many tickets it works on at the same time.">
               <Select value={runs} onValueChange={(v) => v && change.mutate(() => gyoza.agentRuns(a.name, v))}>
-                <SelectTrigger size="sm" className="min-w-16" aria-label="Runs at once" disabled={change.isPending}><SelectValue /></SelectTrigger>
+                <SelectTrigger size="sm" className="min-w-16" aria-label="Runs at once" disabled={locked}><SelectValue /></SelectTrigger>
                 <SelectContent>{counts.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent>
               </Select>
             </Row>
             <Row title="Push" about="Send finished work to your remote repository after merging it.">
-              <Switch aria-label="Push after merging" checked={!!a.push} disabled={change.isPending}
+              <Switch aria-label="Push after merging" checked={!!a.push} disabled={locked}
                 onCheckedChange={(on) => change.mutate(() => gyoza.agentPush(a.name, on))} />
             </Row>
           </>
@@ -105,11 +107,11 @@ export function Settings({ agent: a }: { agent: Agent }) {
         <Row title="When CI fails" about={!a.project ? "Needs a project to watch its repository."
           : triggers.ci?.on && triggers.ci.repo ? `On ${triggers.ci.repo}${triggers.ci.branch ? ` (${triggers.ci.branch})` : ""}.`
           : "On the default branch of the project's repository."}>
-          <Switch aria-label="When CI fails" checked={!!triggers.ci?.on} disabled={change.isPending || !a.project}
+          <Switch aria-label="When CI fails" checked={!!triggers.ci?.on} disabled={locked || !a.project}
             onCheckedChange={(on) => setTrigger("ci", on)} />
         </Row>
         <Row title="Webhook" about="A secret URL that starts it from another app. The body is data, not instructions.">
-          <Switch aria-label="Webhook" checked={!!triggers.webhook?.on} disabled={change.isPending}
+          <Switch aria-label="Webhook" checked={!!triggers.webhook?.on} disabled={locked}
             onCheckedChange={(on) => setTrigger("webhook", on)} />
         </Row>
         {triggers.webhook?.on && hookUrl && (
@@ -119,15 +121,15 @@ export function Settings({ agent: a }: { agent: Agent }) {
         )}
         <Row title="Daily time" about="Starts a turn at this time each day.">
           {triggers.daily?.on && (
-            <Input type="time" aria-label="Daily time" className="w-auto" value={triggers.daily.at ?? "09:00"} disabled={change.isPending}
+            <Input type="time" aria-label="Daily time" className="w-auto" value={triggers.daily.at ?? "09:00"} disabled={locked}
               onChange={(e) => e.target.value && setTrigger("daily", true, { at: e.target.value })} />
           )}
-          <Switch aria-label="Daily time" checked={!!triggers.daily?.on} disabled={change.isPending}
+          <Switch aria-label="Daily time" checked={!!triggers.daily?.on} disabled={locked}
             onCheckedChange={(on) => setTrigger("daily", on)} />
         </Row>
         <Row title="When a trigger fires" about="Start a turn with the event as its message, or file a ticket in its project.">
           <Select items={actions} value={action} onValueChange={(v) => v && change.mutate(() => gyoza.agentTriggers(a.name, { action: v as TriggerAction }))}>
-            <SelectTrigger size="sm" className="min-w-32" aria-label="Trigger action" disabled={change.isPending || !active}><SelectValue /></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-32" aria-label="Trigger action" disabled={locked || !active}><SelectValue /></SelectTrigger>
             <SelectContent>{actions.map((x) => <SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}</SelectContent>
           </Select>
         </Row>
