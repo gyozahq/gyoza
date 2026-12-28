@@ -1,6 +1,7 @@
 import { Navigate, useNavigate, useParams } from "react-router"
 
 import { SETTINGS_TABS, settingsTab } from "@/app/palette"
+import { useShown } from "@/app/more-data"
 import { Page } from "@/app/page"
 import { Connections } from "@/app/settings/connections"
 import { Copies } from "@/app/settings/copies"
@@ -22,15 +23,20 @@ function TeamAndCopies() {
 const BODIES = { general: General, connections: Connections, devices: Devices, team: TeamAndCopies, vault: VaultSection, usage: UsageSection, privacy: Privacy }
 const SECTIONS = SETTINGS_TABS.map(([key, name]) => [key, name, BODIES[key]] as const)
 
-/** The vault is kept for the Mac, so a paired device does not show it. */
-const shown = () => SECTIONS.filter(([key]) => key !== "vault" || !isPaired())
+/** Tabs for pages kept under More until turned on; an open one still shows. */
+const ADVANCED_TABS: Partial<Record<string, string>> = { devices: "host", vault: "vault" }
+
+/** The vault is kept for the Mac, so a paired device does not show it. A paired device always shows its devices tab. */
+const shown = (on: string[], open?: string) => SECTIONS.filter(([key]) => (key !== "vault" || !isPaired())
+  && (!ADVANCED_TABS[key] || on.includes(ADVANCED_TABS[key]) || key === open || (key === "devices" && isPaired())))
 
 export function SettingsPage() {
   const { section } = useParams()
   const navigate = useNavigate()
   const mobile = useIsMobile()
-  const sections = shown()
+  const on: string[] = useShown()
   const tab = settingsTab(section)
+  const sections = shown(on, tab)
   const at = sections.find(([key]) => key === tab)?.[0] ?? sections[0][0]
   if (section && section !== at) return <Navigate replace to={`/settings/${at}`} />
 
