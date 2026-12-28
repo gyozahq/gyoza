@@ -10,7 +10,6 @@ import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
 import { TeamPage } from "@/app/team-page"
 import { ThreadsPage } from "@/app/threads-page"
-import { BoardPage } from "@/app/tickets/tickets"
 
 /** Every page but a chat. A pane passes its own address as `at`. */
 export function Pages({ at }: { at?: string }) {
@@ -18,7 +17,6 @@ export function Pages({ at }: { at?: string }) {
     <Routes location={at}>
       <Route path="/" element={<HomePage />} />
       <Route path="/project/:path" element={<ProjectPage />} />
-      <Route path="/board" element={<BoardPage />} />
       <Route path="/threads" element={<ThreadsPage />} />
       <Route path="/knowledge" element={<KnowledgePage />} />
       <Route path="/memory" element={<MemoryPage />} />

@@ -554,6 +554,17 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.curator(), default=str))
         return 0
+    if argv[:1] == ["look"]:
+        from . import look
+
+        p = argparse.ArgumentParser(prog="gyoza look", description="open a local app's page in a hidden browser and save a picture")
+        p.add_argument("url")
+        p.add_argument("picture", help="where to save the PNG")
+        p.add_argument("--script", default="", help="JavaScript to run on the page first; its value is printed")
+        p.add_argument("--size", choices=list(look.SIZES), default="desktop")
+        a = p.parse_args(argv[1:])
+        print(json.dumps(look.look(a.url, a.picture, a.script, a.size)))
+        return 0
     if argv[:2] == ["view", "templates"]:
         from . import templates
 
@@ -599,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import local
 
         if len(argv) < 3 or not all("=" in a for a in argv[2:]):
-            print("usage: gyoza thread <id> title=<name> pinned=on archived=on (an empty value undoes it)", file=sys.stderr)
+            print("usage: gyoza thread <id> title=<name> pinned=on archived=on project=<folder> (an empty value undoes it)", file=sys.stderr)
             return 2
         try:
             print(json.dumps(local.mark(argv[1], **dict(a.split("=", 1) for a in argv[2:]))))
@@ -758,6 +769,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import mainchat
 
         mainchat.wake()
+        return 0
+    if argv == ["look-tools"]:
+        from . import look
+
+        look.server().run()
         return 0
     if argv == ["ask-tools"]:
         from . import ask, mainchat

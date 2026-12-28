@@ -10,7 +10,7 @@ const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean }
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
@@ -43,6 +43,7 @@ export type Ticket = {
   threads?: Record<string, { session?: string; chat?: string } | { session?: string; chat?: string }[]>
   history?: TicketThread[]
   who?: string // the person it is given to
+  picture?: string // the app doing what the ticket asked, saved by its last review
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
@@ -189,7 +190,7 @@ export const gyoza = {
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string, since = 0) => bridge().invoke("threads_read", { id, since }) as Promise<Thread>,
   markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
-  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean }) =>
+  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string }) =>
     text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
   search: (query: string) => run<Found[]>("search", query),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),

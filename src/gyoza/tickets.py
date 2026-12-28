@@ -87,7 +87,7 @@ def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
         # A merge or a hold for the person clears only the checks that reviewer saw.
         if reviewed_checks and reviewed_checks == t.get("unrun"):
             del t["unrun"]
-        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who")}, updated=time.time())
+        t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture")}, updated=time.time())
     return t
 
 

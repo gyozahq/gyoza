@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { PlusIcon } from "lucide-react"
+import { PencilIcon, PlusIcon } from "lucide-react"
 import { useState } from "react"
-import { useSearchParams } from "react-router"
+import { useNavigate, useSearchParams } from "react-router"
 
+import { threadPath } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
-import { Page } from "@/app/page"
 import { useUsed } from "@/app/thread-list"
 import { TicketDialog } from "@/app/tickets/dialog"
 import { Person, Sharing } from "@/app/tickets/sharing"
@@ -21,6 +21,7 @@ const DONE = 15 // done cards shown before the rest are asked for
 
 function Card({ ticket, place, onOpen }: { ticket: Ticket; place: boolean; onOpen: () => void }) {
   const used = useUsed().data?.tickets[ticket.id]
+  const navigate = useNavigate()
   const thread = useTicketThread()(ticket)
   const start = useStartTicket()
   const run = useMutation({ mutationFn: () => start(ticket) })
@@ -30,7 +31,11 @@ function Card({ ticket, place, onOpen }: { ticket: Ticket; place: boolean; onOpe
     <li className="group/card relative flex flex-col gap-1.5 rounded-xl p-3 glass-card" draggable
       onDragStart={(e) => { e.dataTransfer.setData("text/gyoza-ticket", ticket.id); e.dataTransfer.effectAllowed = "move" }}>
       <span className="truncate text-xs text-muted-foreground">{ticket.id}{place && ` · ${ticket.project.split("/").pop()}`}</span>
-      <button type="button" onClick={onOpen} className="line-clamp-3 text-left text-sm outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">{ticket.title}</button>
+      <button type="button" onClick={() => (thread ? navigate(threadPath({ id: thread })) : onOpen())} className="line-clamp-3 text-left text-sm outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">{ticket.title}</button>
+      {thread && (
+        <Button variant="ghost" size="icon-xs" className="absolute top-2 right-2 z-10 text-muted-foreground opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100"
+          onClick={onOpen} aria-label={`Details of ${ticket.id}`} title="Details"><PencilIcon /></Button>
+      )}
       {note && <p className={cn("line-clamp-2 text-xs text-muted-foreground", run.isError && "text-destructive")}>{note}</p>}
       <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
         <ToolLogo tool={tool} />
@@ -114,9 +119,4 @@ export function Tickets({ folder }: { folder: string }) {
       {open && <TicketDialog key={open.id} ticket={open} onClose={() => show()} />}
     </div>
   )
-}
-
-/** Every project's tickets on one board. */
-export function BoardPage() {
-  return <Page wide title="Board" about="What is being worked on, in every project."><Tickets folder="" /></Page>
 }

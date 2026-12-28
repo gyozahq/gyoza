@@ -7,6 +7,7 @@ import { SharedChats } from "@/app/access"
 import { filesIn, teamName, useLevels } from "@/app/knowledge/data"
 import { NewTeam, usePlaces } from "@/app/knowledge/levels"
 import { Page, Rows, Section } from "@/app/page"
+import { Tickets } from "@/app/tickets/tickets"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -56,8 +57,9 @@ export function TeamPage() {
     : people.filter((p) => p.teams.includes(id)).map((p) => p.name === places?.person ? { name: workspace?.me.name ?? p.name, you: true } : { name: p.name, you: false })
 
   return (
-    <Page title={org ? workspace?.name ?? "Organization" : teamName(id)}
+    <Page wide={org} title={org ? workspace?.name ?? "Organization" : teamName(id)}
       about={org ? "Everyone here, and what every agent can use." : "The people in this team, and what their agents can use."}>
+      {org && <Section title="Tickets in every project"><Tickets folder="" /></Section>}
       {org && (
         <Section title="Teams" action={places?.person && <Button size="sm" variant="outline" onClick={() => setNaming(true)}>New team</Button>}>
           {places?.teams.length ? <Rows>{places.teams.map((t) => <Row key={t} Icon={UsersIcon} name={teamName(t)} to={`/team/${t}`} />)}</Rows> : <Line>No teams yet.</Line>}

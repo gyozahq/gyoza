@@ -859,7 +859,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          reviewer: bool = False, main: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
-    from . import git, tickets
+    from . import git, look, tickets
 
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
@@ -919,6 +919,13 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             protocol = lambda write, events: live.codex(write, events, prompt, options, resume, fork, pictures)
     if "connectors" not in without and not report:  # a thread started without them stays without
         cmd[1:1] = accounts.connector_args(tool, account)
+    if reviewer and tool in accounts.TOOLS:
+        cmd[1:1] = look.flags(tool)
+        if "--settings" in cmd:  # it may start the app it reviews on a local port
+            at = cmd.index("--settings") + 1
+            settings = json.loads(cmd[at])
+            settings["sandbox"]["network"] = {"allowLocalBinding": True}
+            cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     try:
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,
