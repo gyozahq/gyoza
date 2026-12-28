@@ -52,6 +52,20 @@ uv run gyoza agent set repo-watch --off webhook
 
 `--on webhook` prints the URL. An agent's page has the same settings: one switch for each trigger, the webhook URL, the daily time, and what a trigger does.
 
+## Automations
+
+Each project page has an **Automations** tab. It lists the project's persistent agents as rows. A row shows the name, what starts it, what it does, its last run and result, a pause switch and **Run now**. Pause and **Run now** also work on a paired phone or computer. Changes to triggers, schedules and rights stay on the Mac.
+
+**New automation** makes a persistent agent in the project with a goal, a start and an action. Pick a template, then edit it before you save:
+
+- **Nightly check:** runs the tests and files a ticket for each failure, every day at 02:00.
+- **When CI fails on main:** starts a turn when CI fails, and finds the cause and fixes it.
+- **Every Monday:** updates dependencies and opens a pull request, every 7 days from when it starts.
+- **From a webhook:** files a ticket when the webhook is called. The dialog and the row show its secret URL with **Copy**.
+- **Custom:** you choose the goal, start, action and schedule.
+
+These use the same agents as `gyoza agent new NAME --project FOLDER --on ...`. One agent in a project is its [lead](#project-lead) and works tickets. The others only do their own goal.
+
 ## Limits
 
 - On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed by default. If you set `ENABLE_TOOL_SEARCH`, Gyoza keeps your value. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
@@ -66,7 +80,7 @@ uv run gyoza agent set repo-watch --off webhook
 
 ## Project lead
 
-An agent with a project works that project's [tickets](/tickets). A project gets one when you add it or first write in its [chat](/app#a-projects-chat); the app calls it Gyoza. You can also make one with `gyoza agent new NAME --project FOLDER`. A project has one lead. There is no workspace lead.
+An agent with a project works that project's [tickets](/tickets). A project gets one when you add it or first write in its [chat](/app#a-projects-chat); the app calls it Gyoza. You can also make one with `gyoza agent new NAME --project FOLDER`. A project has one lead. Other persistent agents can belong to the same project as [automations](#automations); they do their own goal and do not work the ticket queue. There is no workspace lead.
 
 A lead made by the app only works on tickets you have started, and asks no model while there is nothing to do. A lead you make with `agent new` works the whole queue. Neither starts a ticket that is part of a plan you have not started.
 

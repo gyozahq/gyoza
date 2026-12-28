@@ -296,6 +296,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     interactive = interactive or access == "ask"
     if not interactive:
         text = _prompt(text, attach)
+    if text.startswith("-"):  # a message is never read as one of the tool's options
+        text = " " + text
     if tool == "grok":
         if access == "ask":
             raise ValueError("Ask first requires Claude Code or Codex")
@@ -320,7 +322,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
-        codex_box = "read-only" if asked else codex_box
+        codex_box = "read-only" if asked or report else codex_box
         if interactive:
             head = ["codex", "app-server", "--enable", "default_mode_request_user_input"]
             if asked:
