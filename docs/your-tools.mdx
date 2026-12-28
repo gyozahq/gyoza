@@ -28,6 +28,7 @@ Codex:
 - A live thread runs `codex app-server --enable default_mode_request_user_input` and sends its settings in the first request: working folder, sandbox from access (`read-only`, `workspace-write` or `danger-full-access`), approval policy (`never`, or `untrusted` with you as reviewer for Ask first), model, and resume or fork.
 - A one-shot run runs `codex exec --json --skip-git-repo-check -s <sandbox> -C FOLDER`. It adds `-m MODEL`, `-c model_reasoning_effort=...`, `--image=...` for attached images, and custom provider flags when you pick a custom provider.
 - `--off NAME,NAME` adds `-c mcp_servers.NAME.enabled=false` for connectors left off in this thread.
+- A persistent agent's lead gets only the `mcp_servers` you pick for it, copied into the run's own Codex folder.
 - Codex has no browser switch in Gyoza. Its own config and tools load as usual.
 
 Grok Build:
@@ -46,7 +47,7 @@ Grok Build:
 
 Gyoza adds stricter limits when it runs an agent for you, not when you write in your own thread. Project leads, reviewers, workers, [persistent agents](/persistent-agents) and report runs keep only what they need.
 
-- A persistent agent's lead uses only `Read`, `Grep`, `Glob` and `ToolSearch`, with `--permission-mode dontAsk` and only the connectors you pick for it. A worker gets `Read`, `Write`, `Edit`, `Grep`, `Glob`, `WebSearch`, `WebFetch` and `Bash`, with `--permission-mode acceptEdits`, a sandbox that writes only in its workspace, and a refuse list for destructive commands.
+- A persistent agent's lead uses only `Read`, `Grep`, `Glob` and `ToolSearch`, with `--permission-mode dontAsk` and only the connectors you pick for it. On Codex, a lead gets only those picked `mcp_servers` from your Codex config. A worker gets `Read`, `Write`, `Edit`, `Grep`, `Glob`, `WebSearch`, `WebFetch` and `Bash`, with `--permission-mode acceptEdits`, a sandbox that writes only in its workspace, and a refuse list for destructive commands.
 - A reviewer adds a browser tool for localhost pages and gets no Chrome. Report runs use no Chrome, an empty tool list on Claude (`--tools ""`, `--strict-mcp-config`, `--setting-sources ""`), or `--ignore-user-config --disable shell_tool --disable multi_agent` on Codex.
 - The app's own chat box and a project's lead chat use only Gyoza's tools and no Chrome.
 - Claude leads and agents planning a turn use ToolSearch to load connector tools on demand. Your own threads keep their usual connector settings.
