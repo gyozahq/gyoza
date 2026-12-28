@@ -24,7 +24,7 @@ The Mac download is coming. The app will not be notarized by Apple at first, so 
 
 1. Connect a plan if Gyoza asks for one.
 2. Click the plus next to **Projects** and add a folder.
-3. In **New chat**, ask "What does this project do?"
+3. On the project page that opens, type "What does this project do?" in the **Start a chat in …** box and press **Enter**.
 4. Open the project's **To-do** tab, add one small job and press **Start**.
 
 ## More

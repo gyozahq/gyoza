@@ -14,7 +14,7 @@ dependencies = [
 gyoza = "gyoza.cli:main"
 
 [tool.uv.sources]
-knowledge-factory = { git = "https://github.com/gyozahq/knowledge-factory" }
+knowledge-factory = { url = "https://github.com/gyozahq/knowledge-factory/archive/d6e6c90ea14fb6794c668b15d5ef2ad17a545b6c.tar.gz" }
 
 [dependency-groups]
 dev = ["pytest>=9.0"]
