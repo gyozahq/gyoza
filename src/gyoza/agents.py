@@ -781,9 +781,23 @@ def _next(cfg: dict) -> float:
     return cfg.get("next", cfg.get("last", 0) + cfg["every"] * 60)
 
 
+def _closed() -> bool:
+    """Whether agent turns are also scheduled while the app is closed."""
+    home = Path.home()
+    if sys.platform == "darwin" and (home / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist").exists():
+        return True
+    if sys.platform != "darwin" and (home / ".config" / "systemd" / "user" / "gyoza-host.service").exists():
+        return True
+    try:
+        os.kill(int((home / ".gyoza" / "host.pid").read_text().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def overview() -> list[dict]:
     """Each agent for the app, with its state. `closed` says turns also run while the app is closed."""
-    closed = (Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist").exists()
+    closed = _closed()
     out = []
     for c in _all():
         rows = log(c["name"])

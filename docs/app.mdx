@@ -6,7 +6,7 @@ Code, in `app/web/src/`: React, TypeScript, Tailwind and shadcn/ui. The screens 
 
 ## Sidebar
 
-- **New chat**, **Needs you**, **Knowledge**, **Memory**, **Learning**, **Search**.
+- **New chat**, **Needs you**, **Pull requests**, **Knowledge**, **Memory**, **Learning**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
 - **Organization** and its teams, then **Persistent agents**.
 - **Projects**, each with its latest chats inside.
@@ -14,7 +14,7 @@ Code, in `app/web/src/`: React, TypeScript, Tailwind and shadcn/ui. The screens 
 
 Keys: `⌘/` lists every shortcut, `⌘N` new chat, `⌘K` opens Search, `⌘F` find in the open thread, `⌘,` settings, `⌘B` sidebar, `⌘[` `⌘]` back and forward, `⌘⇧[` `⌘⇧]` previous and next thread, `⌘⇧C` Changes, `⌘J` Run, `⌘⇧M` model menu, `⌘⇧A` access menu, `⌘⇧S` voice input, `⌘+` `⌘−` larger and smaller text, `⌘0` default text size (also in Settings › General, and kept after a restart). `Esc` closes an open menu, dialog, list, find bar or note box first, and otherwise stops the running turn of the thread on screen. `↑` in an empty message box recalls the last sent message. Change any of these in Settings › General; the new keys stay after a reload.
 
-Search runs every action, not only pages and threads. Type to start a new chat or a new agent (also from a template), add a project, pair a phone on the Mac, open Needs you or a settings tab, open or watch the current thread's pull request, hand the thread to another tool, start or stop learning, or switch light and dark. A row shows its keys when it has them. On a paired phone, actions that only run on the Mac are hidden. Typing 3 or more letters also searches inside chats.
+Search runs every action, not only pages and threads. Type to start a new chat or a new agent (also from a template), add a project, pair a phone on the Mac, open Needs you, Pull requests or a settings tab, open or watch the current thread's pull request, hand the thread to another tool, start or stop learning, or switch light and dark. A row shows its keys when it has them. On a paired phone, actions that only run on the Mac are hidden. Typing 3 or more letters also searches inside chats.
 
 ## Split the screen
 
@@ -28,7 +28,7 @@ The first row names the project the new pane opens in. Pick it to choose another
 
 Drag a pane by its title to move it, or drag a thread or agent from the sidebar onto an edge of a pane. Drag a divider to resize, and double-click the title to fill the work area or restore it. `⌘⌥.` focuses the next pane, `⌘⌥` with an arrow moves it, `⌘⌥R` then arrows resizes, `⌘⌥Enter` fills or restores, and `⌘⌥W` closes. See `⌘/` for the current bindings.
 
-Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and ends when you close its pane. Restarting the app opens fresh shells in the saved folders.
+Each project has one screen, and it comes back as you left it. In the sidebar, a project with a cut screen lists its panes; click one to go to it. `⌘1` to `⌘9` open the screens of the first nine projects. A terminal keeps running while you move it or look at something else, and it stays running when you quit and reopen the app, with its scrollback. Closing its pane ends the shell. This needs tmux installed; without tmux, a terminal ends when Gyoza quits and the pane says so.
 
 Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show the sidebar.
 
@@ -36,6 +36,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Needs you**, each with why.
 - **Needs you:** every thread that asks a question or waits for permission, persistent agent waiting for an answer, and ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home.
+- **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
 - **Project:** three tabs.
   - **Chats:** start one on any plan, and all the project's chats.
   - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
@@ -102,6 +103,17 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 - **Commit**, **Open pull request**, **Merge into the project**: see [tickets](/tickets).
 - In the thread, files a turn edited show as one list with `+` and `-` counts. A file still in the folder opens in this panel.
 
+## Pull requests
+
+One page lists pull requests across your projects that have a GitHub remote. It is in the sidebar beside **Needs you**, in `⌘K`, and in `gyoza view pulls [--all]` (`--all` includes projects last used over 60 days ago). The list is cached for 60 seconds.
+
+- **Left:** rows are grouped as **Ready to merge**, **Needs attention**, **Draft** and **Recently merged** (last 7 days). Ready means checks passed, mergeable and not a draft. Needs attention covers failing checks, changes requested and conflicts. Each row shows the title, `repo#number`, checks state, additions and deletions, age, and a ticket or thread mark when one owns it. Tickets match through the same rule as `gyoza prs list`.
+- **Right:** the selected pull request has **Overview** (description, checks with links and states, review comments) and **Diff** (same viewer as Changes). On a phone the list comes first and a tap opens the detail with a back button.
+- **Review** joins the pull request into its base in a temporary copy, runs Gyoza's reviewer, and pushes if it passes. If it fails, it files a fix ticket. The confirm dialog says this before it starts.
+- **Watch** toggles the existing pull request watch on the thread that owns it. New failing checks and review comments go to that thread. It needs a thread on the pull request.
+- **Merge** runs `gh pr merge` with `--match-head-commit` of the shown head. You pick from the merge methods the repository allows. Merge works on the Mac only; it is refused from a paired device.
+- **Open thread** appears when a thread owns the pull request. From the command line, `gyoza prs show` reads the detail, `gyoza prs review` runs the review, and `gyoza prs merge` merges.
+
 ## Run panel
 
 Runs the project's own commands (package.json, Makefile, pytest, cargo) or any you type. **Stop** ends it. **Send output to the agent** puts the last lines in the message box.
@@ -110,7 +122,7 @@ Runs the project's own commands (package.json, Makefile, pytest, cargo) or any y
 
 - **General:** theme, text size, notices when a thread finishes, fails or needs an answer, keep this Mac awake while agents work, shortcuts (rebind, reset, conflicts shown next to the control), git credit, update.
 - **Plans and connections:** plans, accounts, Grok Bot link, custom Codex providers, connectors. A custom provider is an OpenAI-compatible base URL, the model ids, and the environment variable that holds the key. Gyoza never stores the key. **Add** puts a connector on Claude Code, Codex or both. **Check again** rereads.
-- **Devices:** phones and other computers that may use this Gyoza.
+- **Devices:** phones and other computers that may use this Gyoza, and notifications on them.
 - **Workspace:** your team and its shared repo.
 - **Copies:** the copies made for tickets and threads.
 - **Usage:** [tokens, cost and plan limits](/token-use), then weekly chats and problems.

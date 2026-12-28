@@ -418,6 +418,105 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         git.pull_request(folder)
         assert "--fill" in calls["create"] and "--draft" not in calls["create"]
 
+    # The pull requests board groups PRs from gh pr list, caches the list for a minute, and merges on the shown head.
+    from gyoza import pulls
+
+    local.remember_project(repo)
+    assert tickets.add(str(repo), "Ready pull request")["id"] == "APP-1"
+    pulls.clear_cache()
+    now = time.time()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    head = "a" * 40
+    rows = [
+        dict(number=21, title="APP-1 Ready pull request", body="Ready body", url="https://example.org/21", state="OPEN",
+             isDraft=False, headRefName="feat/ready", headRefOid=head, baseRefName="main", mergeable="MERGEABLE",
+             mergeStateStatus="CLEAN", reviewDecision="APPROVED", additions=12, deletions=3,
+             createdAt=iso(now - 172800), updatedAt=iso(now - 3600), mergedAt=None,
+             statusCheckRollup=[dict(name="test", conclusion="SUCCESS", detailsUrl="https://example.org/runs/1")]),
+        dict(number=22, title="Needs work", body="", url="https://example.org/22", state="OPEN",
+             isDraft=False, headRefName="feat/needs", headRefOid="b" * 40, baseRefName="main", mergeable="MERGEABLE",
+             mergeStateStatus="CLEAN", reviewDecision="CHANGES_REQUESTED", additions=4, deletions=1,
+             createdAt=iso(now - 7200), updatedAt=iso(now - 1800), mergedAt=None,
+             statusCheckRollup=[dict(name="test", conclusion="FAILURE", detailsUrl="https://example.org/runs/2")]),
+        dict(number=23, title="Draft one", body="", url="https://example.org/23", state="OPEN",
+             isDraft=True, headRefName="feat/draft", headRefOid="c" * 40, baseRefName="main", mergeable="MERGEABLE",
+             mergeStateStatus="CLEAN", reviewDecision="", additions=8, deletions=0,
+             createdAt=iso(now - 86400), updatedAt=iso(now - 2400), mergedAt=None,
+             statusCheckRollup=[dict(name="test", conclusion="SUCCESS", detailsUrl="https://example.org/runs/3")]),
+        dict(number=24, title="Merged recently", body="", url="https://example.org/24", state="MERGED", isDraft=False,
+             headRefName="feat/merged", headRefOid="d" * 40, baseRefName="main", mergeable="UNKNOWN",
+             mergeStateStatus="", reviewDecision="", additions=20, deletions=5, createdAt=iso(now - 259200),
+             updatedAt=iso(now - 1800), mergedAt=iso(now - 1800), statusCheckRollup=[]),
+        dict(number=25, title="Merged long ago", body="", url="https://example.org/25", state="MERGED", isDraft=False,
+             headRefName="feat/old", headRefOid="e" * 40, baseRefName="main", mergeable="UNKNOWN",
+             mergeStateStatus="", reviewDecision="", additions=1, deletions=1, createdAt=iso(now - 900000),
+             updatedAt=iso(now - 800000), mergedAt=iso(now - 800000), statusCheckRollup=[]),
+        dict(number=26, title="Closed", body="", url="https://example.org/26", state="CLOSED", isDraft=False,
+             headRefName="feat/closed", headRefOid="f" * 40, baseRefName="main", mergeable="UNKNOWN",
+             mergeStateStatus="", reviewDecision="", additions=0, deletions=0, createdAt=iso(now - 7200),
+             updatedAt=iso(now - 3600), mergedAt=None, statusCheckRollup=[]),
+    ]
+    local.update_mark(thread, {"pr": {"repo": "example/project", "number": 21, "sent": {"checks": [], "comments": []}}})
+    list_calls, merges = [], []
+    def reading(args, **kw):
+        if args[0] != "gh":
+            return original(args, **kw)
+        if args[:3] == ["gh", "pr", "list"]:
+            list_calls.append(args)
+            assert args[args.index("--state") + 1] == "all" and "--json" in args
+            return subprocess.CompletedProcess(args, 0, json.dumps(rows), "")
+        if args[:3] == ["gh", "pr", "view"]:
+            row = next(r for r in rows if r["number"] == int(args[3]))
+            return subprocess.CompletedProcess(args, 0, json.dumps({**row, "comments": [dict(body="Looks good", url="https://example.org/21#c1")], "reviews": []}), "")
+        if args[:3] == ["gh", "pr", "diff"]:
+            return subprocess.CompletedProcess(args, 0, "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n", "")
+        if args[:3] == ["gh", "pr", "merge"]:
+            merges.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[:2] == ["gh", "api"]:
+            path = next((a for a in args if a.startswith("repos/")), "")
+            if path == "repos/example/project":
+                meta = dict(allow_merge_commit=False, allow_squash_merge=True, allow_rebase_merge=False)
+                return subprocess.CompletedProcess(args, 0, json.dumps(meta), "")
+            comment = dict(path="a.txt", line=2, body="Change this", html_url="https://example.org/21#r1")
+            return subprocess.CompletedProcess(args, 0, json.dumps([[comment]]), "")
+        return original(args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", reading)
+        m.setattr(git.shutil, "which", lambda name: name)
+        capsys.readouterr()
+        assert cli.main(["view", "pulls"]) == 0
+        board = json.loads(capsys.readouterr().out)
+        by = {pr["number"]: pr for pr in board}
+        assert [by[n]["group"] for n in (21, 22, 23, 24)] == ["ready", "attention", "draft", "merged"]
+        assert by[21]["checks_state"] == "passing" and by[22]["checks_state"] == "failing"
+        assert (by[21]["additions"], by[21]["deletions"]) == (12, 3)
+        assert by[21]["ticket"] == "APP-1" and by[21]["thread"] == thread and by[21]["watching"]
+        assert 25 not in by and 26 not in by and len(list_calls) == 1
+        assert cli.main(["view", "pulls", "--all"]) == 0 and len(list_calls) == 1
+        assert len(json.loads(capsys.readouterr().out)) == len(board)
+        cache = json.loads(pulls.CACHE.read_text())
+        for entry in cache.values():
+            entry["at"] = 0
+        pulls.CACHE.write_text(json.dumps(cache))
+        assert cli.main(["view", "pulls"]) == 0 and len(list_calls) == 2
+        capsys.readouterr()
+        assert cli.main(["prs", "show", str(repo), "21"]) == 0
+        detail = json.loads(capsys.readouterr().out)
+        assert detail["body"] == "Ready body" and detail["checks"][0]["name"] == "test"
+        assert detail["comments"][1]["text"] == "a.txt:2 Change this"
+        assert "+two" in detail["diff"] and detail["merge_methods"] == ["squash"]
+        assert cli.main(["prs", "merge", str(repo), "21", head]) == 0
+        assert merges == [["gh", "pr", "merge", "21", "--squash", "--match-head-commit", head]]
+        with pytest.raises(SystemExit, match="does not allow"):
+            cli.main(["prs", "merge", str(repo), "21", head, "--method", "rebase"])
+        assert web.allowed(["view", "pulls"]) and web.allowed(["view", "pulls", "--all"])
+        assert web.allowed(["prs", "show", str(repo), "21"]) and web.allowed(["prs", "review", str(repo), "21"])
+        assert web.allowed(["prs", "merge", str(repo), "21", head, "--method", "squash"])
+        assert devices.mac_only(["prs", "merge", str(repo), "21", head]) and not devices.mac_only(["prs", "show", str(repo), "21"])
+        assert not devices.mac_only(["prs", "review", str(repo), "21"]) and not devices.mac_only(["view", "pulls"])
+
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):
     repo, bins = tmp_path / "app", tmp_path / "bin"

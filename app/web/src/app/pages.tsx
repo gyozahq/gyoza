@@ -7,6 +7,7 @@ import { KnowledgePage } from "@/app/knowledge-page"
 import { LearningPage } from "@/app/learning-page"
 import { MemoryPage } from "@/app/memory-page"
 import { NeedsPage } from "@/app/needs-page"
+import { PullsPage } from "@/app/pulls-page"
 import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
 import { PersonalPage } from "@/app/personal-page"
@@ -21,6 +22,7 @@ const ROUTES = [
   ["/knowledge", KnowledgePage],
   ["/memory", MemoryPage],
   ["/needs", NeedsPage],
+  ["/pulls", PullsPage],
   ["/learning", LearningPage],
   ["/personal/:name", PersonalPage],
   ["/shared/:id", SharedPage],

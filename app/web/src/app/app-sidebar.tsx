@@ -27,7 +27,7 @@ import { arranged, panes } from "@/lib/layout"
 import { toggleTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/pulls", "Pull requests"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 /** A sidebar group that folds, and stays folded after a restart. */
 function Group({ name, to, action, folded, children }: { name: string; to?: string; folded?: boolean; action?: React.ReactNode; children: React.ReactNode }) {

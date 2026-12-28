@@ -88,3 +88,30 @@ def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(
     assert tomllib.loads((tmp_path / "kf.toml").read_text()) == {"people": {"ana": ["design"]}, "owners": {"org": ["ana"]}}
     with pytest.raises(SystemExit):
         knowledge.share("domain/billing.md", "team:sales")
+
+
+def test_setup_schedules_with_cron_on_linux_and_degrades_when_cron_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    calls = []
+
+    class Done:
+        returncode = 0
+        stdout = ""
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw.get("input", "")))
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    out = cli.daytime(dry=False)
+    assert "cron:" in out and "agent turn" in out
+    assert [cmd for cmd, _ in calls] == [["crontab", "-l"], ["crontab", "-"]]
+    assert "agent turn" in calls[1][1]
+    assert not (tmp_path / "Library").exists()
+
+    def missing(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert "gyoza host --systemd" in cli.daytime(dry=False)
