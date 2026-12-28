@@ -47,7 +47,8 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     said = {"type": "assistant", "message": {"content": [{"type": "text", "text": f"{banner}\n\nDone."}]}}
     assert list(chat._claude(said, hooked)) == [{"t": "setup", "text": banner}, {"t": "text", "text": "Done."}]
 
-    edit = chat.command("claude", site["path"], "run the tests", access="edit")
+    assert "--settings" not in chat.command("claude", site["path"], "run the tests", access="edit")  # own thread
+    edit = chat.command("claude", site["path"], "run the tests", access="edit", unattended=True)
     box = json.loads(edit[edit.index("--settings") + 1])["sandbox"]
     assert box["enabled"] is True and "~/.local/share/uv/python" in box["filesystem"]["allowRead"]
     assert not any("cargo" in p for p in box["filesystem"]["allowRead"])  # only a Rust project reads it

@@ -15,7 +15,8 @@ Claude Code:
 - `--permission-mode` comes from the access level: Plan uses `plan`, Ask first uses `default`, Edit files uses `acceptEdits`, and Full access uses `bypassPermissions`.
 - `--chrome` when Browser is On, `--no-chrome` when Off. With As in Claude, Gyoza passes neither and Claude's own setting applies.
 - When Browser is On, Edit files and Full access use `auto` instead of `acceptEdits` or `bypassPermissions`. Browser actions keep permission checks. Ask first and Plan keep their own modes.
-- `--settings` in Edit files adds a sandbox. Commands run inside the folder, cannot ask to run outside it, and fail closed. It also lets Claude read the uv paths a project's `.venv` needs and blocks reads outside the working folders. `--append-system-prompt` tells Claude the sandbox's limits.
+- In your own threads, the access level is only Claude's own permission mode. Gyoza adds no sandbox, network block or extra system prompt, so Claude can do what it does when you run it yourself.
+- Runs Gyoza starts with nobody watching (ticket workers, reviewers, team messages, timers) add a sandbox in Edit files with `--settings`. Commands run inside the folder with no network, cannot ask to run outside it, and fail closed. It also lets Claude read the uv paths a project's `.venv` needs and blocks reads outside the working folders. `--append-system-prompt` tells Claude the sandbox's limits.
 - `--resume ID` continues a thread. `--fork-session` starts a fork from it.
 - `--model` and `--effort` when you pick them.
 - `--add-dir` lets Claude read the folder of an image you pasted.

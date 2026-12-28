@@ -111,7 +111,8 @@ def _short(v) -> str:
     return s if len(s) <= SHORT else s[:SHORT] + " …"
 
 
-# How much a thread may do: plan (read and propose only), edit (change files in the folder), full (anything).
+# How much a thread may do, as the tool's own modes: plan (read and propose only), ask (ask before acting),
+# edit (change files without asking), full (anything).
 ACCESS = {"ask": ("default", "read-only"), "plan": ("plan", "read-only"), "edit": ("acceptEdits", "workspace-write"),
           "full": ("bypassPermissions", "danger-full-access")}
 
@@ -125,14 +126,14 @@ CLAUDE_EDIT_SETTINGS = {
                     "allow": ["mcp__gyoza-team__list_team", "mcp__gyoza-team__check_inbox",
                               "mcp__knowledge-factory__recall", "mcp__knowledge-factory__what_you_know"]},
 }
-# Told to Claude in Edit files mode, where nobody can approve a command.
+# Told to Claude in an unattended Edit files run, where nobody can approve a command.
 EDIT_NOTE = """Shell commands run sandboxed and nobody can approve one, so keep them plain.
 Often refused: $(...), backticks, subshells, loops, VAR=value before a command, cd joined with git.
 There is no network. The project's packages are already installed where that was possible.
 Shell commands can put temporary files in $TMPDIR, not /tmp."""
 
 def _edit_settings(folder: str) -> dict:
-    """The Edit files sandbox. In a Rust project it may also read the toolchain and downloaded crates,
+    """The Edit files sandbox for unattended runs. In a Rust project it may also read the toolchain and downloaded crates,
     but not the rest of Cargo's folder, which can hold a registry token."""
     from . import git
 
@@ -286,8 +287,10 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
             browser: str = "", asked: bool = False, report: bool = False, fork: bool = False,
             off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "",
-            main: bool = False) -> list[str]:
+            main: bool = False, unattended: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level.
+    In the person's own thread each level is only the tool's own mode. `unattended` is a run nobody
+    watches (a ticket worker, a reviewer, a team message, a timer), where Edit files also gets the sandbox.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
     `browser` is on, off or empty (Claude's own setting); on keeps permission checks enabled.
     `asked` is a message to the app itself, which gets only the app's own tools. `fork` starts a new
@@ -352,7 +355,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         if resume and fork:
             return head + ["fork", resume, text]
         return head + (["resume", resume, text] if resume else [text])
-    settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
+    sandboxed = claude_mode == "acceptEdits" and unattended
+    settings = _edit_settings(folder) if sandboxed else {}
     if report:
         browser = "off"
     if browser == "on" and claude_mode not in ("plan", "default"):
@@ -370,7 +374,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         settings["claudeMdExcludes"] = [str(root / "rules" / "**") for root in roots]
     if settings:
         head += ["--settings", json.dumps(settings)]
-    note = EDIT_NOTE if claude_mode == "acceptEdits" and not report else ""
+    note = EDIT_NOTE if sandboxed and not report else ""
     if main:
         head += mainchat.flags(tool, folder, note)
     elif note:
@@ -916,8 +920,10 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
-         reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False) -> int:
+         reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False,
+         unattended: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
+    `unattended` is a run nobody watches; only then does Edit files add the sandbox. A reviewer is one.
     `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
     `fork` copies the resumed session into a new thread and leaves the original chat file alone.
     `handover` continues that thread on this tool with its summary, and links the two threads to each other."""
@@ -937,7 +943,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if report:
         access, ticket, browser = "plan", False, "off"
     if reviewer:
-        browser = "off"
+        browser, unattended = "off", True
     start, session, done = time.time(), ("" if fork else resume), None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
@@ -958,7 +964,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         env.setdefault("ENABLE_TOOL_SEARCH", "true")
     if tool == "codex":
         env = providers.with_key(env, model)
-    if access == "edit":
+    if access == "edit" and unattended:
         env |= _project_env(folder)
     owner = tickets.active(folder) if ticket and git.is_copy(folder) else None
     reply = ""
@@ -972,7 +978,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             pass
     interactive = (interactive or background or access == "ask") and tool != "grok" and not report
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
-                  fork, off, project, interactive, through, main)
+                  fork, off, project, interactive, through, main, unattended)
     if interactive:
         paths = [str(Path(a).expanduser()) for a in attach or []]
         prompt = _prompt(text, paths)
@@ -996,8 +1002,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         if "--settings" in cmd:  # it may start the app it reviews on a local port
             at = cmd.index("--settings") + 1
             settings = json.loads(cmd[at])
-            settings["sandbox"]["network"] = {"allowLocalBinding": True}
-            cmd[at] = json.dumps(settings)
+            if "sandbox" in settings:
+                settings["sandbox"]["network"] = {"allowLocalBinding": True}
+                cmd[at] = json.dumps(settings)
     cmd[0] = shutil.which(cmd[0], path=env["PATH"]) or cmd[0]
     if locked:
         cmd, env = jail.prepare(tool, cmd, env)
