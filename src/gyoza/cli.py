@@ -543,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         if argv[0] == "view":
-            print(json.dumps({"on": bool(os.environ.get("KF_PERSON"))}))
+            print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
         else:  # the key comes on stdin, so it is never in a process list
             print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
         return 0

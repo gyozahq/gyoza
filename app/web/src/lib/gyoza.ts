@@ -172,8 +172,9 @@ export const gyoza = {
     channel.onmessage = (p) => on(Number(p))
     return bridge().invoke("engine_open", { onEvent: channel }) as Promise<void>
   },
-  learningState: () => run<{ on: boolean }>("view", "learning"),
-  turnOnLearning: async (email: string, key: string, endpoint: string) =>
+  learningState: () => run<{ on: boolean; local: boolean }>("view", "learning"),
+  /** With no key, what Gyoza learns stays on this Mac. */
+  turnOnLearning: async (email = "", key = "", endpoint = "") =>
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),

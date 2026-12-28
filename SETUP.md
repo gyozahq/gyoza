@@ -1,6 +1,6 @@
 # Set up Gyoza (instructions for an AI agent)
 
-You are setting up Gyoza on this person's machine. Do every step yourself. Ask the person only for their email and a LangSmith API key. Keep your messages short.
+You are setting up Gyoza on this person's machine. Do every step yourself. Ask the person only for what you cannot get. Keep your messages short.
 
 ## 1. Check what is installed
 
@@ -15,9 +15,11 @@ uv tool install git+https://github.com/gyozahq/gyoza
 
 If the person already cloned the repo, run `uv sync` in the clone instead and use `uv run gyoza` wherever this file says `gyoza`.
 
-## 3. Ask the person for two things
+## 3. Ask the person one question
 
-In one short message:
+"Should what Gyoza learns stay on this computer, or be kept in your LangSmith account so it works across your machines?" On this computer needs nothing else from them: run `gyoza setup --local --nightly` and go to step 5.
+
+For LangSmith, ask in one short message:
 
 1. Their work email. It is stored only as an anonymous label.
 2. A LangSmith API key: smith.langchain.com, then Settings, then API Keys, then Create API Key. The free plan works. If they sign in at a regional address (for example `eu.smith.langchain.com`), note it.
@@ -33,7 +35,7 @@ LANGSMITH_API_KEY='<key>' gyoza setup --email '<email>' --nightly \
 
 Add `--endpoint` only for a regional address: the sign-in address with `api.` in front.
 
-This connects Claude Code, Codex and OpenCode (tracing and the knowledge factory's tools), and schedules two jobs:
+This connects Claude Code, Codex and OpenCode (the knowledge factory's tools, and tracing with LangSmith), and schedules two jobs:
 - every night: `gyoza run`, which tests and keeps the day's lessons;
 - `gyoza watch` learns from today's chats every 15 minutes. A separate job checks for due agents every minute and at login on macOS. Both work with the app closed.
 
@@ -50,9 +52,9 @@ launchctl list | grep dev.gyoza.daytime       # macOS: the 15-minute job is load
 
 Then tell the person:
 
-- Setup is done. Their chats are traced, lessons are written the same day, and the night run tests them.
-- If Codex is installed, they type `/hooks` in Codex once and trust the LangSmith hook. You cannot do that for them.
-- To start from past work: `gyoza import claude --days 14 --send` (or `codex`), then `gyoza run`.
+- Setup is done. Lessons are written the same day, and the night run tests them.
+- With LangSmith, if Codex is installed, they type `/hooks` in Codex once and trust the LangSmith hook. You cannot do that for them.
+- With LangSmith, to start from past work: `gyoza import claude --days 14 --send` (or `codex`), then `gyoza run`.
 - To make a persistent agent, ask you, or run `gyoza agent new <name> --goal "..." --every 180`.
 - The Mac app: `cd app/src-tauri && npx @tauri-apps/cli@2 build` in a clone.
 

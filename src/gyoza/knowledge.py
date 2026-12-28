@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -106,32 +107,42 @@ def memory_md(label: str, mem: dict) -> str:
 
 def _setup():
     from knowledge_factory.config import load_org
-    from knowledge_factory.hub import Store
+    from knowledge_factory.hub import Store, make_client
     from knowledge_factory.traces import pseudonym
-    from langsmith import Client
 
     who = os.environ.get("KF_PERSON", "")
     if not who:
         raise SystemExit("Learning is off. Turn it on in Settings.")
     org = load_org()
     # one client for every level, so they share connections; these commands only use the hub, never tracing
-    return org, Store(org.hub_prefix, Client(auto_batch_tracing=False)), who, pseudonym(who)
+    return org, Store(org.hub_prefix, make_client(auto_batch_tracing=False)), who, pseudonym(who)
 
 
-def turn_on(email: str, key: str, endpoint: str = "") -> list[str]:
-    """Turns learning on, as `gyoza setup --nightly` does. Returns each step that did not work, with its command."""
+def turn_on(email: str = "", key: str = "", endpoint: str = "") -> list[str]:
+    """Turns learning on, as `gyoza setup --nightly` does. With no key, everything stays on this computer.
+    Returns each step that did not work, with its command."""
+    import getpass
+
     from knowledge_factory.setup import setup
     from langsmith import Client
 
+    from . import chat
     from .cli import daytime, setup_link
 
     email, key, endpoint = email.strip(), key.strip(), endpoint.strip() or "https://api.smith.langchain.com"
-    if "@" not in email or not key:
-        raise SystemExit("Give your email and a LangSmith key.")
-    try:
-        next(iter(Client(api_url=endpoint, api_key=key, auto_batch_tracing=False).list_projects(limit=1)), None)
-    except Exception as e:  # noqa: BLE001 - a wrong key, a wrong address or no network
-        raise SystemExit("LangSmith did not accept that key. Check the key, the address and your connection.") from e
+    if key:
+        if "@" not in email:
+            raise SystemExit("Give your email with the LangSmith key.")
+        try:
+            next(iter(Client(api_url=endpoint, api_key=key, auto_batch_tracing=False).list_projects(limit=1)), None)
+        except Exception as e:  # noqa: BLE001 - a wrong key, a wrong address or no network
+            raise SystemExit("LangSmith did not accept that key. Check the key, the address and your connection.") from e
+    elif os.environ.get("LANGSMITH_API_KEY"):
+        raise SystemExit("Learning already uses your LangSmith account.")
+    email = email or getpass.getuser()
+    os.environ["PATH"] = chat._env()["PATH"]  # an app opened from the Dock starts without the person's own folders
+    if not any(shutil.which(tool) for tool in ("claude", "codex")):
+        raise SystemExit("Connect Claude Code or Codex first. Gyoza learns with your own plan.")
     setup_link()
     log = setup(email, key, endpoint, run_nightly=True)
     daytime(dry=False)
@@ -530,7 +541,6 @@ def people() -> list[dict]:
 def _set_row(table: str, key: str, values: list[str]) -> None:
     """Sets one line of a table in the company file, keeping a copy and the rest of the file."""
     import re
-    import shutil
     import time
 
     from knowledge_factory.config import HOME
@@ -607,11 +617,11 @@ def wrong(problem: str, where: str = "") -> str:
     """The person says an answer was wrong: recorded for the curator, which turns it into a lesson."""
     from knowledge_factory.config import settings
     from knowledge_factory.flags import record_flag
-    from langsmith import Client
+    from knowledge_factory.hub import make_client
 
     who = os.environ.get("KF_PERSON", "")
     try:
-        record_flag(Client(), settings().flags_project, where or "chat", problem.strip(), "", agent="gyoza-app", person=who)
+        record_flag(make_client(), settings().flags_project, where or "chat", problem.strip(), "", agent="gyoza-app", person=who)
     except Exception:  # noqa: BLE001 - if tracing is unavailable the correction is kept in memory instead
         return remember(f"Correction ({where or 'chat'}): {problem}")
     return "Thanks. The curator turns this into a lesson on its next run."
