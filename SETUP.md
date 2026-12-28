@@ -45,7 +45,9 @@ They click the plus next to **Projects** and give a folder on this computer or a
 
 ## 5. Send a message
 
-They type in **New chat**. Setup is done when an answer comes back.
+Adding a folder in the app opens its project page. If you added it from the terminal, have them refresh the browser and click the folder under **Projects**.
+
+On that page, they type "What does this project do?" in the **Start a chat in …** box and press **Enter**. Setup is done when an answer comes back.
 
 ## 6. Learning (only if they want it)
 
