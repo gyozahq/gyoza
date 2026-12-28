@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -219,8 +220,6 @@ def _level(scope, latest, prod, mem):
 
 
 def _refresh_levels(store, scopes, cache):
-    from concurrent.futures import ThreadPoolExecutor
-
     from knowledge_factory.hub import PRODUCTION
 
     def files(scope):
@@ -454,14 +453,14 @@ def waiting() -> list[dict]:
         return []
     org, store, _, me = _setup()
     rows = people.waiting(org, store, me)
-    out = []
-    for w in rows:
+
+    def changes(w: dict) -> list[dict]:
         try:
-            changes = file_changes(store, w["scope"], w.get("files") or [])
+            return file_changes(store, w["scope"], w.get("files") or [])
         except Exception:  # noqa: BLE001 - the list still shows if a file cannot be read
-            changes = []
-        out.append({**w, "changes": changes})
-    return out
+            return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return [{**w, "changes": c} for w, c in zip(rows, pool.map(changes, rows), strict=True)]
 
 
 def approve(scope: str, test: bool) -> str:

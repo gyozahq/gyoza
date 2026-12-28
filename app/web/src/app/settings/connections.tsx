@@ -3,6 +3,7 @@ import { ChevronRightIcon } from "lucide-react"
 import { Fragment, useState } from "react"
 
 import { useLimits, usePlans } from "@/app/data"
+import { useConnectors } from "@/app/knowledge/data"
 import { Mark, ToolLogo } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import googledrive from "@/app/settings/logos/googledrive.svg"
@@ -176,7 +177,7 @@ function CheckAgain({ busy, onClick }: { busy: boolean; onClick: () => void }) {
 export function Connections() {
   const plans = usePlans()
   const limits = useLimits()
-  const connectors = useQuery({ queryKey: ["connectors"], queryFn: gyoza.connectors, staleTime: 300_000 })
+  const connectors = useConnectors()
   const [adding, setAdding] = useState(false)
 
   return (

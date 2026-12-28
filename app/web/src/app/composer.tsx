@@ -7,6 +7,7 @@ import { useLocation } from "react-router"
 import { Attachments, useAttach } from "@/app/attachments"
 import { Autocomplete, rankItems, triggerAt, type PickItem } from "@/app/autocomplete"
 import { useLimits, usePlans } from "@/app/data"
+import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
 import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
@@ -82,7 +83,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const plans = usePlans()
   const limits = useLimits()
   const loads = useQuery({ queryKey: ["loads"], queryFn: gyoza.loads, staleTime: Infinity, enabled: !started })
-  const connectors = useQuery({ queryKey: ["connectors"], queryFn: gyoza.connectors, staleTime: 300_000 })
+  const connectors = useConnectors()
   // In a ticket's copy the model comes from the ticket, and a pick is saved on it.
   const ticket = useQuery({ queryKey: ["tickets", "in", folder], queryFn: async () => (await ticketIn(folder)) ?? null, enabled: isCopy(folder) }).data
   const attach = useAttach((paths) => addFiles(key, paths))
