@@ -10,7 +10,8 @@ import { agentState, projectPath, useAgents, useProjects, useNewThread } from "@
 import { AgentMark } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
 import { PageHeader } from "@/app/page-header"
-import { inOrder, ThreadList } from "@/app/thread-list"
+import { ThreadList } from "@/app/thread-list"
+import { inOrder } from "@/app/thread-list-data"
 import { useTicketList } from "@/app/tickets/ticket"
 import { Tickets } from "@/app/tickets/tickets"
 import { Button } from "@/components/ui/button"
@@ -20,7 +21,7 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/comp
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { gyoza, isCopy } from "@/lib/gyoza"
+import { gyoza, isCopy, paired } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 /** The command that runs in each new copy of this project. */
@@ -84,12 +85,12 @@ function Scheduled() {
   const agents = useAgents()
   const standing = agents.data?.filter((a) => !a.project) ?? []
   return (
-    <Section title="Scheduled" action={<NewAgentDialog />}>
+    <Section title="Scheduled" action={paired ? undefined : <NewAgentDialog />}>
       {agents.isPending && <Skeleton className="h-20" />}
       {agents.isError && <p className="text-sm text-destructive">Gyoza could not read your agents.</p>}
       {agents.data && !standing.length && (
         <Empty className="border">
-          <EmptyHeader><EmptyTitle>Nothing scheduled</EmptyTitle><EmptyDescription>Make one to keep watching or researching something on a timer.</EmptyDescription></EmptyHeader>
+          <EmptyHeader><EmptyTitle>Nothing scheduled</EmptyTitle><EmptyDescription>{paired ? "Make one on your Mac." : "Make one to keep watching or researching something on a timer."}</EmptyDescription></EmptyHeader>
         </Empty>
       )}
       {!!standing.length && (
@@ -114,7 +115,9 @@ const TABS = [["chats", "Chats"], ["todo", "To-do"], ["automations", "Automation
 export function ProjectPage() {
   const path = decodeURIComponent(useParams().path!)
   const projects = useProjects()
-  const project = projects.data?.find((p) => p.path === path)
+  const [older, setOlder] = useState(false)
+  const full = useQuery({ queryKey: ["projects", "older"], queryFn: gyoza.allProjects, enabled: older })
+  const project = ((older ? full.data : undefined) ?? projects.data)?.find((p) => p.path === path)
   const name = project?.name ?? path.split("/").pop()!
   const start = useNewThread()
   const every = useTicketList("")
@@ -143,6 +146,12 @@ export function ProjectPage() {
                     <Empty className="border">
                       <EmptyHeader><EmptyTitle>No chats yet</EmptyTitle><EmptyDescription>Type above to start one.</EmptyDescription></EmptyHeader>
                     </Empty>
+                  )}
+                  {!(older && full.data) && (
+                    <Button variant="ghost" size="sm" className="self-center text-muted-foreground" disabled={older && full.isFetching}
+                      onClick={() => (older ? full.refetch() : setOlder(true))}>
+                      {older && full.isFetching ? "Loading…" : older && full.isError ? "Could not load them. Try again" : "Show older than 60 days"}
+                    </Button>
                   )}
                 </Section>
               </>

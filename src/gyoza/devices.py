@@ -9,6 +9,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -18,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from functools import lru_cache
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -30,14 +32,14 @@ CODE_LASTS = 300
 # The command line tool inside the Tailscale app, for when none is on PATH.
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
-# What only the Mac itself may do: accounts, connectors, providers, and other devices.
-MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
-AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
+# What only the Mac itself may do: accounts, connectors, providers, agent settings, and other devices.
+MAC_ONLY = {"accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "workspace"}
+AGENT_RIGHTS = ("--connectors", "--model", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
 def mac_only(args: list[str]) -> bool:
-    """Whether a command is kept for the Mac. An agent's rights are, also when shortened or set as it is made."""
-    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["team", "wake"], ["team", "history"], ["prs", "merge"],
+    """Whether a command is kept for the Mac. An agent's model and rights are, also when set as it is made."""
+    if args[0] in MAC_ONLY or args[:2] in (["agent", "set"], ["agent", "model"], ["team", "wake"], ["team", "history"], ["prs", "merge"],
                                            ["vault", "set"], ["vault", "remove"]):
         return True
     options = [a.split("=")[0] for a in args if a.startswith("--") and a != "--"]
@@ -109,9 +111,12 @@ def tailnet() -> tuple:
 
 
 def _up() -> bool:
-    with socket.socket() as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", PORT)) == 0
+    """Whether Gyoza's device server answers on its port. Another program on that port does not count."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/pair", timeout=1) as r:
+            return b"Connect this device" in r.read()
+    except (OSError, ValueError):
+        return False
 
 
 def _tls_up(at: str) -> bool:
@@ -197,7 +202,7 @@ def code() -> dict:
 
     if not web.screens():
         raise SystemExit("Other devices have no screens to open yet. Open the installed Gyoza app once, or in the gyoza repo run: "
-                         "npm --prefix app/web ci && npm --prefix app/web run build")
+                         + web.BUILD)
     away = tailnet()
     at = (away[0] if away else "") or address()
     try:
@@ -209,13 +214,54 @@ def code() -> dict:
     if not _read().get("on"):
         turn(True, start=False)
     keep()
+    # A server that was just started takes a moment to listen.
+    for _ in range(10):
+        if _up():
+            break
+        time.sleep(0.3)
+    else:
+        raise SystemExit(f"Another program uses port {PORT}, so other devices cannot reach Gyoza. "
+                         "Close it, or set GYOZA_DEVICES_PORT to a free port.")
     base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else f"http://{at}:{PORT}"
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))
     return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS}
 
 
-def pair(made: str, name: str) -> str:
+def device_name(user_agent: str) -> str:
+    """A short name from a browser's user agent: the device and the browser."""
+    ua = user_agent or ""
+    touch = re.search(r"maxTouchPoints=(\d+)", ua)
+    if "iPhone" in ua:
+        device = "iPhone"
+    elif "iPad" in ua or ("Macintosh" in ua and touch and int(touch.group(1)) > 1):
+        device = "iPad"
+    elif "Android" in ua:
+        device = "Android"
+    elif "Windows" in ua:
+        device = "Windows"
+    elif "Linux" in ua:
+        device = "Linux"
+    elif re.search(r"Macintosh|Mac OS X|Mac", ua):
+        device = "Mac"
+    else:
+        device = "Device"
+    if re.search(r"Edg/|EdgA/|EdgiOS/", ua):
+        browser = "Edge"
+    elif "OPR/" in ua:
+        browser = "Opera"
+    elif re.search(r"CriOS|Chrome/|Chromium", ua):
+        browser = "Chrome"
+    elif re.search(r"FxiOS|Firefox/", ua):
+        browser = "Firefox"
+    elif "Safari/" in ua and "Version/" in ua:
+        browser = "Safari"
+    else:
+        browser = ""
+    return f"{device} · {browser}" if browser else device
+
+
+def pair(made: str, user_agent: str) -> str:
     """Trades a code for a key. Returns nothing for a wrong, used or old code."""
     key = secrets.token_urlsafe(32)
 
@@ -224,7 +270,7 @@ def pair(made: str, name: str) -> str:
         if not s.get("on") or want.get("until", 0) < time.time() or not secrets.compare_digest(want.get("hash", ""), _hash(made)):
             return ""
         s["code"] = None
-        s.setdefault("devices", []).append({"id": secrets.token_hex(4), "name": " ".join(name.split())[:40] or "Device",
+        s.setdefault("devices", []).append({"id": secrets.token_hex(4), "name": device_name(user_agent)[:40],
                                             "hash": _hash(key), "added": time.time(), "seen": time.time()})
         return key
     return _change(use)
@@ -242,6 +288,22 @@ def known(key: str) -> bool:
 
 def remove(device: str) -> dict:
     _change(lambda s: s.update(devices=[d for d in s.get("devices", []) if d["id"] != device]))
+    return view()
+
+
+def rename(device: str, name: str) -> dict:
+    """Gives one paired device another name."""
+    clean = " ".join(name.split())[:40]
+    if not clean:
+        raise SystemExit("A device needs a name.")
+
+    def use(s: dict) -> None:
+        hit = next((d for d in s.get("devices", []) if d["id"] == device), None)
+        if not hit:
+            raise SystemExit("No such device.")
+        hit["name"] = clean
+
+    _change(use)
     return view()
 
 

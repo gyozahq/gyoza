@@ -8,7 +8,7 @@ import { projectPath, recent, useAgents, useProjects, useThread } from "@/app/da
 import { Divisions, Edge, Mount } from "@/app/dock"
 import { PaneContent } from "@/app/pane-content"
 import { PaneFocus } from "@/app/pane-focus"
-import { chatId, paneName, paneProject } from "@/app/pane-label"
+import { chatId, paneName, paneProject } from "@/app/pane-name"
 import { PanePicker } from "@/app/pane-picker"
 import { Pages } from "@/app/pages"
 import { saveScreen, screenOf, screenPath } from "@/app/screen-store"
@@ -22,6 +22,16 @@ import { add, arranged, change, loadLayout, move, next, open, panes, remove, sav
 import { cn } from "@/lib/utils"
 
 const page = (path: string) => ({ id: crypto.randomUUID(), kind: "page" as const, path })
+
+/** Moves the keyboard to a pane once its controls are in the page. */
+function focusPane(id: string) {
+  requestAnimationFrame(() => {
+    const el = document.getElementById("pane-" + id)
+    const input = el?.querySelector<HTMLElement>("textarea, [data-run-command], input:not([type=hidden]):not([type=file])")
+    const to = input ?? el
+    to?.focus({ preventScroll: true })
+  })
+}
 const atPath = (tree: Tree, path: string) => panes(tree).find((p) => p.kind === "page" && p.path === path)
 const sides: Side[] = ["left", "right", "up", "down"]
 
@@ -78,11 +88,13 @@ export function Workspace() {
   const navigate = useNavigate()
   const projects = useProjects()
   const agents = useAgents()
-  const visited = useRef(new Map<string, Target>())
-  if (target) visited.current.set(target.name, target)
-  const kept = [...visited.current.values()].filter((s) =>
+  const [visited] = useState(() => new Map<string, Target>())
+  if (target) visited.set(target.name, target)
+  const kept = [...visited.values()].filter((s) =>
     s.name === target?.name || panes(screenOf(s.name)?.tree ?? page("/")).some((p) => p.kind === "terminal"))
-  visited.current = new Map(kept.map((s) => [s.name, s]))
+  const nextVisited = new Map(kept.map((s) => [s.name, s]))
+  visited.clear()
+  nextVisited.forEach((s, name) => visited.set(name, s))
 
   // A cut on a page that is not a screen opens the screen of the project it is about.
   const cut = (side: Side) => {
@@ -167,12 +179,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
   const replace = (pane: Pane) => setTree((t) => change(t, pane.id, () => pane))
   const focus = (id: string) => {
     select(id)
-    requestAnimationFrame(() => {
-      const el = document.getElementById("pane-" + id)
-      const input = el?.querySelector<HTMLElement>("textarea, [data-run-command], input:not([type=hidden]):not([type=file])")
-      const to = input ?? el
-      to?.focus({ preventScroll: true })
-    })
+    focusPane(id)
   }
   const empty = (of: Pane, at: string): Pane =>
     ({ id: crypto.randomUUID(), kind: "empty", folder: at, thread: chatId(of) || undefined, from: of.id })
@@ -216,7 +223,8 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
     else localStorage.removeItem("resume-panes")
   }, [visible, tree, project, address])
   // Coming to a screen puts the keyboard in its selected pane.
-  useLayoutEffect(() => { if (visible && arranged(tree)) focus(current.id) }, [visible, target.nav])
+  const focusId = visible && arranged(tree) ? current.id : ""
+  useLayoutEffect(() => { if (focusId) focusPane(focusId) }, [focusId, target.nav])
 
   function close(id: string) {
     const left = remove(tree, id)
@@ -325,7 +333,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
           empty={p.kind === "empty"} cut={(side) => cut(side, p.id)} close={() => close(p.id)}
           toggle={() => { select(p.id); fill(!filled); focus(p.id) }} />
         return (
-          <Mount key={p.id} id={p.id}>
+          <Mount key={p.id} id={p.id} layout={filled ? current : tree}>
             <PaneFocus value={active}>
               <section aria-label={label} id={"pane-" + p.id} data-pane="" data-current={active || undefined} data-path={p.kind === "page" ? p.path : undefined}
                 tabIndex={-1} className="relative flex h-full min-w-0 flex-col overflow-hidden outline-none"

@@ -9,6 +9,8 @@ Your Mac keeps doing the work. Another device only shows it and sends your messa
 2. Press **Show code**. Scan it with your phone's camera, or open the address on the other computer.
 3. Press **Connect this device**.
 
+A device is named from its browser, such as **iPhone · Safari**, **Mac · Chrome** or **Windows · Edge**. Rename it under **Settings**, then **Devices**, whenever you like.
+
 To open Gyoza like an app, connect the device first, then use **Add to Home Screen** in the phone browser's menu.
 
 ## Notifications
@@ -16,6 +18,8 @@ To open Gyoza like an app, connect the device first, then use **Add to Home Scre
 On a paired device, open **Settings**, then **Devices**, and turn on **Notify me on this device**.
 
 A notification says when a thread waits for an answer or permission or fails, an agent waits or fails, or a ticket needs your check. Tapping it opens that thread, agent or ticket. Notification text goes through your browser's push service.
+
+A permission request has **Allow once** and **Deny** buttons on the notification, so you can answer without opening Gyoza. iPhone and iPad Home Screen apps show no buttons, so tapping the notification opens that request's card in **Needs you**, with **Allow once**, **Allow for this thread** and **Deny**. If a button can't reach your Mac, the card opens instead. Both send the same answer as **Needs you** on the Mac, and the device server checks the device's key the same way.
 
 Browsers only allow notifications over HTTPS. Over Wi-Fi the address is plain HTTP, so the switch says **This device needs HTTPS** and stays off.
 
@@ -31,7 +35,8 @@ An answer goes on if the phone locks or loses the network, and is in the chat wh
 - What is sent over Wi-Fi is not encrypted, so use a network you trust.
 - A code works once, for five minutes. Remove a device in the same place and it stops working at once.
 - The screens are the ones built in your clone, or else the installed app's. If they are missing, **Show code** says so.
-- Accounts, connectors and devices can only be changed on the Mac. Notifications are turned on from the paired device itself.
+- The device server uses port 8791. If another program holds it, **Show code** says so instead of showing a code that leads nowhere. Close that program, or set `GYOZA_DEVICES_PORT` to a free port.
+- Accounts, connectors, devices and agent settings can only be changed on the Mac. An agent's settings are read-only on a paired device; Pause, Resume and **Run now** still work, and **New agent** is hidden there. Notifications are turned on from the paired device itself.
 - A device that is not paired yet can send only a short request. Saving a file works only in a project's own folder, never in your home folder or in `~/.gyoza` outside its copies.
 
 ## Away from home

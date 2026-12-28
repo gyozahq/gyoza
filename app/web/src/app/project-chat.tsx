@@ -8,9 +8,10 @@ import { Composer, type Message as Sent } from "@/app/composer"
 import { useAgents, usePickTool, useThread } from "@/app/data"
 import { Mark } from "@/app/marks"
 import { Work } from "@/app/project-work"
+import { ThreadTotal } from "@/app/thread-parts"
 import { Request } from "@/app/thread-page"
 import { merge, send, update, useThreadState, type SentTurn } from "@/app/thread-store"
-import { replyLinks } from "@/app/web-link"
+import { replyLinks } from "@/app/reply-links"
 import { Button } from "@/components/ui/button"
 import { Marker, MarkerContent } from "@/components/ui/marker"
 import {
@@ -67,6 +68,8 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
 
   const running = !!state.run
   const turns = merge(thread.data?.turns ?? [], state)
+  const lastTokens = turns.at(-1)?.tokens
+  const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <MessageScrollerProvider defaultScrollPosition="end" autoScroll>
@@ -96,6 +99,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
                   }}>Go on with your other plan</Button>
                 </div>
               )}
+              {lead?.chat && !!turns.length && <ThreadTotal chat={lead.chat} />}
               <Work folder={folder} />
             </MessageScrollerContent>
           </MessageScrollerViewport>
@@ -103,7 +107,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
         </MessageScroller>
       </MessageScrollerProvider>
       <div className="mx-auto w-full max-w-[51rem] px-6 pb-5">
-        <Composer words placeholder={running ? "Write the next message" : "Ask, or say what you want done"} thread={key} folder={folder} onSend={submit} />
+        <Composer words placeholder={running ? "Write the next message" : "Ask, or say what you want done"} thread={key} folder={folder} context={context} onSend={submit} />
       </div>
     </div>
   )

@@ -32,7 +32,7 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
             {q.options.map(({ label, description }) => {
               const values = (answers[q.id] || "").split(", ").filter(Boolean)
               const picked = values.includes(label)
-              return <Button key={label} variant={picked ? "secondary" : "outline"} aria-pressed={picked} className="h-auto justify-start whitespace-normal text-left"
+              return <Button key={label} variant={picked ? "secondary" : "outline"} aria-pressed={picked} className="h-auto justify-start whitespace-normal py-1.5 text-left"
                 onClick={() => set({ ...answers, [q.id]: !q.multi ? label : (picked ? values.filter(v => v !== label) : [...values, label]).join(", ") })}>
                 {label} <span className="text-muted-foreground">{description}</span>
               </Button>
@@ -45,6 +45,20 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
       {error && <p className="text-destructive">{error}</p>}
     </fieldset>
   )
+}
+
+/** One saved permission request by its token, answered as Needs you answers it. A notification opens it here. */
+export function PromptCard({ token }: { token: string }) {
+  const pending = useQuery({ queryKey: ["prompts"], queryFn: gyoza.pendingPrompts, retry: false, refetchInterval: 4_000 })
+  const [answered, setAnswered] = useState(false)
+  const prompt = pending.data?.find(p => p.token === token)
+  if (!pending.data && !pending.error) return null
+  if (answered || !prompt) return <p className="text-sm text-muted-foreground">{answered ? "Answered." : "This request has ended."}</p>
+  return <Request prompt={prompt} reply={async message => {
+    await gyoza.answer(prompt.folder, { ...message, token, id: prompt.id })
+    setAnswered(true)
+    await pending.refetch()
+  }} />
 }
 
 export function TicketPrompts({ folder, thread }: { folder: string; thread?: string }) {

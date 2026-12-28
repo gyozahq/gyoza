@@ -16,6 +16,7 @@ import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { ThreadFind } from "@/app/thread-find"
+import { ThreadTotal } from "@/app/thread-parts"
 import { markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
@@ -264,19 +265,23 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     return () => window.removeEventListener("keydown", onKey)
   })
 
+  const hitTurn = hit?.turn ?? -1
+  const hitStep = hit?.step ?? -1
+  const hitWhere = hit?.where ?? ""
+  const hitsBefore = hit ? hits.slice(0, at).filter((h) => h.turn === hit.turn).length : 0
   useEffect(() => {
     const root = board.current
     if (!active) return
     clearHits()
     if (!root) return
-    if (!find || !query.trim() || !hit) return
-    const turnEl = root.querySelector(`[data-turn="${hit.turn}"]`) as HTMLElement | null
+    if (!find || !query.trim() || hitTurn < 0) return
+    const turnEl = root.querySelector(`[data-turn="${hitTurn}"]`) as HTMLElement | null
     turnEl?.scrollIntoView({ block: "center" })
     // Waits a moment, so a folded step that holds the match has opened.
-    const paint = () => markHits(root, query, turnEl, hits.slice(0, at).filter((h) => h.turn === hit.turn).length)?.scrollIntoView({ block: "center" })
+    const paint = () => markHits(root, query, turnEl, hitsBefore)?.scrollIntoView({ block: "center" })
     const t = window.setTimeout(paint, 40)
     return () => { window.clearTimeout(t); clearHits() }
-  }, [active, find, query, at, hit?.turn, hit?.step, hit?.where, turns.length])
+  }, [active, find, query, hitTurn, hitStep, hitWhere, hitsBefore, turns.length])
 
   const save = async () => {
     if (!saved) return
@@ -301,7 +306,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     if (busy || pointed) return
     const t = window.setTimeout(() => board.current?.querySelector(`[data-turn="${turns.length - 1}"]`)?.scrollIntoView({ block: "start" }), 60)
     return () => window.clearTimeout(t)
-  }, [turns.length, busy])
+  }, [turns.length, busy, pointed])
   const { limit, plan } = state
   const other = limit && plans.data?.find((p) => p.signed_in && p.tool !== limit.tool && !limits.data?.[p.tool])
 
@@ -328,8 +333,10 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     : <Button variant="ghost" size="sm" className="text-muted-foreground" nativeButton={false} render={<Link to={folder && projectName(folder) !== "No project" ? projectPath(folder) : "/threads"} />}>{projectName(folder)}</Button>
   const started = start && "text" in start ? start.text : ""
   const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
+  const lastTokens = turns.at(-1)?.tokens
+  const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
   const composer = (
-    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} onSend={submit}
+    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} context={context} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
   )
   if (stage && turns[stage.turn] && !find && !state.prompts.length)
@@ -351,7 +358,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         <MessageScroller className="flex-1">
           <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
             <div ref={board}>
-            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10 max-md:pt-10">
               {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
               {turns.map((t, n) => (
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
@@ -375,6 +382,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
                   submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })
                 }}>Run this plan</Button>
               )}
+              {saved && !!turns.length && <ThreadTotal chat={saved} />}
             </MessageScrollerContent>
             </div>
           </MessageScrollerViewport>

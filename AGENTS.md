@@ -5,7 +5,6 @@ Gyoza is a control plane for the coding agents people already pay for: a desktop
 - `src/gyoza/`: the engine. `cli.py` routes commands (`gyoza view ...`, `gyoza chat ...`, `gyoza git ...`, `gyoza tickets ...`).
   The app talks to the engine through these commands, except tickets and chats. `web.py` lists the ones the app may call.
 - `app/web/`: the app's screens (React, `src/app/` holds one file per page or panel, `src/lib/gyoza.ts` calls the engine). Build with `npm --prefix app/web ci && npm --prefix app/web run build`; the app and `gyoza web` serve `app/web/dist`.
-- `app/ui/`: the old screens, kept only as a fallback. Don't add to them.
 - `app/src-tauri/`: the Rust side. It runs the engine and streams output. The engine is moving here, one module at a time.
   `tickets.rs` and `tickets.py` share one file: change its fields or lock in both.
   `usage.rs` counts tokens and cost from the chat files; its list prices are at the top. Its twin is `usage.py`: change both together.

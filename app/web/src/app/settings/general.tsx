@@ -10,11 +10,15 @@ import { ShortcutsSettings } from "@/app/settings/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { gyoza } from "@/lib/gyoza"
+import { desktop, gyoza, type Editor } from "@/lib/gyoza"
 import { setTextSize, TEXT_SIZES, textSize, watchTextSize } from "@/lib/text-size"
 import { setTheme, type Theme } from "@/lib/theme"
 
 const THEMES = [{ value: "system", label: "Same as this Mac" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]
+const EDITORS = [
+  { value: "default", label: "System default" }, { value: "vscode", label: "VS Code" }, { value: "cursor", label: "Cursor" },
+  { value: "zed", label: "Zed" }, { value: "xcode", label: "Xcode" },
+]
 
 /** Follows the choice here and the sidebar's light and dark button. */
 function watchTheme(changed: () => void) {
@@ -34,6 +38,11 @@ export function General() {
   const prefs = usePrefs()
   const [awakeNote, setAwakeNote] = useState("")
   const queries = useQueryClient()
+  const editor = useQuery({ queryKey: ["editor"], queryFn: () => gyoza.editor(), enabled: desktop })
+  const setEditor = useMutation({
+    mutationFn: (value: string) => gyoza.setEditor(value as Editor),
+    onSuccess: (now) => queries.setQueryData(["editor"], now),
+  })
   const credit = useQuery({ queryKey: ["credit"], queryFn: () => gyoza.credit() })
   const setCredit = useMutation({
     mutationFn: (on: boolean) => gyoza.credit(on ? "on" : "off"),
@@ -75,8 +84,14 @@ export function General() {
               if (on) void gyoza.keepAwake(true).then((ok) => { if (!ok) setAwakeNote("This window cannot keep the Mac awake. The setting is saved for the Mac app.") })
             }} />
           </Row>
+          {desktop && (
+            <Row title="Editor" about="Opens a thread's folder from Changes and Search.">
+              <Pick label="Editor" value={editor.data?.editor ?? "default"} options={EDITORS} disabled={!editor.data || setEditor.isPending} onChange={(v) => setEditor.mutate(v)} />
+            </Row>
+          )}
         </Rows>
         {awakeNote && <p className="text-sm text-muted-foreground">{awakeNote}</p>}
+        {setEditor.isError && <p className="text-sm text-destructive">Could not save the editor setting.</p>}
       </Section>
       <LearningSettings />
       <ShortcutsSettings />

@@ -18,6 +18,7 @@ export type PaletteCommand = {
 export type PaletteThread = {
   id: string
   saved: boolean
+  folder?: string
   handoff: { tool: "claude" | "codex" | "grok"; name: string }[]
   pr?: { number: number; title: string; url: string }
   watching?: boolean
@@ -25,33 +26,45 @@ export type PaletteThread = {
 
 export type PaletteContext = {
   mac: boolean
+  desktop?: boolean
   hasPulls?: boolean
   templates?: { id: string; name: string; about: string; path: string }[]
   learning?: boolean
   thread?: PaletteThread
 }
 
-/** Settings tabs, in the order Settings shows them. */
+/** Settings tabs, in the order Settings shows them. The first one opens by default. */
 export const SETTINGS_TABS = [
-  ["general", "General"],
   ["connections", "Plans and connections"],
+  ["general", "General"],
   ["devices", "Devices"],
-  ["workspace", "Workspace"],
-  ["copies", "Copies"],
-  ["vault", "Vault"],
+  ["team", "Team and copies"],
   ["usage", "Usage"],
   ["privacy", "Privacy"],
+  ["vault", "Vault"],
 ] as const
+
+/** Old tab addresses and the tab that now holds them, so saved links still open. */
+const MOVED_TABS: Record<string, string> = { workspace: "team", copies: "team" }
+
+/** The tab a /settings/<section> address opens: its own, the one it moved to, or the first. */
+export function settingsTab(section?: string) {
+  const key = MOVED_TABS[section ?? ""] ?? section
+  return SETTINGS_TABS.find(([k]) => k === key)?.[0] ?? SETTINGS_TABS[0][0]
+}
 
 /** Every command the ⌘K search can run, before filtering by what was typed. */
 export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
-  const actions: PaletteCommand[] = [
-    { id: "newChat", group: "Actions", title: "New chat", about: "Start a chat on any project.", keywords: ["home", "thread", "ask"], shortcut: "newThread" },
-    { id: "newAgent", group: "Actions", title: "New agent", about: "Start an agent on a schedule.", keywords: ["create", "bot", "template"] },
+  const creating: PaletteCommand[] = [
+    { id: "newAgent", group: "Actions", title: "New agent", about: "Start an agent on a schedule.", keywords: ["create", "bot", "template"], macOnly: true },
     ...(ctx.templates ?? []).map((t): PaletteCommand => ({
       id: `newAgent:${t.id}`, group: "Actions", title: `New agent from ${t.name}`, about: t.about,
-      keywords: ["new agent", "template", t.id], template: t.path,
+      keywords: ["new agent", "template", t.id], template: t.path, macOnly: true,
     })),
+  ]
+  const actions: PaletteCommand[] = [
+    { id: "newChat", group: "Actions", title: "New chat", about: "Start a chat on any project.", keywords: ["home", "thread", "ask"], shortcut: "newThread" },
+    ...(ctx.mac ? creating : []),
     { id: "addProject", group: "Actions", title: "Add project", about: "Add a folder or GitHub repo.", keywords: ["folder", "repo", "github", "open"] },
   ]
   if (ctx.mac) {
@@ -67,7 +80,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
   }
   actions.push({ id: "toggleTheme", group: "Actions", title: "Toggle theme", about: "Switch between light and dark.", keywords: ["light", "dark", "appearance"] })
   if (ctx.thread) {
-    const { saved, handoff, pr, watching } = ctx.thread
+    const { saved, handoff, pr, watching, folder } = ctx.thread
     if (pr) {
       actions.push({ id: "openPr", group: "Actions", title: `Open pull request #${pr.number}`, about: pr.title, keywords: ["current thread's pr", "current thread pr", "pull request", "pr", "github"] })
       if (saved) {
@@ -88,10 +101,16 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
         })
       }
     }
+    if (ctx.mac && ctx.desktop && folder) {
+      actions.push({
+        id: "openEditor", group: "Actions", title: "Open in your editor", about: "Open this thread's folder in your editor.",
+        keywords: ["editor", "folder", "vscode", "cursor", "zed", "xcode", "code"], macOnly: true,
+      })
+    }
   }
   const pages: PaletteCommand[] = [
     { id: "needs", group: "Pages", title: "Needs you", about: "Everything waiting for you.", keywords: ["inbox", "waiting", "questions"], to: "/needs" },
-    { id: "threads", group: "Pages", title: "Threads", about: "All your chats.", keywords: ["chats"], to: "/threads" },
+    { id: "threads", group: "Pages", title: "All chats", about: "Every chat, shared and archived ones too.", keywords: ["threads", "chats", "archived", "shared"], to: "/threads" },
     { id: "knowledge", group: "Pages", title: "Knowledge", about: "Goals, domains and skills.", to: "/knowledge" },
     { id: "memory", group: "Pages", title: "Memory", about: "What your agents remember.", to: "/memory" },
     { id: "learning", group: "Pages", title: "Learning", about: "What Gyoza changed and why.", to: "/learning" },
@@ -101,7 +120,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
   // The vault is kept for the Mac, as its Settings tab is.
   const settings: PaletteCommand[] = SETTINGS_TABS.filter(([key]) => ctx.mac || key !== "vault").map(([key, name]) => ({
     id: `settings:${key}`, group: "Settings", title: name, about: "Open this Settings tab.", keywords: ["settings", "tab", key],
-    shortcut: key === "general" ? "settings" : undefined, to: `/settings/${key}`, macOnly: key === "vault" || undefined,
+    shortcut: key === SETTINGS_TABS[0][0] ? "settings" : undefined, to: `/settings/${key}`, macOnly: key === "vault" || undefined,
   }))
   return [...actions, ...pages, ...settings]
 }

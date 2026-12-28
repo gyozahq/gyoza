@@ -5,7 +5,8 @@ import { Link, useParams } from "react-router"
 
 import { SharedChats } from "@/app/access"
 import { filesIn, teamName, useLevels } from "@/app/knowledge/data"
-import { NewTeam, usePlaces } from "@/app/knowledge/levels"
+import { NewTeam } from "@/app/knowledge/levels"
+import { usePlaces } from "@/app/knowledge/levels-data"
 import { Page, Rows, Section } from "@/app/page"
 import { Tickets } from "@/app/tickets/tickets"
 import { Button } from "@/components/ui/button"
@@ -70,7 +71,7 @@ export function TeamPage() {
           {places?.teams.length ? <Rows>{places.teams.map((t) => <Row key={t} Icon={UsersIcon} name={teamName(t)} to={`/team/${t}`} />)}</Rows> : <Line>No teams yet.</Line>}
         </Section>
       )}
-      <Section title="People" action={org && <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/settings/workspace" />}>Manage</Button>}>
+      <Section title="People" action={org && <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/settings/team" />}>Manage</Button>}>
         {!!members.length && <Rows>{members.map((m) => <Row key={m.name} Icon={UserIcon} name={m.name} note={m.you ? "You" : undefined} />)}</Rows>}
         {!org && <AddPerson team={id} people={people} members={workspace?.members ?? []} />}
       </Section>

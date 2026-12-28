@@ -618,8 +618,10 @@ def share(path: str, to: str) -> str:
     parts = Path(path).parts
     if len(parts) < 2 or parts[0] not in ("skills", "domain"):
         raise SystemExit("Only skills and domains can be shared.")
+    if not os.environ.get("KF_PERSON"):
+        raise SystemExit("Turn on learning first.")
     if to not in {x["scope"] for x in places()["places"]}:
-        raise SystemExit(f"You are not in {to}.")
+        raise SystemExit(f"You are not in {to}. Join or create a team in Settings › Team and copies first.")
     org, store, who, me = _setup()
     if not org.approvers(to):
         _set_row("owners", to, [who])

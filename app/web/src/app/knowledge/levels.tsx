@@ -1,8 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BotIcon, Building2Icon, ChevronDownIcon, FolderIcon, PlusIcon, Share2Icon, UserIcon, UsersIcon } from "lucide-react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { Building2Icon, ChevronDownIcon, PlusIcon, Share2Icon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 
 import { whereName, type TreeFile } from "@/app/knowledge/data"
+import { LEVELS, levelOf, usePlaces, type LevelId } from "@/app/knowledge/levels-data"
+import { useLearningToggle } from "@/app/learning-setup-store"
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
@@ -10,20 +12,9 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
-
-export const LEVELS = [
-  { id: "org", name: "Organization", about: "All your people and their agents", empty: "Share a skill or domain here and everyone's agents follow it.", Icon: Building2Icon },
-  { id: "team", name: "Teams", about: "People you work with, and their agents", empty: "Make a team, then share a skill or domain with it.", Icon: UsersIcon },
-  { id: "project", name: "Projects", about: "Anyone working in that folder", empty: "Gyoza adds to a project as people work in it.", Icon: FolderIcon },
-  { id: "person", name: "You", about: "All your agents, in every project", empty: "Chat as usual and Gyoza fills this in.", Icon: UserIcon },
-  { id: "agent", name: "One agent", about: "Only Claude Code, or only Codex", empty: "Things only one of your agents needs to know go here.", Icon: BotIcon },
-] as const
-export type LevelId = (typeof LEVELS)[number]["id"]
-export const levelOf = (scope: string) => scope.split(":")[0] as LevelId
-
-export const usePlaces = () => useQuery({ queryKey: ["places"], queryFn: gyoza.places, staleTime: 60_000 })
 
 /** The levels from widest to narrowest, with how much each holds. An agent reads all that apply to it. */
 export function Levels({ counts, value, onChange }: { counts: (id: LevelId) => number; value: string; onChange: (id: LevelId | "") => void }) {
@@ -70,11 +61,24 @@ export function NewTeam({ open, onOpenChange }: { open: boolean; onOpenChange: (
 export function ShareFile({ file }: { file: TreeFile }) {
   const queries = useQueryClient()
   const places = usePlaces().data?.places ?? []
+  const learning = useLearningToggle()
   const [to, setTo] = useState("")
   const [naming, setNaming] = useState(false)
   const place = places.find((p) => p.scope === to)
   const share = useMutation({ mutationFn: () => gyoza.shareKnowledge(file.path, to), onSuccess: () => queries.invalidateQueries({ queryKey: ["knowledge"] }) })
-  if (levelOf(file.scope) !== "person" || !["Skills", "Domains"].includes(file.kind) || !places.length) return null
+  if (levelOf(file.scope) !== "person" || !["Skills", "Domains"].includes(file.kind)) return null
+  if (learning.state.data?.on === false) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">Turn on learning first</span>
+        <Button size="sm" variant="outline" disabled={learning.turn.isPending} onClick={() => learning.turn.mutate(false)}>
+          {learning.turn.isPending && <Spinner />} Turn on learning
+        </Button>
+        {learning.turn.isError && <p className="text-xs text-destructive">{String(learning.turn.error).replace(/^Error: /, "")}</p>}
+      </div>
+    )
+  }
+  if (!places.length) return null
   const close = () => { setTo(""); share.reset() }
   return (
     <>

@@ -16,6 +16,14 @@ from gyoza import accounts, chat, ci, cli, devices, git, lead, local, tickets, w
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    # Ignore the person's git template and hooks, so commits hold only what the test writes.
+    empty = tmp_path / "empty-git"
+    (empty / "info").mkdir(parents=True)
+    (empty / "info" / "exclude").write_text("")
+    config = tmp_path / "gitconfig"
+    config.write_text(f"[core]\n\thooksPath = {empty}\n")
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     repo = tmp_path / "app"
     repo.mkdir()
     run = lambda *a, cwd=repo: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)  # noqa: E731
@@ -69,6 +77,32 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
     assert cli.main(["open", str(w), "a.txt", "2"]) == 0
     with pytest.raises(SystemExit, match="outside the folder"):
         cli.main(["open", str(w), str(repo / "a.txt")])
+    assert web.allowed(["open", str(w)]) and devices.mac_only(["open", str(w)]) and not web.allowed(["open"])
+
+    # The editor chosen in Settings opens folders and files; a missing folder and a bad line are refused.
+    monkeypatch.delenv("GYOZA_EDITOR", raising=False)
+    monkeypatch.setattr(cli, "EDITOR_FILE", tmp_path / "editor")
+    capsys.readouterr()
+    assert cli.main(["view", "editor"]) == 0 and json.loads(capsys.readouterr().out) == {"editor": "default"}
+    assert cli.main(["editor", "zed"]) == 0 and json.loads(capsys.readouterr().out) == {"editor": "zed"}
+    with pytest.raises(SystemExit, match="Editor is one of"):
+        cli.main(["editor", "nano"])
+    assert cli.main(["view", "editor"]) == 0 and json.loads(capsys.readouterr().out) == {"editor": "zed"}
+    assert web.allowed(["editor", "zed"]) and devices.mac_only(["editor", "zed"])
+    assert web.allowed(["view", "editor"]) and not devices.mac_only(["view", "editor"])
+    bin_dir, opened = tmp_path / "bin", tmp_path / "opened"
+    bin_dir.mkdir()
+    fake = bin_dir / "zed"
+    fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{opened}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    target = w.resolve()
+    assert cli.main(["open", str(w)]) == 0 and opened.read_text().splitlines() == [str(target)]
+    assert cli.main(["open", str(w), "a.txt", "2"]) == 0 and opened.read_text().splitlines() == [f"{target / 'a.txt'}:2"]
+    with pytest.raises(SystemExit, match="no such folder"):
+        cli.main(["open", str(tmp_path / "missing")])
+    with pytest.raises(SystemExit, match="positive integer"):
+        cli.main(["open", str(w), "a.txt", "0"])
 
     # Committed work shows since the branch the copy was made from, beside files that are not committed.
     git.commit(str(w), "Change a")
@@ -257,6 +291,22 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         m.setattr(Path, "home", lambda: repo)
         with pytest.raises(SystemExit, match="own working tree"):
             git.write_file(str(repo), "a.txt", "bad\n")
+    own = tmp_path / ".gyoza" / "settings"
+    own.mkdir(parents=True)
+    subprocess.run(["git", "init", "-qb", "main"], cwd=own, check=True)
+    (own / "cfg").write_text("one\n")
+    copy_dir = tmp_path / ".gyoza" / "worktrees" / "app" / "one"
+    copy_dir.mkdir(parents=True)
+    subprocess.run(["git", "init", "-qb", "main"], cwd=copy_dir, check=True)
+    (copy_dir / "cfg").write_text("one\n")
+    with monkeypatch.context() as m:  # Gyoza's own folder and its copies are the one exception
+        m.setattr(Path, "home", lambda: tmp_path)
+        m.setattr(git, "ROOT", tmp_path / ".gyoza" / "worktrees")
+        for call in (lambda: git.write_file(str(own), "cfg", "bad\n"), lambda: git.file_text(str(own), "cfg")):
+            with pytest.raises(SystemExit, match="own working tree"):
+                call()
+        assert git.write_file(str(copy_dir), "cfg", "two\n") == {"ok": True}
+    assert (own / "cfg").read_text() == "one\n" and (copy_dir / "cfg").read_text() == "two\n"
     (repo / "escape").unlink()
     (repo / "linkdir").unlink()
 
@@ -389,12 +439,18 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     # title and body are written from the ask and the diff by a stand-in model, with its checks state.
     calls: dict = {}
     def opening(args, **kw):
+        if args[:3] == ["gh", "gist", "create"]:
+            calls["gist"] = args
+            return subprocess.CompletedProcess(args, 0, "https://gist.github.com/me/abc123\n", "")
         if args[:3] == ["gh", "pr", "view"]:
             if "-q" in args:
-                return subprocess.CompletedProcess(args, 0, "https://example.org/7\n", "")
+                return subprocess.CompletedProcess(args, 0, "Filled body\n" if "body" in args else "https://example.org/7\n", "")
             return reviewer(args, **kw)
         if args[:3] == ["gh", "pr", "create"]:
             calls["create"] = args
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[:3] == ["gh", "pr", "edit"]:
+            calls["edit"] = args
             return subprocess.CompletedProcess(args, 0, "", "")
         if args[0] == "claude" and "--model" in args:
             calls["prompts"] = calls.get("prompts", []) + [args[2]]
@@ -408,19 +464,35 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     with monkeypatch.context() as m:
         m.setattr(subprocess, "run", opening)
         m.setattr(git.shutil, "which", lambda name: name)
-        made = git.pull_request(folder, "Add two numbers", draft=True)
+        m.setattr(tickets, "FILE", tmp_path / "pr-tickets.json")
+        shot = tmp_path / "screen.png"
+        shot.write_bytes(b"\x89PNG\r\n\x1a\nscreen")
+        showing = tickets.add(str(repo), "Show the page")
+        tickets.update(showing["id"], branch="review")
+        assert tickets.add_pictures(showing["id"], [str(shot), str(shot)]) == [str(shot)]
+        made = git.pull_request(folder, "Add two numbers", draft=True, screens=True)
         create = calls["create"]
         assert "--draft" in create and create[create.index("--title") + 1] == "Add numbers correctly"
-        assert "Ran the tests." in create[create.index("--body") + 1]
+        body = create[create.index("--body") + 1]
+        assert "Ran the tests." in body and "## Screenshots" in body
+        assert "![Screenshot 1](https://gist.githubusercontent.com/me/abc123/raw/screenshot-1.png)" in body
+        assert calls["gist"][:3] == ["gh", "gist", "create"] and calls["gist"][-1].endswith("screenshot-1.png")
         assert "Add two numbers" in calls["prompts"][1] and "+staged by hand" in calls["prompts"][1]
         assert git._git(folder, "log", "-1", "--format=%s") == "Fix the sum"
         assert made["url"] == "https://example.org/7" and made["checks"][0]["state"] == "FAILURE"
-        assert run("status", "--porcelain").stdout == b""
-        # With no model available, the GitHub CLI fills the pull request itself.
+        assert run("status", "--porcelain").stdout == b"" and not git._git(folder, "ls-files", "screen.png")
+        # Screenshots stay off unless asked for. With no model, the GitHub CLI fills the pull request itself.
         m.setattr(chat, "available_tool", lambda *a: "")
         calls.clear()
         git.pull_request(folder)
-        assert "--fill" in calls["create"] and "--draft" not in calls["create"]
+        assert "--fill" in calls["create"] and "--draft" not in calls["create"] and "gist" not in calls and "edit" not in calls
+        # Asked for screenshots, the filled body gets them too, and the command line flag does the same.
+        calls.clear()
+        assert cli.main(["git", "pr", str(folder), "--screens"]) == 0
+        assert "--fill" in calls["create"] and "gist" in calls
+        edited = calls["edit"]
+        assert edited[:3] == ["gh", "pr", "edit"] and "Filled body" in edited[-1]
+        assert "https://gist.githubusercontent.com/me/abc123/raw/screenshot-1.png" in edited[-1]
 
     # The pull requests board groups PRs from gh pr list, caches the list for a minute, and merges on the shown head.
     from gyoza import pulls
@@ -599,13 +671,19 @@ def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, 
     git._git(repo, "config", "user.name", "t")
     git._git(repo, "config", "user.email", "t@t")
     gap = "Open Settings. " + "Check the title. " * 36 + "Try the narrow layout."
-    agent("codex", stopped[0], message("Finished. 31 passed, 0 failed.\nChecks not run: " + gap), {"type": "turn.completed"},
-          work="echo ready > title.txt")
+    agent("codex", stopped[0], message("Finished. 31 passed, 0 failed. See shot.png.\nChecks not run: " + gap), {"type": "turn.completed"},
+          work=r"echo ready > title.txt; printf '\211PNG\r\n\032\nshot' > shot.png")
     events, t, asked = run("codex", "Sample provided")
     assert "Use the sample title." in asked and "Checks not run:" in asked
     assert events[-1]["ok"] and not t["runs"][-1]["failed"] and t["status"] == "review"
     assert git._git(copy, "show", "HEAD:title.txt") == "ready" and not git._git(copy, "status", "--porcelain")
     assert t["note"] == ("Checks not run: " + gap)[:600] and gap in lead._made(t)
+    shot = copy / "shot.png"
+    assert tickets.pictures(t) == [str(shot)] and t["pictures"] == [str(shot)]  # the image the run saved
+    proof = tmp_path / "proof.png"
+    proof.write_bytes(b"\x89PNG\r\n\x1a\nproof")
+    tickets.picture_taken(str(copy), str(proof))
+    assert tickets.pictures(tickets.all_tickets()[0]) == [str(shot), str(proof)]
 
     agent("codex", stopped[0], message(need), message("Finished."), {"type": "turn.completed"},
           work="echo finished > title.txt")

@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
-import { gyoza, isCopy, type Browser, type Event, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { gyoza, isCopy, type Browser, type Event, type Project, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
 import { place } from "@/lib/steps"
 
 export type Access = "ask" | "plan" | "edit" | "full"
@@ -212,6 +212,7 @@ async function turn(e: Entry, message: Message) {
           if (complete || (event.t === "tool" && !event.parent_tool_use_id)) partial = ""
           if (e.state.lead && event.t === "output") void e.queries?.invalidateQueries({ queryKey: ["tickets"] })
         }
+        else if (event.t === "usage") change((t) => ({ ...t, tokens: event.tokens }))
         else if (event.t === "setup") note(event.text)
         else if (event.t === "knowledge") {
           if (event.text.startsWith("Updated")) note("Started with what Gyoza knows")
@@ -223,7 +224,16 @@ async function turn(e: Entry, message: Message) {
           entries.set(event.id, e) // the thread is now findable from the lists
           set(e, { session: event.id })
           keepBrowser(event.id)
-        } else if (event.t === "done") done = event
+        } else if (event.t === "done") {
+          done = event
+          const chat = event.chat
+          if (chat) {
+            const state = event.limit ? "waiting" : event.ok ? "done" : "failed"
+            e.queries?.setQueryData<Project[]>(["projects"], (all) => all?.map((p) => ({
+              ...p, chats: p.chats.map((c) => (c.id === chat ? { ...c, state } : c)),
+            })))
+          }
+        }
       })
     }
   } catch (x) {
@@ -231,6 +241,9 @@ async function turn(e: Entry, message: Message) {
   }
 
   const ms = Date.now() - from
+  const ok = !!done && done.ok !== false
+  change((t) => ({ ...t, ms, tokens: done?.tokens ?? t.tokens, usd: done?.value_usd ?? t.usd }))
+  set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   const mark = e.state.marks.at(-1)
   if (mark?.at === from) {
     if (done?.chat) {
@@ -242,13 +255,10 @@ async function turn(e: Entry, message: Message) {
       }
     }
     const after = await gyoza.checkpoint(folder).catch(() => undefined)
-    if (after?.id) set(e, { marks: [...e.state.marks.slice(0, -1), { ...mark, after: after.id }] })
+    if (after?.id) set(e, { marks: e.state.marks.map((m) => (m.id === mark.id ? { ...m, after: after.id } : m)) })
   }
-  const ok = !!done && done.ok !== false
-  change((t) => ({ ...t, ms }))
   if (ticket) await gyoza.endTicket(ticket.id, { ok, tool, access, chat: done?.chat ?? "", limit: done?.limit ?? "" }).catch(problem)
-  set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
-  for (const name of ["projects", "limits", "thread", "tickets", "agents"]) void e.queries?.invalidateQueries({ queryKey: [name] })
+  for (const name of ["projects", "limits", "thread", "tickets", "agents", "used"]) void e.queries?.invalidateQueries({ queryKey: [name] })
   return limited
 }
 

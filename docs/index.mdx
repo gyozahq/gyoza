@@ -2,29 +2,40 @@
 title: Overview
 ---
 
-Gyoza is a Mac app and a `gyoza` command on top of Claude Code, Codex and Grok Build, on your own plans.
+Gyoza is a control plane for the coding agents you already pay for: Claude Code, Codex and Grok Build. Use it from your Mac, your phone or an always-on computer of your own. It keeps your threads and tickets by project, turns your corrections into memory, shares knowledge and chats with your team through a private git repo, and runs persistent agents and automations. Personal agents such as Grok Bot and Muse share history with your coding agents.
 
-- [Threads and projects](/threads-and-projects): your chats in one place.
-- [Tickets](/tickets): work that runs in its own copy of a repo.
-- [Persistent agents](/persistent-agents): one goal, worked on a schedule.
-- [Knowledge factory](/knowledge-factory): lessons from your chats.
+Gyoza runs on your machines and uses your plans. It resells nothing and sends no telemetry.
+
+## What's in it
+
+- [Threads and projects](/threads-and-projects): your chats in one place, with changes and CI.
+- [Tickets](/tickets) and [the lead](/persistent-agents#project-lead): work runs in its own copy of a repo, and the project's lead reviews and merges it.
+- [Needs you](/app#screens): every question, permission prompt and failed run in one list.
+- [Pull requests](/app#pull-requests): open and recently merged pull requests from your projects, with review and merge.
+- [Automations](/persistent-agents#automations): agents that run on a schedule, when CI fails or from a webhook.
+- [Devices and push](/devices): use Gyoza from your phone or another computer, with notifications.
+- [Always-on host](/host): keep Gyoza and its agents running on a Linux server or Mac mini.
+- [Vault](/vault): secrets your agents get, kept in the Keychain and replaced before text is saved or sent.
+- [Teams](/teams-and-sharing): share knowledge and chats through a private git repo.
+- [Learning](/self-improvement): memory that learns from your corrections, tested and approved before it goes live.
+- [Your tools](/your-tools): what Gyoza adds to Claude Code, Codex and Grok Build, and what it leaves alone.
 
 ## Set up
 
-For the Mac app, download the `.dmg` for your Mac from the [latest release](https://github.com/gyozahq/gyoza/releases/latest): `Gyoza-mac-arm.dmg` for Apple silicon, `Gyoza-mac-intel.dmg` for Intel, [open it](/app#install-and-first-open) and [connect a plan](/app#connect-a-plan).
-
-Or paste into Claude Code or Codex:
+Paste this into Claude Code or Codex:
 
 ```text
 Set up Gyoza for me. Clone https://github.com/gyozahq/gyoza and follow SETUP.md in it.
 ```
+
+For the Mac app, download the `.dmg` for your Mac from the latest release (`Gyoza-mac-arm.dmg` for Apple silicon, `Gyoza-mac-intel.dmg` for Intel), [open it](/app#install-and-first-open) and [connect a plan](/app#connect-a-plan). The app is not notarized by Apple yet, so macOS blocks the first open.
 
 ## Learning
 
 Press **Turn on learning** on the Learning page, or run `gyoza setup --local --nightly`. What it learns stays on this Mac, or in your LangSmith account if you give a key. Setup:
 
 1. Writes `~/.knowledge-factory/kf.toml`.
-2. Connects Claude Code, Codex and OpenCode: knowledge tools, and tracing if you use LangSmith.
+2. Connects Claude Code and Codex: knowledge tools, and tracing if you use LangSmith.
 3. Schedules a nightly run, learning every 15 minutes and a check for due agents every minute.
 
 With LangSmith in Codex: type `/hooks` once and trust its hook. Agent messages and Grok Bot need [their own setup](/teams-and-sharing).

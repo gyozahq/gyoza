@@ -16,5 +16,3 @@ export function WebLink({ href, children }: { href?: string; children?: ReactNod
     </>
   )
 }
-
-export const replyLinks = { a: WebLink }

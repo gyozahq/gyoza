@@ -3,9 +3,11 @@ import { useEffect, useState } from "react"
 import { renderSVG } from "uqr"
 
 import { Rows, Section } from "@/app/page"
-import { Failed, Loading, past, Row } from "@/app/settings/parts"
+import { past } from "@/app/settings/past"
+import { Failed, Loading, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { gyoza, type PushInfo, type PushSubscriptionBody } from "@/lib/gyoza"
@@ -150,6 +152,21 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   )
 }
 
+/** A device's name, saved when Enter is pressed or the box is left. */
+function DeviceName({ device, onSave }: { device: { name: string }; onSave: (name: string) => void }) {
+  return (
+    <Input
+      key={device.name} aria-label={`Name of ${device.name}`} defaultValue={device.name} className="h-8 w-44"
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onBlur={(e) => {
+        const next = e.target.value.trim()
+        if (next && next !== device.name) onSave(next)
+        else e.target.value = device.name
+      }}
+    />
+  )
+}
+
 /** Phones and other computers that may use this Gyoza. Only the Mac itself can change this list. */
 function MacDevices() {
   const queries = useQueryClient()
@@ -188,7 +205,7 @@ function MacDevices() {
         <Section title="Connected devices">
           <Rows>
             {devices.map((d) => (
-              <Row key={d.id} title={d.name} about={`Last used ${past(d.seen)}`}>
+              <Row key={d.id} title={<DeviceName device={d} onSave={(name) => change.mutate(() => gyoza.renameDevice(d.id, name))} />} about={`Last used ${past(d.seen)}`}>
                 <Button size="sm" variant="ghost" className="text-destructive" disabled={change.isPending} onClick={() => change.mutate(() => gyoza.removeDevice(d.id))}>Remove</Button>
               </Row>
             ))}

@@ -122,6 +122,20 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     path = first["id"].split(":", 1)[1]
     os.utime(path, (first["time"] - 7200,) * 2)  # past the hour a message with no reply stays running
     assert [c["id"] for c in local.live()] == [second["id"]]
+
+    # A reply that ended is done at once, and only work with no reply yet counts as running.
+    (claude / "-site" / "finished.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": site["path"], "message": {"content": "summarise the change"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}]) + "\n")
+    (claude / "-site" / "open-tool.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": site["path"], "message": {"content": "run the tests"}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}]) + "\n")
+    finished, open_tool = f"claude:{claude}/-site/finished.jsonl", f"claude:{claude}/-site/open-tool.jsonl"
+    rows = {c["id"]: c for p in local.projects() for c in p["chats"]}
+    assert rows[finished]["state"] == "done" and rows[open_tool]["state"] == "live"
+    assert set(c["id"] for c in local.live()) == {open_tool, second["id"]}
+    os.remove(claude / "-site" / "finished.jsonl")
+    os.remove(claude / "-site" / "open-tool.jsonl")
     seen = local.chat(first["id"])["time"]
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)
@@ -183,6 +197,41 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert cli.main(["search", "blue folders"]) == 0
     hit, = json.loads(capsys.readouterr().out)
     assert hit["id"] == thread["id"] and hit["snippet"] == "Bring the blue folders"
+
+    # Cache reads stay separate from fresh input, context is the last call, and streaming chunks count once.
+    (claude / "-site/usage.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": site["path"], "message": {"content": "count the tokens"}},
+        {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Working."}],
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}},
+        {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-4-5", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}],
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5}}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+        {"type": "assistant", "message": {"id": "m2", "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Done."}],
+            "usage": {"input_tokens": 8, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 101, "output_tokens": 3}}},
+    ]) + "\n")
+    tok = local.chat(f"claude:{claude}/-site/usage.jsonl")["turns"][0]["tokens"]
+    assert (tok["input"], tok["cache_write"], tok["cache_read"], tok["output"]) == (18, 20, 171, 8)
+    assert tok["context"] == 109 and tok["hit"] == 82 and tok["window"] == 200_000 and tok["model"] == "claude-sonnet-4-5"
+    assert tok["by_model"]["claude-sonnet-4-5"]["cache_read"] == 171
+    (codex / "2026/12/24/usage.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "session_meta", "payload": {"cwd": site["path"], "model": "gpt-5.2-codex"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": "count the tokens"}]}},
+        {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+            "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}}},
+        {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4},
+            "total_token_usage": {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 4}, "model_context_window": 272000}}},
+        {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 120, "cached_input_tokens": 110, "output_tokens": 6},
+            "total_token_usage": {"input_tokens": 220, "cached_input_tokens": 190, "output_tokens": 10}, "model_context_window": 272000}}},
+    ]) + "\n")
+    tok = local.chat(f"codex:{codex}/2026/12/24/usage.jsonl")["turns"][0]["tokens"]
+    assert (tok["input"], tok["cache_write"], tok["cache_read"], tok["output"]) == (30, 0, 190, 10)
+    assert tok["context"] == 120 and tok["hit"] == 86 and tok["window"] == 272_000 and tok["model"] == "gpt-5.2-codex"
+    done = next(e for e in chat._claude({"type": "result", "subtype": "success", "usage": {
+        "input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 70, "output_tokens": 5},
+        "modelUsage": {"claude-sonnet-4-5": {"inputTokens": 10, "cacheCreationInputTokens": 20, "cacheReadInputTokens": 70, "outputTokens": 5}}}, set())
+        if e["t"] == "done")
+    assert done["tokens"]["input"] == 10 and done["tokens"]["cache_read"] == 70 and done["tokens"]["hit"] == 70
+    assert done["tokens"]["in"] == 100 and done["tokens"]["window"] == 200_000
 
     # Knowledge checks only synced projects that still exist outside temporary and thread folders.
     from knowledge_factory import config, hub

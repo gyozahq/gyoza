@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link } from "react-router"
 import { Streamdown } from "streamdown"
 
 import { projectPath, threadPath } from "@/app/data"
-import { Diff, parseDiff, readView, saveView, type FileDiff, type View } from "@/app/diff"
+import { Diff } from "@/app/diff"
+import { parseDiff, readView, saveView, type FileDiff, type View } from "@/app/diff-model"
 import { Page, Rows, Section } from "@/app/page"
 import { Confirm } from "@/app/thread-panel"
 import { WebLink } from "@/app/web-link"
@@ -213,12 +214,9 @@ export function PullsPage() {
   const pulls = useQuery({ queryKey: ["pulls"], queryFn: gyoza.pulls, refetchInterval: 60_000, retry: 1 })
   const [picked, setPicked] = useState("")
   const items = pulls.data ?? []
+  if (picked && pulls.data && !items.some((pr) => keyOf(pr) === picked)) setPicked("")
   const pickedPr = items.find((pr) => keyOf(pr) === picked)
   const detailPr = pickedPr ?? (picked ? undefined : items[0])
-
-  useEffect(() => {
-    if (picked && pulls.data && !items.some((pr) => keyOf(pr) === picked)) setPicked("")
-  }, [picked, pulls.data])
 
   const pick = (pr: PullRequest) => {
     setPicked(keyOf(pr))
