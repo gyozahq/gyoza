@@ -1,0 +1,45 @@
+---
+title: Vault
+---
+
+The vault holds secrets your agents need, such as a test database URL. Each one has a name and a scope. The scope is all projects or one project folder.
+
+Every agent run in a project gets the vault's values as environment variables. That covers threads, ticket runs, a project's lead and persistent agents. A project's own value wins over the one for all projects. A persistent agent with no project gets the ones for all projects.
+
+## Where values are kept
+
+On a Mac each value lives in the macOS Keychain, under the service `gyoza-vault` and the account `<scope>:<NAME>`. Gyoza never writes a value to a file. `~/.gyoza/vault.json` holds only names and scopes.
+
+A Linux host has no Keychain, so there the values go in `~/.gyoza/vault.json` and only you can read that file. Settings and `gyoza vault set` say so.
+
+## Never leaked
+
+Before Gyoza saves or sends text, it replaces each vault value with its name in brackets, like `[TEST_DATABASE_URL]`. That happens in these places:
+
+- Chats: every line an agent sends back, and the chat file the agent saved once the run ends.
+- Persistent agents: each entry in an agent's log.
+- Tickets: notes and everything else in the tickets file.
+- The knowledge factory: what you ask it to remember. Chats it learns from are the saved chat files, which are already cleaned.
+- Chats shared with your team, and push notifications to paired devices.
+
+Before a push, Gyoza also flags any commit that holds a vault value, as it does for keys and your email.
+
+A value needs at least 8 characters, so its name never replaces an ordinary word.
+
+Custom Codex providers look for their key in the vault first, then in your login shell.
+
+## Settings
+
+**Settings › Vault** lists each name with its scope. **Add** takes a name, a scope and a value. Once added, a value is never shown again. **Remove** takes a name out. A paired device does not show the vault.
+
+## Commands
+
+```bash
+gyoza vault list [FOLDER]                      # names and scopes, never values
+gyoza vault set NAME [--project FOLDER] < value  # reads the value from stdin
+gyoza vault remove NAME [--project FOLDER]
+```
+
+Without `--project` a name is for all projects. Only the Mac can set or remove a name. A paired device can list names.
+
+Code: `src/gyoza/vault.py` (`env`, `redact`, `redact_file`). It is used by `chat.send`, `agents._cli`, `tickets._change`, `push.send`, `knowledge.remember`, `space._chats`, `providers.with_key` and `private.found`.

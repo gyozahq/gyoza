@@ -168,6 +168,10 @@ export type Copy = { path: string } & (
   | { error?: undefined; branch: string; size: number; files: string[]; commits: string[]; tickets: string[]; threads: string[]; running: boolean }
 )
 
+/** A vault name and where it applies: `all` or one project folder. Values never leave the engine. */
+export type VaultName = { name: string; scope: string }
+export type Vault = { keychain: boolean; names: VaultName[] }
+
 export type Recurring = {
   on: boolean; key: boolean; days: number
   rows: { key: string; label: string; project: string; runs: number; filed: string
@@ -291,6 +295,11 @@ export const gyoza = {
   addProvider: (name: string, baseUrl: string, envKey: string, model: string) =>
     run<Provider>("provider", "add", name, baseUrl, envKey, model),
   removeProvider: (id: string) => run<Provider[]>("provider", "remove", id),
+  vault: () => run<Vault>("vault", "list"),
+  /** The value goes on stdin, so it is never an argument a process list could show. */
+  setVault: async (name: string, value: string, project: string) =>
+    JSON.parse(String(await bridge().invoke("gyoza", { args: ["vault", "set", name, ...(project ? ["--project", project] : [])], input: value }))) as VaultName,
+  removeVault: (name: string, scope: string) => run<VaultName[]>("vault", "remove", name, ...(scope === "all" ? [] : ["--project", scope])),
   limits: () => run<Partial<Record<Tool, { resets: number; text: string }>>>("view", "limits"),
   levels: () => run<Level[]>("view", "knowledge"),
   learning: () => run<Learning>("view", "curator"),

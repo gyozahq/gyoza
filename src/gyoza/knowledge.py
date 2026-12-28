@@ -631,8 +631,10 @@ def share(path: str, to: str) -> str:
 
 def remember(text: str) -> str:
     """A fact or preference the person states, saved to their memory (it joins memory tonight)."""
+    from . import vault
+
     _org, store, _who, me = _setup()
-    nid = store.mem(f"person:{me}").note(text.strip(), by="gyoza-app")
+    nid = store.mem(f"person:{me}").note(vault.redact(text.strip()), by="gyoza-app")
     _changed(f"person:{me}")
     return "Noted. It joins your memory tonight." if nid.startswith("n-") else "Already noted."
 

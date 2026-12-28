@@ -38,6 +38,7 @@ export const SETTINGS_TABS = [
   ["devices", "Devices"],
   ["workspace", "Workspace"],
   ["copies", "Copies"],
+  ["vault", "Vault"],
   ["usage", "Usage"],
   ["privacy", "Privacy"],
 ] as const
@@ -97,9 +98,10 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
     { id: "agents", group: "Pages", title: "Agents", about: "Agents you run on a schedule.", keywords: ["scheduled", "bots"], to: "/agents" },
   ]
   if (ctx.hasPulls) pages.push({ id: "pulls", group: "Pages", title: "Pull requests", about: "Open pull requests.", keywords: ["prs", "github"], to: "/pulls" })
-  const settings: PaletteCommand[] = SETTINGS_TABS.map(([key, name]) => ({
+  // The vault is kept for the Mac, as its Settings tab is.
+  const settings: PaletteCommand[] = SETTINGS_TABS.filter(([key]) => ctx.mac || key !== "vault").map(([key, name]) => ({
     id: `settings:${key}`, group: "Settings", title: name, about: "Open this Settings tab.", keywords: ["settings", "tab", key],
-    shortcut: key === "general" ? "settings" : undefined, to: `/settings/${key}`,
+    shortcut: key === "general" ? "settings" : undefined, to: `/settings/${key}`, macOnly: key === "vault" || undefined,
   }))
   return [...actions, ...pages, ...settings]
 }
