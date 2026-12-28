@@ -6,6 +6,7 @@ import { HomePage } from "@/app/home-page"
 import { KnowledgePage } from "@/app/knowledge-page"
 import { LearningPage } from "@/app/learning-page"
 import { MemoryPage } from "@/app/memory-page"
+import { NeedsPage } from "@/app/needs-page"
 import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
 import { PersonalPage } from "@/app/personal-page"
@@ -22,6 +23,7 @@ export function Pages({ at }: { at?: string }) {
       <Route path="/threads" element={<ThreadsPage />} />
       <Route path="/knowledge" element={<KnowledgePage />} />
       <Route path="/memory" element={<MemoryPage />} />
+      <Route path="/needs" element={<NeedsPage />} />
       <Route path="/learning" element={<LearningPage />} />
       <Route path="/personal/:name" element={<PersonalPage />} />
       <Route path="/shared/:id" element={<SharedPage />} />

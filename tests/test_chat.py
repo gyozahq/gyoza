@@ -415,6 +415,64 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
                 assert (scratch / "b.txt").read_text() == "steered"
 
 
+def test_handover_gives_another_tool_the_summary_and_links_both_threads(tmp_path, monkeypatch, capsys):
+    """A thread handed to the other tool: the new thread opens with the summary and the changed
+    files, and each thread's mark points at the other."""
+    from gyoza import cli, chat, local
+    from knowledge_factory import importer
+
+    folder, bins, claude_root, codex_root = tmp_path / "app", tmp_path / "bin", tmp_path / "claude", tmp_path / "codex"
+    folder.mkdir()
+    bins.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / "red.tsx").write_text("new")
+    source = claude_root / "-app" / "orig.jsonl"
+    source.parent.mkdir(parents=True)
+    source.write_text("\n".join([
+        json.dumps({"type": "user", "cwd": str(folder), "message": {"content": "Add a dark mode"}}),
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "I added the theme toggle to settings.tsx"}]}}),
+        json.dumps({"type": "user", "cwd": str(folder), "message": {"content": "Now wire it to the button"}}),
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "The button now switches the theme"}]}}),
+    ]) + "\n")
+    # The stand-in Codex keeps the message it was given in a session file, so the app can reopen it.
+    codex = bins / "codex"
+    codex.write_text('''#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+msg = sys.argv[-1]
+out = Path("__ROOT__") / "2026/01/01/rollout-handovered.jsonl"
+out.parent.mkdir(parents=True, exist_ok=True)
+with open(out, "w") as f:
+    f.write(json.dumps({"type": "session_meta", "payload": {"cwd": "__FOLDER__"}}) + "\\n")
+    f.write(json.dumps({"type": "response_item", "payload": {"type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": msg}]}}) + "\\n")
+print(json.dumps({"type": "thread.started", "thread_id": "handovered"}), flush=True)
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}), flush=True)
+'''.replace("__ROOT__", str(codex_root)).replace("__FOLDER__", str(folder)))
+    codex.chmod(0o755)
+    monkeypatch.setattr(importer, "ROOT", claude_root)
+    monkeypatch.setattr(importer, "CODEX_ROOT", codex_root)
+    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+
+    src = f"claude:{source}"
+    assert cli.main(["view", "handover", src]) == 0
+    via_cli = json.loads(capsys.readouterr().out)
+    made = local.handover(src)
+    assert via_cli["text"] == made["text"]  # the command the app calls for the message
+    assert "Add a dark mode" in made["text"] and "I added the theme toggle to settings.tsx" in made["text"]
+    assert "Now wire it to the button" in made["text"] and "- red.tsx" in made["text"]
+    out = io.StringIO()
+    assert chat.send("codex", str(folder), made["text"], out=out, ticket=False, handover=src) == 0
+    done = json.loads(out.getvalue().splitlines()[-1])
+    assert done["ok"] and done["chat"].endswith("rollout-handovered.jsonl")
+    kept = Path(done["chat"].partition(":")[2]).read_text()
+    assert "What happened so far" in kept and "red.tsx" in kept  # the new thread opens with the summary
+    assert local.chat(done["chat"])["turns"][0]["request"] == made["text"]
+    marks = local.marks()
+    assert marks[src]["handed_to"] == done["chat"]
+    assert marks[done["chat"]]["handed_from"] == src
+
+
 def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_path, monkeypatch):
     from gyoza import local, mainchat
 

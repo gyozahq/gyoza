@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import agents, chat
+from . import agents, chat, local, tickets
 
 LOCAL = {"claude": "Claude Code on this Mac", "codex": "Codex on this Mac"}
 RUN = "TEAM_MESSAGE_RUN"  # set for a message run; not named GYOZA_*, which agents are not given
@@ -57,6 +57,21 @@ def _save_keys(ks: dict) -> None:
     p.touch(mode=0o600)
     p.chmod(0o600)
     p.write_text(json.dumps(ks, indent=2))
+
+
+def set_history(name: str, on: str) -> None:
+    """Turns the coding history tools on or off for a cloud agent. On by default, so only off is stored."""
+    on = on.strip()
+    if on not in ("on", "off"):
+        raise SystemExit("Say on or off.")
+    if not any(v["name"] == name for v in keys().values()):
+        add_cloud(name)
+    ks = keys()
+    member = next(v for v in ks.values() if v["name"] == name)
+    member.pop("history", None)
+    if on == "off":
+        member["history"] = False
+    _save_keys(ks)
 
 
 def set_wake(name: str, url: str, key: str) -> None:
@@ -181,7 +196,8 @@ def messages(limit: int = 50) -> list[dict]:
 def members() -> list[dict]:
     out = [{"name": "you", "about": "The person. Message them when you need a decision or an answer.", "where": "person"}]
     out += [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
-    out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0), "wakes": "wake" in v} for v in keys().values()]
+    out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0), "wakes": "wake" in v,
+             "history": v.get("history", True)} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
     for m in out:
         m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] != "always-on agent" else 0
@@ -308,6 +324,15 @@ def inbox(name: str, peek: bool = False) -> list[dict]:
 HUMAN_ONLY = ("approve_knowledge", "approve_test", "pull_knowledge")  # a yes from the person, or a write on this Mac
 
 
+def _last_text(c: dict, n: int = 160) -> str:
+    """The last thing the agent said in a thread, made short."""
+    for t in reversed((local.chat(c["id"]).get("turns") or [])):
+        for s in reversed(t.get("steps") or []):
+            if s.get("t") == "text" and (text := s.get("text")):
+                return " ".join(text.split())[:n]
+    return ""
+
+
 def server(me: str, cloud: bool = False, team_only: bool = False):
     """The factory's tools plus the team tools, for one member. Cloud members can't approve or write here.
     `team_only` leaves out the factory's tools, for agents that already have them."""
@@ -348,6 +373,58 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
         rows = inbox(me)
         return "\n".join(f"From {r['from']} (id {r['id']}, {time.strftime('%d %b %H:%M', time.localtime(r['at']))}): {r['text']}"
                          for r in rows) or "No new messages."
+
+    if cloud and not team_only and any(v["name"] == me and v.get("history", True) for v in keys().values()):
+        # The person linked this cloud agent: it can read threads and file tickets unless turned off.
+        @s.tool(name="list_threads", description="The person's coding threads from the last two months, one per "
+                "project: title, project, tool, when it was last active, and its last reply. The project paths in "
+                "the list can be passed to list_tickets and add_ticket.")
+        def list_threads() -> str:
+            out = []
+            for p in local.projects():
+                if not p["chats"]:
+                    continue
+                out.append(f"{p['name']} ({p['path']}):")
+                for c in p["chats"]:
+                    last = _last_text(c)
+                    out.append(f"- {c['title']} ({c['tool']}, id {c['id']}), last active "
+                               f"{time.strftime('%d %b %H:%M', time.localtime(c['time']))}" + (f": {last}" if last else ""))
+            return "\n".join(out) or "No threads yet."
+
+        @s.tool(name="read_thread", description="One thread's messages, text only (no tool calls or images). "
+                "Pass the thread id from list_threads.")
+        def read_thread(thread_id: str) -> str:
+            if not any(c["id"] == thread_id for p in local.projects() for c in p["chats"]):
+                return f"No thread {thread_id}. Pass an id from list_threads."
+            c = local.chat(thread_id)
+            turns = c.get("turns") or []
+            if not turns:
+                return f"No messages in {thread_id}."
+            who = {"codex": "Codex", "grok": "Grok Build"}.get(c.get("tool"), "Claude")
+            out = [f"{c.get('title') or turns[0].get('request') or 'Thread'} ({who})"]
+            for t in turns:
+                out.append(f"\nYou: {local.trim(t.get('request') or '', 2000)}")
+                out += [f"{who}: {local.trim(s['text'], 2000)}" for s in t.get("steps") or []
+                        if s.get("t") == "text" and s.get("text")]
+            return "\n".join(out)
+
+        @s.tool(name="list_tickets", description="The open tickets of a project folder. Pass the project path "
+                "from list_threads.")
+        def list_tickets(project: str) -> str:
+            open_t = [t for t in tickets.all_tickets(project) if t["status"] != "done"]
+            return "\n".join(" | ".join(" ".join(str(t.get(k, "")).split()) for k in ("id", "status", "title", "note")).rstrip(" |")
+                             for t in open_t) or "No open tickets."
+
+        @s.tool(name="add_ticket", description="Adds a ticket to a project's to-do. Pass the project path from "
+                "list_threads, a title, and optional details.")
+        def add_ticket(project: str, title: str, body: str = "") -> str:
+            if not title.strip():
+                return "Not added: give the ticket a title."
+            folder = str(Path(project).expanduser())
+            if folder not in {p["path"] for p in local.projects()}:
+                return f"Not added: {project} is not one of the person's projects."
+            t = tickets.add(folder, title, body)
+            return f"Added {t['id']} to {Path(t['project']).name} as to-do: {t['title']}"
 
     return s
 

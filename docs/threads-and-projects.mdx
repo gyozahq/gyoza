@@ -75,7 +75,20 @@ Choose **Review**, then pick the scope and Claude or Codex. The reviewer can be 
 
 In **Uncommitted**, check files or individual blocks in modified text files. **Commit selected** keeps unrelated staged changes in the index. **Undo selected** restores only the selection, deleting selected new files. If staged and unstaged edits overlap within a block, resolve the overlap in Git first. With nothing selected, **Commit all** includes every change.
 
+**Open pull request** commits anything left, pushes the branch, and opens a pull request with a message, title and body written from the thread's ask and the diff. It asks the thread's plan headlessly; without one, the GitHub CLI fills them. **Draft** opens the pull request as a draft, so you can see the written title and body before it is ready.
+
 For a GitHub branch with a pull request, Changes uses the signed-in GitHub CLI to refresh its state, checks and comments when you reopen the panel and every minute. Send a failed check or a comment to the thread for follow-up. Web links in the panel and replies open in your browser.
+
+Next to the pull request link, turn on **Watch** to have the thread's agent get each new failing check and each new review comment. When a failing check points to an Actions run, the message carries the run link, failed jobs and log excerpts, the same report the CI watch sends. A new comment sends the comment and its link. Each failure and comment is sent once, and the watch stops when the pull request merges or closes. The switch and the list of what was sent stay in Gyoza's marks file, not in the chat. The background poll checks all watched pull requests every two minutes while the app is open.
+
+From a terminal, use the thread ID from `gyoza view projects`.
+
+```bash
+gyoza ci pr "<thread-id>" on
+gyoza ci pr "<thread-id>"
+gyoza ci pr "<thread-id>" poll
+gyoza ci pr "<thread-id>" off
+```
 
 ## Grok Build
 

@@ -10,14 +10,14 @@ const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string }
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[]; connector?: string }
 export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; ms?: number }
-export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean }
+export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean; handedFrom?: string; handedTo?: string }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
   | { kind: "lead"; status: "ok" | "failed"; note: string }
@@ -83,7 +83,7 @@ export type Waiting = {
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
-export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean }
+export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
 export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
 export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
@@ -191,8 +191,11 @@ export const gyoza = {
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string, since = 0) => bridge().invoke("threads_read", { id, since }) as Promise<Thread>,
   markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
-  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string }) =>
-    text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
+  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }) =>
+    text("thread", id, ...Object.entries(mark).map(([k, v]) =>
+      `${({ handedFrom: "handed_from", handedTo: "handed_to" } as Record<string, string>)[k] ?? k}=${v === true ? "on" : v || ""}`)),
+  /** The message that hands a thread to the other tool: its summary and the files changed. */
+  handover: (id: string) => run<{ text: string }>("view", "handover", id),
   search: (query: string) => run<Found[]>("search", query),
   sharedChat: (id: string) => run<Partial<SharedChat> & { text?: string }>("share", "read", id),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
@@ -269,6 +272,7 @@ export const gyoza = {
   teamSend: (to: string, message: string) => text("team", "send", to, message),
   /** How a message starts a cloud agent: the address and key of its webhook. Empty takes them away. */
   teamWake: (name: string, url: string, key: string) => bridge().invoke("gyoza", { args: ["team", "wake", name], input: JSON.stringify({ url, key }) }),
+  teamHistory: (name: string, on: boolean) => run<Member[]>("team", "history", name, on ? "on" : "off"),
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
   devices: () => run<DeviceList>("devices"),
@@ -366,11 +370,12 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
+      ...(o.handover ? ["--handover", o.handover] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
       ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]
@@ -391,11 +396,17 @@ export const gyoza = {
     run<{ findings: { file: string; line: number; text: string }[]; summary: string }>("view", "review", folder, tool, scope),
   pullStatus: (folder: string) => run<{ number?: number; state: string; url: string; title: string
     checks: { name: string; state: string; url?: string }[]; comments: { text: string; url: string }[] }>("git", "pr-status", folder),
+  /** The thread's pull request watch; `on` turns it on or off when given. */
+  prWatch: (thread: string, on?: boolean) =>
+    run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, ...(on === undefined ? [] : [on ? "on" : "off"])),
+  /** One pull request watch check: new failures and comments go to the thread's agent. */
+  prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
-  pullRequest: (folder: string) => run<{ url: string }>("git", "pr", folder),
+  pullRequest: (folder: string, draft = false) =>
+    run<{ url: string }>("git", "pr", folder, ...(draft ? ["--draft"] : [])),
   merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
   update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
   scripts: (folder: string) => run<Script[]>("scripts", folder),

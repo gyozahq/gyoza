@@ -11,7 +11,7 @@ import pytest
 
 from knowledge_factory import importer
 
-from gyoza import accounts, chat, cli, git, lead, local, tickets, web
+from gyoza import accounts, chat, ci, cli, git, lead, local, tickets, web
 
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
@@ -271,6 +271,15 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
     assert b"+staged by hand" in run("diff", "--cached").stdout and not run("diff").stdout
 
     # Exercise both CLI formats, with no network or account required.
+    # The pull request under test: first its check fails, then it passes with a new comment, then it merges.
+    failing_pr = dict(number=7, title="Add", state="OPEN", url="https://example.org/7", comments=[], reviews=[],
+                      statusCheckRollup=[dict(name="test", conclusion="FAILURE", detailsUrl="https://github.com/example/project/actions/runs/11/job/22")])
+    commented_pr = dict(number=7, title="Add", state="OPEN", url="https://example.org/7",
+                        comments=[dict(body="One more thing", url="https://example.org/7#discussion")], reviews=[],
+                        statusCheckRollup=[dict(name="test", conclusion="SUCCESS")])
+    merged_pr = dict(number=7, title="Add", state="MERGED", url="https://example.org/7", comments=[], reviews=[],
+                     statusCheckRollup=[])
+    open_prs = [failing_pr] * 5 + [commented_pr] * 2 + [merged_pr]
     original = subprocess.run
     def reviewer(args, **kw):
         if args[0] == "claude":
@@ -281,10 +290,19 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
             assert "--base" in args and "read-only" in args
             return subprocess.CompletedProcess(args, 0, f"- [P1] Subtracts — {repo}/math_ops.py:3-3\n  Should add.", "")
         if args[:3] == ["gh", "pr", "view"]:
-            pr = dict(number=7, title="Add", state="OPEN", url="https://example.org/7", comments=[], reviews=[],
-                      statusCheckRollup=[dict(name="test", conclusion="FAILURE")])
+            pr = open_prs[0] if len(open_prs) == 1 else open_prs.pop(0)
             return subprocess.CompletedProcess(args, 0, json.dumps(pr), "")
         if args[:2] == ["gh", "api"]:
+            path = next((a for a in args if a.startswith("repos/")), "")
+            if "/actions/runs/11/jobs" in path:
+                job = dict(id=22, name="run tests", conclusion="failure", steps=[dict(name="test", conclusion="failure")])
+                return subprocess.CompletedProcess(args, 0, json.dumps({"jobs": [job]}), "")
+            if "/actions/jobs/22/logs" in path:
+                return subprocess.CompletedProcess(args, 0, b"build OK\nAssertion failed: 1 == 2\n", "")
+            if "/actions/runs/11" in path:
+                run = dict(id=11, name="CI", html_url="https://github.com/example/project/actions/runs/11",
+                           head_branch="review", head_sha="abc", head_commit=dict(message="Change"), conclusion="failure")
+                return subprocess.CompletedProcess(args, 0, json.dumps(run), "")
             comment = dict(path="math_ops.py", line=3, body="Use addition", html_url="https://example.org/7#review")
             return subprocess.CompletedProcess(args, 0, json.dumps([[comment]]), "")
         return original(args, **kw)
@@ -301,11 +319,80 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         for _ in range(2):
             pr = git.pull_status(folder)
             assert pr["checks"][0]["state"] == "FAILURE" and pr["comments"][0]["text"] == "math_ops.py:3 Use addition"
+        # Pull request watch: off sends nothing, on sends each new failure and comment once, no repeats, and stops after merge.
+        sent: list[str] = []
+        m.setattr(ci.chat, "send", lambda *a, **k: sent.append(a[2]))
+        m.setattr(importer, "ROOT", tmp_path / "claude")
+        m.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+        claude_root = tmp_path / "claude" / "repo"
+        claude_root.mkdir(parents=True)
+        chat_path = claude_root / "watch.jsonl"
+        rows = [dict(type="user", message={"content": "go"}, cwd=str(repo), timestamp="2000-01-01T00:00:00Z"),
+                dict(type="assistant", message={"content": [{"type": "text", "text": "Done"}]}, timestamp="2000-01-02T00:00:00Z"),
+                dict(type="result", subtype="success")]
+        chat_path.write_text("\n".join(json.dumps(r) for r in rows))
+        thread = f"claude:{chat_path}"
+        cli.main(["ci", "pr", thread, "off"])  # off: nothing is sent
+        cli.main(["ci", "pr", thread, "poll"])
+        assert sent == []
+        cli.main(["ci", "pr", thread, "on"])
+        assert local.marks(internal=True)[thread]["pr"]["number"] == 7
+        cli.main(["ci", "pr", thread, "poll"])  # the failing check and the review comment, once each
+        assert sent[0].startswith("CI failed. Report only in this thread.") and "One more thing" not in sent[0]
+        assert "https://github.com/example/project/actions/runs/11" in sent[0]
+        assert "run tests" in sent[0] and "Assertion failed" in sent[0]  # failed job and its log tail
+        assert "Use addition" in sent[1]
+        cli.main(["ci", "poll"])  # the same failure and comment are not sent again by the background poll
+        assert len(sent) == 2
+        cli.main(["ci", "pr", thread, "poll"])  # a new review comment goes once
+        assert len(sent) == 3 and "One more thing" in sent[2]
+        cli.main(["ci", "pr", thread, "poll"])
+        assert len(sent) == 3
+        cli.main(["ci", "pr", thread, "poll"])  # merging stops the watch
+        assert len(sent) == 3 and "pr" not in local.marks(internal=True).get(thread, {})
+        open_prs[:] = [failing_pr]
         with pytest.raises(SystemExit):
             cli.main(["open-url", "file:///etc/hosts"])
 
     git.selected(folder, "commit", chat.changes(folder)["version"], {"math_ops.py": None}, "File")
     assert run("status", "--porcelain").stdout == b"M  blocks.txt\n"
+
+    # One click: commit what is left with a written message, push, and open a draft pull request whose
+    # title and body are written from the ask and the diff by a stand-in model, with its checks state.
+    calls: dict = {}
+    def opening(args, **kw):
+        if args[:3] == ["gh", "pr", "view"]:
+            if "-q" in args:
+                return subprocess.CompletedProcess(args, 0, "https://example.org/7\n", "")
+            return reviewer(args, **kw)
+        if args[:3] == ["gh", "pr", "create"]:
+            calls["create"] = args
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[0] == "claude" and "--model" in args:
+            calls["prompts"] = calls.get("prompts", []) + [args[2]]
+            if "git commit message" in args[2]:
+                return subprocess.CompletedProcess(args, 0, "Fix the sum\n", "")
+            return subprocess.CompletedProcess(args, 0, '{"title": "Add numbers correctly", "body": "Fixed the subtraction.\\nRan the tests."}', "")
+        if args[0] == "git" and len(args) > 3 and args[3] == "push":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return reviewer(args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", opening)
+        m.setattr(git.shutil, "which", lambda name: name)
+        made = git.pull_request(folder, "Add two numbers", draft=True)
+        create = calls["create"]
+        assert "--draft" in create and create[create.index("--title") + 1] == "Add numbers correctly"
+        assert "Ran the tests." in create[create.index("--body") + 1]
+        assert "Add two numbers" in calls["prompts"][1] and "+staged by hand" in calls["prompts"][1]
+        assert git._git(folder, "log", "-1", "--format=%s") == "Fix the sum"
+        assert made["url"] == "https://example.org/7" and made["checks"][0]["state"] == "FAILURE"
+        assert run("status", "--porcelain").stdout == b""
+        # With no model available, the GitHub CLI fills the pull request itself.
+        m.setattr(chat, "available_tool", lambda *a: "")
+        calls.clear()
+        git.pull_request(folder)
+        assert "--fill" in calls["create"] and "--draft" not in calls["create"]
 
 
 def test_a_ticket_moves_to_the_other_agent_when_a_plan_hits_its_limit(tmp_path, monkeypatch, capsys):

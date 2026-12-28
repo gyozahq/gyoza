@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 from knowledge_factory import importer
 
 from . import accounts, ask, grok, images, live, mainchat, providers
-from .local import hook_lines, split_setup, trim
+from .local import handover as handover_text, hook_lines, split_setup, trim, update_mark
 
 SHORT = 600  # characters of an error message shown live
 
@@ -856,15 +856,23 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
-         reviewer: bool = False, main: bool = False) -> int:
+         reviewer: bool = False, main: bool = False, handover: str = "") -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
-    `fork` copies the resumed session into a new thread and leaves the original chat file alone."""
+    `fork` copies the resumed session into a new thread and leaves the original chat file alone.
+    `handover` continues that thread on this tool with its summary, and links the two threads to each other."""
     from . import git, look, tickets
 
     folder = str(Path(folder).expanduser())
     if not Path(folder).is_dir():
         print(json.dumps({"t": "error", "text": f"no such folder: {folder}"}), file=out, flush=True)
         return 1
+    if handover:
+        try:
+            if not text:
+                text = handover_text(handover)["text"]
+        except ValueError as e:
+            print(json.dumps({"t": "error", "text": str(e)}), file=out, flush=True)
+            return 1
     if report:
         access, ticket, browser = "plan", False, False
     start, session, done = time.time(), ("" if fork else resume), None
@@ -1016,6 +1024,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         print(json.dumps({"t": "error", "text": reason}), file=out, flush=True)
     done.setdefault("ms", int((time.time() - start) * 1000))
     done["chat"] = saved(tool, session)
+    if handover and done["ok"] and done["chat"]:
+        update_mark(handover, {"handed_to": done["chat"]})
+        update_mark(done["chat"], {"handed_from": handover})
     if tool == "codex" and not done["ok"] and not any(done["tokens"].values()):
         done["tokens"] = _codex_usage(done["chat"], offset)
     if report and (not reply or not done["ok"] or not done["chat"]):

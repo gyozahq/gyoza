@@ -18,6 +18,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ago, gyoza, type Changes, type FileChange } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
@@ -269,7 +270,7 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
       {items.map((item, i) => diffs.get(item.file)?.lines.some((l) => l.kind !== "del" && l.kind !== "hunk" && l.at === item.line)
         ? <Button key={i} size="sm" variant="ghost" className="justify-start truncate" onClick={() => setPicked(item.file)}>{item.file}:{item.line}</Button>
         : <div key={i}>{item.file}:{item.line}<FindingRow item={item} /></div>)}
-      {data.remote && <PullStatus folder={folder} branch={data.branch} busy={busy} onAsk={onAsk} />}
+      {data.remote && <PullStatus thread={thread} folder={folder} branch={data.branch} busy={busy} onAsk={onAsk} />}
       {notes.length > 0 && (
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={send}>Send {plural(notes.length, "note")} to the agent</Button>
@@ -307,15 +308,41 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
   )
 }
 
-function PullStatus({ folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { branch: string }) {
+function PullStatus({ thread, folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { thread: string; branch: string }) {
+  const queries = useQueryClient()
   const { data, error } = useQuery({
     queryKey: ["pull", folder, branch], queryFn: () => gyoza.pullStatus(folder), refetchInterval: 60000, retry: false,
   })
+  const watch = useQuery({
+    queryKey: ["pr-watch", thread], queryFn: () => gyoza.prWatch(thread), refetchInterval: 60000, retry: false,
+  })
+  const [problem, setProblem] = useState("")
+  const turn = (on: boolean) => {
+    setProblem("")
+    gyoza.prWatch(thread, on)
+      .then(() => void queries.invalidateQueries({ queryKey: ["pr-watch", thread] }))
+      .catch((e) => setProblem(sentence(e)))
+  }
+  // The minute refresh also checks the watch: new failures and comments go to the thread's agent.
+  useEffect(() => {
+    if (!data?.number || !watch.data?.on) return
+    void gyoza.prPoll(thread)
+      .then((state) => { if (!state.on) void queries.invalidateQueries({ queryKey: ["pr-watch", thread] }) })
+      .catch(() => {})
+  }, [data, watch.data?.on, thread, queries])
   if (error) return <p className="text-xs text-muted-foreground">{sentence(error)}</p>
   if (!data?.number) return null
   return (
     <section className="flex max-h-56 shrink-0 flex-col gap-2 overflow-y-auto rounded-xl border bg-card p-2 text-xs scrollbar-thin">
-      <WebLink href={data.url}>#{data.number} {data.title} · {data.state}</WebLink>
+      <div className="flex items-center gap-2">
+        <WebLink href={data.url}>#{data.number} {data.title} · {data.state}</WebLink>
+        <label className="ml-auto flex items-center gap-1.5 text-muted-foreground">
+          <Switch size="sm" aria-label="Watch pull request" checked={!!watch.data?.on} disabled={busy || watch.isPending}
+            onCheckedChange={turn} />
+          Watch
+        </label>
+      </div>
+      {(problem || watch.error) && <p className="text-destructive">{sentence(problem || watch.error)}</p>}
       {data.checks.map((check, i) => (
         <div key={i}>
           <WebLink href={check.url}>{check.name} · {check.state}</WebLink>
@@ -507,6 +534,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
   const [error, setError] = useState("")
   const [note, setNote] = useState("")
   const [url, setUrl] = useState("")
+  const [draft, setDraft] = useState(false)
   const [blocked, setBlocked] = useState<{ into: string; files: string[] }>()
   const pending = data.files.some((f) => !f.committed)
   const off = busy || !!doing
@@ -541,7 +569,7 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
     void queries.invalidateQueries({ queryKey: ["projects"] })
   })
   const openPullRequest = () => act("pr", async () => {
-    setUrl((await gyoza.pullRequest(folder)).url)
+    setUrl((await gyoza.pullRequest(folder, draft)).url)
     await queries.invalidateQueries({ queryKey: ["pull", folder] })
     if (queries.getQueryData<{ number?: number }>(["pull", folder, data.branch])?.number) setUrl("")
   })
@@ -575,21 +603,25 @@ function Actions({ folder, data, busy, onAsk, picks, clear }: Pick<Props, "folde
           <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" autoComplete="off" />
           <Button type="submit" disabled={off}>{doing === "commit" && <Spinner />} {picks.size ? "Commit selected" : "Commit all"}</Button>
         </form>
-      ) : (data.remote || data.copy) && (
+      ) : data.copy && (
         <div className="flex flex-wrap gap-2">
-          {data.copy && (
-            <Confirm title={`Merge into ${data.into}?`} about="The work goes into the project and this thread's copy is removed." yes="Merge" onYes={merge}>
-              <Button size="sm" disabled={off}>{doing === "merge" && <Spinner />} Merge into the project</Button>
-            </Confirm>
-          )}
-          {data.remote && (
-            <Button size="sm" variant="outline" disabled={off} onClick={openPullRequest}>
-              {doing === "pr" && <Spinner />} Open pull request
-            </Button>
-          )}
-          {data.copy && !blocked && (
+          <Confirm title={`Merge into ${data.into}?`} about="The work goes into the project and this thread's copy is removed." yes="Merge" onYes={merge}>
+            <Button size="sm" disabled={off}>{doing === "merge" && <Spinner />} Merge into the project</Button>
+          </Confirm>
+          {!blocked && (
             <Button size="sm" variant="ghost" disabled={off} onClick={latest}>{doing === "update" && <Spinner />} Bring in the latest</Button>
           )}
+        </div>
+      )}
+      {data.remote && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={off || data.conflicts.length > 0} onClick={openPullRequest}>
+            {doing === "pr" && <Spinner />} Open pull request
+          </Button>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Switch size="sm" checked={draft} onCheckedChange={setDraft} aria-label="Open as draft" />
+            Draft
+          </label>
         </div>
       )}
       {url && (
