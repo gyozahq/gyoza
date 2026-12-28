@@ -1017,6 +1017,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     kids: dict = {}
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
+    shots: list[str] = []
     live_calls: dict = {}
     shown = images.known(attach or [])
     records = (live.exchange(p, _records, protocol, folder if background else "", folder=folder, tool=tool, session=resume)
@@ -1076,11 +1077,18 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 reply = ev["text"]
             if ev["t"] in ("text", "tool", "output"):
                 add_images(ev, calls, shown, folder, start)
+                if owner:
+                    shots.extend(x for x in ev.get("images") or [] if x not in shots)
             print(json.dumps(ev, ensure_ascii=False), file=out, flush=True)
     code = p.wait()
     if interactive:
         code = 0 if done and done["ok"] else 1
     RUNNING.discard(p)
+    if owner and shots:
+        try:
+            tickets.add_pictures(owner["id"], shots)
+        except (OSError, SystemExit) as e:
+            print(f"The ticket was not updated: {e}", file=sys.stderr)
     if tool == "grok" and (code or error or not done):
         code = code or 1
         if done:

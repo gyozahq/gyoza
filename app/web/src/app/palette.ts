@@ -18,6 +18,7 @@ export type PaletteCommand = {
 export type PaletteThread = {
   id: string
   saved: boolean
+  folder?: string
   handoff: { tool: "claude" | "codex" | "grok"; name: string }[]
   pr?: { number: number; title: string; url: string }
   watching?: boolean
@@ -25,6 +26,7 @@ export type PaletteThread = {
 
 export type PaletteContext = {
   mac: boolean
+  desktop?: boolean
   hasPulls?: boolean
   templates?: { id: string; name: string; about: string; path: string }[]
   learning?: boolean
@@ -75,7 +77,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
   }
   actions.push({ id: "toggleTheme", group: "Actions", title: "Toggle theme", about: "Switch between light and dark.", keywords: ["light", "dark", "appearance"] })
   if (ctx.thread) {
-    const { saved, handoff, pr, watching } = ctx.thread
+    const { saved, handoff, pr, watching, folder } = ctx.thread
     if (pr) {
       actions.push({ id: "openPr", group: "Actions", title: `Open pull request #${pr.number}`, about: pr.title, keywords: ["current thread's pr", "current thread pr", "pull request", "pr", "github"] })
       if (saved) {
@@ -95,6 +97,12 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
           keywords: ["hand off", "handoff", "continue", "thread", h.tool], tool: h.tool,
         })
       }
+    }
+    if (ctx.mac && ctx.desktop && folder) {
+      actions.push({
+        id: "openEditor", group: "Actions", title: "Open in your editor", about: "Open this thread's folder in your editor.",
+        keywords: ["editor", "folder", "vscode", "cursor", "zed", "xcode", "code"], macOnly: true,
+      })
     }
   }
   const pages: PaletteCommand[] = [

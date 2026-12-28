@@ -10,6 +10,7 @@ const bridge = () => tauri().core
 export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
+export type Editor = "vscode" | "cursor" | "zed" | "xcode" | "default"
 export type Browser = "" | "on" | "off"
 export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }
@@ -60,6 +61,7 @@ export type Ticket = {
   history?: TicketThread[]
   who?: string // the person it is given to
   picture?: string // the app doing what the ticket asked, saved by its last review
+  pictures?: string[] // screenshots the ticket's runs took
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
@@ -304,6 +306,9 @@ export const gyoza = {
     text("agent", "set", name, ...(o.on?.length ? [`--on=${o.on.join(",")}`] : []), ...(o.off?.length ? [`--off=${o.off.join(",")}`] : []),
       ...(o.at ? [`--at=${o.at}`] : []), ...(o.action ? [`--action=${o.action}`] : [])),
   openFile: (folder: string, path: string, line?: string) => text("open", folder, path, ...(line ? [line] : [])),
+  openFolder: (folder: string) => text("open", folder),
+  editor: () => run<{ editor: Editor }>("view", "editor"),
+  setEditor: (editor: Editor) => run<{ editor: Editor }>("editor", editor),
   plans: () => run<Plan[]>("view", "models"),
   accounts: () => run<Partial<Record<Tool, Account[]>>>("view", "accounts"),
   addAccount: (tool: Tool, name: string) => text("accounts", "add", tool, name),
@@ -490,8 +495,8 @@ export const gyoza = {
   },
   undo: (folder: string, path: string) => run("git", "undo", folder, path),
   commit: (folder: string, message: string) => run("git", "commit", folder, message),
-  pullRequest: (folder: string, draft = false) =>
-    run<{ url: string }>("git", "pr", folder, ...(draft ? ["--draft"] : [])),
+  pullRequest: (folder: string, draft = false, screens = false) =>
+    run<{ url: string }>("git", "pr", folder, ...(draft ? ["--draft"] : []), ...(screens ? ["--screens"] : [])),
   merge: (folder: string) => run<{ into: string; conflicts: string[] }>("git", "merge", folder),
   update: (folder: string) => run<{ from: string; conflicts: string[] }>("git", "update", folder),
   scripts: (folder: string) => run<Script[]>("scripts", folder),

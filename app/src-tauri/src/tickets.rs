@@ -33,6 +33,9 @@ pub struct Ticket {
     /// The person it is given to, by name.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub who: String,
+    /// Screenshots the ticket's runs took.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
     pub created: f64,
     pub updated: f64,
     #[serde(flatten)]
@@ -54,6 +57,7 @@ pub struct Fields {
     note: Option<String>,
     model: Option<String>,
     who: Option<String>,
+    pictures: Option<Vec<String>>,
 }
 
 /// A ticket's own copy of the repo, as `gyoza git copy` prints it.
@@ -189,6 +193,9 @@ impl Tickets {
                 if let Some(new) = new {
                     *old = new;
                 }
+            }
+            if let Some(new) = fields.pictures {
+                t.pictures = new;
             }
             t.updated = now();
             Ok(t.clone())

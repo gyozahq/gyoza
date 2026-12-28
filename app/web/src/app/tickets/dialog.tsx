@@ -45,6 +45,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
   const names = Object.fromEntries([...new Set([...(people?.people ?? []), ...(ticket.who ? [ticket.who] : [])])].map((n) => [n, n === people?.me ? `${n} (you)` : n]))
   const [title, setTitle] = useState(ticket.title)
   const [body, setBody] = useState(ticket.body)
+  const pictures = [...new Set([...(ticket.pictures ?? []), ...(ticket.picture ? [ticket.picture] : [])])]
 
   // Saves run one after another, each with only the fields it changes.
   const queue = useRef(Promise.resolve<unknown>(undefined))
@@ -108,7 +109,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
         </div>
         <p className="text-sm text-muted-foreground">{modelReason(ticket, tool)}</p>
         {ticket.note && <p className="text-sm text-muted-foreground">{ticket.note}</p>}
-        {ticket.picture && <Attachments files={[ticket.picture]} />}
+        {pictures.length > 0 && <Attachments files={pictures} />}
         {threads.length > 0 && (
           <Rows>
             {[...threads].reverse().map((item, n) => (

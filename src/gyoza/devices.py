@@ -31,7 +31,7 @@ CODE_LASTS = 300
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
 # What only the Mac itself may do: accounts, connectors, providers, and other devices.
-MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
+MAC_ONLY = {"accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "workspace"}
 AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
