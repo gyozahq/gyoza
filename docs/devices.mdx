@@ -23,7 +23,9 @@ A permission request has **Allow once** and **Deny** buttons on the notification
 
 Browsers only allow notifications over HTTPS. Over Wi-Fi the address is plain HTTP, so the switch says **This device needs HTTPS** and stays off.
 
-When Tailscale is running on your Mac, Gyoza serves the device server over HTTPS on your tailnet using the Mac's own Tailscale certificate. Turn on HTTPS certificates for your tailnet in Tailscale once. **Show code** then gives the `https` Tailscale address: pair the device again with that code to use notifications. Gyoza opens no public tunnel.
+When Tailscale is running on your Mac, Gyoza serves the device server over HTTPS on your tailnet using the Mac's own Tailscale certificate, and **Show code** gives the `https` Tailscale address by default. Turn on HTTPS certificates for your tailnet once, in the Tailscale admin console under DNS. Until then the code is plain HTTP and says so under the code, with the same steps. Pair a device again with an `https` code to use notifications. Gyoza opens no public tunnel.
+
+A plain HTTP code always shows a warning under it: over Wi-Fi, anyone on the network can read what is sent; over Tailscale, the connection is encrypted but notifications need HTTPS.
 
 The Mac must be awake to send a notification, and each new item is sent once to every paired device that allowed notifications. Turning the switch off removes this device's subscription. Removing the device removes it too.
 

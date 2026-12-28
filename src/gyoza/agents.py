@@ -20,7 +20,7 @@ from pathlib import Path
 
 from knowledge_factory import subscription
 
-from . import accounts, budget, risk, templates, tickets, vault
+from . import accounts, budget, report, risk, templates, tickets, vault
 from .chat import NAMES, _keep_limit, _own, _plain, available_tool, limit_event, limits
 from .tickets import model_for
 
@@ -339,6 +339,44 @@ def _record(cwd: Path, step: str, tool: str, model: str, usage: dict) -> None:
         f.write(json.dumps({"at": time.time(), "step": step, "tool": tool, "model": model, "usage": usage}) + "\n")
 
 
+def _calls(cwd: Path, events: list[dict]) -> None:
+    """Saves one call's tool events next to the agent, for the turn's report."""
+    if events:
+        with (cwd.parent / "calls.jsonl").open("a") as f:
+            f.write("".join(json.dumps(vault.redact(e)) + "\n" for e in events))
+
+
+def _since(path: Path, at: float) -> list[dict]:
+    rows = [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()] if path.exists() else []
+    return [r for r in rows if r.get("at", 0) >= at]
+
+
+def _cost(rows: list[dict]) -> float | None:
+    """What a turn's calls cost at list price, from the rows `_record` saved."""
+    from .chat import reply_cost
+
+    total = None
+    for r in rows:
+        u = r.get("usage") or {}
+        if r.get("tool") == "codex":
+            cached = int(u.get("cached_input_tokens", 0) or 0)
+            u = {"input_tokens": int(u.get("input_tokens", 0) or 0) - cached, "cache_read_input_tokens": cached,
+                 "output_tokens": u.get("output_tokens", 0)}
+        if (one := reply_cost(r.get("model", ""), u)) is not None:
+            total = round((total or 0) + one, 4)
+    return total
+
+
+def _report(name: str, start: float, before: dict) -> None:
+    """Logs what this turn did, unless it did nothing at all."""
+    folder = root() / name
+    calls, used = _since(folder / "calls.jsonl", start), _since(folder / "usage.jsonl", start)
+    refused = [x for r in _since(folder / "log.jsonl", start) if r.get("kind") == "worker" for x in r.get("refused") or []]
+    r = report.build(calls, report.since(before, folder / "workspace"), refused, _cost(used))
+    if calls or used or r["files"] or r["refused"]:
+        _write(name, {"kind": "report", **r})
+
+
 def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subprocess.CompletedProcess:
     """Runs a CLI on the person's plan: without Gyoza's own variables, and without the API key `drop`.
     It gets the vault's values for all projects."""
@@ -348,14 +386,31 @@ def _cli(cmd: list[str], cwd: Path, timeout: int, drop: str, **env) -> subproces
 
 
 def _claude(prompt: str, cwd: Path, model: str, step: str, timeout: int, extra: list[str]) -> str:
-    cmd = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
            "--setting-sources", "project", *extra, *(["--model", model] if model else [])]
     env = {"ENABLE_TOOL_SEARCH": "true"} if step == "lead" and "ENABLE_TOOL_SEARCH" not in os.environ else {}
     done = _cli(cmd, cwd, timeout, "ANTHROPIC_API_KEY", TRACE_TO_LANGSMITH="false", **env)
-    try:
-        out = json.loads(done.stdout)
-    except json.JSONDecodeError:
+    out, seen = {}, []
+    for ln in done.stdout.splitlines():
+        try:
+            d = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(d, dict) and d.get("type") in (None, "result"):
+            out = d
+        elif isinstance(d, dict) and d.get("type") in ("assistant", "user"):
+            for b in (d.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    seen.append({"at": time.time(), "t": "tool", "id": b.get("id"), "name": b.get("name", ""), "input": b.get("input") or {}})
+                elif isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
+                    c = b.get("content")
+                    seen.append({"at": time.time(), "t": "output", "id": b.get("tool_use_id"), "error": True,
+                                 "text": (c if isinstance(c, str) else json.dumps(c))[:300]})
+    if not out:
         out = {"is_error": True, "result": (done.stdout + done.stderr)[-2000:]}
+    seen += [{"at": time.time(), "t": "output", "id": "", "error": True, "text": f"{d.get('tool_name', 'tool')}: permission denied"}
+             for d in out.get("permission_denials") or [] if isinstance(d, dict)]
+    _calls(cwd, seen)
     if usage := out.get("usage"):
         models = out.get("modelUsage") or {}  # side calls are listed too; the one that wrote most did the work
         used = max(models, key=lambda m: models[m].get("outputTokens", 0), default=model)
@@ -424,19 +479,27 @@ def _codex(prompt: str, cwd: Path, model: str, step: str, timeout: int, sandbox:
             with (home / "config.toml").open("a") as f:
                 f.write(_codex_servers_toml(picked))
         done = _cli([*cmd, prompt], cwd, timeout, "OPENAI_API_KEY", CODEX_HOME=str(home))
-    text, error = "", ""
+    text, error, seen = "", "", []
     for line in (done.stdout + ("\n" + done.stderr if done.returncode else "")).splitlines():
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
         item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "command_execution":
+            seen.append({"at": time.time(), "t": "tool", "id": item.get("id"), "name": "shell", "input": {"command": item.get("command", "")}})
+            if item.get("exit_code") not in (0, None):
+                seen.append({"at": time.time(), "t": "output", "id": item.get("id"), "error": True, "text": str(item.get("aggregated_output", ""))[-300:]})
+        elif event.get("type") == "item.completed" and item.get("type") in ("file_change", "web_search", "mcp_tool_call"):
+            seen.append({"at": time.time(), "t": "tool", "id": item.get("id"), "name": item.get("type").replace("_", " "),
+                         "input": {k: v for k, v in item.items() if k in ("changes", "query", "server", "tool")}})
         if event.get("type") == "item.completed" and item.get("type") == "agent_message":
             text = item.get("text", "")
         elif event.get("type") == "turn.completed":
             _record(cwd, step, "codex", model or _codex_model(), event.get("usage") or {})
         elif event.get("type") in ("turn.failed", "error"):
             error = json.dumps(event.get("error") or event.get("message") or event)[:2000]
+    _calls(cwd, seen)
     if error or not text:
         raise subscription.SubscriptionError(error or "codex exec gave no answer")
     return text
@@ -540,21 +603,30 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False
         if not tool:
             return {"note": "Waiting for a free plan.", "tasks": []}
         cfg["plan"] = "claude-code" if tool == "claude" else "codex"
-        if not cfg.get("project") or _lead_name(cfg["project"]) != name:
-            return _turn(name, cfg, lead, worker, refresh)
-        from . import lead as project_lead
-
-        update(name, last=time.time(), next=time.time() + cfg["every"] * 60, doing="Reading the queue")
+        start, before = time.time(), report.snapshot(root() / name / "workspace")
         try:
-            out = project_lead.turn(name, cfg=cfg)
-            _finish(name, cfg)
-            return out
-        except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
-            _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
-            _finish(name, cfg, _why(e))
-            return {"note": _why(e), "tasks": []}
+            return _either(name, cfg, lead, worker, refresh)
         finally:
-            update(name, doing="")
+            _report(name, start, before)
+
+
+def _either(name: str, cfg: dict, lead, worker, refresh) -> dict:
+    """A persistent agent's own turn, or a project lead's turn over its tickets."""
+    if not cfg.get("project") or _lead_name(cfg["project"]) != name:
+        return _turn(name, cfg, lead, worker, refresh)
+    from . import lead as project_lead
+
+    update(name, last=time.time(), next=time.time() + cfg["every"] * 60, doing="Reading the queue")
+    try:
+        out = project_lead.turn(name, cfg=cfg)
+        _finish(name, cfg)
+        return out
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
+        _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
+        _finish(name, cfg, _why(e))
+        return {"note": _why(e), "tasks": []}
+    finally:
+        update(name, doing="")
 
 
 def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
@@ -566,7 +638,7 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
         except Exception as e:  # noqa: BLE001
             print(f"{name}: could not load knowledge: {e}"[:300])
     history, read = log(name), time.time()
-    past = "\n".join(seen(r) for r in history[-30:] if r["kind"] != "person") or "(nothing yet)"
+    past = "\n".join(seen(r) for r in history[-30:] if r["kind"] not in ("person", "report")) or "(nothing yet)"
     others = "\n".join(f"- {c['name']}: {c['goal'][:160]} | last note: {next((r.get('note', '') for r in reversed(log(c['name'], 10)) if r['kind'] == 'lead'), '')[:200]}"
                        for c in _all() if c["name"] != name) or "(none)"
     files = "\n".join(str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file()
@@ -592,7 +664,7 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
             _write(name, {"kind": "worker", "title": f"Asked {t['agent']}: {t.get('title', '')}", "prompt": t["prompt"],
                           "status": "done" if ok else "failed", "result": "" if ok else "no agent by that name", "seconds": 0})
             continue
-        start = time.time()
+        start, refused = time.time(), []
         try:
             hand_off = HAND_OFF % (FILED, "\n".join(_projects()) or "(none)")
             raw = worker(cfg["plan"], t["prompt"] + WORKER_END + hand_off, ws, model(cfg))
@@ -606,7 +678,7 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
             out, status = _why(e), "failed"
             limited = out if limit_event(_tool(cfg), out) else ""
         _write(name, {"kind": "worker", "title": t.get("title", ""), "prompt": t["prompt"], "status": status,
-                      "result": out, "seconds": round(time.time() - start)})
+                      "result": out, "seconds": round(time.time() - start), **({"refused": refused} if refused else {})})
         if limited:  # the rest would fail the same way; the next turn picks them up
             break
         if capped := budget.agent_over(cfg):  # the rest wait until the person raises the budget

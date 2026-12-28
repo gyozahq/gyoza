@@ -8,6 +8,7 @@ import { BudgetFields, ticketSpent } from "@/app/budget"
 import { ToolLogo } from "@/app/marks"
 import { Attachments } from "@/app/attachments"
 import { Rows } from "@/app/page"
+import { RunReportCard } from "@/app/run-report"
 import { usePeople } from "@/app/tickets/people"
 import { modelReason, STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -125,6 +126,7 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           </div>
         )}
         <BudgetFields key={ticket.id} kind="ticket" who={ticket.id} budget={ticket.budget} spent={ticketSpent(ticket.runs)} disabled={!!ticket.from} />
+        {ticket.report && <RunReportCard report={ticket.report} title={`What the last run did (${new Date(ticket.report.at * 1000).toLocaleString()})`} />}
         {pictures.length > 0 && <Attachments files={pictures} />}
         {threads.length > 0 && (
           <Rows>

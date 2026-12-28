@@ -31,8 +31,14 @@ export type TokenUse = {
 }
 export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; tokens?: TokenUse; usd?: number; ms?: number }
 export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean; handedFrom?: string; handedTo?: string }
+/** What an unattended run did, from `report.py`. Each list keeps the first 20; `counts` has the full numbers. */
+export type RunReport = {
+  commands: string[]; files: string[]; network: string[]; refused: string[]; tools: Record<string, number>
+  cost: number | null; counts?: { commands: number; files: number; network: number; refused: number }
+}
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
+  | ({ kind: "report" } & RunReport)
   | { kind: "lead"; status: "ok" | "failed"; note: string }
   | { kind: "worker"; title: string; status: "done" | "failed" | "blocked" | "waiting" | "sent back" | "running"; result: string; prompt?: string; seconds: number; ticket?: string }
 )
@@ -73,6 +79,7 @@ export type Ticket = {
   runs?: { ms?: number; in?: number; out?: number; usd?: number }[]
   budget?: Budget // a ceiling the person set; reaching it stops the run
   risk?: Risk // the finished change's risk tier
+  report?: RunReport & { at: number; agent: string; ok: boolean } // what the last unattended run did
 }
 /** A ceiling in tokens or list-price dollars on one ticket or agent. */
 export type Budget = { tokens?: number; usd?: number; from?: number }
@@ -116,7 +123,7 @@ export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
 export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
 export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
-export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
+export type DeviceList = { on: boolean; address: string; https?: boolean; warning?: string; devices: { id: string; name: string; added: number; seen: number }[] }
 export type PushInfo = { key: string; subscribed: boolean; https: boolean }
 export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
@@ -377,7 +384,7 @@ export const gyoza = {
   teamLink: (name: string) => text("team", "link", name),
   devices: () => run<DeviceList>("devices"),
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
-  deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
+  deviceCode: () => run<{ url: string; lasts: number; https?: boolean; warning?: string }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
   renameDevice: (id: string, name: string) => run<DeviceList>("devices", "rename", id, name),
   pushInfo: () => pushCall<PushInfo>({ action: "info" }),

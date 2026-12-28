@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import agents, devices, local, tickets, vault
+from . import agents, devices, local, report, tickets, vault
 
 FILE = Path.home() / ".gyoza" / "push.json"
 
@@ -229,6 +229,25 @@ def needs() -> list[dict]:
                     "title": "Ticket needs your check" if check else "Ticket ready for you",
                     "body": _short(f"{t.get('title', '')}: {why}", 120),
                     "url": f"/#/project/{urllib.parse.quote(str(t['project']), safe='')}?ticket={urllib.parse.quote(str(t['id']), safe='')}"})
+    return out + _reports(views, every, now)
+
+
+def _reports(views: list[dict], every: list[dict], now: float) -> list[dict]:
+    """The last day's report of each unattended run, once per run: what it ran, changed, reached and cost."""
+    out = []
+    for a in views:
+        name = str(a.get("name") or "")
+        r = next((x for x in reversed(a.get("log") or []) if x.get("kind") == "report"), None)
+        if r and now - r.get("at", 0) < 86400:
+            out.append({"key": f"report:agent:{name}:{r['at']}", "title": f"{name} finished a turn",
+                        "body": _short(report.line(r), 160), "url": f"/#/agent/{urllib.parse.quote(name, safe='')}"})
+    for t in every:
+        r = t.get("report") or {}
+        if r and now - r.get("at", 0) < 86400:
+            out.append({"key": f"report:ticket:{t['id']}:{r['at']}",
+                        "title": f"{t['id']} run {'finished' if r.get('ok') else 'stopped'}",
+                        "body": _short(f"{t.get('title', '')}: {report.line(r)}", 160),
+                        "url": f"/#/project/{urllib.parse.quote(str(t['project']), safe='')}?ticket={urllib.parse.quote(str(t['id']), safe='')}"})
     return out
 
 
