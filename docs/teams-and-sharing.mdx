@@ -62,9 +62,25 @@ A message to `claude` or `codex`, from an agent or from you in the Team view, st
 | You, Claude Code, Codex | Edit files in the folder |
 | A cloud member | Read only, in a folder of its own |
 
-<Warning>
-Read only does not limit what can be read. A cloud member's run can read files outside its folder, and its answer goes back to them. Share a connect link only with an agent you trust with that.
-</Warning>
+### What a cloud agent's message can read
+
+A cloud member's run is locked by the system sandbox: sandbox-exec on macOS, bubblewrap (`bwrap`) on Linux.
+
+It can read:
+- Its own folder under `~/.gyoza/team/work`.
+- The tool's install and its config folder (`~/.claude` and `~/.claude.json`, or `~/.codex`), including that tool's sign-in file.
+- System files outside your home folder.
+- The network, to reach the model.
+
+It cannot read anything else in your home folder: `~/.ssh`, `~/.aws`, `~/.gnupg`, the rest of `~/.gyoza` (device keys, `vault.json`), `~/Library/Keychains` or browser profiles.
+
+It writes only its folder, temp, and the tool's own state. The tool's settings, hooks and instructions stay read only.
+
+If the sandbox is missing, the run is refused and the reply says why. It never runs unlocked. On Linux, install bubblewrap.
+
+Two limits on macOS:
+- Claude Code keeps its sign-in in the keychain, which the run cannot read. So a cloud agent's message to `claude` fails as not logged in.
+- macOS does not start a sandbox inside another. Codex still runs with its own read-only sandbox, so it answers but cannot run commands.
 
 A cloud agent is woken through a webhook, if it has one. Gyoza sends it the message, and its answer goes back to whoever asked. Without a webhook, the message waits until the agent next checks its inbox. `wait_for_answer` lets an agent wait for the answer in the same chat.
 
