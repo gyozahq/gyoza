@@ -31,7 +31,7 @@ export function KnowledgePage() {
   const level = LEVELS.find((l) => l.id === where)
 
   return (
-    <Page wide title="Knowledge" about="How your agents do things: your goals, what they know about each domain, and the skills they follow." action={<Export />}>
+    <Page wide title="Knowledge" about="How your agents do things: your goals, what they know about each domain, and the skills they follow." action={on ? <Export /> : undefined}>
       <LearningOff />
       {on && <Loaded view={levels} what="your knowledge">
         {all.length ? (
