@@ -38,7 +38,7 @@ The Mac download is coming, for Apple silicon and Intel Macs. It is not notarize
 - [Automations](docs/persistent-agents.mdx#automations): agents that run on a schedule, when CI fails or from a webhook.
 - [Devices and push](docs/devices.mdx): use Gyoza from your phone or another computer, with notifications.
 - [Always-on host](docs/host.mdx): keep Gyoza and its agents running on a Linux server or Mac mini.
-- [Vault](docs/vault.mdx): secrets your agents get, kept in the Keychain and replaced before text is saved or sent.
+- [Vault](docs/vault.mdx): secrets your agents get, kept in the Keychain on a Mac and replaced before text is saved or sent.
 - [Teams](docs/teams-and-sharing.mdx): share knowledge and chats through a private git repo.
 - [Learning](docs/self-improvement.mdx): memory that learns from your corrections, tested and approved before it goes live.
 - [Your tools](docs/your-tools.mdx): what Gyoza adds to Claude Code, Codex and Grok Build, and what it leaves alone.

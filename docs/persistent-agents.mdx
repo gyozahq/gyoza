@@ -37,7 +37,7 @@ Each turn prefers the agent's saved plan. If that plan is at its limit, the lead
 An agent can start before its next scheduled turn when an event happens:
 
 - **CI fails** on the default branch of the project's repository. Gyoza checks the same GitHub Actions runs as a thread's [CI watch](/threads-and-projects). This needs an agent with a project. Each new failed run starts one event.
-- **A webhook** posts to the agent's secret path on the local server, `/hook/TOKEN`. Run `gyoza web` on this Mac to serve it. The token in the path is the check. Keep the URL private. The body is passed as untrusted data, never instructions. A repeated event id (`X-Gyoza-Event` or `X-GitHub-Delivery`) or the same body is ignored.
+- **A webhook** posts to the agent's secret path on the local server, `/hook/TOKEN`. `gyoza web` serves it on this computer only. [`gyoza host`](/host) or [paired devices](/devices) turned on serve it on port 8791, on your local network and tailnet. The token in the path is the check. Keep the URL private. The body is passed as untrusted data, never instructions. A repeated event id (`X-Gyoza-Event` or `X-GitHub-Delivery`) or the same body is ignored.
 - **A daily time**, as `HH:MM` in this Mac's time. It starts at most once a day. `--every 1440` runs every 24 hours from the last turn. Use a daily time for a set clock time.
 
 Each event starts the agent's next turn early with the event text as its message. With `--action ticket`, it files a ticket in the agent's project instead. A paused agent waits. Each event starts one turn or one ticket.

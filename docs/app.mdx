@@ -10,8 +10,8 @@ The sidebar starts with what you steer and keeps memory lower down.
 
 - **New chat**, **Needs you**, **Pull requests**, **All chats**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
-- **Projects**, each with its latest chats inside.
-- **Agents**: persistent agents and personal agents.
+- **Projects**, each with its agents and latest chats inside. A lead Gyoza made by itself is not listed.
+- **Agents**: persistent agents with no project, personal agents, and a count of the agents in projects. The Agents page lists both.
 - **Team**: the organization and its teams.
 - **Memory**: **Knowledge**, **Memory** and **Learning**, each still its own page. **Learning** carries a count of what waits for your yes.
 - **Settings**, light or dark, updates.
@@ -41,11 +41,10 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Plan limits** shows each plan's use and when it resets. **Needs you** lists what waits for you, each with why.
 - **Needs you:** every thread that asks a question or waits for permission, including prompts from browser, computer use and MCP tools. It also lists a persistent agent waiting for an answer, and a ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home. A permission notification on a paired phone opens its request's card at the top of this page.
 - **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
-- **Project:** four tabs.
+- **Project:** three tabs.
   - **Chats:** start one on any plan, and all the project's chats. **Show older than 60 days** loads older chats in the project.
   - **To-do:** the [tickets](/tickets), how work runs, the copy setup command and agent setup. Agent setup lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. Click a file to open it. Only names, event and matcher names, and paths are shown.
   - **Automations:** the project's [persistent agents](/persistent-agents#automations), their triggers, last run and result, a pause switch and **Run now**. **New automation** makes one from a template. On a paired phone or computer it is read-only except pause and **Run now**.
-  - **Scheduled:** [agents](/persistent-agents) that repeat on a timer.
 - **Add a project:** a folder, or a GitHub link (cloned to `~/Projects`, else your home folder).
 - **[Thread](/threads-and-projects):** the chat.
 - **All chats:** every chat across projects, with **Mine**, **Shared** and **Archived**, and filters for project and agent. Home holds only the message box and **Needs you**, so this is the one place to find an older, shared or archived chat.
@@ -59,11 +58,11 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 ## Message box
 
 - `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and **Stop** ends the run. For Claude Code and Codex, **Steer now** sends a text correction during the current run. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
-- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
+- **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread, **More options** (the sliders button) holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
 - **Continue this in Codex** (Claude, Grok Build): a menu item in the model menu. It starts a new thread on that tool, in the same folder, with a summary of this thread and the files changed. The threads link to each other.
 - Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
-- **Browser:** in the model menu for Claude, choose **As in Claude** (default), **On** or **Off** to [use Chrome](/browser-use).
-- **Own copy:** work on a separate branch.
+- **Browser:** on a Claude thread, under **More options**, choose **As in Claude** (default), **On** or **Off** to [use Chrome](/browser-use).
+- **Own copy:** **Work in its own copy**, under **More options** on a new thread, works on a separate branch.
 - **Voice:** the microphone button or `⌘⇧S` starts listening; press again (or `Esc`) to stop. Words appear in the box as you speak, after what is already typed, and are only sent when you send them. Typing or sending also stops it. Apple's speech recognition runs on the Mac, so no audio leaves it and it costs no tokens; if the Mac cannot do your first system language on its own, it says so. The first use asks for Speech Recognition and the microphone, once each; if refused, the button says where to turn it on. Mac app only.
 - **Files:** clip button, drop on the window, or paste. Type `@` and part of a name to pick a file or folder in the project; arrows, Enter or Tab choose, Esc closes. The path is written into the message and a file is attached.
 - **Image paste:** saved as PNG in `~/.gyoza/attachments/`. The agent may read that image's folder. A paste that also has text pastes the text.
@@ -134,7 +133,7 @@ Settings opens on **Plans and connections**. Old links to `/settings/workspace` 
 - **Team and copies:** your team, its shared repo and your names, then the copies made for tickets and threads on this Mac.
 - **Usage:** [tokens, cost and plan limits](/token-use), then weekly chats and problems.
 - **Privacy:** what stays on this Mac.
-- **[Vault](/vault):** secrets each project's agents get as environment variables, kept in the Keychain. Not shown on a paired device.
+- **[Vault](/vault):** secrets each project's agents get as environment variables, kept in the Keychain on a Mac. Not shown on a paired device.
 
 ## While open
 
@@ -144,7 +143,7 @@ Settings opens on **Plans and connections**. Old links to `/settings/workspace` 
 
 ## In a browser
 
-`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. If the screens are not built yet, the page shows the command that builds them. Token and cost numbers, run panel, file picker, drop, voice input, keeping the Mac awake, and app update need the Mac app. Browser notices work when the browser allows them.
+`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. If the screens are not built yet, the page shows the command that builds them. Token and cost numbers work there too. You can attach images by button, drop or paste; attaching other files needs the Mac app. So do the Run panel, terminal panes, the folder picker, **Open in your editor**, voice input, keeping the Mac awake and app update. Browser notices work when the browser allows them.
 
 ## Install and first open
 

@@ -4,13 +4,14 @@ import { Link } from "react-router"
 import { Failed } from "@/app/agents/details"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
 import { status } from "@/app/agents/words"
-import { useAgents } from "@/app/data"
+import { projectName, useAgents } from "@/app/data"
 import { useKept } from "@/app/knowledge/data"
 import { AgentMark } from "@/app/marks"
 import { Page, Rows } from "@/app/page"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import { madeAgents } from "@/lib/agents"
 import { gyoza, paired } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
@@ -38,8 +39,8 @@ function Templates() {
 
 export function AgentsPage() {
   const all = useAgents()
-  // A project's lead is that project's chat, not an agent of its own to list.
-  const agents = { ...all, data: all.data?.filter((a) => !a.project) }
+  const made = madeAgents(all.data ?? [])
+  const agents = { ...all, data: all.data && [...made.own, ...made.inProjects] }
   return (
     <Page title="Agents" about="Each one keeps at a job on a schedule, on your own plan." action={paired ? undefined : <NewAgentDialog />}>
       {agents.isPending && <div className="flex flex-col gap-2">{[0, 1, 2].map((n) => <Skeleton key={n} className="h-20 rounded-xl" />)}</div>}
@@ -62,7 +63,7 @@ export function AgentsPage() {
                 <ItemMedia><AgentMark name={a.name} busy={s.tone === "busy"} off={a.paused || s.tone === "wait"} className="w-9" /></ItemMedia>
                 <ItemContent className="min-w-0 gap-0.5">
                   <ItemTitle>{a.name}</ItemTitle>
-                  <ItemDescription className="line-clamp-1">{a.goal}</ItemDescription>
+                  <ItemDescription className="line-clamp-1">{a.project && `In ${projectName(a.project)} · `}{a.goal}</ItemDescription>
                   <p className={cn("text-xs text-muted-foreground", s.tone === "busy" && "text-live", s.tone === "wait" && "text-wait")}>{s.text}</p>
                 </ItemContent>
               </Item>
