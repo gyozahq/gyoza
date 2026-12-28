@@ -10,6 +10,7 @@ const bridge = () => tauri().core
 export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
+export type Browser = "" | "on" | "off"
 export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
@@ -97,7 +98,10 @@ export type DeviceList = { on: boolean; address: string; devices: { id: string; 
 export type PushInfo = { key: string; subscribed: boolean; https: boolean }
 export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
-export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
+export type Connector = {
+  name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string
+  claude_source?: string; codex_source?: string; claude_readonly?: boolean; codex_readonly?: boolean
+}
 export type Workspace = {
   name: string; me: { name: string }
   space: string; synced: number // the team's repo, empty while on this computer only
@@ -120,7 +124,11 @@ export type Usage = {
   unpriced: string[]
 }
 export type Week = { week: string; conversations: number; with_signals: number; chat_tokens: number; factory_tokens: number }
-export type Prompt = { t: "approval"; id: string; name: string; text: string } | { t: "question"; id: string; questions: { id: string; text: string; options: { label: string; description?: string }[]; multi: boolean; secret: boolean }[] }
+export type PromptQuestion = { id: string; text: string; options: { label: string; description?: string }[]; multi: boolean; secret: boolean }
+export type Prompt = { t: "approval"; id: string; name: string; text: string } | { t: "question"; id: string; questions: PromptQuestion[] }
+export type LivePrompt = Prompt & {
+  token: string; folder: string; tool?: Tool; session?: string; chat?: string; at?: number
+}
 export type Event =
   | Prompt
   | { t: "delta" | "steered"; text: string }
@@ -334,6 +342,7 @@ export const gyoza = {
   pushInfo: () => pushCall<PushInfo>({ action: "info" }),
   savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),
+  pendingPrompts: () => run<LivePrompt[]>("view", "prompts"),
   addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
   removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
   setConnector: (name: string, tools: "claude" | "codex" | "both", on: boolean) => run<{ ok: boolean }>("connectors", on ? "on" : "off", name, tools),
@@ -424,22 +433,23 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string
+    without: string[]; browser: Browser; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
-      o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
+      "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
       ...(o.handover ? ["--handover", o.handover] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
-      ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      ...(o.browser ? ["--browser", o.browser] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      "--", o.tool, o.folder, o.text,
     ]
     return stream("chat", o.run, args, on)
   },
   /** One message to Gyoza itself, which can look things up in the app and act on them. */
   ask: (o: { run: string; tool: Tool; text: string; resume: string; files: string[] }, on: (e: Event) => void) =>
-    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f])], on),
+    stream("chat", o.run, ["--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f]), "--", o.tool, ".", o.text], on),
   /** Starts, continues or sends back tickets; `say` reaches their agents. */
-  prompts: (folder: string) => run<(Prompt & { token: string })[]>("tickets", "prompts", folder),
+  prompts: (folder: string) => run<(Prompt & { token: string; folder?: string; tool?: Tool; session?: string; chat?: string })[]>("tickets", "prompts", folder),
   answer: (folder: string, response: object) => bridge().invoke("gyoza", { args: ["tickets", "reply", folder], input: JSON.stringify(response) }),
   go: (ids: string[], say = "", access = "") => run<string[]>("tickets", "go", ...ids, ...(access ? [`--access=${access}`] : []), ...(say ? [`--say=${say}`] : [])),
   files: (folder: string) => run<{ items: { path: string; dir: boolean }[] }>("view", "files", folder),

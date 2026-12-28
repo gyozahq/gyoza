@@ -53,9 +53,12 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert not any("cargo" in p for p in box["filesystem"]["allowRead"])  # only a Rust project reads it
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
     assert "--include-hook-events" in edit
-    # Chrome is off unless the thread turns it on, and then full access does not skip the checks.
-    browsing = chat.command("claude", site["path"], "open the page", access="full", browser=True)
-    assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing and "--no-chrome" in edit
+    # Chrome follows Claude unless the thread sets it, and On keeps permission checks in full access.
+    assert "--chrome" not in edit and "--no-chrome" not in edit
+    browsing = chat.command("claude", site["path"], "open the page", access="full", browser="on")
+    assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing
+    off = chat.command("claude", site["path"], "open the page", access="full", browser="off")
+    assert "--no-chrome" in off and "bypassPermissions" in off and "--chrome" not in off
 
     # A pasted image is saved, Codex gets it directly, and Claude may read its folder and no other attachment's.
     monkeypatch.setattr(chat, "PASTED", tmp_path / ".gyoza" / "attachments")

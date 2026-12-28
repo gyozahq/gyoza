@@ -35,7 +35,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 ## Screens
 
 - **New chat:** one box. Say anything and pick the project, or leave Gyoza to find it. Under it, **Needs you**, each with why.
-- **Needs you:** every thread that asks a question or waits for permission, persistent agent waiting for an answer, and ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home.
+- **Needs you:** every thread that asks a question or waits for permission, including prompts from browser, computer use and MCP tools. It also lists a persistent agent waiting for an answer, and a ticket in review with **Your check**, plus runs that failed. Each row opens the thing it points at. The same list is on Home.
 - **Pull requests:** every open and recently merged pull request from your projects with a GitHub remote. See [Pull requests](#pull-requests).
 - **Project:** four tabs.
   - **Chats:** start one on any plan, and all the project's chats.
@@ -58,7 +58,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 - **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
 - **Continue this in Codex** (Claude, Grok Build): a menu item in the model menu. It starts a new thread on that tool, in the same folder, with a summary of this thread and the files changed. The threads link to each other.
 - Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
-- **Browser:** a switch in the model menu lets a Claude thread [use Chrome](/browser-use).
+- **Browser:** in the model menu for Claude, choose **As in Claude** (default), **On** or **Off** to [use Chrome](/browser-use).
 - **Own copy:** work on a separate branch.
 - **Voice:** the microphone button or `⌘⇧S` starts listening; press again (or `Esc`) to stop. Words appear in the box as you speak, after what is already typed, and are only sent when you send them. Typing or sending also stops it. Apple's speech recognition runs on the Mac, so no audio leaves it and it costs no tokens; if the Mac cannot do your first system language on its own, it says so. The first use asks for Speech Recognition and the microphone, once each; if refused, the button says where to turn it on. Mac app only.
 - **Files:** clip button, drop on the window, or paste. Type `@` and part of a name to pick a file or folder in the project; arrows, Enter or Tab choose, Esc closes. The path is written into the message and a file is attached.
@@ -70,7 +70,7 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 
 ## In a thread
 
-- When Claude Code or Codex asks a question, choose an option or type an answer. With **Ask first**, you can allow one action, remember it in this thread, or deny it.
+- When Claude Code or Codex asks a question, choose an option or type an answer. A permission prompt from any tool, such as browser, computer use, MCP or a command, also shows here and in **Needs you**. You can allow it once, allow it for this thread, or deny it. Paired devices can answer prompts too.
 - **Edit and resend** starts again from a message in a new thread. You can also restore the files if Gyoza took a [checkpoint](/threads-and-projects#safety).
 
 - **Worked** folds the tool calls. Images open full size; click again for real size.

@@ -43,12 +43,79 @@ def requests(folder, reply=None):
     return result
 
 
-def exchange(process, records, protocol, background=""):
+def exchange(process, records, protocol, background="", *, folder="", tool="", session=""):
     events = queue.Queue()
+    where = background or folder
+    lock = threading.Lock()
+    state = {"session": session or ""}
+    prompts: dict[str, tuple[Path, Path]] = {}
+    by_id: dict[str, str] = {}
+
+    def note(record):
+        try:
+            if record.get("type") == "system" and record.get("subtype") == "init":
+                found = record.get("session_id")
+            elif record.get("id") == "thread":
+                found = ((record.get("result") or {}).get("thread") or {}).get("id")
+            else:
+                return
+        except AttributeError:
+            return
+        if found:
+            with lock:
+                state["session"] = found
+
+    def cleanup(token):
+        with lock:
+            item = prompts.pop(token, None)
+            for key, value in list(by_id.items()):
+                if value == token:
+                    by_id.pop(key, None)
+        if item:
+            item[0].unlink(missing_ok=True)
+            item[1].unlink(missing_ok=True)
+
+    def drop(key):
+        with lock:
+            token = by_id.pop(key, None)
+        if token:
+            cleanup(token)
+
+    def save_prompt(event):
+        token = uuid.uuid4().hex
+        path = mailbox(where) / (token + ".json")
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        response = path.with_suffix(".reply")
+        with lock:
+            meta = {"folder": where, "tool": tool, "session": state["session"]}
+            prompts[token] = (path, response)
+            by_id[str(event.get("id") or "")] = token
+        path.write_text(json.dumps({**event, "token": token, "pid": os.getpid(), **meta}))
+        return token, path, response
+
+    def watch(token, path, response):
+        while process.poll() is None:
+            if response.exists():
+                try:
+                    reply = json.loads(response.read_text())
+                except (OSError, ValueError):
+                    reply = None
+                cleanup(token)
+                if reply is not None:
+                    events.put(("window", reply))
+                return
+            if not path.exists():
+                return
+            time.sleep(0.15)
+        cleanup(token)
 
     def read(source, pipe):
         try:
             for record in records(pipe):
+                if source == "agent":
+                    note(record)
+                else:
+                    drop(str(record.get("id") or ""))
                 events.put((source, record))
         finally:
             events.put((source, None))
@@ -70,35 +137,66 @@ def exchange(process, records, protocol, background=""):
         for event in protocol(write, events):
             if event.get("t") == "error" and event["text"].startswith("agent closed") and errors:
                 event["text"] = errors[-1][:600]
-            if background and event.get("t") in ("approval", "question"):
-                token = uuid.uuid4().hex
-                path = mailbox(background) / (token + ".json")
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                response = path.with_suffix(".reply")
-                try:
-                    path.write_text(json.dumps(dict(event, token=token, pid=os.getpid())))
-                    while not response.exists() and process.poll() is None:
-                        time.sleep(0.15)
-                    if not response.exists():
-                        break
-                    reply = json.loads(response.read_text())
-                    if reply.get("stop"):
-                        yield {"t": "error", "text": "Stopped"}
-                        return
-                    events.put(("window", reply))
-                finally:
-                    path.unlink(missing_ok=True)
-                    response.unlink(missing_ok=True)
+            if event.get("t") in ("approval", "question") and where:
+                token, path, response = save_prompt(event)
+                if background:
+                    try:
+                        while not response.exists() and process.poll() is None:
+                            time.sleep(0.15)
+                        if not response.exists():
+                            break
+                        reply = json.loads(response.read_text())
+                        if reply.get("stop"):
+                            yield {"t": "error", "text": "Stopped"}
+                            return
+                        events.put(("window", reply))
+                    finally:
+                        cleanup(token)
+                else:
+                    threading.Thread(target=watch, args=(token, path, response), daemon=True).start()
+                    yield event
             else:
                 yield event
     except (BrokenPipeError, OSError, ValueError, KeyError) as exc:
         yield {"t": "error", "text": str(exc)}
     finally:
+        with lock:
+            left = list(prompts)
+        for token in left:
+            cleanup(token)
         try:
             process.stdin.close()
             process.wait(timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             process.terminate()
+
+
+def pending() -> list[dict]:
+    """Unanswered prompts from chats running now, with the thread and folder each came from."""
+    out: list[dict] = []
+    root = Path.home() / ".gyoza" / "waiting"
+    for path in root.glob("*/*.json"):
+        if path.with_suffix(".reply").exists():
+            continue
+        try:
+            prompt = json.loads(path.read_text())
+            os.kill(int(prompt["pid"]), 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        row = dict(prompt)
+        row["token"] = row.get("token") or path.stem
+        row.setdefault("t", "approval")
+        row["at"] = path.stat().st_mtime
+        if not row.get("chat"):
+            from . import chat as chatm
+
+            row["chat"] = chatm.saved(str(row.get("tool") or ""), str(row.get("session") or ""))
+            if not row["chat"] and row.get("folder"):
+                from . import local
+
+                row["chat"] = next((c["id"] for c in local.chats(1) if c.get("cwd") == row["folder"]), "")
+        out.append(row)
+    return sorted(out, key=lambda r: r.get("at", 0))
 
 
 def question(key, inputs):
@@ -179,6 +277,7 @@ def claude(write, events, text, access, folder):
                 answer(key, {"behavior": "allow", "updatedInput": data})
             else:
                 answer(key, {"behavior": "deny", "message": "The person declined this action."})
+            yield {"t": "resolved", "id": key}
         elif d["type"] == "stream_event" and not d.get("parent_tool_use_id"):
             delta = d["event"].get("delta") or {}
             if delta.get("type") == "text_delta":
@@ -189,7 +288,7 @@ def claude(write, events, text, access, folder):
             if req.get("subtype") == "can_use_tool" and req.get("tool_name") == "AskUserQuestion":
                 pending[key] = data, None
                 yield question(key, data)
-            elif req.get("subtype") == "can_use_tool" and access == "ask" and session:
+            elif req.get("subtype") == "can_use_tool" and not (req.get("tool_name") == "ExitPlanMode" and access == "plan"):
                 name = req["tool_name"]
                 path = grant(session, name, data, folder)
                 if path.exists():
@@ -241,6 +340,7 @@ def codex(write, events, text, options, resume, fork, pictures):
                 answers = d["answers"]
                 waiting.append(answers[titles[0]] if len(titles) == 1 else
                                "\n".join(f"{title} {answers[title]}" for title in titles))
+                yield {"t": "resolved", "id": key}
             elif key not in pending:
                 continue
             else:
@@ -249,6 +349,7 @@ def codex(write, events, text, options, resume, fork, pictures):
                     write(id=ident, result={"answers": {k: {"answers": [v]} for k, v in d["answers"].items()}})
                 else:
                     write(id=ident, result={"decision": "accept" if allowed(path, d.get("decision")) else "decline"})
+                yield {"t": "resolved", "id": key}
                 continue
         method, params = d.get("method"), d.get("params") or {}
         if source == "window" or key == "turn" and "result" in d:

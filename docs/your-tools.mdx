@@ -1,0 +1,58 @@
+---
+title: What Gyoza changes in your tools
+---
+
+Gyoza runs the Claude Code, Codex and Grok Build you already have. In your own threads it keeps their setup. Your MCP servers, plugins, account connectors, skills, hooks, rules and browser setting load the way your tool loads them. Gyoza does not edit their config files to load servers or add one.
+
+## Flags Gyoza adds to your thread
+
+Gyoza adds what one run needs to stream events and follow the controls you picked.
+
+Claude Code:
+
+- `-p --output-format stream-json --verbose --include-hook-events` prints one event per line, so the thread shows steps and hook output.
+- `--input-format stream-json --permission-prompt-tool stdio --include-partial-messages` on a live thread lets Gyoza send the message, show partial text and pass permission prompts to you. `--resume-session-at` is added on a fork from a chosen message.
+- `--permission-mode` comes from the access level: Plan uses `plan`, Ask first uses `default`, Edit files uses `acceptEdits`, and Full access uses `bypassPermissions`.
+- `--chrome` when Browser is On, `--no-chrome` when Off. With As in Claude, Gyoza passes neither and Claude's own setting applies.
+- When Browser is On, Edit files and Full access use `auto` instead of `acceptEdits` or `bypassPermissions`. Browser actions keep permission checks. Ask first and Plan keep their own modes.
+- `--settings` in Edit files adds a sandbox. Commands run inside the folder, cannot ask to run outside it, and fail closed. It also lets Claude read the uv paths a project's `.venv` needs and blocks reads outside the working folders. `--append-system-prompt` tells Claude the sandbox's limits.
+- `--resume ID` continues a thread. `--fork-session` starts a fork from it.
+- `--model` and `--effort` when you pick them.
+- `--add-dir` lets Claude read the folder of an image you pasted.
+- `--off NAME,NAME` adds `--disallowedTools` for connectors left off in this thread.
+- On a new thread you can leave out your rule files or all connectors. Gyoza adds `claudeMdExcludes` in `--settings` for rules and `--strict-mcp-config --mcp-config` with Gyoza's own two servers for connectors.
+- An added Claude account gets `--mcp-config` pointing at your main account's connector file.
+
+Codex:
+
+- A live thread runs `codex app-server --enable default_mode_request_user_input` and sends its settings in the first request: working folder, sandbox from access (`read-only`, `workspace-write` or `danger-full-access`), approval policy (`never`, or `untrusted` with you as reviewer for Ask first), model, and resume or fork.
+- A one-shot run runs `codex exec --json --skip-git-repo-check -s <sandbox> -C FOLDER`. It adds `-m MODEL`, `-c model_reasoning_effort=...`, `--image=...` for attached images, and custom provider flags when you pick a custom provider.
+- `--off NAME,NAME` adds `-c mcp_servers.NAME.enabled=false` for connectors left off in this thread.
+- Codex has no browser switch in Gyoza. Its own config and tools load as usual.
+
+Grok Build:
+
+- `grok -p TEXT --output-format streaming-json --cwd FOLDER --sandbox <read-only|workspace|off>`.
+- `--always-approve` for Full access, `--resume`, `--fork-session`, `--model` and `--effort` when set.
+
+## What Gyoza does not change
+
+- It does not pass `--strict-mcp-config` or turn off your MCP servers, plugins, connectors, hooks, skills or rules on your own threads. The exception is a choice you make in the thread: leaving connectors off, turning off rules, or loading only Gyoza's connectors on a new Claude thread.
+- Adding a connector runs the tool's own `claude mcp add` or `codex mcp add` command. Gyoza does not edit their config files to add one.
+- Browser is As in Claude by default. Gyoza passes neither `--chrome` nor `--no-chrome`.
+- Permission prompts from any tool, such as browser, computer use or an MCP server, go to the thread. They also show in Needs you and send a push notice to paired devices, where you can answer them.
+
+## Unattended agents
+
+Gyoza adds stricter limits when it runs an agent for you, not when you write in your own thread. Project leads, reviewers, workers, [persistent agents](/persistent-agents) and report runs keep only what they need.
+
+- A persistent agent's lead uses only `Read`, `Grep`, `Glob` and `ToolSearch`, with `--permission-mode dontAsk` and only the connectors you pick for it. A worker gets `Read`, `Write`, `Edit`, `Grep`, `Glob`, `WebSearch`, `WebFetch` and `Bash`, with `--permission-mode acceptEdits`, a sandbox that writes only in its workspace, and a refuse list for destructive commands.
+- A reviewer adds a browser tool for localhost pages and gets no Chrome. Report runs use no Chrome, an empty tool list on Claude (`--tools ""`, `--strict-mcp-config`, `--setting-sources ""`), or `--ignore-user-config --disable shell_tool --disable multi_agent` on Codex.
+- The app's own chat box and a project's lead chat use only Gyoza's tools and no Chrome.
+- Claude leads and agents planning a turn use ToolSearch to load connector tools on demand. Your own threads keep their usual connector settings.
+
+See [Persistent agents](/persistent-agents) for the full limits.
+
+## Code
+
+`src/gyoza/chat.py` (`command`, `send`); `src/gyoza/agents.py`; `src/gyoza/lead.py`; `src/gyoza/ask.py`.

@@ -283,14 +283,15 @@ def _prompt(text, paths):
 
 def command(tool: str, folder: str, text: str, resume: str = "", model: str = "", effort: str = "",
             access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-            browser: bool = False, asked: bool = False, report: bool = False, fork: bool = False,
+            browser: str = "", asked: bool = False, report: bool = False, fork: bool = False,
             off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "",
             main: bool = False) -> list[str]:
     """The CLI call for one message, at the thread's access level.
     Attached files are named in the message so the agent reads them; Codex also gets images directly.
-    `browser` lets Claude use Chrome and keeps permission checks enabled. `asked` is a message
-    to the app itself, which gets only the app's own tools. `fork` starts a new session from `resume`.
-    `main` is a chat the person started, which can start threads."""
+    `browser` is on, off or empty (Claude's own setting); on keeps permission checks enabled.
+    `asked` is a message to the app itself, which gets only the app's own tools. `fork` starts a new
+    session from `resume`. `main` is a chat the person started, which can start threads."""
+    browser = "on" if browser is True else "off" if browser is False else (browser or "")
     claude_mode, codex_box = ACCESS.get(access, ACCESS["edit"])
     attach = [str(Path(a).expanduser()) for a in attach or []]
     interactive = interactive or access == "ask"
@@ -351,9 +352,15 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
             return head + ["fork", resume, text]
         return head + (["resume", resume, text] if resume else [text])
     settings = _edit_settings(folder) if claude_mode == "acceptEdits" else {}
-    if browser and claude_mode not in ("plan", "default"):
+    if report:
+        browser = "off"
+    if browser == "on" and claude_mode not in ("plan", "default"):
         claude_mode = "auto"  # also in place of full access, which would skip every check
-    head += ["--permission-mode", claude_mode, "--chrome" if browser else "--no-chrome"]
+    head += ["--permission-mode", claude_mode]
+    if browser == "on":
+        head += ["--chrome"]
+    elif browser == "off":
+        head += ["--no-chrome"]
     if report:
         head += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", ""]
     if "rules" in (without or []):
@@ -857,7 +864,7 @@ def on_stop() -> None:
 
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "edit", attach: list[str] | None = None, without: list[str] | None = None,
-         browser: bool = False, ticket: bool = True, asked: bool = False, report: bool = False,
+         browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
          reviewer: bool = False, main: bool = False, handover: str = "") -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
@@ -877,7 +884,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             print(json.dumps({"t": "error", "text": str(e)}), file=out, flush=True)
             return 1
     if report:
-        access, ticket, browser = "plan", False, False
+        access, ticket, browser = "plan", False, "off"
+    if reviewer:
+        browser = "off"
     start, session, done = time.time(), ("" if fork else resume), None
     limit, resets, error = None, 0, ""
     started = 0  # tokens a new thread's first call read, before any work
@@ -951,7 +960,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
     shown = images.known(attach or [])
-    records = live.exchange(p, _records, protocol, folder if background else "") if interactive else _records(p.stdout)
+    records = (live.exchange(p, _records, protocol, folder if background else "", folder=folder, tool=tool, session=resume)
+               if interactive else _records(p.stdout))
     if tool == "grok":
         records = grok.records(records, folder, cmd[2], access, model, resume if fork else "")
     for d in records:
@@ -1107,9 +1117,37 @@ def changes(folder: str, limit: int = 400_000, commit: str = "") -> dict:
             "cut": len(diff) > limit or len(pending) > limit}
 
 
+def _claude_source(name: str) -> tuple[str, bool]:
+    """Where a Claude connector comes from and whether Gyoza can change it."""
+    if name.startswith("claude.ai "):
+        return "Claude account", True
+    if name.startswith("plugin:"):
+        parts = name.split(":", 2)
+        return f"Plugin: {parts[1]}" if len(parts) > 2 else "Plugin", True
+    return "Claude config", False
+
+
+def _codex_config() -> dict:
+    """Codex MCP server entries from its config.toml. Values can hold keys; callers read names only."""
+    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        data = tomllib.loads((folder / "config.toml").read_text())
+    except (OSError, ValueError):
+        return {}
+    found = data.get("mcp_servers")
+    return found if isinstance(found, dict) else {}
+
+
+def _claude_config() -> dict:
+    """Claude user-scope MCP servers from ~/.claude.json. Values can hold keys; callers read names only."""
+    home = accounts._main_setting(os.environ, "claude")
+    path = (Path(home) if home else Path.home()) / ".claude.json"
+    return _mcp_map(_read_json(path))
+
+
 def connectors() -> list[dict]:
-    """Every connector (MCP server) each agent on this Mac has, by name, with its state. Names and
-    states only: commands, keys and headers are never read out."""
+    """Every connector (MCP server) each agent on this Mac has, by name, with its state and where it
+    comes from. Commands, keys and headers are never read out."""
     import subprocess
 
     def run(*a: str) -> str:  # from home: Claude skips its check in folders it was not told to trust
@@ -1121,23 +1159,56 @@ def connectors() -> list[dict]:
 
     rows: dict[str, dict] = {}
     for ln in run("claude", "mcp", "list").splitlines():
-        m = re.match(r"^(.+?): .* - (.)\s*(.+)$", ln)
-        if m:
-            low = m[3].lower()
-            st = ("off" if "disabled" in low or "rejected" in low else "sign-in" if "auth" in low
-                  else "on" if "Connected" in m[3] else "failed")
-            row = rows.setdefault(_plain(m[1]), {"name": _plain(m[1])})
-            row["claude"] = st
-            row["claude_name"] = m[1].strip()  # the name the tool's own CLI uses
+        m = re.match(r"^(.+?): .* - (.+)$", ln)
+        if not m:
+            continue
+        raw = m[1].strip()
+        low = m[2].lower()
+        st = ("off" if "disabled" in low or "rejected" in low else "sign-in" if "auth" in low and "connected" not in low
+              else "on" if "connected" in low and "disconnected" not in low and "not connected" not in low else "failed")
+        name = _plain(raw)
+        source, readonly = _claude_source(raw)
+        row = rows.setdefault(name, {"name": name})
+        row["claude"] = st
+        row["claude_name"] = raw  # the name the tool's own CLI uses
+        row["claude_source"] = source
+        row["claude_readonly"] = readonly
+    for raw in _claude_config():
+        name = _plain(raw)
+        if row := rows.get(name):
+            if "claude" in row:
+                continue
+        else:
+            row = rows.setdefault(name, {"name": name})
+        row["claude"] = "on"
+        row["claude_name"] = raw
+        row["claude_source"] = "Claude config"
+        row["claude_readonly"] = False
     try:
         cx = json.loads(run("codex", "mcp", "list", "--json") or "[]")
     except json.JSONDecodeError:
         cx = []
-    for s in cx:
+    for s in cx if isinstance(cx, list) else []:
+        if not isinstance(s, dict) or not s.get("name"):
+            continue
         st = "off" if not s.get("enabled") else "sign-in" if s.get("auth_status") == "not_logged_in" else "on"
-        row = rows.setdefault(_plain(s["name"]), {"name": _plain(s["name"])})
+        name = _plain(str(s["name"]))
+        row = rows.setdefault(name, {"name": name})
         row["codex"] = st
-        row["codex_name"] = s["name"]
+        row["codex_name"] = str(s["name"])
+        row["codex_source"] = "Codex config"
+        row["codex_readonly"] = False
+    for raw, item in _codex_config().items():
+        name = _plain(str(raw))
+        if row := rows.get(name):
+            if "codex" in row:
+                continue
+        else:
+            row = rows.setdefault(name, {"name": name})
+        row["codex"] = "off" if isinstance(item, dict) and item.get("enabled") is False else "on"
+        row["codex_name"] = str(raw)
+        row["codex_source"] = "Codex config"
+        row["codex_readonly"] = False
     if claude_names := [r["claude_name"] for r in rows.values() if "claude_name" in r]:
         NAMES.parent.mkdir(parents=True, exist_ok=True)
         NAMES.write_text(json.dumps(claude_names))
@@ -1262,13 +1333,15 @@ def _codex_toggle(name: str, on: bool) -> None:
     _rewrite(path, "\n".join(out) + ("\n" if out else ""))
 
 
-def _cli_name(tool: str, name: str) -> str:
+def _row_named(tool: str, name: str, rows: list[dict]) -> dict:
+    key = _plain(name)
+    return next((row for row in rows if name in (row["name"], row.get(f"{tool}_name")) or row["name"] == key), {})
+
+
+def _cli_name(tool: str, name: str, rows: list[dict] | None = None) -> str:
     """The name that tool's CLI uses, which can differ from the short name on the Connectors page."""
-    key = re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", name).strip().lower().replace(" ", "-")
-    for row in connectors():
-        if name in (row["name"], row.get(f"{tool}_name")) or row["name"] == key:
-            return row.get(f"{tool}_name") or name
-    return name
+    row = _row_named(tool, name, connectors() if rows is None else rows)
+    return row.get(f"{tool}_name") or name
 
 
 def manage_connectors(action: str, name: str, tools: str, target: str = "") -> dict:
@@ -1276,9 +1349,12 @@ def manage_connectors(action: str, name: str, tools: str, target: str = "") -> d
     chosen = list(_TOOLS) if tools == "both" else [tools]
     if any(t not in _TOOLS for t in chosen) or not chosen:
         raise ValueError("claude, codex or both")
+    rows = connectors() if action != "add" else []
     errors = []
     for tool in chosen:
-        argv = connector_argv(tool, action, name if action == "add" else _cli_name(tool, name), target)
+        if action != "add" and _row_named(tool, name, rows).get(f"{tool}_readonly"):
+            raise ValueError(f"{name} is read-only here.")
+        argv = connector_argv(tool, action, name if action == "add" else _cli_name(tool, name, rows), target)
         try:
             done = _mcp_run(argv)
         except (OSError, subprocess.TimeoutExpired):
@@ -1299,7 +1375,10 @@ def manage_connectors(action: str, name: str, tools: str, target: str = "") -> d
 
 def login_connector(tool: str, name: str) -> dict:
     """Runs the tool's own mcp login. The browser handles the sign-in. Keys and tokens are not copied out."""
-    argv = connector_argv(tool, "login", _cli_name(tool, name))
+    rows = connectors()
+    if _row_named(tool, name, rows).get(f"{tool}_readonly"):
+        raise ValueError(f"{name} is read-only here.")
+    argv = connector_argv(tool, "login", _cli_name(tool, name, rows))
     try:
         done = _mcp_run(argv, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as e:

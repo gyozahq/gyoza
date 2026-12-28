@@ -665,6 +665,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(templates.listed()))
         return 0
+    if argv[:2] == ["view", "prompts"]:
+        from . import live
+
+        print(json.dumps(live.pending()))
+        return 0
     if argv[:2] == ["view", "waiting"]:
         from . import knowledge
 
@@ -921,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
-        c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
+        c.add_argument("--browser", choices=["on", "off"], default="", help="Claude's Chrome use: on or off (default: as in Claude)")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
         c.add_argument("--handover", default="", help="continue this thread here with its summary, and link the two threads")
