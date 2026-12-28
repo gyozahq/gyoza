@@ -639,11 +639,19 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.markdown(argv[2]), default=str))
         return 0
+    if argv[:2] == ["view", "handover"] and len(argv) == 3:
+        from . import local
+
+        try:
+            print(json.dumps(local.handover(argv[2])))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
+        return 0
     if argv[:1] == ["thread"]:
         from . import local
 
         if len(argv) < 3 or not all("=" in a for a in argv[2:]):
-            print("usage: gyoza thread <id> title=<name> pinned=on archived=on project=<folder> (an empty value undoes it)", file=sys.stderr)
+            print("usage: gyoza thread <id> title=<name> pinned=on archived=on project=<folder> handed_from=<id> handed_to=<id> (an empty value undoes it)", file=sys.stderr)
             return 2
         try:
             print(json.dumps(local.mark(argv[1], **dict(a.split("=", 1) for a in argv[2:]))))
@@ -833,6 +841,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
+        c.add_argument("--handover", default="", help="continue this thread here with its summary, and link the two threads")
         c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
         c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         c.add_argument("--main", action="store_true", help="a chat that can start threads; an empty folder means no project")
@@ -847,6 +856,8 @@ def main(argv: list[str] | None = None) -> int:
             c.error("--ask requires Claude Code or Codex")
         if a.fork and not a.resume:
             c.error("--fork needs --resume")
+        if a.handover and (a.fork or a.ask or a.lead):
+            c.error("--handover starts a new thread on this tool; it cannot fork, ask, or go to a lead")
         if a.ask:
             ask.FOLDER.mkdir(parents=True, exist_ok=True)
             return chat.send(a.tool, str(ask.FOLDER), a.text, a.resume, model=a.model, ticket=False, asked=True)
@@ -863,7 +874,7 @@ def main(argv: list[str] | None = None) -> int:
             off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
                              without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through,
-                             main=a.main and a.tool != "grok")
+                             main=a.main and a.tool != "grok", handover=a.handover)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

@@ -5,7 +5,7 @@ import { gyoza, isCopy, type Event, type Prompt, type Ticket, type Tool, type Tu
 import { place } from "@/lib/steps"
 
 export type Access = "ask" | "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[] }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -181,7 +181,7 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, main: !e.state.lead && !isCopy(folder), off: message.off ?? [] }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, main: !e.state.lead && !isCopy(folder), off: message.off ?? [], handover: message.handover }, (event) => {
         if (event.t === "question" || event.t === "approval") set(e, { prompts: [...e.state.prompts, event] })
         else if (event.t === "resolved") set(e, { prompts: e.state.prompts.filter(p => p.id !== event.id) })
         else if (event.t === "steered") note("You: " + event.text)

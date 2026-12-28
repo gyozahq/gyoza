@@ -10,14 +10,14 @@ const bridge = () => tauri().core
 
 export type Tool = "claude" | "codex" | "grok"
 export type ChatState = "live" | "done" | "failed" | "waiting"
-export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string }
+export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
   | { t: "tool"; name: string; input: Record<string, unknown>; patch?: string[]; id?: string; parent_tool_use_id?: string
       out?: string; error?: boolean; steps?: Step[]; connector?: string }
 export type Turn = { through?: string; time: string; request: string; cwd: string; steps: Step[]; ms?: number }
-export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean }
+export type Thread = { id: string; tool: Tool; time: number; turns: Turn[]; same?: boolean; handedFrom?: string; handedTo?: string }
 export type AgentEntry = { at: number } & (
   | { kind: "person"; text: string; from?: string }
   | { kind: "lead"; status: "ok" | "failed"; note: string }
@@ -191,8 +191,11 @@ export const gyoza = {
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
   thread: (id: string, since = 0) => bridge().invoke("threads_read", { id, since }) as Promise<Thread>,
   markdown: (id: string) => run<{ markdown: string; name: string }>("view", "markdown", id),
-  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string }) =>
-    text("thread", id, ...Object.entries(mark).map(([k, v]) => `${k}=${v === true ? "on" : v || ""}`)),
+  markThread: (id: string, mark: { title?: string; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }) =>
+    text("thread", id, ...Object.entries(mark).map(([k, v]) =>
+      `${({ handedFrom: "handed_from", handedTo: "handed_to" } as Record<string, string>)[k] ?? k}=${v === true ? "on" : v || ""}`)),
+  /** The message that hands a thread to the other tool: its summary and the files changed. */
+  handover: (id: string) => run<{ text: string }>("view", "handover", id),
   search: (query: string) => run<Found[]>("search", query),
   sharedChat: (id: string) => run<Partial<SharedChat> & { text?: string }>("share", "read", id),
   shared: () => run<{ chats?: SharedChat[] }>("view", "shared").then((r) => r.chats ?? []),
@@ -366,11 +369,12 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean
+    without: string[]; browser: boolean; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
+      ...(o.handover ? ["--handover", o.handover] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
       ...(o.browser ? ["--browser"] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
     ]

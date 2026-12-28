@@ -199,15 +199,16 @@ def _file(chat_id: str) -> Path | None:
 
 
 def mark(chat_id: str, **changes: str) -> dict:
-    """Renames (title), pins (pinned), archives (archived) or moves (project) a thread; an empty value undoes it.
-    Only Gyoza's own file is written, never the chat."""
+    """Renames (title), pins (pinned), archives (archived), moves (project) or links (handed_from,
+    handed_to) a thread; an empty value undoes it. Only Gyoza's own file is written, never the chat."""
     if not _file(chat_id):
         raise ValueError(f"no such thread: {chat_id}")
-    if unknown := set(changes) - {"title", "pinned", "archived", "project"}:
-        raise ValueError(f"a thread has a title, pinned, archived and project, not {', '.join(unknown)}")
+    if unknown := set(changes) - {"title", "pinned", "archived", "project", "handed_from", "handed_to"}:
+        raise ValueError(f"a thread has a title, pinned, archived, project, handed_from and handed_to, not {', '.join(unknown)}")
     if (folder := changes.get("project")) and not Path(folder).is_dir():
         raise ValueError(f"no such folder: {folder}")
-    return update_mark(chat_id, {k: " ".join(v.split())[:120] if k == "title" else v if k == "project" else v == "on"
+    return update_mark(chat_id, {k: " ".join(v.split())[:120] if k == "title"
+                                 else v if k in ("project", "handed_from", "handed_to") else v == "on"
                                  for k, v in changes.items()})
 
 
@@ -229,6 +230,14 @@ def update_mark(chat_id: str, changes: dict, expected_ci=None) -> dict:
     return one
 
 
+def _rename_handed(row: dict) -> dict:
+    """The handover links under the names the app reads, the same as Rust's."""
+    for old, new in (("handed_from", "handedFrom"), ("handed_to", "handedTo")):
+        if old in row:
+            row[new] = row.pop(old)
+    return row
+
+
 def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     """Every local chat from the last `days` (None for all history), newest first.
     With `since`, only files changed after that time are opened."""
@@ -242,7 +251,7 @@ def chats(days: int | None = 60, since: float = 0) -> list[dict]:
     out = [h for p, tool in found if p.stat().st_mtime > since and (h := _head(p, tool)) and _project(h["cwd"])]
     _save_heads()
     marked = marks()
-    listed = sorted(({**c, **marked.get(c["id"], {})} for c in out), key=lambda c: -c["time"])
+    listed = sorted((_rename_handed({**c, **marked.get(c["id"], {})}) for c in out), key=lambda c: -c["time"])
     _settle(listed)
     return _once(listed)
 
@@ -466,7 +475,7 @@ def projects(days: int | None = 60) -> list[dict]:
         for chat_id, m in marks().items():
             if m.get("pinned") and not m.get("archived") and chat_id not in seen and (p := _file(chat_id)):
                 if (h := _head(p, chat_id.partition(":")[0])) and _project(h["cwd"]):
-                    found.append({**h, **m})
+                    found.append(_rename_handed({**h, **m}))
         found.sort(key=lambda c: -c["time"])
         _save_heads()
     for c in found:
@@ -502,7 +511,7 @@ def chat(chat_id: str, since: float = 0) -> dict:
         _chats[key] = {"turns": turns, **noticed(p.stem[-36:] if tool == "codex" else p.stem)}
         if len(_chats) > 32:
             _chats.pop(next(iter(_chats)))
-    return {"id": chat_id, "tool": tool, "time": changed, **_chats[key], **marks().get(chat_id, {})}
+    return {"id": chat_id, "tool": tool, "time": changed, **_chats[key], **_rename_handed(marks().get(chat_id, {}))}
 
 
 def _plain(v) -> str:
@@ -550,6 +559,42 @@ def markdown(chat_id: str) -> dict:
             lines += [reply, ""]
     name = re.sub(r"[^\w.-]+", "-", title).strip("-") or "thread"
     return {"markdown": "\n".join(lines).rstrip() + "\n", "name": f"{name}.md"}
+
+
+def handover(chat_id: str) -> dict:
+    """The message that hands a thread to the other tool: its title, each exchange as one line,
+    and the files the folder has changed. Raises ValueError when there is nothing to hand over."""
+    from . import chat as chatm
+
+    c = chat(chat_id)
+    turns = c.get("turns") or []
+    if not turns:
+        raise ValueError(f"nothing to hand over: {chat_id}")
+    who = {"codex": "Codex", "grok": "Grok Build"}.get(c.get("tool"), "Claude")
+    title = (c.get("title") or turns[0]["request"] or "This thread").strip().splitlines()[0][:120]
+    lines = []
+    for t in turns[-40:]:  # the newest exchanges, one line each
+        asked = (t.get("request") or "").strip().splitlines()
+        if not asked:
+            continue
+        lines.append(f"You: {asked[0][:160]}")
+        last = next((s for s in reversed(t.get("steps") or []) if s.get("t") == "text"), None)
+        if last and (said := (last.get("text") or "").strip().splitlines()):
+            lines.append(f"{who}: {said[0][:160]}")
+    files = []
+    cwd = next((t.get("cwd") for t in turns if t.get("cwd")), "")
+    if cwd and Path(cwd).is_dir():
+        try:
+            files = [x["path"] for x in chatm.changes(cwd)["files"]]
+        except (OSError, ValueError):
+            files = []
+    bits = [f"Continue the thread “{title}” here."]
+    if lines:
+        bits += ["", "What happened so far:", "", *lines]
+    if files:
+        bits += ["", "The files changed so far:", *(f"- {f}" for f in files[:50])]
+    bits += ["", "Pick up where that thread left off."]
+    return {"text": "\n".join(bits)}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view

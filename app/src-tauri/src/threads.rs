@@ -75,6 +75,11 @@ pub struct Thread {
     archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// The thread this one was handed over from, and the one it was handed to.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "handedFrom")]
+    handed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "handedTo")]
+    handed_to: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     script: bool,
 }
@@ -93,6 +98,11 @@ pub struct Mark {
     archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// The thread this one was handed over from, and the one it was handed to.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "handedFrom", alias = "handed_from")]
+    handed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "handedTo", alias = "handed_to")]
+    handed_to: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -107,6 +117,8 @@ impl Thread {
             }
             self.watching.clone_from(&m.watching);
             self.project.clone_from(&m.project);
+            self.handed_from.clone_from(&m.handed_from);
+            self.handed_to.clone_from(&m.handed_to);
             (self.pinned, self.archived) = (m.pinned, m.archived);
         }
         self
@@ -505,7 +517,8 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
         if hit.mtime == time && hit.size == size {
             return Some(Thread {
                 id: format!("{tool}:{}", path.display()), tool, title: hit.title.clone(), cwd: hit.cwd.clone(),
-                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None, project: None, script: hit.script,
+                time, state: state_of(hit.ended, hit.closed, time), pinned: false, archived: false, watching: None,
+                project: None, handed_from: None, handed_to: None, script: hit.script,
             });
         }
     }
@@ -548,7 +561,7 @@ fn head(path: &Path, tool: &'static str, time: f64) -> Option<Thread> {
     let records = tail(path);
     let (ended, closed) = if tool == "codex" { codex_end(&records) } else { claude_end(&records) };
     HEADS.lock().unwrap().insert(path.into(), Head { mtime: time, size, cwd: cwd.clone(), title: title.clone(), ended, closed, script });
-    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None, project: None, script })
+    Some(Thread { id: format!("{tool}:{}", path.display()), tool, title, cwd, time, state: state_of(ended, closed, time), pinned: false, archived: false, watching: None, project: None, handed_from: None, handed_to: None, script })
 }
 
 /// The last records of a chat file, enough to see how the latest turn ended.
@@ -1410,7 +1423,8 @@ mod tests {
         File::options().write(true).open(&old).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
         // One thread of each tool renamed; the Codex one is also pinned, so it is listed although old.
         let mut marks = Map::new();
-        marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true, "watching": "Watching: CI on main", "ci": {}}));
+        marks.insert(format!("claude:{}", claude.display()), json!({"title": "Header", "archived": true, "watching": "Watching: CI on main", "ci": {}, "handed_to": format!("codex:{}", new.display())}));
+        marks.insert(format!("codex:{}", new.display()), json!({"handed_from": format!("claude:{}", claude.display())}));
         marks.insert(format!("codex:{}", old.display()), json!({"title": "Old run", "pinned": true}));
         // Two folders where only a script ran an agent: one is left out, and one's chat was moved to a project.
         for name in ["left-out", "moved"] {

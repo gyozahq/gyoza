@@ -50,6 +50,7 @@ Drag the right edge of the sidebar to resize it. Press `⌘B` to hide or show th
 
 - `Enter` sends, `Shift+Enter` adds a line. While an agent works, `Enter` queues and **Stop** ends the run. For Claude Code and Codex, **Steer now** sends a text correction during the current run. You can leave the thread and return to its Stop button, queue, and unfinished draft. Queued messages run in order, even while another page is open.
 - **Model menu:** models grouped by plan. Custom providers appear as `Codex on <provider>/<model>`. Each model opens a side menu of the thinking levels that model supports. The button shows the model and level, e.g. `Opus · High`. Access (Plan, Ask first, Edit files, Full access) is a separate control next to it. On a new Claude thread the model menu still holds what to [leave out](/token-use). Each thread remembers its model, thinking level, and access while the app is open.
+- **Continue this in Codex** (Claude, Grok Build): a menu item in the model menu. It starts a new thread on that tool, in the same folder, with a summary of this thread and the files changed. The threads link to each other.
 - Type `/` to list Gyoza's actions (`model`, `access`, `review`, `compact`, `fork`, `rename`) and the skills and commands the chosen agent can run in this project. Arrow keys move, `Enter` or `Tab` picks, `Esc` closes. Claude skills go in as `/name`; Codex skills as `$name`. A failed action is a line under the box.
 - **Browser:** a switch in the model menu lets a Claude thread [use Chrome](/browser-use).
 - **Own copy:** work on a separate branch.
@@ -67,6 +68,7 @@ The app has no separate chat screen for a project. Its to-do list, and how that 
 - **Edit and resend** starts again from a message in a new thread. You can also restore the files if Gyoza took a [checkpoint](/threads-and-projects#safety).
 
 - **Worked** folds the tool calls. Images open full size; click again for real size.
+- A thread handed to another tool links to it (**Continued in Codex**), and a thread taken over links back (**Continued from Claude**). The links open the other thread.
 - A helper the agent started is its own fold: its task, its steps, its result, and whether it is still running.
 - `⌘F` (or `Ctrl+F`) finds text in the open thread, including turns not yet drawn and folded tool calls. Enter and Shift+Enter move between matches. Esc closes the find bar.
 - **Copy** under a reply copies that reply's Markdown.
