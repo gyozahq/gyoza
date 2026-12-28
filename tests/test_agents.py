@@ -1219,3 +1219,86 @@ def test_automation_templates_create_project_agents_with_their_trigger_and_actio
     with pytest.raises(SystemExit, match="github.com"):
         cli.main(["agent", "new", "weekly-deps", "--goal=Replaced", "--project", str(project), "--on", "ci"])
     assert agents.load("weekly-deps") == before
+
+
+def test_gallery_installs_runs_and_shares_a_portable_template(monkeypatch, tmp_path, capsys):
+    from gyoza import space, templates
+
+    owner, reader = tmp_path / "owner", tmp_path / "reader"
+    team_repo = tmp_path / "team.git"
+    subprocess.run(["git", "init", "--quiet", "--bare", str(team_repo)], check=True)
+    monkeypatch.setattr(Path, "home", lambda: owner)
+    monkeypatch.setattr(local, "TEMP", ())
+    monkeypatch.setattr(space, "ROOT", owner / ".gyoza" / "space")
+    monkeypatch.delenv("KF_PERSON", raising=False)
+    monkeypatch.setattr(space, "due", lambda **_: None)
+    space.connect(str(team_repo))
+
+    assert cli.main(["view", "templates"]) == 0
+    catalogue = json.loads(capsys.readouterr().out)["templates"]
+    assert len([t for t in catalogue if t["source"] == "built-in"]) == 10
+    source = next(t for t in catalogue if t["id"] == "built-in:nightly-tests")
+    assert source["trigger"] == "daily" and source["at"] == "02:00" and source["cost"] and source["uses"]
+    project = owner / "project"
+    project.mkdir()
+    fields = {**source, "name": "nightly-local", "at": "03:15", "goal": "Check the documented tests.", "project": str(project),
+              "tool": "grok", "model": "", "run": True}
+    install = ["templates", "install", source["id"], json.dumps(fields)]
+    launched = []
+    monkeypatch.setattr(agents, "dispatch", launched.append)
+    assert web.allowed(install) and devices.mac_only(install)
+    assert cli.main(install) == 0
+    assert json.loads(capsys.readouterr().out) == {"name": "nightly-local", "started": True}
+    assert launched == ["nightly-local"]
+    cfg = agents.load("nightly-local")
+    assert cfg["plan"] == "grok" and cfg["triggers"]["daily"]["at"] == "03:15"
+    assert cfg["next"] is None and not agents.due() and not agents._lead_name(str(project))
+    with pytest.raises(SystemExit, match="already has that name"):
+        cli.main(install)
+
+    def fake_grok(cmd, *, cwd, env, **_):
+        assert cmd[0] == "grok" and "MCPTool(*)" in cmd
+        assert env["GROK_HOME"] != str(owner / ".grok")
+        assert "XAI_API_KEY" not in env
+        if "--system-prompt-override" in cmd:
+            assert cmd[cmd.index("--sandbox") + 1] == "read-only"
+            assert str(project) in cmd[2] and "Check the documented tests." in cmd[2]
+            answer = {"note": "Tests checked", "tasks": [{"title": "Run tests", "prompt": "Check test output"}]}
+        else:
+            assert cmd[cmd.index("--sandbox") + 1] == "workspace"
+            assert "Never modify the original checkout" in cmd[2]
+            answer = {"ok": True, "result": "Test command checked"}
+        return subprocess.CompletedProcess(cmd, 0, "\n".join(map(json.dumps, [
+            {"type": "text", "data": json.dumps(answer)}, {"type": "end", "stopReason": "end_turn"}])), "")
+
+    with monkeypatch.context() as m:
+        m.setattr(agents.subprocess, "run", fake_grok)
+        assert agents.turn("nightly-local")["note"] == "Tests checked"
+    assert not agents.due() and agents.load("nightly-local")["next"] is None
+
+    change = {**fields, "name": "Team nightly", "goal": "Run the tests before handing work off."}
+    share = ["templates", "share", source["id"], json.dumps(change)]
+    assert web.allowed(share) and devices.mac_only(share)
+    assert cli.main(share) == 0
+    shared_id = json.loads(capsys.readouterr().out)["id"]
+    space.sync()
+    saved = next((space.ROOT / "templates").glob("*.json")).read_text()
+    assert str(project) not in saved and '"model"' not in saved and '"triggers"' not in saved
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "home", lambda: reader)
+        m.setattr(space, "ROOT", reader / ".gyoza" / "space")
+        space.connect(str(team_repo))
+        row = templates.get(shared_id)
+        assert not row["mine"] and row["at"] == "03:15" and row["goal"] == change["goal"]
+        second = reader / "project"
+        second.mkdir()
+        assert agents.install(shared_id, {**row, "name": "nightly-reader", "project": str(second), "tool": "codex"})
+        assert agents.load("nightly-reader")["plan"] == "codex"
+        with pytest.raises(ValueError, match="own templates"):
+            templates.unshare(shared_id)
+
+    templates.unshare(shared_id)
+    space.sync()
+    assert not list((space.ROOT / "templates").glob("*.json"))
+    assert (Path(cfg["template"]) / "instructions.md").exists()

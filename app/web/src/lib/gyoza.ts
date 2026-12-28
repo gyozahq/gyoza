@@ -1,5 +1,6 @@
 // The one place the screens talk to the engine: the desktop app and `gyoza web` both provide this bridge.
 import type { Ledger, Risk } from "./risk.ts"
+import type { TemplateCatalog, TemplateInstall, TemplateSettings } from "./templates.ts"
 
 type Channel = { onmessage: (line: string) => void }
 type Bridge = {
@@ -50,16 +51,15 @@ export type Trigger = {
 }
 export type Agent = {
   name: string; doing: string; error: string; limit: number; next: number; last: number; paused: boolean; project: string
-  goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
+  goal: string; every: number; plan: "claude-code" | "codex" | "grok"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
   wip?: number; light?: boolean; ledger?: Ledger // a lead's work-in-progress cap, light review and review outcomes
   triggers?: Partial<Record<TriggerKind, Trigger>>
   lead?: boolean; created?: number; auto?: boolean
+  gallery?: string
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
   budget?: Budget | null
 }
-/** A ready-made agent: what it does and the apps it can use. */
-export type Template = { id: string; name: string; about: string; jobs: string[]; apps: string; path: string }
 export type PlanModel = { id: string; name: string; older?: boolean; efforts?: string[] }
 export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
@@ -313,7 +313,11 @@ export const gyoza = {
   beginTicket: (id: string) => bridge().invoke("tickets_begin", { id }) as Promise<Ticket & { prompt: string }>,
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
-  templates: () => run<Template[]>("view", "templates"),
+  templates: (community = false) => run<TemplateCatalog>("view", "templates", ...(community ? ["--community"] : [])),
+  installTemplate: (id: string, fields: TemplateInstall) =>
+    run<{ name: string; started: boolean }>("templates", "install", id, JSON.stringify(fields)),
+  shareTemplate: (id: string, fields: TemplateSettings) => run("templates", "share", id, JSON.stringify(fields)),
+  unshareTemplate: (id: string) => run("templates", "unshare", id),
   newAgent: (o: {
     name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string
     on?: TriggerKind[]; at?: string; action?: TriggerAction

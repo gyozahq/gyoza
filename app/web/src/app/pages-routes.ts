@@ -12,6 +12,7 @@ import { PersonalPage } from "@/app/personal-page"
 import { SharedPage } from "@/app/shared-page"
 import { StartPage } from "@/app/start-page"
 import { TeamPage } from "@/app/team-page"
+import { TemplatesPage } from "@/app/templates-page"
 import { ThreadsPage } from "@/app/threads-page"
 
 export const ROUTES = [
@@ -28,6 +29,7 @@ export const ROUTES = [
   ["/shared/:id", SharedPage],
   ["/team/:id", TeamPage],
   ["/agents", AgentsPage],
+  ["/templates", TemplatesPage],
   ["/agent/:name", AgentPage],
   ["/settings/:section?", SettingsPage],
 ] as const

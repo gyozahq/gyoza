@@ -137,6 +137,8 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
             or args[:2] in (["agent", "new"], ["agent", "turn"], ["agent", "say"], ["agent", "model"], ["agent", "pause"],
                             ["agent", "resume"], ["agent", "set"])
+            or (args[:2] in (["templates", "install"], ["templates", "share"]) and len(args) == 4)
+            or (args[:2] == ["templates", "unshare"] and len(args) == 3)
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
             or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])

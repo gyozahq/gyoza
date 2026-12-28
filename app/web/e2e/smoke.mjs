@@ -38,7 +38,7 @@ const address = await new Promise((done, fail) => {
 const thread = (id) => `/thread/${encodeURIComponent(id)}`
 const folder = encodeURIComponent(seeded.shop)
 const routes = [
-  "/", "/start", "/threads", "/knowledge", "/memory", "/needs", "/pulls", "/learning", "/agents",
+  "/", "/start", "/threads", "/knowledge", "/memory", "/needs", "/pulls", "/learning", "/agents", "/templates",
   "/agent/shop-lead", "/agent/news", "/personal/assistant", "/shared/none", "/team/org",
   `/project/${folder}`, `/project/${folder}?tab=todo`, `/project/${folder}?tab=automations`, `/screen/${folder}`, thread(seeded.claude), thread(seeded.codex), thread("new:smoke"),
   ...["general", "connections", "devices", "team", "vault", "usage", "privacy"].map((s) => `/settings/${s}`),
