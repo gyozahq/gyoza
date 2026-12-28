@@ -48,6 +48,10 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     assert url.startswith("http://100.101.102.103:")
     code = url.split("#")[1]
     assert post("/pair", ["wrong", "x"], "pair")[0] == 403
+    for size in ("100000000", "-1"):  # before it pairs, a device may send only a little, and never a length below zero
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            s.sendall(f"POST /pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Gyoza-Token: pair\r\nContent-Length: {size}\r\n\r\n".encode())
+            assert s.recv(100).startswith(b"HTTP/1.0 413")
     status, key = post("/pair", [code, "iPhone"], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
     assert "the app" in urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
