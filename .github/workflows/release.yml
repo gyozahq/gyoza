@@ -9,7 +9,16 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm
+            platform: darwin-aarch64
+          - runner: macos-15-intel
+            arch: intel
+            platform: darwin-x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,34 +39,65 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes @tauri-apps/cli@2 build
+      # The app and the engine it carries must both run on this runner's chip.
+      - name: Check the app and engine match this Mac
+        working-directory: app/src-tauri
+        run: |
+          want=$(uname -m)
+          mkdir -p "$RUNNER_TEMP/engine"
+          tar -xzf engine/engine.tar.gz -C "$RUNNER_TEMP/engine" ./bin/python3.13
+          for bin in target/release/bundle/macos/Gyoza.app/Contents/MacOS/* "$RUNNER_TEMP/engine/bin/python3.13"; do
+            echo "$bin: $(lipo -archs "$bin")"
+            lipo -archs "$bin" | grep -qw "$want"
+          done
+      - name: Name the files for this Mac
+        working-directory: app/src-tauri/target/release/bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp dmg/*.dmg "$RUNNER_TEMP/out/Gyoza-mac-${{ matrix.arch }}.dmg"
+          ditto -c -k --keepParent macos/Gyoza.app "$RUNNER_TEMP/out/Gyoza-mac-${{ matrix.arch }}.zip"
+          cp macos/Gyoza.app.tar.gz "$RUNNER_TEMP/out/Gyoza-mac-${{ matrix.arch }}.app.tar.gz"
+          cp macos/Gyoza.app.tar.gz.sig "$RUNNER_TEMP/out/Gyoza-mac-${{ matrix.arch }}.app.tar.gz.sig"
+          echo "${{ matrix.platform }}" > "$RUNNER_TEMP/out/Gyoza-mac-${{ matrix.arch }}.platform"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gyoza-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/*
+
+  release:
+    needs: mac
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gyoza-mac-*
+          merge-multiple: true
+          path: out
       - name: Write latest.json for the in-app updater
-        working-directory: app/src-tauri/target/release/bundle/macos
+        working-directory: out
         env:
           REPO: ${{ github.repository }}
         run: |
           VERSION=$(jq -r .version "$GITHUB_WORKSPACE/app/src-tauri/tauri.conf.json")
-          jq -n --arg v "$VERSION" --arg sig "$(cat Gyoza.app.tar.gz.sig)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg url "https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/Gyoza.app.tar.gz" \
-            '{version: $v, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > latest.json
-      - name: Zip the app
-        working-directory: app/src-tauri/target/release/bundle
-        run: ditto -c -k --keepParent macos/Gyoza.app Gyoza-mac.zip
+          platforms='{}'
+          for file in *.platform; do
+            name=${file%.platform}
+            platforms=$(jq --arg p "$(cat "$file")" --arg sig "$(cat "$name.app.tar.gz.sig")" \
+              --arg url "https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/$name.app.tar.gz" \
+              '. + {($p): {signature: $sig, url: $url}}' <<< "$platforms")
+          done
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+            '{version: $v, pub_date: $date, platforms: $p}' > latest.json
+          rm *.platform
+          jq . latest.json
+          jq -e '.platforms | has("darwin-aarch64") and has("darwin-x86_64")' latest.json
       - uses: actions/upload-artifact@v4
         with:
           name: gyoza-mac
-          path: |
-            app/src-tauri/target/release/bundle/dmg/*.dmg
-            app/src-tauri/target/release/bundle/Gyoza-mac.zip
-            app/src-tauri/target/release/bundle/macos/Gyoza.app.tar.gz*
-            app/src-tauri/target/release/bundle/macos/latest.json
+          path: out/*
       - name: Draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --draft --title "Gyoza $GITHUB_REF_NAME" --generate-notes
-          app/src-tauri/target/release/bundle/dmg/*.dmg
-          app/src-tauri/target/release/bundle/Gyoza-mac.zip
-          app/src-tauri/target/release/bundle/macos/Gyoza.app.tar.gz
-          app/src-tauri/target/release/bundle/macos/Gyoza.app.tar.gz.sig
-          app/src-tauri/target/release/bundle/macos/latest.json
+        run: gh release create "$GITHUB_REF_NAME" --draft --title "Gyoza $GITHUB_REF_NAME" --generate-notes out/*
