@@ -284,7 +284,7 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
         : commit && !branch && shown.error ? <p className="text-destructive">{sentence(shown.error)}</p>
         : !files.length && <Nothing title="No changes">No files changed in this view.</Nothing>}
       {wide ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[16rem_1fr] gap-3">
+        <div className="grid min-h-0 flex-1 grid-cols-[16rem_1fr] gap-3 max-md:grid-cols-1 max-md:overflow-y-auto">
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto scrollbar-thin">
             <FileList {...list} picked={current} onPick={setPicked} wide />
             <History data={data} commit={commit} onCommit={setCommit} wide />

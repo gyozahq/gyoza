@@ -15,7 +15,7 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-         ".woff2": "font/woff2", ".png": "image/png"}
+         ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
 
