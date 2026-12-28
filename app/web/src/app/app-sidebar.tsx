@@ -26,7 +26,7 @@ import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gy
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const PAGES = [["/", "New chat"], ["/needs", "Needs you"], ["/pulls", "Pull requests"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")

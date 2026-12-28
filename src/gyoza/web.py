@@ -105,6 +105,9 @@ def allowed(args: list) -> bool:
     if not args or not all(isinstance(a, str) for a in args):
         return False
     return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
+            or (args[:2] == ["view", "pulls"] and (len(args) == 2 or args[2:] == ["--all"]))
+            or (args[:2] in (["prs", "show"], ["prs", "review"]) and len(args) == 4)
+            or (args[:2] == ["prs", "merge"] and len(args) >= 5)
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)

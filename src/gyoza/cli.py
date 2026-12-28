@@ -625,6 +625,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.activity(), default=str))
         return 0
+    if argv[:2] == ["view", "pulls"]:
+        from . import pulls
+
+        print(json.dumps(pulls.list_all("--all" in argv[2:]), default=str))
+        return 0
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local
 
