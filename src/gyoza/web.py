@@ -184,6 +184,23 @@ def handler(known, host_ok, device: bool = False):
             if pairing:
                 made = devices.pair(*args) if isinstance(args, list) and len(args) == 2 and all(isinstance(a, str) for a in args) else ""
                 return self.send(200, made.encode()) if made else self.send(403, b"forbidden")
+            if device and self.path == "/push":
+                if not isinstance(args, dict):
+                    return self.send(400, b"bad request")
+                try:
+                    if args.get("action") == "info":
+                        body = json.dumps(devices.push_info(key))
+                    elif "subscription" in args:
+                        sub = args["subscription"]
+                        if sub is not None and not isinstance(sub, dict):
+                            return self.send(400, b"bad request")
+                        devices.push_save(key, sub)
+                        body = json.dumps({"subscribed": sub is not None})
+                    else:
+                        return self.send(400, b"bad request")
+                except ValueError as e:
+                    return self.send(400, str(e).encode())
+                return self.send(200, body.encode(), "application/json")
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")

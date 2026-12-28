@@ -86,6 +86,8 @@ export type SharedChat = { id: string; with?: string; title: string; by?: string
 export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
 export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
 export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
+export type PushInfo = { key: string; subscribed: boolean; https: boolean }
+export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
@@ -153,6 +155,13 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+
+/** Push calls go to the device server directly, with this paired device's key. */
+async function pushCall<T>(body: object): Promise<T> {
+  const r = await fetch("/push", { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || "" }, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error((await r.text()).trim() || `Push failed (${r.status})`)
+  return r.json() as Promise<T>
+}
 
 /** Whether a thread works in this folder as its own copy of a repo. */
 export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
@@ -279,6 +288,8 @@ export const gyoza = {
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
   deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
+  pushInfo: () => pushCall<PushInfo>({ action: "info" }),
+  savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),
   addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
   removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),

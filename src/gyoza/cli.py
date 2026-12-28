@@ -104,9 +104,13 @@ def agent(argv: list[str]) -> int:
 
     import subprocess
 
-    from . import devices, mainchat, space
+    from . import devices, mainchat, push, space
 
     devices.keep()
+    try:
+        push.notify_new()
+    except Exception:  # a notice must never stop the due agents
+        pass
     space.due()
 
     if any(w["next"] <= time.time() for w in mainchat.wakes()):
