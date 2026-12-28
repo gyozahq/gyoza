@@ -87,7 +87,8 @@ def _env() -> dict:
     login-shell PATH, since an app opened from the Dock starts with a bare PATH."""
     env = {k: v for k, v in accounts.use(os.environ).items() if not _own(k)}
     try:
-        path = subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lc", "printf %s \"$PATH\""], capture_output=True,
+        shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+        path = subprocess.run([shell, "-lc", "printf %s \"$PATH\""], capture_output=True,
                               text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         path = ""

@@ -95,9 +95,17 @@ def local_network(port: int):
     return ok
 
 
+def repo_screens() -> Path | None:
+    """The screens built in this clone at app/web/dist."""
+    folder = APP / "web" / "dist"
+    return folder.resolve() if (folder / "index.html").is_file() else None
+
+
 def screens() -> Path | None:
     """The app's built screens: a repo copy's own, else the ones the installed app links to each time it opens."""
-    found = (APP / "web" / "dist", Path.home() / ".gyoza" / "screens", APP / "ui")
+    if built := repo_screens():
+        return built
+    found = (Path.home() / ".gyoza" / "screens", APP / "ui")
     return next((d.resolve() for d in found if (d / "index.html").is_file()), None)
 
 
@@ -106,6 +114,9 @@ def allowed(args: list) -> bool:
     if not args or not all(isinstance(a, str) for a in args):
         return False
     return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
+            or (args[:2] == ["view", "pulls"] and (len(args) == 2 or args[2:] == ["--all"]))
+            or (args[:2] in (["prs", "show"], ["prs", "review"]) and len(args) == 4)
+            or (args[:2] == ["prs", "merge"] and len(args) >= 5)
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
@@ -207,6 +218,23 @@ def handler(known, host_ok, device: bool = False):
             if pairing:
                 made = devices.pair(*args) if isinstance(args, list) and len(args) == 2 and all(isinstance(a, str) for a in args) else ""
                 return self.send(200, made.encode()) if made else self.send(403, b"forbidden")
+            if device and self.path == "/push":
+                if not isinstance(args, dict):
+                    return self.send(400, b"bad request")
+                try:
+                    if args.get("action") == "info":
+                        body = json.dumps(devices.push_info(key))
+                    elif "subscription" in args:
+                        sub = args["subscription"]
+                        if sub is not None and not isinstance(sub, dict):
+                            return self.send(400, b"bad request")
+                        devices.push_save(key, sub)
+                        body = json.dumps({"subscribed": sub is not None})
+                    else:
+                        return self.send(400, b"bad request")
+                except ValueError as e:
+                    return self.send(400, str(e).encode())
+                return self.send(200, body.encode(), "application/json")
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
@@ -265,7 +293,8 @@ def handler(known, host_ok, device: bool = False):
 
 def serve(port: int = 8790, open_browser: bool = True) -> int:
     if not screens():
-        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or run it from a copy of the gyoza repo.")
+        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or in a copy of the gyoza repo run: "
+                         "npm --prefix app/web ci && npm --prefix app/web run build")
     token = secrets.token_urlsafe(24)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), handler(

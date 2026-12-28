@@ -45,7 +45,8 @@ def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None) -> int:
         emit({"t": "out", "text": f"no such folder: {folder}"})
         emit({"t": "done", "code": 1, "ms": 0})
         return 0
-    p = subprocess.Popen([os.environ.get("SHELL", "/bin/zsh"), "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+    p = subprocess.Popen([shell, "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
                          env={**(env or os.environ), "FORCE_COLOR": "0", "NO_COLOR": "1"})
     stop = lambda *_: os.killpg(p.pid, signal.SIGTERM)  # noqa: E731
