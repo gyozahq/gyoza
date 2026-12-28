@@ -4,9 +4,9 @@ import { needClass, needWords } from "@/app/attention"
 import { agentState } from "@/app/data"
 import { AgentMark } from "@/app/marks"
 import type { Need } from "@/app/needs-data"
+import { RiskLine } from "@/app/risk"
 import { STATUS } from "@/app/tickets/ticket"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { RISK_WORDS, riskClass } from "@/lib/risk"
 
 /** One row of the needs list: what it is, in the colour it already uses. */
 export function NeedRow({ need }: { need: Need }) {
@@ -17,11 +17,11 @@ export function NeedRow({ need }: { need: Need }) {
       <Item size="sm" className="flex-nowrap rounded-none" render={<Link to={need.to} />}>
         <ItemMedia variant="icon"><Icon className={color} /></ItemMedia>
         <ItemContent className="min-w-0">
-          <ItemTitle className="line-clamp-1 font-normal">{need.ticket.title}</ItemTitle>
-          <ItemDescription className="line-clamp-1">{why}</ItemDescription>
+          <ItemTitle className="line-clamp-2 font-normal">{need.ticket.title}</ItemTitle>
+          <ItemDescription className="line-clamp-2">{why}</ItemDescription>
+          <RiskLine risk={need.ticket.risk} />
         </ItemContent>
         <ItemActions className="shrink-0 text-xs text-muted-foreground">
-          {need.ticket.risk && <span className={riskClass(need.ticket.risk.tier)} title={need.ticket.risk.why.join(", ")}>{RISK_WORDS[need.ticket.risk.tier]} ·</span>}
           {need.ticket.project.split("/").pop()} · Answer
         </ItemActions>
       </Item>

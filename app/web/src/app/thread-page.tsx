@@ -347,7 +347,8 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     ? <ProjectPicker value={folder} onPick={move} />
     : <Button variant="ghost" size="sm" className="text-muted-foreground" nativeButton={false} render={<Link to={folder && projectName(folder) !== "No project" ? projectPath(folder) : "/threads"} />}>{projectName(folder)}</Button>
   const started = start && "text" in start ? start.text : ""
-  const title = chatTitle(chat?.title || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
+  const hint = state.settings.title || (start && "title" in start ? start.title : "")
+  const title = chatTitle(chat?.title || hint || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
   const lastTokens = turns.at(-1)?.tokens
   const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
   const composer = (

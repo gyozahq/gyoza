@@ -26,14 +26,30 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     monkeypatch.setattr(importer, "ROOT", claude)
     monkeypatch.setattr(importer, "CODEX_ROOT", codex)
     monkeypatch.setattr(local, "ADDED", tmp_path / ".gyoza" / "projects.jsonl")
+    monkeypatch.setattr(local, "MARKS", tmp_path / ".gyoza" / "threads.json")
     monkeypatch.setattr(tickets, "FILE", tmp_path / ".gyoza" / "tickets.json")
+    from gyoza import start
+
+    monkeypatch.setattr(start, "FILE", tmp_path / ".gyoza" / "start.json")
+    assert start.state() == {"seen": False, "skipped": False}
+    assert cli.main(["view", "start"]) == 0 and json.loads(capsys.readouterr().out) == {"seen": False, "skipped": False}
+    assert web.allowed(["view", "start"]) and web.allowed(["start", "seen"]) and web.allowed(["start", "skipped"]) and not web.allowed(["start", "other"])
+    assert start.mark("skipped") == {"seen": False, "skipped": True}
+    assert start.mark("seen") == {"seen": True, "skipped": True}
+    start.FILE.unlink()  # an existing install with review tickets counts step 4 as done without a click
     added, board = tmp_path / "added", tmp_path / "board"
     added.mkdir()
     board.mkdir()
+    assert cli.check_project(str(added)) == {"ok": True, "path": str(added)}
+    assert cli.check_project("https://github.com/example/app")["ok"] is True
+    for bad in ("", "Projects/app", str(tmp_path / "missing")):
+        assert cli.check_project(bad)["ok"] is False and cli.check_project(bad)["error"]
+    assert web.allowed(["project", "check", str(added)]) and not web.allowed(["project", "check"])
     cli.add_project(str(added))
     cli.add_project(str(added))
     cli.add_project(str(tmp_path / "site"))
     tickets.add(str(board), "First ticket")
+    assert start.state() == {"seen": True, "skipped": False}
     tickets.add(str(tmp_path / "site"), "Update the site")
     site, empty, ticketed = local.projects()
     assert [(p["path"], p["chats"]) for p in (empty, ticketed)] == [(str(added), []), (str(board), [])]

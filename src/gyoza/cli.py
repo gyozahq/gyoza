@@ -134,37 +134,41 @@ def agent(argv: list[str]) -> int:
         return 0
 
     import subprocess
+    from contextlib import nullcontext
 
-    from . import devices, later, mainchat, push, space
+    from . import devices, host, later, mainchat, push, space
 
-    devices.keep()
-    try:
-        push.notify_new()
-    except Exception:  # a notice must never stop the due agents
-        pass
-    try:
-        later.due()
-    except Exception:  # a held message must never stop the due agents
-        pass
-    space.due()
+    with host.minute_lock() if a.dispatch else nullcontext(True) as held:
+        if not held:
+            return 0
+        devices.keep()
+        try:
+            push.notify_new()
+        except Exception:  # a notice must never stop the due agents
+            pass
+        try:
+            later.due()
+        except Exception:  # a held message must never stop the due agents
+            pass
+        space.due()
 
-    if any(w["next"] <= time.time() for w in mainchat.wakes()):
-        subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    agents.poll_triggers()
-    names = agents.due()
-    if not names:
-        print("No agent is due.")
-        return 0
-    # A scheduled child must not keep the app's output pipes open.
-    stream = subprocess.DEVNULL if a.dispatch else None
-    children = [subprocess.Popen([sys.executable, "-m", "gyoza.cli", "agent", "turn", name, "--scheduled"],
-                                 stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=a.dispatch)
-                for name in names]
-    if a.dispatch:
-        return 0
-    codes = [child.wait() for child in children]
-    return int(any(codes))
+        if any(w["next"] <= time.time() for w in mainchat.wakes()):
+            subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        agents.poll_triggers()
+        names = agents.due()
+        if not names:
+            print("No agent is due.")
+            return 0
+        # A scheduled child must not keep the app's output pipes open.
+        stream = subprocess.DEVNULL if a.dispatch else None
+        children = [subprocess.Popen([sys.executable, "-m", "gyoza.cli", "agent", "turn", name, "--scheduled"],
+                                     stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=a.dispatch)
+                    for name in names]
+        if a.dispatch:
+            return 0
+        codes = [child.wait() for child in children]
+        return int(any(codes))
 
 
 def setup_link() -> None:
@@ -302,6 +306,23 @@ def open_file(folder: str, path: str | None = None, line: str | None = None) -> 
         return subprocess.run(cmd).returncode
     except OSError as e:
         raise SystemExit(str(e)) from e
+
+
+def check_project(where: str) -> dict:
+    """Checks a folder path or GitHub link before adding it, so the browser can say what is wrong."""
+    import re
+
+    where = where.strip()
+    if not where:
+        return {"ok": False, "error": "Enter a folder path or a GitHub link."}
+    if re.match(r"^(https?://|git@)", where):
+        return {"ok": True, "path": ""}
+    if not (where.startswith(("/", "~", "./", "../")) or re.match(r"^[A-Za-z]:[\\/]", where)):
+        return {"ok": False, "error": "Use a full folder path on this computer (starting with / or ~), or a GitHub link."}
+    folder = Path(where).expanduser().resolve()
+    if not folder.is_dir():
+        return {"ok": False, "error": f"No folder at {folder}. Check the path."}
+    return {"ok": True, "path": str(folder)}
 
 
 def add_project(where: str) -> Path:
@@ -889,6 +910,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(local.markdown(argv[2]), default=str))
         return 0
+    if argv[:2] == ["view", "start"]:
+        from . import start
+
+        print(json.dumps(start.state()))
+        return 0
+    if argv[:1] == ["start"] and len(argv) == 2 and argv[1] in ("seen", "skipped"):
+        from . import start
+
+        print(json.dumps(start.mark(argv[1])))
+        return 0
     if argv[:2] == ["view", "handover"] and len(argv) == 3:
         from . import local
 
@@ -1056,6 +1087,9 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps(do()))
         return 0
+    if argv[:2] == ["project", "check"] and len(argv) == 3:
+        print(json.dumps(check_project(argv[2])))
+        return 0
     if argv[:2] == ["project", "add"] and len(argv) == 3:
         from . import agents
 
@@ -1108,6 +1142,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
         c.add_argument("--handover", default="", help="continue this thread here with its summary, and link the two threads")
+        c.add_argument("--title", default="", help="a short name for a new thread")
         c.add_argument("--live", action="store_true", help="read JSON replies on stdin")
         c.add_argument("--lead", action="store_true", help="a message to the lead of the project in the folder")
         c.add_argument("--main", action="store_true", help="a chat that can start threads; an empty folder means no project")
@@ -1142,7 +1177,7 @@ def main(argv: list[str] | None = None) -> int:
             off = None if a.off is None else [x for x in a.off.split(",") if x]
             return chat.send(a.tool, str(folder), a.text, a.resume, model=a.model, effort=a.effort, access=a.access, attach=a.attach,
                              without=a.without.split(","), browser=a.browser, fork=a.fork, off=off, interactive=a.live, through=a.through,
-                             main=a.main and a.tool != "grok", handover=a.handover, untrusted=untrusted)
+                             main=a.main and a.tool != "grok", handover=a.handover, untrusted=untrusted, title=a.title)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
         if not dry:

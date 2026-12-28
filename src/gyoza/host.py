@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 import tomllib
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -192,13 +194,34 @@ def tick() -> None:
             print(f"host: {name} failed: {e}"[:400], file=sys.stderr, flush=True)
 
 
-def loop(stop: threading.Event, once: bool = False, interval: float = INTERVAL) -> None:
-    """Runs the minute loop until `stop` is set, or one pass when `once` is true."""
-    while not stop.is_set():
-        tick()
-        if once:
+@contextmanager
+def minute_lock():
+    """Holds the one minute loop for this machine. Yields False while another process has it."""
+    path = Path.home() / ".gyoza" / "minute.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
             return
-        stop.wait(interval)
+        yield True
+
+
+def loop(stop: threading.Event, once: bool = False, interval: float = INTERVAL) -> None:
+    """Runs the minute loop until `stop` is set, or one pass when `once` is true.
+    Only the process holding the machine's minute lock ticks; another host or web server waits for it."""
+    while not stop.is_set():
+        with minute_lock() as held:
+            if held:
+                while not stop.is_set():
+                    tick()
+                    if once:
+                        return
+                    stop.wait(interval)
+                return
+        if once or stop.wait(interval):
+            return
 
 
 def start_server(port: int | None = None):

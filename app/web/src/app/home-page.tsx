@@ -1,22 +1,24 @@
 import { useQuery } from "@tanstack/react-query"
-import { FolderPlusIcon } from "lucide-react"
+import { FolderPlusIcon, SmartphoneIcon } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
 import { Link, Navigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { Composer, type Message } from "@/app/composer"
 import { ProjectPicker, AUTO } from "@/app/project-picker"
-import { isLoose, useLimits, useNewThread, usePlans, useProjects } from "@/app/data"
+import { isLoose, useLimits, useNewThread, usePlans, useProjects, useStartState } from "@/app/data"
 import { NeedRow } from "@/app/needs"
 import { useNeeds } from "@/app/needs-data"
 import { Rows, Section } from "@/app/page"
 import { HeldForReset, PlanLimits } from "@/app/plan-limits"
+import { PairDialog } from "@/app/settings/devices"
 import { useUsed } from "@/app/thread-list-data"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 import { useNow } from "@/lib/now"
-import { doneCount, firstRun, seen, skipped, steps, watch } from "@/lib/onboarding"
+import { doneCount, firstRun, mergeStart, seen, skipped, steps, watch } from "@/lib/onboarding"
+import { isPaired } from "@/lib/phone"
 
 /** What waits for a plan's reset, shown only while something does. */
 function HeldSection() {
@@ -33,6 +35,8 @@ export function HomePage() {
   const now = useNow() / 1000
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [pairing, setPairing] = useState(false)
+  const startState = useStartState()
   const start = useNewThread()
   const [project, setProject] = useState(AUTO)
   const [picking, setPicking] = useState("")
@@ -43,19 +47,20 @@ export function HomePage() {
     start(path, m)
   }
 
-  const left = useSyncExternalStore(watch, () => skipped(), () => false)
-  const looked = useSyncExternalStore(watch, () => seen(), () => false)
+  const viewed = useSyncExternalStore(watch, () => seen(), () => false)
+  const leftHere = useSyncExternalStore(watch, () => skipped(), () => false)
+  const remembered = mergeStart(startState.data, viewed, leftHere)
   const lines = useNeeds().map((n) => <NeedRow key={n.key} need={n} />)
 
   // Reading the plans takes a moment, and which screen comes next depends on them.
-  if (plans.isPending) return (
+  if (plans.isPending || startState.isPending) return (
     <div data-page="" className="flex h-full items-center justify-center px-6">
       <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Looking for your plans</p>
     </div>
   )
-  const setup = steps({ plans: plans.data, projects: projects.data, seen: looked, loose: isLoose })
-  if (plans.data && projects.data && firstRun(setup, left)) return <Navigate replace to="/start" />
+  const setup = steps({ plans: plans.data, projects: projects.data, seen: remembered.seen, loose: isLoose })
+  if (plans.data && projects.data && firstRun(setup, remembered.skipped)) return <Navigate replace to="/start" />
   const signed = new Set((plans.data ?? []).filter((p) => p.signed_in).map((p) => p.tool))
   const limits = (used.data?.limits ?? []).filter((l) => signed.has(l.tool))
   for (const tool of signed) {
@@ -85,7 +90,11 @@ export function HomePage() {
           {doneCount(setup) < 4 && (
             <Button variant="ghost" size="sm" className="self-center text-muted-foreground" render={<Link to="/start" />}>Finish setting up · {doneCount(setup)} of 4</Button>
           )}
+          {!isPaired() && (
+            <Button variant="ghost" size="sm" className="self-center text-muted-foreground" onClick={() => setPairing(true)}><SmartphoneIcon /> Pair a phone</Button>
+          )}
           <AddProject open={adding} onOpenChange={setAdding} />
+          <PairDialog open={pairing} onOpenChange={setPairing} />
         </div>
 
         {!!limits.length && (

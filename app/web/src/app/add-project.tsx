@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useNavigate } from "react-router"
 
 import { projectPath } from "@/app/data"
@@ -8,36 +8,81 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { gyoza } from "@/lib/gyoza"
 
-/** Adds a project: a folder on this Mac, or a GitHub repo to copy here. */
+const sentence = (problem: unknown) => String(problem).replace(/^Error: /, "")
+
+/** Adds a project: a folder on this computer, or a GitHub repo to copy here. */
 export function AddProject({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: (open: boolean) => void; onAdded?: (path: string) => void }) {
   const queries = useQueryClient()
   const navigate = useNavigate()
   const [where, setWhere] = useState("")
+  const [problem, setProblem] = useState("")
+  const revision = useRef(0)
+  const picker = gyoza.canPickFolder()
   const add = useMutation({
-    mutationFn: () => gyoza.addProject(where.trim()),
+    mutationFn: (path: string) => gyoza.addProject(path),
     onSuccess: async ({ path }) => {
       await queries.invalidateQueries({ queryKey: ["projects"] })
       onOpenChange(false)
       setWhere("")
+      setProblem("")
       if (onAdded) onAdded(path)
       else navigate(projectPath(path))
     },
   })
-  const choose = () => gyoza.pickFolder().then((folder) => folder && setWhere(folder)).catch(() => {})
+  const check = async (value: string, version: number): Promise<boolean> => {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      setProblem("Enter a folder path or a GitHub link.")
+      return false
+    }
+    try {
+      const checked = await gyoza.checkProject(trimmed)
+      if (version !== revision.current) return false
+      if (!checked.ok) {
+        setProblem(checked.error || "Use a full folder path on this computer, or a GitHub link.")
+        return false
+      }
+      return true
+    } catch (x) {
+      if (version !== revision.current) return false
+      setProblem(sentence(x))
+      return false
+    }
+  }
+  const choose = () => gyoza.pickFolder().then((folder) => { if (folder) { revision.current++; setWhere(folder); setProblem("") } }).catch(() => {})
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (add.isPending) return
+    setProblem("")
+    const version = ++revision.current
+    const value = where.trim()
+    if (await check(value, version)) add.mutate(value)
+  }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) add.reset(); onOpenChange(next) }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) { revision.current++; add.reset(); setProblem("") } onOpenChange(next) }}>
       <DialogContent>
-        <form className="contents" onSubmit={(e) => { e.preventDefault(); if (where.trim() && !add.isPending) add.mutate() }}>
+        <form className="contents" onSubmit={(e) => void submit(e)}>
           <DialogHeader>
             <DialogTitle>Add a project</DialogTitle>
-            <DialogDescription>A folder on this Mac, or a GitHub repo to copy here.</DialogDescription>
+            <DialogDescription>A folder on this computer, or a GitHub repo to copy here.</DialogDescription>
           </DialogHeader>
-          <div className="flex gap-2">
-            <Input autoFocus aria-label="Folder or GitHub link" placeholder="~/Projects/app or a GitHub link" value={where} onChange={(e) => setWhere(e.target.value)} />
-            {gyoza.canPickFolder() && <Button type="button" variant="outline" onClick={choose}>Choose…</Button>}
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="add-project-where" className="text-sm font-medium">Folder path or GitHub link</label>
+            <div className="flex gap-2">
+              <Input id="add-project-where" autoFocus aria-label="Folder or GitHub link"
+                aria-invalid={!!problem} aria-describedby={problem ? "add-project-problem" : "add-project-help"}
+                placeholder="~/projects/app or a GitHub link" value={where}
+                onChange={(e) => { revision.current++; setWhere(e.target.value); if (problem) setProblem("") }}
+                onBlur={() => { if (!picker && where.trim()) void check(where, ++revision.current) }} />
+              {picker && <Button type="button" variant="outline" onClick={choose}>Choose…</Button>}
+            </div>
+            <p id="add-project-help" className="text-xs text-muted-foreground">
+              {picker ? "Pick a folder on this computer, or type a path or GitHub link." : "Type the full path on this computer (starting with / or ~), or paste a GitHub repo link."}
+            </p>
+            {problem && <p id="add-project-problem" role="alert" className="text-sm text-destructive">{problem}</p>}
+            {add.isError && !problem && <p role="alert" className="text-sm text-destructive">Could not open that. Check the folder path or the link.</p>}
           </div>
-          {add.isError && <p className="text-sm text-destructive">Could not open that. Check the folder path or the link.</p>}
           <DialogFooter><Button type="submit" disabled={!where.trim() || add.isPending}>{add.isPending ? "Adding…" : "Add"}</Button></DialogFooter>
         </form>
       </DialogContent>

@@ -144,7 +144,7 @@ Settings opens on **Plans and connections**. Old links to `/settings/workspace` 
 
 ## In a browser
 
-`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`). The link carries a token. If the screens are not built yet, the page shows the command that builds them. Token and cost numbers work there too. You can attach images by button, drop or paste; attaching other files needs the Mac app. So do the Run panel, terminal panes, the folder picker, **Open in your editor**, voice input, keeping the Mac awake and app update. Browser notices work when the browser allows them.
+`gyoza web` serves the same screens on `127.0.0.1:8790` (`--port`, `--no-open`) and runs the minute loop while open. The link carries a token. If the screens are not built yet, the page shows the command that builds them. Token and cost numbers work there too. You can attach images by button, drop or paste; attaching other files needs the Mac app. So do the Run panel, terminal panes, the folder picker, **Open in your editor**, voice input, keeping the Mac awake and app update. To add a project in a browser, enter a folder path on the computer running Gyoza or a repository link. Browser notices work when the browser allows them.
 
 ## Install and first open
 
@@ -165,7 +165,7 @@ A new person opens on **Get started** (`/start`), four steps that read what is a
 3. **Run a starter task**: **Run it** opens a chat in that project that asks the agent to explain the project, how to run it and its tests, and one small first fix, asking before any change.
 4. **Know where results show up**: **Needs you** and **Pull requests**.
 
-It opens by itself until an agent is signed in and a first chat exists, or until **Skip for now**. After that, **New chat** shows **Finish setting up** while steps are left, and **More › Get started** opens it any time.
+It opens by itself until an agent is signed in and a first chat exists, or until **Skip for now**. After that, **New chat** shows **Finish setting up** while steps are left, and **More › Get started** opens it any time. The final step and skip choice are kept with the install, not just in one browser. Existing tickets or pull request watches count as having seen results.
 
 ## Connect a plan
 

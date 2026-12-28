@@ -63,7 +63,7 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
     : step === "key" && tool === "codex" ? "Your key goes directly to the tool's sign-in."
       : "Finish signing in in your browser. This page updates by itself.")
     : plan.signed_in ? plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1)
-      : plan.installed ? `Uses ${name}.` : paired ? "Install this tool on the host first." : `Not on this Mac yet. Uses ${name}.`
+      : plan.installed ? `Uses ${name}.` : paired ? "Install this tool on the host first." : `Not on this computer yet. Uses ${name}.`
 
   return (
     <Row
@@ -85,7 +85,7 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Install {TOOLS[tool]}?</AlertDialogTitle>
-            <AlertDialogDescription>This runs {maker}'s own installer on this Mac: <Command>{command}</Command> Then their sign-in page opens.</AlertDialogDescription>
+            <AlertDialogDescription>This runs {maker}'s own installer on this computer: <Command>{command}</Command> Then their sign-in page opens.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

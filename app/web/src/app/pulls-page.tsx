@@ -8,6 +8,7 @@ import { projectPath, threadPath } from "@/app/data"
 import { Diff } from "@/app/diff"
 import { parseDiff, readView, saveView, type FileDiff, type View } from "@/app/diff-model"
 import { Page, Rows, Section } from "@/app/page"
+import { RiskLine } from "@/app/risk"
 import { Confirm } from "@/app/thread-panel"
 import { WebLink } from "@/app/web-link"
 import { Button } from "@/components/ui/button"
@@ -18,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ago, gyoza, type PullDetail, type PullRequest } from "@/lib/gyoza"
-import { RISK_WORDS, riskClass, sortByRisk, type Risk, type RiskOrder } from "@/lib/risk"
+import { sortByRisk, type RiskOrder } from "@/lib/risk"
 import { cn } from "@/lib/utils"
 
 const GROUPS = [["ready", "Ready to merge"], ["attention", "Needs attention"], ["draft", "Draft"], ["merged", "Recently merged"]] as const
@@ -38,11 +39,6 @@ const stateClass = (state: string) => {
 const ORDERS: Record<RiskOrder, string> = { newest: "Newest first", risk: "Highest risk first" }
 const ORDER_KEY = "gyoza.pulls.order"
 const readOrder = (): RiskOrder => localStorage.getItem(ORDER_KEY) === "risk" ? "risk" : "newest"
-
-function RiskTag({ risk }: { risk?: Risk }) {
-  if (!risk) return null
-  return <span className={riskClass(risk.tier)} title={risk.why.join(", ")}>{RISK_WORDS[risk.tier]}</span>
-}
 
 const ageOf = (pr: PullRequest) => ago(pr.state === "MERGED" && pr.merged ? pr.merged : pr.created)
 
@@ -71,7 +67,7 @@ function PullRow({ pr, active, onPick }: { pr: PullRequest; active: boolean; onP
         <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <span className="font-mono">{pr.repo}#{pr.number}</span>
           <span className={checkClass(pr.checks_state)}>{CHECK_WORDS[pr.checks_state]}</span>
-          <RiskTag risk={pr.risk} />
+          <RiskLine risk={pr.risk} />
           <span className="tabular-nums"><span className="text-good">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span></span>
           {pr.ticket ? <span className="text-muted-foreground">{pr.ticket}</span> : pr.thread ? <span className="text-muted-foreground">Thread</span> : null}
         </ItemDescription>
@@ -127,7 +123,7 @@ function PullDetailView({ pr, onBack }: { pr: PullRequest; onBack: () => void })
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
             <span className="font-mono">{data.repo}#{data.number}</span>
             <span>{data.state === "MERGED" ? "Merged" : data.draft ? "Draft" : "Open"}</span>
-            {data.risk && <span><RiskTag risk={data.risk} /> · {data.risk.why.join(", ")}</span>}
+            <RiskLine risk={data.risk} className="text-sm" />
             <span className="tabular-nums"><span className="text-good">+{data.additions}</span> <span className="text-destructive">−{data.deletions}</span></span>
             {data.ticket && <Link to={`${projectPath(data.folder)}?ticket=${encodeURIComponent(data.ticket)}`} className="underline underline-offset-4">{data.ticket}</Link>}
             {data.thread && !data.ticket && <span>Thread</span>}
