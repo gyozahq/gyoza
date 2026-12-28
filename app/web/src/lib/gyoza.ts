@@ -60,6 +60,7 @@ export type Ticket = {
   review?: string // what the last review asked to fix
   review_answered?: boolean // a run has fixed it since
   from?: string // the teammate it came from, if it was not added on this Mac
+  runs?: { ms?: number }[]
 }
 export type People = { on: boolean; me: string; remote: boolean; people: string[] }
 export type Loads = { agents: string[]; when: "always" | "needed" | "mixed"; always?: string; needed?: string }
@@ -135,6 +136,7 @@ export type Event =
   | { t: "knowledge" | "setup" | "error"; text: string }
   | { t: "output"; text: string; id?: string; error?: boolean; parent_tool_use_id?: string }
   | { t: "limit"; tool: Tool; text: string }
+  | { t: "usage"; tokens: TokenUse }
   | { t: "done"; ok: boolean; chat?: string; limit?: string; tokens?: TokenUse; value_usd?: number | null; model?: string }
 export type Heard = { t: "words" | "problem"; text: string } | { t: "end" }
 export type FileChange = { path: string; status: string; committed: boolean; from?: string }

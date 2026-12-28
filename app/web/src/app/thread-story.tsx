@@ -54,11 +54,15 @@ const Metric = ({ k, v }: { k: string; v: string }) => (
 )
 
 /** The token line under a reply, opened for the context meter, split and totals by model. */
-function UsageLine({ tokens, usd }: { tokens?: TokenUse; usd?: number }) {
+function UsageLine({ tokens, usd, running }: { tokens?: TokenUse; usd?: number; running?: boolean }) {
   const [open, setOpen] = useState(false)
   const u = usageOf(tokens)
   if (!u) return null
   const total = u.input + u.cache_write + u.cache_read
+  if (running) {
+    const seen = total + u.output
+    return seen > 0 ? <div className="mt-3 text-xs text-muted-foreground tabular-nums">{count(seen)} tokens so far</div> : null
+  }
   const pct = u.window ? Math.min(100, Math.round((100 * u.context) / u.window)) : 0
   const line = [ctxLabel(u), total > 0 && `${u.hit}% cache`, `${count(u.output)} out`].filter(Boolean).join(" · ")
   const models = Object.entries(u.by_model)
@@ -153,7 +157,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
     <div data-step={work.length} className="px-1">
       <Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed">{reply}</Streamdown>
       {children}
-      <UsageLine tokens={turn.tokens} usd={turn.usd} />
+      <UsageLine tokens={turn.tokens} usd={turn.usd} running={running} />
     </div>
   ) : null
 
@@ -192,7 +196,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
           </div>
         )}
         {children}
-        <UsageLine tokens={turn.tokens} usd={turn.usd} />
+        <UsageLine tokens={turn.tokens} usd={turn.usd} running={running} />
       </section>
       {parts.length > 0 && (
         <div>

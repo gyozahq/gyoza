@@ -8,6 +8,7 @@ Prints one JSON event per line while the agent works:
   tool, output and a helper's own text also carry "parent_tool_use_id" when a subagent produced them
   {"t": "done", "ok", "ms", "tokens": {...}, "value_usd", "model", "chat"}  {"t": "error", "text"}
   {"t": "limit", "tool", "resets", "text"} when the plan's usage limit stopped the run; "done" repeats its text
+  {"t": "usage", "tokens": {...}} while a reply runs, replaced as more usage arrives
   Interactive chats also send "question" and "approval" with a request id, "delta" for partial text and
   "steered" for a correction. The next complete "text" replaces its deltas.
   One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
@@ -744,10 +745,14 @@ def _codex(d: dict, state: dict | None = None):
         u = d.get("usage") or {}
         call = codex_call(u)
         total = call["input"] + call["cache_write"] + call["cache_read"]
+        model = str(d.get("model") or "")
+        context = int(d.get("context") or 0)
+        window = int(d.get("window") or window_of(model))
         yield {"t": "done", "ok": True, "tokens": {"in": total, "input": call["input"], "cache_write": call["cache_write"],
                                                    "cached": call["cache_read"], "cache_read": call["cache_read"], "out": call["output"],
-                                                   "output": call["output"], "context": 0, "hit": hit_of(call["cache_read"], total),
-                                                   "window": 0, "model": "", "by_model": {}}, "value_usd": None}
+                                                   "output": call["output"], "context": context, "hit": hit_of(call["cache_read"], total),
+                                                   "window": window, "model": model,
+                                                   "by_model": {model: dict(call)} if model else {}}, "value_usd": None}
     elif t in ("turn.failed", "error"):
         e = d.get("error") or d.get("message") or d
         yield {"t": "error", "text": _short(e.get("message") or e if isinstance(e, dict) else e)}
@@ -790,6 +795,23 @@ def _codex_usage(chat: str, offset: int) -> dict:
     except OSError:
         pass
     return {k: max(0, v - before.get(k, 0)) for k, v in total.items()}
+
+
+def _live_tokens(calls: dict, model: str, context: int) -> dict:
+    """Tokens used so far across the API calls in a running reply, in a finished turn's shape."""
+    totals = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+    by_model: dict = {}
+    for call, name in calls.values():
+        for k in totals:
+            totals[k] += call[k]
+        if name:
+            slot = by_model.setdefault(name, {k: 0 for k in totals})
+            for k in totals:
+                slot[k] += call[k]
+    prompt = totals["input"] + totals["cache_write"] + totals["cache_read"]
+    return {"in": prompt, **totals, "cached": totals["cache_read"], "out": totals["output"],
+            "context": context, "hit": hit_of(totals["cache_read"], prompt),
+            "window": window_of(model), "model": model, "by_model": by_model}
 
 
 def _sum_tokens(a: dict, b: dict) -> dict:
@@ -977,6 +999,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     kids: dict = {}
     parse = (lambda d: _codex(d, kids)) if tool == "codex" else lambda d: _claude(d, hooked)
     calls: dict = {}
+    live_calls: dict = {}
     shown = images.known(attach or [])
     records = live.exchange(p, _records, protocol, folder if background else "") if interactive else _records(p.stdout)
     if tool == "grok":
@@ -998,6 +1021,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
                 last_ctx, last_model = n, msg.get("model") or last_model
             if not resume and not started:
                 started = n
+            call = claude_call(u)
+            if u and any(call.values()):
+                key = msg.get("id") or d.get("uuid") or str(len(live_calls))
+                live_calls[key] = (call, msg.get("model") or last_model)
+                tokens = _live_tokens(live_calls, last_model, n or last_ctx)
+                print(json.dumps({"t": "usage", "tokens": tokens}, ensure_ascii=False), file=out, flush=True)
         for ev in parse(d):
             if ev["t"] == "session":
                 session = ev["id"] or session
