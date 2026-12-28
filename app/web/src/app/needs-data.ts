@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { useNeeds as useAttentionNeeds } from "@/app/attention"
+import { agentTool } from "@/app/agents/words"
 import { projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { PLANNED } from "@/app/project-work"
 import { useTicketList } from "@/app/tickets/ticket"
@@ -53,8 +54,8 @@ export function useNeeds(): Need[] {
   })
   const planned = new Map<string, number>()
   for (const t of tickets.data ?? []) if (t.status === "todo" && !t.from && t.note?.startsWith(PLANNED)) planned.set(t.project, (planned.get(t.project) ?? 0) + 1)
-  const limits = (["claude", "codex"] as const).flatMap((tool) => {
-    const held = limited.filter((a) => (a.plan === "codex" ? "codex" : "claude") === tool)
+  const limits = (["claude", "codex", "grok"] as const).flatMap((tool) => {
+    const held = limited.filter((a) => agentTool(a) === tool)
     return held.length ? [{ tool, count: held.length, resets: Math.max(...held.map((a) => a.limit)) }] : []
   })
   const wait = (title: string, key: string, to: string): Need => ({ kind: "wait", key, to, title })

@@ -71,10 +71,19 @@ Each project page has an **Automations** tab. It lists the project's persistent 
 
 These use the same agents as `gyoza agent new NAME --project FOLDER --on ...`. One agent in a project is its [lead](#project-lead) and works tickets. The others only do their own goal.
 
+## Agent templates
+
+Open **Agents → Browse templates**, or browse from a project's **Automations** tab to preselect that project. Search by job, trigger, or tool. Each template shows what it does, what starts it, what it needs, and what drives its plan usage. Usage depends on the model and work done; it is not a fixed price.
+
+**Use template** fills in the goal, name, schedule and model. You can change any of them before you install. Choose **Install & run** for a first turn now, or clear **Run the first turn now** to wait for the scheduled time or event. A gallery agent with a daily, CI, or webhook trigger waits for the trigger between turns; it does not also run on an interval. Gallery agents keep the selected plan rather than spending a different plan when they hit a limit. Some templates need local tools such as a signed-in `gh`, a package manager, or the project's test runner.
+
+The built-in and team catalogs work without downloading community templates. For a community or team template, review its instructions and skills before enabling the first run. An install copies that version of the template; later changes do not change the installed agent. Paired devices can browse the gallery; install and share from your host computer.
+
 ## Limits
 
 - On Claude Code, project leads, reviewers and persistent agents planning a turn use ToolSearch to load connector tools as needed by default. If you set `ENABLE_TOOL_SEARCH`, Gyoza keeps your value. Searching grants no extra permissions. Workers, ticket runs and your own threads keep their usual connector settings.
 - On Codex, a lead loads only the `mcp_servers` you pick for it from your Codex config. Workers load none.
+- On Grok Build, gallery agents reuse the CLI login in a temporary home without the user's plugins or connectors. The lead uses the read-only profile and the worker uses the workspace profile.
 - Time: lead 30 minutes, worker 20.
 - Kept from a worker: last 4,000 characters.
 - Workers read files, search the web, and write and run commands only in the workspace. Claude workers are also refused destructive commands such as sudo, git push and force-delete.

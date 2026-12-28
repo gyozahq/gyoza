@@ -831,7 +831,23 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "templates"]:
         from . import templates
 
-        print(json.dumps(templates.listed()))
+        print(json.dumps(templates.catalog(community=argv[2:] == ["--community"])))
+        return 0
+    if argv[:1] == ["templates"]:
+        from . import agents, templates
+
+        try:
+            if len(argv) == 4 and argv[1] in ("install", "share"):
+                apply = agents.install if argv[1] == "install" else templates.share
+                result = apply(argv[2], json.loads(argv[3]))
+            elif len(argv) == 3 and argv[1] == "unshare":
+                templates.unshare(argv[2])
+                result = {"ok": True}
+            else:
+                raise ValueError("Use templates install ID JSON, share ID JSON, or unshare ID.")
+        except (ValueError, OSError) as e:
+            raise SystemExit(str(e)) from e
+        print(json.dumps(result))
         return 0
     if argv[:2] == ["view", "prompts"]:
         from . import live

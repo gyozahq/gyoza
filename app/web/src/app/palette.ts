@@ -115,6 +115,7 @@ export function paletteCommands(ctx: PaletteContext): PaletteCommand[] {
     { id: "memory", group: "Pages", title: "Memory", about: "What your agents remember.", to: "/memory" },
     { id: "learning", group: "Pages", title: "Learning", about: "What Gyoza changed and why.", to: "/learning" },
     { id: "agents", group: "Pages", title: "Agents", about: "Agents you run on a schedule.", keywords: ["scheduled", "bots"], to: "/agents" },
+    { id: "templates", group: "Pages", title: "Agent templates", about: "Browse built-in, team and community templates.", to: "/templates" },
   ]
   if (ctx.hasPulls) pages.push({ id: "pulls", group: "Pages", title: "Pull requests", about: "Open pull requests.", keywords: ["prs", "github"], to: "/pulls" })
   // The vault is kept for the Mac, as its Settings tab is.

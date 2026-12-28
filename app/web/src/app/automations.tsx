@@ -231,7 +231,7 @@ function NewAutomationDialog({ folder }: { folder: string }) {
 }
 
 function startsText(a: Agent) {
-  const parts = [every(a.every)]
+  const parts = a.gallery && Object.values(a.triggers ?? {}).some((v) => v?.on) ? [] : [every(a.every)]
   const t = a.triggers ?? {}
   if (t.daily?.on) parts.push(`Daily ${t.daily.at ?? "09:00"}`)
   if (t.ci?.on) parts.push("CI fails")
@@ -297,7 +297,11 @@ export function Automations({ folder }: { folder: string }) {
   const agents = useAgents()
   const list = projectAgents(agents.data ?? [], folder)
   return (
-    <Section title="Automations" action={paired ? undefined : <NewAutomationDialog folder={folder} />}>
+    <Section title="Automations" action={<div className="flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" nativeButton={false}
+        render={<Link to={`/templates?${new URLSearchParams({ project: folder })}`} />}>Browse templates</Button>
+      {!paired && <NewAutomationDialog folder={folder} />}
+    </div>}>
       <p className="text-sm text-muted-foreground">Persistent agents in this project that run on a timer or when something happens. {paired ? "Change their setup on your Mac." : ""}</p>
       {agents.isPending && <Skeleton className="h-24" />}
       {agents.isError && <p className="text-sm text-destructive">Gyoza could not read this project's automations.</p>}

@@ -9,7 +9,6 @@ import { useLocation, useNavigate } from "react-router"
 import { AddProject } from "@/app/add-project"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
 import { projectPath, recent, threadPath, useHandover, usePlans, useProjects } from "@/app/data"
-import { useKept } from "@/app/knowledge/data"
 import { useLearningToggle } from "@/app/learning-setup-store"
 import { ToolLogo } from "@/app/marks"
 import { filterPalette, paletteCommands, type PaletteCommand } from "@/app/palette"
@@ -19,7 +18,7 @@ import { PairDialog } from "@/app/settings/devices"
 import { format, useBindings } from "@/app/shortcuts"
 import { accessFor, currentThreadId, threadKey, useThreadState } from "@/app/thread-store"
 import { Command, CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
-import { ago, chatTitle, desktop, gyoza, openLink, type Chat, type Template, type Tool } from "@/lib/gyoza"
+import { ago, chatTitle, desktop, gyoza, openLink, type Chat, type Tool } from "@/lib/gyoza"
 import { isPaired } from "@/lib/phone"
 import { toggleTheme } from "@/lib/theme"
 
@@ -46,7 +45,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   const [text, setText] = useState("")
   const [asked, setAsked] = useState("")
   const [adding, setAdding] = useState(false)
-  const [agent, setAgent] = useState<{ template?: Template } | null>(null)
+  const [agent, setAgent] = useState(false)
   const [pairing, setPairing] = useState(false)
   const [problem, setProblem] = useState("")
   const [busy, setBusy] = useState(false)
@@ -59,7 +58,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   const inside = useQuery({ queryKey: ["search", asked], queryFn: () => gyoza.search(asked), enabled: open && asked.length >= 3 })
 
   const mac = desktop || !isPaired()
-  const templates = useKept("templates", gyoza.templates, ["templates"], 3600_000, open)
+  const templates = useQuery({ queryKey: ["template-catalog"], queryFn: () => gyoza.templates(), enabled: open && mac, staleTime: 30_000 })
   const plans = usePlans(open)
   const learning = useLearningToggle(open && mac)
   const handoverTo = useHandover()
@@ -83,7 +82,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     mac,
     desktop,
     hasPulls: (PAGE_PATHS as readonly string[]).includes("/pulls"),
-    templates: templates.data?.map((t) => ({ id: t.id, name: t.name, about: t.about, path: t.path })),
+    templates: templates.data?.templates.map((t) => ({ id: t.id, name: t.name, about: t.about, path: t.id })),
     learning: learning.state.data ? learning.on : undefined,
     thread: threadId ? { id: threadId, saved, folder, handoff, pr, watching: !!watch.data?.on } : undefined,
   })
@@ -130,14 +129,11 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     if (c.id === "newChat") return go("/")
     if (c.id === "newAgent") {
       close()
-      setAgent({})
+      setAgent(true)
       return
     }
     if (c.id.startsWith("newAgent:")) {
-      const template = templates.data?.find((t) => t.path === c.template)
-      close()
-      setAgent({ template })
-      return
+      return go(`/templates?${new URLSearchParams({ template: c.template ?? "" })}`)
     }
     if (c.id === "addProject") {
       close()
@@ -243,7 +239,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         </Command>
       </CommandDialog>
       <AddProject open={adding} onOpenChange={setAdding} />
-      <NewAgentDialog open={!!agent} onOpenChange={(next) => { if (!next) setAgent(null) }} template={agent?.template} />
+      <NewAgentDialog open={agent} onOpenChange={setAgent} />
       <PairDialog open={pairing} onOpenChange={setPairing} />
     </>
   )
