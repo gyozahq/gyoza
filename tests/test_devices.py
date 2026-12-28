@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 
-def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
-    from gyoza import devices, web
+def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch, capsys):
+    from gyoza import cli, devices, web
 
     monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
     monkeypatch.setattr(devices, "keep", lambda: None)
@@ -52,8 +52,20 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
             s.sendall(f"POST /pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Gyoza-Token: pair\r\nContent-Length: {size}\r\n\r\n".encode())
             assert s.recv(100).startswith(b"HTTP/1.0 413")
-    status, key = post("/pair", [code, "iPhone"], "pair")
+    phone_ua = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+                "Version/18.0 Mobile/15E148 Safari/604.1 maxTouchPoints=5")
+    status, key = post("/pair", [code, phone_ua], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
+    paired = devices.view()["devices"][0]
+    assert paired["name"] == "iPhone · Safari"
+    assert [devices.device_name(ua) for ua in (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 maxTouchPoints=5",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    )] == ["iPad · Chrome", "Windows · Edge", "Linux · Firefox"]
+    capsys.readouterr()
+    assert cli.main(["devices", "rename", paired["id"], "Work", "phone"]) == 0
+    assert json.loads(capsys.readouterr().out)["devices"][0]["name"] == "Work phone"
     html = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
     assert "the app" in html and "usage_report" in html
     see = {"args": ["tickets", "list"]}

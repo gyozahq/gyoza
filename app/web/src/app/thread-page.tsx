@@ -354,7 +354,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         <MessageScroller className="flex-1">
           <MessageScrollerViewport className="px-6 [mask-image:linear-gradient(transparent,#000_1.5rem,#000_calc(100%-2.5rem),transparent)]">
             <div ref={board}>
-            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10">
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10 max-md:pt-10">
               {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
               {turns.map((t, n) => (
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">

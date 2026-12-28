@@ -122,6 +122,20 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     path = first["id"].split(":", 1)[1]
     os.utime(path, (first["time"] - 7200,) * 2)  # past the hour a message with no reply stays running
     assert [c["id"] for c in local.live()] == [second["id"]]
+
+    # A reply that ended is done at once, and only work with no reply yet counts as running.
+    (claude / "-site" / "finished.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": site["path"], "message": {"content": "summarise the change"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}]) + "\n")
+    (claude / "-site" / "open-tool.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": site["path"], "message": {"content": "run the tests"}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}]) + "\n")
+    finished, open_tool = f"claude:{claude}/-site/finished.jsonl", f"claude:{claude}/-site/open-tool.jsonl"
+    rows = {c["id"]: c for p in local.projects() for c in p["chats"]}
+    assert rows[finished]["state"] == "done" and rows[open_tool]["state"] == "live"
+    assert set(c["id"] for c in local.live()) == {open_tool, second["id"]}
+    os.remove(claude / "-site" / "finished.jsonl")
+    os.remove(claude / "-site" / "open-tool.jsonl")
     seen = local.chat(first["id"])["time"]
     assert local.chat(first["id"], seen)["same"]
     os.utime(path)

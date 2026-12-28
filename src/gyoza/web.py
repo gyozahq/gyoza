@@ -72,8 +72,8 @@ h1 { font-size: 24px; margin: 0 } p { margin: 0; opacity: .7 } button { font: in
 </style></head><body><h1>Use Gyoza here</h1><p>Your Mac keeps doing the work.</p><button>Connect this device</button><script>
 document.querySelector("button").onclick = async (e) => {
   e.target.disabled = true;
-  const u = navigator.userAgent, name = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "Device";
-  const r = await fetch("/pair", { method: "POST", headers: { "X-Gyoza-Token": "pair" }, body: JSON.stringify([location.hash.slice(1), name]) });
+  const ua = navigator.userAgent + " maxTouchPoints=" + (navigator.maxTouchPoints || 0);
+  const r = await fetch("/pair", { method: "POST", headers: { "X-Gyoza-Token": "pair" }, body: JSON.stringify([location.hash.slice(1), ua]) });
   if (!r.ok) return document.querySelector("p").textContent = "This code was used or is too old. Make a new one on your Mac.";
   localStorage.setItem("gyoza-device", await r.text());
   location.replace("/");

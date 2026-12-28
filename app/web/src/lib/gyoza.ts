@@ -354,6 +354,7 @@ export const gyoza = {
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
   deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
+  renameDevice: (id: string, name: string) => run<DeviceList>("devices", "rename", id, name),
   pushInfo: () => pushCall<PushInfo>({ action: "info" }),
   savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),

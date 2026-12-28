@@ -86,8 +86,12 @@ def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(
     assert "live now" in knowledge.share("domain/billing.md", "team:design") and "live now" in knowledge.share("domain/billing.md", "org")
     assert live == ["team:design", "org"] and sent["org"] == {"domain/billing.md": "Refunds take 5 days."}
     assert tomllib.loads((tmp_path / "kf.toml").read_text()) == {"people": {"ana": ["design"]}, "owners": {"org": ["ana"]}}
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="Join or create a team in Settings › Team and copies first"):
         knowledge.share("domain/billing.md", "team:sales")
+    # Before learning is on, sharing says to turn it on instead of saying the person is not in the organization.
+    monkeypatch.delenv("KF_PERSON")
+    with pytest.raises(SystemExit, match="Turn on learning first"):
+        knowledge.share("domain/billing.md", "org")
 
 
 def test_setup_schedules_with_cron_on_linux_and_degrades_when_cron_is_missing(monkeypatch, tmp_path):

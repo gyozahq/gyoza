@@ -307,7 +307,7 @@ def remember_project(folder: Path) -> None:
             f.write(json.dumps(str(folder)) + "\n")
 
 
-LIVE = 30  # seconds after its last write that a chat still counts as running
+LIVE = 30  # seconds after its last write that a copy still counts a chat as running
 STUCK = 3600  # the same, while a tool call has no result yet; after this it counts as stopped
 # user records nothing replies to: an interrupt, and what a local command printed
 QUIET = ("[Request interrupted", "<local-command-", "<bash-", "<turn_aborted>")
@@ -457,8 +457,6 @@ def _state(ended: str, closed: bool, at: float) -> str:
         return ended
     if ended == "running":
         return "live" if time.time() - at < STUCK else "failed"
-    if time.time() - at < LIVE:
-        return "live"
     return ended
 
 
