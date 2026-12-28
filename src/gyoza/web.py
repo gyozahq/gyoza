@@ -9,6 +9,7 @@ import json
 import secrets
 import subprocess
 import sys
+import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -124,7 +125,9 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"], ["learning", "off"])
+    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or (args[:2] == ["project", "check"] and len(args) == 3)
+            or (args[:1] == ["start"] and args[1:] in (["seen"], ["skipped"]))
+            or args in (["export"], ["attach-image"], ["learning", "on"], ["learning", "off"])
             or (args[:2] == ["view", "pulls"] and (len(args) == 2 or args[2:] == ["--all"]))
             or (args[:2] in (["prs", "show"], ["prs", "review"]) and len(args) == 4)
             or (args[:2] == ["prs", "merge"] and len(args) >= 5)
@@ -326,12 +329,21 @@ def serve(port: int = 8790, open_browser: bool = True) -> int:
     except OSError as e:
         raise SystemExit(f"Gyoza could not use port {port} ({e.strerror}). If it is already running, use the tab it "
                          "opened. Otherwise pick another with --port.") from None
+    from . import host
+
     url = f"http://127.0.0.1:{port}/?t={token}"
     print(f"Gyoza is at {url}  (Ctrl+C to stop)", flush=True)
     if open_browser:
         webbrowser.open(url)
+    stop = threading.Event()
+    thread = threading.Thread(target=host.loop, args=(stop,), daemon=True)
+    thread.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+        server.server_close()
     return 0

@@ -31,8 +31,10 @@ export function useNeeds(): Need[] {
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
   // A project's lead reviews its tickets, so only what it leaves to a person is shown here.
   const led = new Set((agents.data ?? []).filter((a) => a.project && !a.paused && !a.closed).map((a) => a.project))
-  const capped = (t: Ticket) => t.status === "todo" && !!t.note?.startsWith(BUDGET_REACHED)
-  const review = (tickets.data ?? []).filter((t) => !t.from && (capped(t) || (t.status === "review" && (!led.has(t.project) || t.note?.startsWith("Your check:"))))).sort((a, b) => byRisk(a.risk, b.risk) || b.updated - a.updated)
+  const capped = (t: Ticket) => !t.from && t.status === "todo" && !!t.note?.startsWith(BUDGET_REACHED)
+  const held = (t: Ticket) => !!t.note?.startsWith("Your check:")
+  const ready = (t: Ticket) => t.status === "review" && (!t.from || !!t.copy || held(t))
+  const review = (tickets.data ?? []).filter((t) => capped(t) || (ready(t) && (!led.has(t.project) || held(t)))).sort((a, b) => byRisk(a.risk, b.risk) || b.updated - a.updated)
   const now = useNow()
   const idle = (agents.data ?? []).filter((a) => !a.doing)
   const limited = idle.filter((a) => a.limit * 1000 > now)

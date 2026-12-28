@@ -18,10 +18,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+        working-directory: .
       - run: npm ci
       - run: npx tsc -b
       - run: node --test *.test.ts
       - run: npm run build
+      - run: npm run smoke
   rust:
     runs-on: ubuntu-latest
     steps:

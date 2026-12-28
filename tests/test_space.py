@@ -47,13 +47,17 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
                 {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}]))
             return f"claude:{path}"
 
-        def knows(self, scope="org"):
+        def knows(self, scope="org", latest=False):
             code = "from knowledge_factory.config import apply_env; apply_env()\n" + LOOK
+            if latest:
+                code = code.replace(".pull(PRODUCTION)", ".pull()")
             done = subprocess.run([sys.executable, "-c", code, scope], env=self.env, cwd=self.home, capture_output=True, text=True)
             assert done.returncode == 0, done.stderr[-1500:]
             return json.loads(done.stdout)
 
     ana, bo = Person("ana"), Person("bo")
+    with (ana.home / ".knowledge-factory" / "kf.toml").open("a") as f:
+        f.write('\n[owners]\n"project:local" = ["local-approver"]\n')
     ana("workspace", "rename", "Tea shop")
     ana("workspace", "connect", str(repo))
     ana.skill("release-notes", "Write them short.")
@@ -66,10 +70,12 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
     joined = bo("workspace", "connect", str(repo))
     assert joined["name"] == "Tea shop" and [m["name"] for m in joined["members"]] == ["ana", "bo"]
     assert bo.knows() == {"skills/release-notes/SKILL.md": "Write them short."}
+    assert [(p["scope"], p["yes"], p["nobody"]) for p in ana("view", "places")["places"]] == [("org", True, False)]
+    assert [(p["scope"], p["yes"], p["nobody"]) for p in bo("view", "places")["places"]] == [("org", False, False)]
     [shared] = bo("view", "shared")["chats"]
     assert shared["by"] == "ana" and "Plan the menu" in bo("share", "read", shared["id"])["text"]
     everything = subprocess.run(["git", "-C", str(repo), "log", "-p", "--all"], capture_output=True, text=True, check=True).stdout
-    assert "Very private" not in everything and "salary" not in everything
+    assert "Very private" not in everything and "salary" not in everything and "local-approver" not in everything
 
     # A repo that holds other work is refused and stays as it was.
     code = tmp_path / "code"
@@ -82,14 +88,28 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
     done = subprocess.run([sys.executable, "-m", "gyoza.cli", "workspace", "connect", str(code)], env=cy.env, cwd=cy.home, capture_output=True, text=True)
     assert done.returncode and "holds something else" in done.stderr and cy("view", "workspace")["space"] == ""
 
-    # A change by one reaches the other, and a chat that is no longer shared goes away.
-    bo.skill("release-notes", "Write them short, with a picture.")
+    # A teammate who is not an approver cannot make a skill live on their own.
+    bo.skill("guarded", "Waiting for Ana.")
+    said = bo("teach", "share", "skills/guarded/SKILL.md", "org")
+    assert "goes live when an approver" in said["text"]
+    assert "skills/guarded/SKILL.md" not in bo.knows()
+    bo.skill("release-notes", "My pending draft.")
     bo("teach", "share", "skills/release-notes/SKILL.md", "org")
     bo("workspace", "sync")
+    ana("workspace", "sync")
+    assert "skills/guarded/SKILL.md" not in ana.knows()
+    assert [(p["scope"], p["yes"]) for p in bo("view", "places")["places"]] == [("org", False)]
+
+    # A change shared by the approver reaches the other, and a chat that is no longer shared goes away.
+    ana.skill("pictures", "Use a small picture.")
+    ana("teach", "share", "skills/pictures/SKILL.md", "org")
     ana("share", "chat", f"claude:{Path(ana.home)}/.claude/projects/-shop/plan.jsonl", "off")
     assert [m["name"] for m in ana("workspace", "sync")["members"]] == ["ana", "bo"]
-    assert ana.knows() == {"skills/release-notes/SKILL.md": "Write them short, with a picture."}
+    assert ana.knows() == {"skills/release-notes/SKILL.md": "Write them short.", "skills/pictures/SKILL.md": "Use a small picture."}
     bo("workspace", "sync")
+    assert bo.knows() == ana.knows()
+    assert bo.knows(latest=True)["skills/release-notes/SKILL.md"] == "My pending draft."
+    assert bo.knows(latest=True)["skills/guarded/SKILL.md"] == "Waiting for Ana."
     assert bo("view", "shared")["chats"] == []
 
     # A push the repo turns down once is sent again, and the new file is not lost.

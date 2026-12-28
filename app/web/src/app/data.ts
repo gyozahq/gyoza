@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect } from "react"
 import { useNavigate } from "react-router"
 
 import { accessFor, type Access, type Message } from "@/app/thread-store"
 import { gyoza, type Agent, type Chat, type Project, type Thread, type Tool } from "@/lib/gyoza"
+import { mark, seen, skipped } from "@/lib/onboarding"
 
 const liveChat = (projects: Project[] = []) => projects.some((p) => p.chats.some((c) => c.state === "live" || Date.now() / 1000 - c.time < 30))
 
@@ -14,6 +16,29 @@ export const useProjects = () => useQuery({
 export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: gyoza.agents, refetchInterval: 15_000 })
 export const usePlans = (enabled = true) => useQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 300_000, enabled })
 export const useLimits = () => useQuery({ queryKey: ["limits"], queryFn: gyoza.limits, refetchInterval: 60_000 })
+export function useStartState() {
+  const queries = useQueryClient()
+  const state = useQuery({ queryKey: ["start"], queryFn: gyoza.startState, staleTime: 60_000 })
+  useEffect(() => {
+    if (!state.data) return
+    const keys = (["seen", "skipped"] as const).filter((key) => !state.data[key] && (key === "seen" ? seen() : skipped()))
+    if (!keys.length) return
+    void keys.reduce((pending, key) => pending.then(() => gyoza.markStart(key)), Promise.resolve(state.data))
+      .then((next) => queries.setQueryData(["start"], next)).catch(() => {})
+  }, [state.data, queries])
+  return state
+}
+/** Saves a first-run step in this browser and in the engine, so every browser and later opens see it. */
+export function useRememberStart() {
+  const queries = useQueryClient()
+  return (key: "seen" | "skipped") => {
+    mark(key)
+    return gyoza.markStart(key).then((next) => {
+      queries.setQueryData(["start"], next)
+      return next
+    }, () => undefined)
+  }
+}
 export const useTickets = (folder: string) => useQuery({ queryKey: ["tickets", folder], queryFn: () => gyoza.tickets(folder) })
 export const useThread = (id: string) => {
   const queries = useQueryClient()
@@ -75,6 +100,6 @@ export function useHandover() {
   return async (chat: string, folder: string, to: Tool, access: Access) => {
     const made = await gyoza.handover(chat)
     const gave = accessFor(to, access)
-    startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: "", own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
+    startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: "", own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat, title: made.title })
   }
 }
