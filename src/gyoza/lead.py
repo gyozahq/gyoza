@@ -393,7 +393,7 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
                      + f"\n    {t['body'][:600]}" + (f"\n    changed: {files}" if (files := _files(t)) else "")
                      + (f"\n    last review: {t['review'][:600]}" if t.get("review") and not t.get("review_answered") else ""))
     done = "\n".join(f"{t['id']} {t['title']}" for t in queue if t["status"] == "done")
-    past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] != "person")
+    past = "\n".join(agents.seen(r) for r in history[-15:] if r["kind"] not in ("person", "report"))
     prompt = (agents.conversation(history)
               + f"Goal: {cfg['goal']}\n\nFree run slots: {free} of {runs}\n"
               + (f"Work in progress (started, not merged): {open_work()} of {wip}. At the cap, start no new ticket; finish and review first.\n" if wip else "")

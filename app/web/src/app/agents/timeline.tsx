@@ -5,6 +5,7 @@ import { Streamdown } from "streamdown"
 
 import { Details, Failed, Raw } from "@/app/agents/details"
 import { reason, toolName, when } from "@/app/agents/words"
+import { RunReportCard } from "@/app/run-report"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Message, MessageContent, MessageHeader } from "@/components/ui/message"
@@ -13,7 +14,7 @@ import { gyoza, type Agent, type AgentEntry } from "@/lib/gyoza"
 import { took } from "@/lib/steps"
 
 type Of<K> = Extract<AgentEntry, { kind: K }>
-type TurnBlock = { lead?: Of<"lead">; tasks: Of<"worker">[] }
+type TurnBlock = { lead?: Of<"lead">; tasks: Of<"worker">[]; report?: Of<"report"> }
 type Titles = Map<string, string>
 
 /** Messages as they are, and each turn with the tasks it ran. */
@@ -22,7 +23,11 @@ function blocks(log: AgentEntry[]) {
   for (const r of log) {
     if (r.kind === "person") out.push({ person: r })
     else if (r.kind === "lead") out.push({ lead: r, tasks: [] })
-    else {
+    else if (r.kind === "report") {
+      const last = out.at(-1)
+      if (last && "tasks" in last) last.report = r
+      else out.push({ tasks: [], report: r })
+    } else {
       const last = out.at(-1)
       if (last && "tasks" in last) last.tasks.push(r)
       else out.push({ tasks: [r] })
@@ -111,7 +116,7 @@ function Task({ task: w, agent, titles }: { task: Of<"worker">; agent: Agent; ti
   )
 }
 
-function Turn({ block: { lead, tasks }, agent, titles }: { block: TurnBlock; agent: Agent; titles: Titles }) {
+function Turn({ block: { lead, tasks, report }, agent, titles }: { block: TurnBlock; agent: Agent; titles: Titles }) {
   const note = lead?.note ?? ""
   return (
     <Message>
@@ -130,6 +135,7 @@ function Turn({ block: { lead, tasks }, agent, titles }: { block: TurnBlock; age
           </>
         )}
         {tasks.length > 0 && <Trace>{tasks.map((w, n) => <Task key={n} task={w} agent={agent} titles={titles} />)}</Trace>}
+        {report && <RunReportCard report={report} />}
       </MessageContent>
     </Message>
   )

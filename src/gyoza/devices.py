@@ -178,10 +178,21 @@ def _link_local(at: str) -> bool:
         return False
 
 
+def _plain(away: tuple) -> str:
+    """Why a pairing link is plain HTTP, and how to get HTTPS."""
+    if len(away) > 1 and away[1]:
+        return ("Plain HTTP. Tailscale encrypts the connection, but notifications need HTTPS. Turn on HTTPS certificates "
+                "in the Tailscale admin console (DNS, HTTPS Certificates), then make a new code.")
+    return ("Plain HTTP over your network: anyone on it can read what is sent. Use it only on a network you trust, "
+            "or install Tailscale on both devices for HTTPS.")
+
+
 def view() -> dict:
     state, away = _read(), tailnet()
     near = "" if away else address()
+    secure = len(away) > 1 and bool(away[1]) and bool(state.get("on")) and _tls_up(away[0])
     return {"on": bool(state.get("on")), "address": away[0] if away else "" if _link_local(near) else near, "away": bool(away),
+            "https": secure, "warning": "" if secure else _plain(away),
             "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "seen": d.get("seen", 0)}
                         for d in state.get("devices", [])]}
 
@@ -231,10 +242,18 @@ def code() -> dict:
     else:
         raise SystemExit(f"Another program uses port {PORT}, so other devices cannot reach Gyoza. "
                          "Close it, or set GYOZA_DEVICES_PORT to a free port.")
-    base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else f"http://{at}:{PORT}"
+    # With a Tailscale name the link is HTTPS once the server has its certificate, which can take a few seconds.
+    secure = len(away) > 1 and bool(away[1]) and TLS_PORT != PORT
+    for _ in range(20 if secure else 0):
+        if _tls_up(away[0]):
+            break
+        time.sleep(0.3)
+    else:
+        secure = False
+    base = f"https://{away[1]}:{TLS_PORT}" if secure else f"http://{at}:{PORT}"
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))
-    return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS}
+    return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS, "https": secure, "warning": "" if secure else _plain(away)}
 
 
 def device_name(user_agent: str) -> str:

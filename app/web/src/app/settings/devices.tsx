@@ -100,11 +100,12 @@ function DeviceNotifications() {
 }
 
 /** The one-use code as a QR code and address. */
-function CodeCard({ url }: { url: string }) {
+function CodeCard({ url, warning }: { url: string; warning?: string }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl border p-5">
       <div className="size-48 overflow-hidden rounded-lg bg-white p-2" role="img" aria-label="Code to scan" dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 1 }) }} />
       <code className="text-center text-xs break-all text-muted-foreground select-all">{url}</code>
+      {url.startsWith("http:") && warning && <p role="alert" className="text-center text-xs text-destructive">{warning}</p>}
     </div>
   )
 }
@@ -137,7 +138,7 @@ function PairBody() {
       {allow.isError && <Failed text={String(allow.error).replace(/^Error: /, "")} />}
       {on && code.isPending && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Making a code</p>}
       {on && code.isError && <Failed text={String(code.error).replace(/^Error: /, "")} />}
-      {on && code.data && <CodeCard url={code.data.url} />}
+      {on && code.data && <CodeCard url={code.data.url} warning={code.data.warning} />}
       {on && code.data && <p className="text-xs text-muted-foreground">Scan it with the phone's camera, or open the address on the other computer. It works once, for five minutes.</p>}
     </>
   )
@@ -179,14 +180,14 @@ function MacDevices() {
   })
   if (state.isPending) return <Loading rows={2} />
   if (!state.data) return <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>
-  const { on, devices, address, away } = state.data as typeof state.data & { away?: boolean }
+  const { on, devices, address, away, https } = state.data as typeof state.data & { away?: boolean }
   const waiting = code.data && devices.length <= had
 
   return (
     <>
       <Section title="Use Gyoza from your phone or another computer">
         <Rows>
-          <Row title="Allow other devices" about={`${away ? "A new device needs Tailscale too, even on the same Wi-Fi." : "They must be on the same Wi-Fi."} Turn this on only on a network you trust, since what is sent over Wi-Fi is not encrypted.`}>
+          <Row title="Allow other devices" about={`${away ? "A new device needs Tailscale too, even on the same Wi-Fi." : "They must be on the same Wi-Fi."} ${https ? "Devices connect over HTTPS on your Tailscale address." : away ? "Devices connect over plain HTTP until HTTPS certificates are on for your tailnet." : "Turn this on only on a network you trust, since what is sent over Wi-Fi is not encrypted."}`}>
             <Switch aria-label="Allow other devices" checked={on} disabled={change.isPending} onCheckedChange={(next) => change.mutate(() => gyoza.allowDevices(next))} />
           </Row>
           {on && address && (
@@ -198,7 +199,7 @@ function MacDevices() {
             </Row>
           )}
         </Rows>
-        {on && waiting && <CodeCard url={code.data.url} />}
+        {on && waiting && <CodeCard url={code.data.url} warning={code.data.warning} />}
         {(change.isError || code.isError) && <Failed text={String(change.error ?? code.error).replace(/^Error: /, "")} />}
       </Section>
       {!!devices.length && (

@@ -41,6 +41,10 @@ def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(mon
     assert agents.due() == []  # it waits 30 minutes before its next turn
     assert agents.turn("scout", lead, worker)["tasks"] == []
     assert "draft [done]" in seen[1] and "brief.md" in seen[1]  # the second turn sees the first one's work
+    # Each turn that did something leaves a report of it; one that did nothing leaves none.
+    reports = [r for r in agents.log("scout") if r["kind"] == "report"]
+    assert len(reports) == 1 and reports[0]["files"] == ["brief.md"] and reports[0]["commands"] == []
+    assert "report" not in seen[1]
 
     # A message sent while a turn runs gets its own turn right after, not at the usual time.
     agents.turn("scout", lambda *_: agents.say("scout", "And the currency.") and '{"tasks": []}', worker)
@@ -117,7 +121,9 @@ case "$2" in
 esac
 echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": $out}, \"modelUsage\": {\"claude-sonnet-5-6\": {\"outputTokens\": $out}}}"
 """
-    events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
+    events = [{"type": "item.completed", "item": {"type": "command_execution", "id": "c1", "command": "npm test", "exit_code": 1,
+                                                  "aggregated_output": "sandbox: operation not permitted"}},
+              {"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}},
               {"type": "turn.completed", "usage": {"input_tokens": 9, "cached_input_tokens": 5, "output_tokens": 2}}]
     (tmp_path / "bin").mkdir()
     for name, script in (("claude", claude.replace("HERE", str(tmp_path))),
@@ -144,6 +150,10 @@ echo "{\"is_error\": $error, \"result\": \"[$PYTHONPATH$GYOZA_BIN]\", \"usage\":
     assert args[args.index("--disallowedTools") + 1] == agents.WORKER_DENY
     assert used(ws) == [("lead", "claude", "claude-sonnet-5-6", 4), ("worker", "codex", "gpt-6.1-sol", 2),
                         ("worker", "claude", "claude-sonnet-5-6", 4)]
+    from gyoza import report
+
+    did = report.build(agents._since(ws.parent / "calls.jsonl", 0))
+    assert did["commands"] == ["npm test"] and did["refused"] == ["shell: sandbox: operation not permitted"]
 
     # Two runs overlap and the one started first ends first: one line each, and nothing left changed.
     said = []
