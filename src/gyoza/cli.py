@@ -411,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(team.members()))
         elif sub == ["link"] and len(argv) == 3:
             print(team.link(argv[2]))
+        elif sub == ["history"] and len(argv) == 4:
+            team.set_history(argv[2], argv[3])
+            print(json.dumps(team.members()))
         elif sub == ["messages"]:
             print(json.dumps(team.messages()))
         elif sub == ["read"]:  # the person's own unread messages, marked read

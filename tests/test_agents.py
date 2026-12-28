@@ -1,5 +1,6 @@
 """A persistent agent's turn and a project lead's turn, end to end, with the models replaced by stand-ins."""
 
+import asyncio
 import json
 import os
 import subprocess
@@ -11,8 +12,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from knowledge_factory import importer
+from mcp.server.mcpserver.exceptions import ToolError
 
-from gyoza import agents, chat, cli, git, lead, pulls, team, tickets
+from gyoza import agents, chat, cli, git, lead, local, pulls, team, tickets, web
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -716,3 +719,49 @@ def test_a_goal_in_a_projects_chat_waits_for_go_then_runs_and_merges(monkeypatch
               reviewer=lambda *a: '{"ok": true, "ran": "cat footer.txt", "notes": ""}')
     assert started == [("SITE-2", "claude", "")]  # the old ticket was never started by the person
     assert [t["status"] for t in tickets.all_tickets()] == ["todo", "done"] and (repo / "footer.txt").exists()
+
+
+def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(importer, "ROOT", tmp_path / "claude")
+    monkeypatch.setattr(importer, "CODEX_ROOT", tmp_path / "codex")
+    monkeypatch.setattr(local, "TEMP", ())  # pytest folders live in a temp folder
+    monkeypatch.setattr(tickets, "FILE", tmp_path / "tickets.json")
+    project = tmp_path / "site"
+    project.mkdir()
+    (tmp_path / "claude" / "-site").mkdir(parents=True)
+    (tmp_path / "claude" / "-site" / "a.jsonl").write_text("\n".join(json.dumps(d) for d in [
+        {"type": "user", "cwd": str(project), "message": {"content": "fix the header"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done, the header is fixed."}]}}]) + "\n")
+    team.add_cloud("grok")
+
+    def tools(on: bool) -> list[str]:  # the MCP tool names the agent's server exposes
+        team.set_history("grok", "on" if on else "off")
+        return [t.name for t in asyncio.run(team.server("grok", cloud=True).list_tools())]
+
+    # Off by default: the agent cannot see or call the history tools, and they are not on the app's command list.
+    assert "list_threads" not in tools(False)
+    with pytest.raises(ToolError):
+        asyncio.run(team.server("grok", cloud=True).call_tool("list_threads", {}))
+    assert web.allowed(["team", "history", "grok", "on"])
+    assert cli.main(["team", "history", "grok", "on"]) == 0 and team.members()[-1]["history"]
+
+    # On: it lists the threads under the project, reads one, and its ticket shows in the tickets list.
+    assert "list_threads" in tools(True)
+    listed = str(asyncio.run(team.server("grok", cloud=True).call_tool("list_threads", {})))
+    assert "site" in listed and "fix the header" in listed and "Done, the header is fixed." in listed
+    thread_id = next(c["id"] for c in local.projects()[0]["chats"])
+    read = str(asyncio.run(team.server("grok", cloud=True).call_tool("read_thread", {"thread_id": thread_id})))
+    assert "You: fix the header" in read and "Claude: Done, the header is fixed." in read
+    assert "No open tickets." in str(asyncio.run(team.server("grok", cloud=True).call_tool("list_tickets", {"project": str(project)})))
+    said = str(asyncio.run(team.server("grok", cloud=True).call_tool(
+        "add_ticket", {"project": str(project), "title": "From the agent", "body": "Details"})))
+    assert "SITE-1" in said and "to-do" in said
+    listed = str(asyncio.run(team.server("grok", cloud=True).call_tool("list_tickets", {"project": str(project)})))
+    assert "SITE-1" in listed and "todo" in listed and "From the agent" in listed
+    assert tickets.all_tickets(str(project))[0]["title"] == "From the agent"
+    # A folder that is not a project is refused, and so is an empty title.
+    assert "no such project folder" in str(asyncio.run(team.server("grok", cloud=True).call_tool(
+        "add_ticket", {"project": str(tmp_path / "missing"), "title": "Nowhere"})))
+    assert "Not added" in str(asyncio.run(team.server("grok", cloud=True).call_tool(
+        "add_ticket", {"project": str(project), "title": "  "})))
