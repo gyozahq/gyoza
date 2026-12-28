@@ -1,6 +1,6 @@
 import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useQueryClient } from "@tanstack/react-query"
-import { BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/message-scroller"
 import { Textarea } from "@/components/ui/textarea"
 import { Skeleton } from "@/components/ui/skeleton"
-import { chatTitle, gyoza, isCopy, isLive, type Chat, type Tool } from "@/lib/gyoza"
+import { chatTitle, gyoza, isCopy, isLive, type Chat, type Thread, type Tool } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
 /** What a turn was started by: a person's words, or the harness itself. */
@@ -343,6 +343,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
         {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
+        {!find && saved && chat && <HandoverLinks chat={chat} thread={thread.data} />}
         {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
       </div>
       {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
@@ -413,6 +414,25 @@ function ForkButtons({ chat, folder }: { chat: Chat; folder: string }) {
         <Button variant="ghost" size="sm" className="md:@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>
       )}
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </>
+  )
+}
+
+/** Where this thread came from and where it continues, each as a link to that thread. */
+function HandoverLinks({ chat, thread }: { chat: Chat; thread?: Thread }) {
+  const from = chat.handedFrom ?? thread?.handedFrom
+  const to = chat.handedTo ?? thread?.handedTo
+  if (!from && !to) return null
+  const name = (id: string) => (id.startsWith("codex:") ? "Codex" : id.startsWith("grok:") ? "Grok Build" : "Claude")
+  const link = (id: string, label: string, Arrow: typeof ArrowLeftIcon) => (
+    <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" nativeButton={false} render={<Link to={threadPath({ id })} />}>
+      <Arrow className="size-3.5" /> {label}
+    </Button>
+  )
+  return (
+    <>
+      {to && link(to, `Continued in ${name(to)}`, ArrowRightIcon)}
+      {from && link(from, `Continued from ${name(from)}`, ArrowLeftIcon)}
     </>
   )
 }
