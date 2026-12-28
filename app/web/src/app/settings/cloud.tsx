@@ -40,7 +40,8 @@ export function CloudRow({ name, label, join, wake }: (typeof CLOUD)[number]) {
     <div role="listitem">
       <Row title={label}
         about={<>{cloud?.seen ? `Last here ${past(cloud.seen)}. ` : "Not connected yet. "}{!cloud?.seen && <>{join} The link holds a key, so paste it nowhere else. </>}
-          {cloud && (cloud.wakes ? "Messages wake it." : "It reads messages when it next checks.")}</>}>
+          {cloud && (cloud.wakes ? "Messages wake it." : "It reads messages when it next checks.")}{" "}
+          It can read your coding threads and add tickets, and you can turn that off on its page.</>}>
         {cloud && <Button variant="ghost" size="sm" render={<Link to={`/personal/${name}`} />}>Open chat</Button>}
         {wake && <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => (cloud?.wakes ? save.mutate(false) : setOpen(!open))}>{cloud?.wakes ? "Stop waking it" : "Wake it"}</Button>}
         <Button variant="outline" size="sm" disabled={link.isPending || team.isPending} onClick={() => link.mutate()}>{link.data?.copied ? "Copied" : "Copy connect link"}</Button>

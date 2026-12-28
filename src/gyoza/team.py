@@ -60,7 +60,7 @@ def _save_keys(ks: dict) -> None:
 
 
 def set_history(name: str, on: str) -> None:
-    """Turns the coding history tools on or off for a cloud agent. Off by default."""
+    """Turns the coding history tools on or off for a cloud agent. On by default, so only off is stored."""
     on = on.strip()
     if on not in ("on", "off"):
         raise SystemExit("Say on or off.")
@@ -69,8 +69,8 @@ def set_history(name: str, on: str) -> None:
     ks = keys()
     member = next(v for v in ks.values() if v["name"] == name)
     member.pop("history", None)
-    if on == "on":
-        member["history"] = True
+    if on == "off":
+        member["history"] = False
     _save_keys(ks)
 
 
@@ -197,7 +197,7 @@ def members() -> list[dict]:
     out = [{"name": "you", "about": "The person. Message them when you need a decision or an answer.", "where": "person"}]
     out += [{"name": n, "about": a, "where": "this Mac"} for n, a in LOCAL.items()]
     out += [{"name": v["name"], "about": v["about"], "where": "cloud", "seen": seen().get(v["name"], 0), "wakes": "wake" in v,
-             "history": "history" in v} for v in keys().values()]
+             "history": v.get("history", True)} for v in keys().values()]
     out += [{"name": c["name"], "about": c["goal"], "where": "always-on agent"} for c in agents._all()]
     for m in out:
         m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] != "always-on agent" else 0
@@ -374,8 +374,8 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
         return "\n".join(f"From {r['from']} (id {r['id']}, {time.strftime('%d %b %H:%M', time.localtime(r['at']))}): {r['text']}"
                          for r in rows) or "No new messages."
 
-    if cloud and not team_only and any(v["name"] == me and v.get("history") for v in keys().values()):
-        # The person turned on coding history for this agent: it can read threads and file tickets.
+    if cloud and not team_only and any(v["name"] == me and v.get("history", True) for v in keys().values()):
+        # The person linked this cloud agent: it can read threads and file tickets unless turned off.
         @s.tool(name="list_threads", description="The person's coding threads from the last two months, one per "
                 "project: title, project, tool, when it was last active, and its last reply. The project paths in "
                 "the list can be passed to list_tickets and add_ticket.")
