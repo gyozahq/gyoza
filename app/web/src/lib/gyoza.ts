@@ -213,6 +213,8 @@ export const gyoza = {
   /** With no key, what Gyoza learns stays on this Mac. */
   turnOnLearning: async (email = "", key = "", endpoint = "") =>
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
+  /** Stops learning's scheduled runs and removes its settings from kf.toml. */
+  turnOffLearning: () => text("learning", "off"),
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   /** The project a first message is about, or an empty path. */
@@ -473,6 +475,15 @@ export const chatTitle = (title?: string) =>
   (title ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^Review ticket (\S+) in this folder before it is merged.*/, "Review of $1") || "Pasted text"
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
+
+/** Opens a web link in the browser on the Mac, or a new tab in a browser or phone. */
+export async function openLink(href: string) {
+  if (!desktop) {
+    window.open(href, "_blank", "noopener")
+    return
+  }
+  await gyoza.openUrl(href)
+}
 
 export function openShell(id: string, folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void, kept: (on: boolean) => void) {
   const onData = new (bridge().Channel)()

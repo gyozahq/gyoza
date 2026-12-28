@@ -5,6 +5,8 @@ import { renderSVG } from "uqr"
 import { Rows, Section } from "@/app/page"
 import { Failed, Loading, past, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { gyoza, type PushInfo, type PushSubscriptionBody } from "@/lib/gyoza"
 
@@ -95,6 +97,59 @@ function DeviceNotifications() {
   )
 }
 
+/** The one-use code as a QR code and address. */
+function CodeCard({ url }: { url: string }) {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-xl border p-5">
+      <div className="size-48 overflow-hidden rounded-lg bg-white p-2" role="img" aria-label="Code to scan" dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 1 }) }} />
+      <code className="text-center text-xs break-all text-muted-foreground select-all">{url}</code>
+    </div>
+  )
+}
+
+function PairBody() {
+  const queries = useQueryClient()
+  const state = useQuery({ queryKey: ["devices"], queryFn: gyoza.devices, retry: false })
+  const allow = useMutation({
+    mutationFn: gyoza.allowDevices,
+    onSuccess: (data) => queries.setQueryData(["devices"], data),
+  })
+  const code = useMutation({ mutationFn: gyoza.deviceCode })
+  const make = code.mutate
+  const on = state.data?.on
+  useEffect(() => { if (on) make() }, [on, make]) // a new code each time the dialog opens
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Pair a device</DialogTitle>
+        <DialogDescription>A phone or another computer can use this Gyoza while your Mac is awake.</DialogDescription>
+      </DialogHeader>
+      {state.isPending && <Loading rows={1} />}
+      {state.isError && <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>}
+      {state.data && !on && (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-muted-foreground">Allow other devices to connect a phone or another computer on this network.</p>
+          <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(true)}>{allow.isPending && <Spinner />} Allow other devices</Button>
+        </div>
+      )}
+      {allow.isError && <Failed text={String(allow.error).replace(/^Error: /, "")} />}
+      {on && code.isPending && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Making a code</p>}
+      {on && code.isError && <Failed text={String(code.error).replace(/^Error: /, "")} />}
+      {on && code.data && <CodeCard url={code.data.url} />}
+      {on && code.data && <p className="text-xs text-muted-foreground">Scan it with the phone's camera, or open the address on the other computer. It works once, for five minutes.</p>}
+    </>
+  )
+}
+
+/** Shows a code to pair a phone or another computer from anywhere in the app. */
+export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">{open && <PairBody />}</DialogContent>
+    </Dialog>
+  )
+}
+
 /** Phones and other computers that may use this Gyoza. Only the Mac itself can change this list. */
 function MacDevices() {
   const queries = useQueryClient()
@@ -126,12 +181,7 @@ function MacDevices() {
             </Row>
           )}
         </Rows>
-        {on && waiting && (
-          <div className="flex flex-col items-center gap-3 rounded-xl border p-5">
-            <div className="size-48 overflow-hidden rounded-lg bg-white p-2" role="img" aria-label="Code to scan" dangerouslySetInnerHTML={{ __html: renderSVG(code.data.url, { border: 1 }) }} />
-            <code className="text-center text-xs break-all text-muted-foreground select-all">{code.data.url}</code>
-          </div>
-        )}
+        {on && waiting && <CodeCard url={code.data.url} />}
         {(change.isError || code.isError) && <Failed text={String(change.error ?? code.error).replace(/^Error: /, "")} />}
       </Section>
       {!!devices.length && (
