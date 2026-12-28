@@ -47,9 +47,11 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
   )
 }
 
-export function TicketPrompts({ folder }: { folder: string }) {
+export function TicketPrompts({ folder, thread }: { folder: string; thread?: string }) {
   const pending = useQuery({ queryKey: ["prompts", folder], queryFn: () => gyoza.prompts(folder), refetchInterval: 2000, enabled: !!folder })
-  return pending.data?.map(prompt => {
+  const shown = new Set(useThreadState(thread ?? "").prompts.map(p => p.id))
+  const other = (prompt: { session?: string }) => !!thread && !thread.startsWith("new:") && !!prompt.session && prompt.session !== thread
+  return pending.data?.filter(prompt => !shown.has(prompt.id) && !other(prompt)).map(prompt => {
     const reply = async (message: object) => {
       await gyoza.answer(folder, { ...message, token: prompt.token, id: prompt.id })
       await pending.refetch()

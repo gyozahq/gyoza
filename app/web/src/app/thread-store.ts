@@ -1,11 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
-import { gyoza, isCopy, type Event, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { gyoza, isCopy, type Browser, type Event, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
 import { place } from "@/lib/steps"
 
 export type Access = "ask" | "plan" | "edit" | "full"
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: boolean; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: Browser; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -65,6 +65,12 @@ export function useThreadState(key: string) {
     },
     () => e.state,
   )
+}
+
+/** A thread's browser choice: empty follows the person's Claude setting, old "1" meant On. */
+export const readBrowser = (key: string): Browser => {
+  const saved = localStorage.getItem(`browser:${key}`)
+  return saved === "off" ? "off" : saved ? "on" : ""
 }
 
 /** A chat file's session id: Claude names the file after it, Codex ends the file name with it. */
@@ -145,7 +151,7 @@ async function turn(e: Entry, message: Message) {
   const problem = (x: unknown) => note(`The ticket was not updated: ${x}`)
   const keepBrowser = (session: string) => {
     if (!session) return
-    if (message.browser) localStorage.setItem(`browser:${session}`, "1")
+    if (message.browser) localStorage.setItem(`browser:${session}`, message.browser)
     else localStorage.removeItem(`browser:${session}`)
   }
 

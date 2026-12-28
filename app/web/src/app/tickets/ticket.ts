@@ -61,7 +61,7 @@ export function useStartTicket() {
     queries.invalidateQueries({ queryKey: ["tickets"] })
     navigate(threadPath({ id: `new:${crypto.randomUUID()}` }), {
       state: {
-        text: begun.prompt, tool, model: ticketModel(ticket, tool), effort: "", browser: false, own: false, from: "",
+        text: begun.prompt, tool, model: ticketModel(ticket, tool), effort: "", browser: "", own: false, from: "",
         access: tool !== "grok" && localStorage.getItem("pick:access") === "ask" ? "ask" : "edit",
         without: [], off: [], files: [], folder: begun.copy,
       },

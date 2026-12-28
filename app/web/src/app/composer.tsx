@@ -14,7 +14,7 @@ import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
 import { SlashList, useSlash, type Slash } from "@/app/slash"
 import { ticketModel } from "@/app/tickets/ticket"
 import { VoiceButton } from "@/app/voice"
-import { addFiles, drain, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
+import { addFiles, drain, readBrowser, stop, ticketIn, update, useThreadState, type Access, type Message, type Settings } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
-import { gyoza, isCopy, type Plan, type PlanModel, type Tool } from "@/lib/gyoza"
+import { gyoza, isCopy, type Browser, type Plan, type PlanModel, type Tool } from "@/lib/gyoza"
 
 export type { Message }
 
@@ -155,7 +155,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
   const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
   const pickedAccess: Access = state.settings.access ?? (kept("pick:access") as Access | undefined) ?? "edit"
-  const browser = tool === "claude" && (state.settings.browser ?? !!kept(`browser:${state.session || key}`))
+  const browser: Browser = tool === "claude" ? (state.settings.browser ?? readBrowser(state.session || key)) : ""
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
   const from = (state.settings.fromFolder === folder && state.settings.from) || branches.data?.current || "" // a pick belongs to its project
@@ -268,7 +268,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     try {
       const made = await gyoza.handover(chat)
       const gave = to === "grok" && pickedAccess === "ask" ? "edit" : pickedAccess
-      startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: false, own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
+      startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: "", own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
     } catch (e) { setHandoff(String(e).replace(/^Error: /, "")) }
   }
   const send = () => {
@@ -444,12 +444,23 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                 <SlidersHorizontalIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-72">
+                {tool === "claude" && (
+                  <>
+                    <DropdownMenuLabel className="font-normal">Browser</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={browser} onValueChange={(v: string) => choose({ browser: v as Browser })}>
+                      <DropdownMenuRadioItem closeOnClick value="">
+                        <span className="flex flex-col">As in Claude<span className="text-xs text-muted-foreground">Follow your Claude setting</span></span>
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem closeOnClick value="on">
+                        <span className="flex flex-col">On<span className="text-xs text-muted-foreground">Sees and controls Chrome, with your sign-ins</span></span>
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem closeOnClick value="off">
+                        <span className="flex flex-col">Off<span className="text-xs text-muted-foreground">No Chrome for this thread</span></span>
+                      </DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </>
+                )}
                 <DropdownMenuGroup>
-                  {tool === "claude" && (
-                    <DropdownMenuCheckboxItem checked={browser} onCheckedChange={(on) => choose({ browser: on })}>
-                      <span className="flex flex-col">Use my browser<span className="text-xs text-muted-foreground">Sees and controls Chrome, with your sign-ins</span></span>
-                    </DropdownMenuCheckboxItem>
-                  )}
                   {!started && (
                     <DropdownMenuCheckboxItem checked={own} onCheckedChange={(on) => {
                       localStorage.setItem("ownCopy", on ? "1" : "0")
@@ -485,9 +496,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {browser && (
-            <InputGroupButton size="sm" variant="secondary" onClick={() => choose({ browser: false })} title="Turn the browser off">
-              <GlobeIcon /> Browser on <XIcon className="opacity-50" />
+          {tool === "claude" && browser && (
+            <InputGroupButton size="sm" variant="secondary" onClick={() => choose({ browser: "" })} title="Follow Claude's own browser setting">
+              <GlobeIcon /> Browser {browser} <XIcon className="opacity-50" />
             </InputGroupButton>
           )}
           </>}

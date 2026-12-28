@@ -54,7 +54,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
     const session = state.session || lead?.session || ""
     const tool = (session && (state.tool ?? lead?.tool)) || pick()
     update(key, { lead: true, session })
-    void send(key, { ...m, tool, model: "", effort: "", own: false, without: [], browser: false }, folder, queries)
+    void send(key, { ...m, tool, model: "", effort: "", own: false, without: [], browser: "" }, folder, queries)
   }
 
   // A message handed over from Home is sent once, after the chat it joins is known.

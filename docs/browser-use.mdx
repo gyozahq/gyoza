@@ -2,11 +2,12 @@
 title: Browser use
 ---
 
-A Claude thread can open pages in your Chrome, read them, click and type. Off by default.
+A Claude thread can open pages in your Chrome, read them, click and type. It follows your Claude setting by default.
 
 ## Use
 
-- **Model menu → Browser → On.** Kept per thread. The model button shows **Browser on**.
+- **Model menu → Browser:** **As in Claude** (default), **On** or **Off**. Kept per thread.
+- As in Claude passes neither `--chrome` nor `--no-chrome`, so Claude's own setting decides. On shows a **Browser on** chip and Off shows **Browser off**.
 - Actions show as steps, with screenshots when Claude takes them.
 - The stop button ends the run. What was done in the browser stays done.
 
@@ -17,18 +18,21 @@ Chrome or another Chromium browser, the Claude in Chrome extension, and a direct
 ## Safety
 
 - It is your real Chrome, with your sign-ins.
-- **Ask first** keeps Claude's default permission checks and shows requests in the thread. **Plan** stays read-only. Edit files and Full access use Claude's `auto` mode when Chrome is on.
+- As in Claude follows Claude's own setting and permission mode.
+- On keeps permission checks: Edit files and Full access use Claude's `auto` mode, Ask first keeps `default`, and Plan stays `plan`.
+- Off passes `--no-chrome` for this thread.
+- Permission prompts from browser actions, computer use and MCP tools show in the thread, in Needs you and in push notices on paired devices. You can answer one from the device and the thread continues.
 
 ## Support
 
-| Agent | Browser | Desktop apps |
-| --- | --- | --- |
-| Claude Code | [Yes](https://code.claude.com/docs/en/chrome) | No: [computer use](https://code.claude.com/docs/en/computer-use) does not run non-interactively |
-| Codex | No switch yet | No switch yet |
-| Grok Bot | No switch yet | No switch yet |
+| Agent | Browser |
+| --- | --- |
+| Claude Code | [Yes](https://code.claude.com/docs/en/chrome) |
+| Codex | No switch. Codex keeps its own config. |
+| Grok Build | No switch. |
 
 Browser connectors you added to an agent yourself are not affected by the switch.
 
 ## Code
 
-`chat.py` (`command`); `app.js` (`setBrowser`, `openThread`).
+`chat.py` (`command`); `live.py` (`exchange`, `pending`); `composer.tsx`; `app.js` (`setBrowser`, `openThread`).
