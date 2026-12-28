@@ -5,10 +5,10 @@ import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { needClass, needOf, needWords } from "@/app/attention"
-import { agentState, isLoose, projectPath, recent, useAgents, useProjects } from "@/app/data"
+import { agentState, isLoose, projectPath, recent, threadPath, useAgents, useProjects } from "@/app/data"
 import { countWaiting, teamName, useNotNow, useWaiting } from "@/app/knowledge/data"
 import { NewTeam, usePlaces } from "@/app/knowledge/levels"
-import { AgentMark, Mark } from "@/app/marks"
+import { AgentMark, Mark, ToolLogo } from "@/app/marks"
 import { PaneIcon, paneName } from "@/app/pane-label"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
@@ -20,7 +20,7 @@ import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu,
   SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { ago, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
+import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gyoza"
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
@@ -78,13 +78,20 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
   )
 }
 
-function ProjectItem({ project, at, chats }: { project: Project; at: string; chats: Chat[] }) {
+/** A project that opens to its latest chats, each with the logo of the agent in it. */
+function ProjectItem({ project, at, chats, first }: { project: Project; at: string; chats: Chat[]; first: boolean }) {
+  const key = `open:${project.path}`
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1")
+  const toggle = () => {
+    localStorage.setItem(key, open ? "0" : "1")
+    setOpen(!open)
+  }
   const own = project.chats.filter((c) => !c.archived && !isCopy(c.cwd))
   const needs = own.map((c) => needOf(c, ""))
   const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5" render={<Link to={projectPath(project.path)} />}>
+      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-8" render={<Link to={projectPath(project.path)} />}>
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{project.name}</span>
           <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
@@ -92,6 +99,24 @@ function ProjectItem({ project, at, chats }: { project: Project; at: string; cha
           </span>
         </span>
       </SidebarMenuButton>
+      {!!own.length && (
+        <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} chats in ${project.name}`}
+          className="absolute top-3.5 right-2 rounded p-1 text-muted-foreground hover:text-sidebar-foreground">
+          <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} />
+        </button>
+      )}
+      {open && !!own.length && (
+        <SidebarMenuSub className="mx-0 border-0 px-0">
+          {recent([{ ...project, chats: own }]).slice(0, 5).map((c) => (
+            <SidebarMenuSubItem key={c.id}>
+              <SidebarMenuSubButton isActive={at === `/thread/${c.id}`} render={<Link to={threadPath(c)} />}>
+                <span className="shrink-0"><ToolLogo tool={c.tool} /></span>
+                <span>{chatTitle(c.title)}</span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ))}
+        </SidebarMenuSub>
+      )}
       <Panes project={project.path} chats={chats} />
     </SidebarMenuItem>
   )
@@ -215,7 +240,7 @@ export function AppSidebar() {
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
           {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
-          {projects.data?.filter((p) => !isLoose(p.path)).map((p) => <ProjectItem key={p.path} project={p} at={at} chats={chats} />)}
+          {projects.data?.filter((p) => !isLoose(p.path)).map((p, i) => <ProjectItem key={p.path} first={i === 0} project={p} at={at} chats={chats} />)}
         </Group>
       </SidebarContent>
       <SidebarFooter>
