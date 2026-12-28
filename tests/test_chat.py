@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from gyoza import chat, git, grok, lead, local, tickets
+from gyoza import chat, git, grok, lead, local, tickets, web
 
 
 def _ticket(tmp_path, monkeypatch):
@@ -757,6 +757,7 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
     via_cli = json.loads(capsys.readouterr().out)
     made = local.handover(src)
     assert via_cli["text"] == made["text"]  # the command the app calls for the message
+    assert made["title"] == "Add a dark mode (continued)"  # a short title, not the whole prompt
     assert "Add a dark mode" in made["text"] and "I added the theme toggle to settings.tsx" in made["text"]
     assert "Now wire it to the button" in made["text"] and "- red.tsx" in made["text"]
     # The checkpoint seeds the new thread: goal, decisions, files touched and next steps.
@@ -779,6 +780,8 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
     marks = local.marks()
     assert marks[src]["handed_to"] == done["chat"]
     assert marks[done["chat"]]["handed_from"] == src
+    assert local.chat(done["chat"])["title"] == "Add a dark mode (continued)"
+    assert local._head(Path(done["chat"].partition(":")[2]), "codex")["title"] == "Add a dark mode (continued)"
     # A reply that leaves the window above 85% keeps a checkpoint with the thread, which the list leaves out.
     monkeypatch.setattr(chat, "nearly_full", lambda used: True)
     assert chat.send("codex", str(folder), "Keep going", out=io.StringIO(), ticket=False, handover=src) == 0
@@ -786,6 +789,14 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output
     assert kept["goal"] and kept["turns"] == 1 and "checkpoint" not in local.marks()[src]
     assert cli.main(["view", "checkpoint", local.marks()[src]["handed_to"]]) == 0
     assert json.loads(capsys.readouterr().out)["saved"] is True
+    # A starter task thread gets its own short title too.
+    local.update_mark(done["chat"], {"title": ""})
+    assert chat.send("codex", str(folder), "Read this project and explain it.", out=io.StringIO(), ticket=False, title="Explain this project") == 0
+    assert local.chat(done["chat"])["title"] == "Explain this project"
+    local.mark(done["chat"], title="My renamed thread")
+    assert chat.send("codex", str(folder), "Keep going", resume="handovered", out=io.StringIO(), ticket=False, title="Explain this project") == 0
+    assert local.chat(done["chat"])["title"] == "My renamed thread"
+    assert web.allowed(["view", "start"]) and web.allowed(["start", "seen"]) and web.allowed(["start", "skipped"])
 
 
 def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_path, monkeypatch):

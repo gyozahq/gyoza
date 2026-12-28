@@ -1,5 +1,6 @@
 import json
 import sys
+import threading
 import time
 
 from gyoza import agents, budget, chat, cli, later, tickets, web
@@ -93,3 +94,39 @@ def test_a_held_message_sends_at_reset_and_budgets_stop_only_what_the_person_cap
     cfg = budget.set_agent("scout", tokens="1000")
     assert not agents.load("scout")["paused"] and agents.load("scout")["error"] == ""
     assert agents.load("scout")["budget"]["from"] == cfg["budget"]["from"]
+
+    # gyoza web runs the same minute loop: a held item fires once, and only one loop holds the machine lock.
+    from gyoza import host, mainchat, space
+
+    fired, started = threading.Event(), []
+    original_due = later.due
+    monkeypatch.setattr(later, "due", lambda: original_due(start=lambda item: (started.append(item), fired.set())))
+    monkeypatch.setattr(space, "due", lambda: [])
+    monkeypatch.setattr(mainchat, "wakes", lambda: [])
+    monkeypatch.setattr(agents, "poll_triggers", lambda: [])
+    monkeypatch.setattr(agents, "due", lambda: [])
+    monkeypatch.setattr(host, "ci_poll", lambda: None)
+    monkeypatch.setattr(host, "push_scan", lambda: None)
+    monkeypatch.setattr(host, "learn", lambda: [])
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            pass
+        def serve_forever(self):
+            assert fired.wait(5), "gyoza web never ran the minute loop"
+            raise KeyboardInterrupt
+        def server_close(self):
+            pass
+
+    monkeypatch.setattr(web, "ThreadingHTTPServer", FakeServer)
+    held = later.add("chat", "codex", str(tmp_path), "fire at reset")
+    assert web.serve(0, open_browser=False) == 0
+    assert started == [held] and later.items() == []
+    calls = []
+    monkeypatch.setattr(host, "tick", lambda: calls.append(1))
+    with host.minute_lock() as locked:
+        assert locked
+        host.loop(threading.Event(), once=True)
+    assert calls == []
+    host.loop(threading.Event(), once=True)
+    assert calls == [1]

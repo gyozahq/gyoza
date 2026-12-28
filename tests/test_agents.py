@@ -259,6 +259,21 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
     assert len(fixes) == 2 and fixing["review"] == "Fix the title."
     assert not tickets.finish(fixing, "Fixed the title.", "edit")
     tickets.end("APP-1", ok=True)
+    # Risk tiers only flag sensitive paths in real code, and generic token/doc names are not secrets.
+    for files, added, removed, level, why in [
+        (["docs/token-use.mdx"], 3, 1, "low", ["4 lines", "docs only"]),
+        (["app/web/src/lib/tokens.ts"], 16, 0, "medium", ["16 lines", "no test changed"]),
+        (["src/gyoza/tokens.py"], 23, 0, "medium", ["23 lines", "no test changed"]),
+        (["src/gyoza/private.py"], 4, 0, "medium", ["4 lines", "no test changed"]),
+        (["src/auth.py"], 23, 0, "high", ["23 lines", "touches auth", "no test changed"]),
+        (["tests/test_auth.py"], 10, 0, "low", ["10 lines", "tests changed"]),
+        (["docs/auth.mdx"], 10, 0, "low", ["10 lines", "docs only"]),
+        ([".env"], 4, 0, "high", ["4 lines", "touches secrets", "no test changed"]),
+        (["config/env/prod.yaml"], 4, 0, "high", ["4 lines", "touches secrets", "no test changed"]),
+        (["src/secrets.py"], 4, 0, "high", ["4 lines", "touches secrets", "no test changed"]),
+    ]:
+        got = risk.tier(files, added, removed)
+        assert got["tier"] == level and got["why"] == why, (files, got)
     # A small tested or docs-only change is low risk, and the person can give it a lighter review.
     agents.update("app-lead", light=True)
     for _ in range(2):

@@ -10,7 +10,7 @@ export function accessFor(tool: Tool, access?: Access): Access {
   if ((tool !== "claude" && picked === "inherit") || (tool === "grok" && picked === "ask")) return "edit"
   return picked ?? (tool === "claude" ? "inherit" : "edit")
 }
-export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: Browser; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string }
+export type Settings = { tool: Tool; model: string; effort: string; access: Access; browser: Browser; own: boolean; from: string; fromFolder?: string; without: string[]; off: string[]; handover?: string; title?: string }
 export type Message = Settings & { text: string; files: string[] }
 export type SentTurn = Turn & { files?: string[]; notes?: string[] }
 type State = {
@@ -151,7 +151,7 @@ export function stop(key: string) {
 
 /** Runs one message. Returns true when a plan's limit stopped it. */
 async function turn(e: Entry, message: Message) {
-  const { tool, model, effort, access, files, text } = message
+  const { tool, model, effort, access, files, text, title } = message
   const run = crypto.randomUUID()
   const from = Date.now()
   let folder = e.state.folder
@@ -200,7 +200,7 @@ async function turn(e: Entry, message: Message) {
     const without = resume && !fork ? [] : message.without
     keepBrowser(resume)
     if (!e.state.stopping) {
-      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, main: !e.state.lead && !isCopy(folder), off: message.off ?? [], handover: message.handover }, (event) => {
+      await gyoza.send({ run, tool, folder, text, resume, model, effort, access, without, files, browser: message.browser, fork, through: fork ? e.state.through : undefined, lead: e.state.lead, main: !e.state.lead && !isCopy(folder), off: message.off ?? [], handover: message.handover, title }, (event) => {
         if (event.t === "question" || event.t === "approval") set(e, { prompts: [...e.state.prompts, event] })
         else if (event.t === "resolved") set(e, { prompts: e.state.prompts.filter(p => p.id !== event.id) })
         else if (event.t === "steered") note("You: " + event.text)

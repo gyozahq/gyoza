@@ -967,7 +967,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
          browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
          reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False,
-         unattended: bool = False, untrusted: bool = False) -> int:
+         unattended: bool = False, untrusted: bool = False, title: str = "") -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `unattended` is a run nobody watches; only then does Edit files add the sandbox. A reviewer is one.
     `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
@@ -981,8 +981,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     if handover:
         try:
+            made = handover_text(handover)
             if not text:
-                text = handover_text(handover)["text"]
+                text = made["text"]
+            if not title:
+                title = made["title"]
         except ValueError as e:
             print(json.dumps({"t": "error", "text": str(e)}), file=out, flush=True)
             return 1
@@ -1200,6 +1203,8 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     if handover and done["ok"] and done["chat"]:
         update_mark(handover, {"handed_to": done["chat"]})
         update_mark(done["chat"], {"handed_from": handover})
+    if title and done["chat"]:
+        update_mark(done["chat"], {"title": " ".join(title.split())[:120]}, expected=("title", None))
     if tool == "codex" and not done["ok"] and not any(done["tokens"].values()):
         done["tokens"] = _codex_usage(done["chat"], offset)
     if report and (not reply or not done["ok"] or not done["chat"]):

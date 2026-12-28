@@ -8,6 +8,7 @@ import { BudgetFields, ticketSpent } from "@/app/budget"
 import { ToolLogo } from "@/app/marks"
 import { Attachments } from "@/app/attachments"
 import { Rows } from "@/app/page"
+import { RiskLine } from "@/app/risk"
 import { RunReportCard } from "@/app/run-report"
 import { usePeople } from "@/app/tickets/people"
 import { modelReason, STATUS, ticketModel, ticketThreads, useStartTicket, useTicketThread } from "@/app/tickets/ticket"
@@ -106,6 +107,12 @@ export function TicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () 
           <DialogTitle>Ticket</DialogTitle>
           <DialogDescription>Added {new Date(ticket.created * 1000).toLocaleDateString()}. {ticket.from ? `From ${ticket.from}. Read it before you start an agent on it.` : "Changes are saved as you make them."}</DialogDescription>
         </DialogHeader>
+        {ticket.risk && (
+          <div className="flex flex-col gap-1 rounded-xl border bg-card px-3 py-2">
+            <RiskLine risk={ticket.risk} className="text-sm" />
+            <p className="text-xs text-muted-foreground">Risk comes from the change's size, the paths it touches and whether tests changed.</p>
+          </div>
+        )}
         <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveText} />
         <Textarea aria-label="Details" placeholder={"Details for the agent (optional)\n\nDone when: what you can then do"} className="max-h-72 min-h-32"
           value={body} onChange={(e) => setBody(e.target.value)} onBlur={saveText} />

@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { useShown } from "@/app/more-data"
-import { isLoose, useNewThread, usePlans, useProjects } from "@/app/data"
+import { isLoose, useNewThread, usePlans, useProjects, useRememberStart, useStartState } from "@/app/data"
 import { Page, Rows, Section } from "@/app/page"
 import { Loading, Pick, Row } from "@/app/settings/parts"
 import { PlanRow } from "@/app/settings/plan-row"
@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import type { Tool } from "@/lib/gyoza"
-import { ADVANCED, doneCount, mark, seen, STARTER, steps, turn, watch } from "@/lib/onboarding"
+import { ADVANCED, doneCount, mergeStart, seen, skipped, STARTER, STARTER_TITLE, steps, turn, watch } from "@/lib/onboarding"
 import { cn } from "@/lib/utils"
 
 /** A numbered step that shows a tick once it is done. */
@@ -52,8 +52,12 @@ export function StartPage() {
   const navigate = useNavigate()
   const start = useNewThread()
   const [adding, setAdding] = useState(false)
-  const looked = useSyncExternalStore(watch, () => seen(), () => false)
-  const done = steps({ plans: plans.data, projects: projects.data, seen: looked, loose: isLoose })
+  const startState = useStartState()
+  const remember = useRememberStart()
+  const viewed = useSyncExternalStore(watch, () => seen(), () => false)
+  const leftHere = useSyncExternalStore(watch, () => skipped(), () => false)
+  const remembered = mergeStart(startState.data, viewed, leftHere)
+  const done = steps({ plans: plans.data, projects: projects.data, seen: remembered.seen, loose: isLoose })
   const own = (projects.data ?? []).filter((p) => !isLoose(p.path))
   const [picked, setPicked] = useState("")
   const folder = picked || own[0]?.path || ""
@@ -61,9 +65,9 @@ export function StartPage() {
   const [chosen, setChosen] = useState<Tool | "">("")
   const tool = chosen || ready[0]
   const run = () => tool && start(folder, {
-    tool, model: "", effort: "", access: "ask", browser: "", own: false, from: "", without: [], off: [], text: STARTER, files: [],
+    tool, model: "", effort: "", access: "ask", browser: "", own: false, from: "", without: [], off: [], text: STARTER, files: [], title: STARTER_TITLE,
   })
-  const finish = () => { mark("skipped"); navigate("/") }
+  const finish = () => { void remember("skipped").then(() => navigate("/")) }
 
   return (
     <Page title="Get started" about={`${doneCount(done)} of 4 done. About ten minutes, and you can leave and come back.`}
@@ -101,13 +105,13 @@ export function StartPage() {
       <Step n={4} title="Know where results show up" done={done.seen}>
         <Rows>
           <Row title="Needs you" about="Questions from agents, tickets to review and anything that failed. A count shows beside it in the sidebar.">
-            <Button variant="outline" size="sm" render={<Link to="/needs" onClick={() => mark("seen")} />}>Open</Button>
+            <Button variant="outline" size="sm" render={<Link to="/needs" onClick={() => void remember("seen")} />}>Open</Button>
           </Row>
           <Row title="Pull requests" about="What agents opened on GitHub, with its checks, ready for you to review and merge.">
-            <Button variant="outline" size="sm" render={<Link to="/pulls" onClick={() => mark("seen")} />}>Open</Button>
+            <Button variant="outline" size="sm" render={<Link to="/pulls" onClick={() => void remember("seen")} />}>Open</Button>
           </Row>
         </Rows>
-        {!done.seen && <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => mark("seen")}>Got it</Button>}
+        {!done.seen && <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => void remember("seen")}>Got it</Button>}
       </Step>
 
       <Section title="More" action={<Badge variant="outline">Optional</Badge>}>

@@ -129,6 +129,17 @@ def _ending(path: Path, tool: str) -> tuple[str, bool]:
     return _codex_end(_tail(path)) if tool == "codex" else _claude_end(_tail(path))
 
 
+CONTINUED = re.compile(r'^Continue the thread “(.+?)” here\.')
+
+
+def _short_title(text: str) -> str:
+    """A thread's first line as a short title. A handover prompt keeps its source title."""
+    line = text.splitlines()[0].strip() if text else ""
+    if m := CONTINUED.match(line):
+        line = f"{m.group(1)} (continued)"
+    return line[:120]
+
+
 def _head(path: Path, tool: str) -> dict | None:
     """Folder and first request of a session, from the first lines of its file."""
     global _heads_dirty
@@ -170,7 +181,7 @@ def _head(path: Path, tool: str) -> dict | None:
                         title = text
         if not cwd:
             return None
-        title = title.splitlines()[0][:120] if title else "(no message)"
+        title = _short_title(title) if title else "(no message)"
         ended, closed = _ending(path, tool)
         cache[key] = [st.st_mtime, st.st_size, cwd, title, ended, closed, script]
         _heads_dirty = True
@@ -687,7 +698,8 @@ def handover(chat_id: str) -> dict:
     if lines:
         bits += ["", "What happened so far:", "", *lines]
     bits += ["", "Pick up where that thread left off."]
-    return {"text": "\n".join(bits)}
+    short = f"{title[:110].rstrip()} (continued)"
+    return {"text": "\n".join(bits), "title": short}
 
 
 OUT = 4000  # characters of one tool's input text or output kept for the chat view

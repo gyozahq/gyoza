@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { Level, Plan, Project } from "./src/lib/gyoza.ts"
-import { ADVANCED, doneCount, firstRun, inUse, mark, seen, shown, skipped, steps, turn } from "./src/lib/onboarding.ts"
+import { ADVANCED, doneCount, firstRun, inUse, mark, mergeStart, seen, shown, skipped, STARTER_TITLE, steps, turn } from "./src/lib/onboarding.ts"
 
 const plan = (over: Partial<Plan>): Plan => ({ tool: "claude", name: "Claude Code", installed: false, signed_in: false, plan: "", models: [], efforts: [], ...over })
 const project = (path: string, chats = 0): Project => ({ path, name: path.split("/").pop()!, time: 0, chats: Array.from({ length: chats }, (_, i) => ({ id: String(i), tool: "claude", cwd: path, title: "", time: 0 })) })
@@ -65,4 +65,12 @@ test("skip and seen are remembered", () => {
   mark("seen", s)
   assert.equal(skipped(s), true)
   assert.equal(seen(s), true)
+})
+
+test("starter task has a short title and the engine's first-run state wins", () => {
+  assert.equal(STARTER_TITLE, "Explain this project")
+  assert.ok(STARTER_TITLE.length < 30)
+  assert.deepEqual(mergeStart(undefined, false, false), { seen: false, skipped: false })
+  assert.deepEqual(mergeStart({ seen: true, skipped: true }, false, false), { seen: true, skipped: true })
+  assert.deepEqual(mergeStart({ seen: false, skipped: false }, true, true), { seen: true, skipped: true })
 })

@@ -45,7 +45,7 @@ Grok Bot has no token counts. A model with no list price is named and left out o
 
 ## Send at reset
 
-When a thread stops at a plan limit, **Send at reset** holds the message, and anything queued after it, until that plan resets. A ticket whose run hit the limit has the same button in its dialog. The reset time is the one the limit message gave. The minute loop (the app's, or `gyoza host`) starts each held item once, as `gyoza chat` or `gyoza tickets run`, and writes its output to `~/.gyoza/later/<id>.log`. An item without a known reset waits until the plan works again. Home lists what waits under **Sends at reset**, each with **Cancel**.
+When a thread stops at a plan limit, **Send at reset** holds the message, and anything queued after it, until that plan resets. A ticket whose run hit the limit has the same button in its dialog. The reset time is the one the limit message gave. The minute loop (the app's, `gyoza web`, or `gyoza host`) starts each held item once, as `gyoza chat` or `gyoza tickets run`, and writes its output to `~/.gyoza/later/<id>.log`. One server holds the loop lock at a time; another takes over after it stops. An item without a known reset waits until the plan works again. Home lists what waits under **Sends at reset**, each with **Cancel**.
 
 Held items are kept in `~/.gyoza/later.json`. From the command line: `gyoza later list`, `gyoza later add chat tool=claude folder=<path> text=<message> [resume= model= effort= access= attach=]`, `gyoza later add ticket ticket=<id> tool=codex`, `gyoza later cancel <id>`.
 

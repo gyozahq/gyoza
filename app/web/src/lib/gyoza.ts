@@ -13,6 +13,7 @@ export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
 export type Checkpoint = { goal: string; decisions: string[]; files: string[]; next: string[]; turns: number; at: number; saved: boolean }
+export type StartState = { seen: boolean; skipped: boolean }
 export type Editor = "vscode" | "cursor" | "zed" | "xcode" | "default"
 export type Browser = "" | "on" | "off"
 export type ChatState = "live" | "done" | "failed" | "waiting"
@@ -268,6 +269,7 @@ export const gyoza = {
   pickProject: (message: string) => run<{ path: string }>("view", "pick-project", message).then((r) => r.path),
   projects: () => bridge().invoke("threads_projects", { older: false }) as Promise<Project[]>,
   allProjects: () => bridge().invoke("threads_projects", { older: true }) as Promise<Project[]>,
+  checkProject: (where: string) => run<{ ok: boolean; path?: string; error?: string }>("project", "check", where),
   addProject: (where: string) => run<{ path: string }>("project", "add", where),
   canPickFolder: () => "__TAURI_INTERNALS__" in window, // the folder picker is only in the desktop app
   pickFolder: () => bridge().invoke("plugin:dialog|open", { options: { directory: true } }) as Promise<string | null>,
@@ -277,7 +279,9 @@ export const gyoza = {
     text("thread", id, ...Object.entries(mark).map(([k, v]) =>
       `${({ handedFrom: "handed_from", handedTo: "handed_to" } as Record<string, string>)[k] ?? k}=${v === true ? "on" : v || ""}`)),
   /** The message that hands a thread to the other tool: its summary and the files changed. */
-  handover: (id: string) => run<{ text: string }>("view", "handover", id),
+  handover: (id: string) => run<{ text: string; title: string }>("view", "handover", id),
+  startState: () => run<StartState>("view", "start"),
+  markStart: (key: "seen" | "skipped") => run<StartState>("start", key),
   /** Where a thread stands: kept with it once its context passes 85%, worked out afresh before that. */
   threadCheckpoint: (id: string) => run<Checkpoint>("view", "checkpoint", id),
   search: (query: string) => run<Found[]>("search", query),
@@ -483,12 +487,12 @@ export const gyoza = {
     "__TAURI_INTERNALS__" in window ? (bridge().invoke("keep_awake", { on }) as Promise<boolean>) : Promise.resolve(false),
   send(o: {
     run: string; tool: Tool; folder: string; text: string; resume: string; model: string; effort: string; access: string
-    without: string[]; browser: Browser; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string
+    without: string[]; browser: Browser; files: string[]; off: string[]; fork?: boolean; through?: string; lead?: boolean; main?: boolean; handover?: string; title?: string
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
       "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
-      ...(o.handover ? ["--handover", o.handover] : []),
+      ...(o.handover ? ["--handover", o.handover] : []), ...flag("--title", o.title || ""),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
       ...(o.browser ? ["--browser", o.browser] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
       "--", o.tool, o.folder, o.text,

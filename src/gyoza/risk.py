@@ -21,11 +21,12 @@ LARGE = 600  # lines changed above which any change is high risk
 KEEP = 2000  # ledger rows kept
 AREAS = {
     "auth": {"auth", "oauth", "login", "logout", "session", "sessions", "password", "passwords", "permissions", "jail"},
-    "secrets": {"secret", "secrets", "vault", "keychain", "credential", "credentials", "token", "tokens", "private", "env"},
+    "secrets": {"secret", "secrets", "vault", "keychain", "credential", "credentials"},
     "payments": {"payment", "payments", "billing", "invoice", "invoices", "checkout", "subscription", "subscriptions"},
     "CI": {"ci", "workflows", "workflow", ".github"},
     "migrations": {"migration", "migrations", "migrate", "alembic"},
 }
+ENV_FILE = re.compile(r"(^|/)\.env(\.|/|$)|(^|/)config/env(/|$)", re.I)
 TESTS = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|[._-](test|spec)\.[^/]+$")
 DOCS = re.compile(r"\.(md|mdx|txt|rst|png|jpe?g|gif|svg|webp)$|(^|/)(docs?|LICENSE)(/|$)", re.I)
 
@@ -35,17 +36,20 @@ def ledger_file() -> Path:
 
 
 def areas(path: str) -> list[str]:
-    """The sensitive areas one path is in, by its folder and file names."""
+    """The sensitive areas one path is in, by its folder and file names. Generic token-path names do not count."""
     words = {w for w in re.split(r"[/._-]", path.lower()) if w} | ({".github"} if path.startswith(".github/") else set())
-    return [name for name, names in AREAS.items() if words & names]
+    found = [name for name, names in AREAS.items() if words & names]
+    if "secrets" not in found and ENV_FILE.search(path):
+        found.append("secrets")
+    return found
 
 
 def tier(files: list[str], added: int, removed: int) -> dict:
     """The tier of one change and the reasons for it."""
     size = added + removed
-    hit = sorted({a for f in files for a in areas(f)})
-    tested = any(TESTS.search(f) for f in files)
     code = [f for f in files if not TESTS.search(f) and not DOCS.search(f)]
+    hit = sorted({a for f in code for a in areas(f)})
+    tested = any(TESTS.search(f) for f in files)
     why = [f"{size} lines"]
     if hit:
         why.append("touches " + ", ".join(hit))

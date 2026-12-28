@@ -23,12 +23,12 @@ function TeamAndCopies() {
 const BODIES = { general: General, connections: Connections, devices: Devices, team: TeamAndCopies, vault: VaultSection, usage: UsageSection, privacy: Privacy }
 const SECTIONS = SETTINGS_TABS.map(([key, name]) => [key, name, BODIES[key]] as const)
 
-/** Tabs for pages kept under More until turned on; an open one still shows. */
-const ADVANCED_TABS: Partial<Record<string, string>> = { devices: "host", vault: "vault" }
+/** Tabs for pages kept under More until turned on; an open one still shows. Devices always shows so pairing is easy to find. */
+const ADVANCED_TABS: Partial<Record<string, string>> = { vault: "vault" }
 
-/** The vault is kept for the Mac, so a paired device does not show it. A paired device always shows its devices tab. */
+/** The vault is kept for the Mac, so a paired device does not show it. */
 const shown = (on: string[], open?: string) => SECTIONS.filter(([key]) => (key !== "vault" || !isPaired())
-  && (!ADVANCED_TABS[key] || on.includes(ADVANCED_TABS[key]) || key === open || (key === "devices" && isPaired())))
+  && (!ADVANCED_TABS[key] || on.includes(ADVANCED_TABS[key]) || key === open))
 
 export function SettingsPage() {
   const { section } = useParams()

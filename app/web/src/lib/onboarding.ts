@@ -1,5 +1,5 @@
 // The first-run path and which advanced surfaces the person has turned on. Kept in this browser's storage.
-import type { DeviceList, Level, Places, Plan, Project, Vault, Workspace } from "./gyoza.ts"
+import type { DeviceList, Level, Places, Plan, Project, StartState, Vault, Workspace } from "./gyoza.ts"
 
 export const ADVANCED = [
   ["knowledge", "Knowledge and memory", "What agents know: skills, rules and memory, at each level."],
@@ -11,6 +11,13 @@ export const ADVANCED = [
 export type Surface = typeof ADVANCED[number][0]
 
 export const STARTER = "Read this project and tell me in a few lines what it does, how to run it and its tests, and one small improvement worth making first. Do not change any files."
+export const STARTER_TITLE = "Explain this project"
+
+/** What the install or this browser has already seen. The engine's state wins when both know. */
+export const mergeStart = (server: StartState | undefined, viewed: boolean, skippedHere: boolean): StartState => ({
+  seen: !!server?.seen || viewed,
+  skipped: !!server?.skipped || skippedHere,
+})
 
 export type Steps = { agent: boolean; project: boolean; task: boolean; seen: boolean }
 export type Facts = { plans?: Plan[]; projects?: Project[]; seen: boolean; loose: (path: string) => boolean }
