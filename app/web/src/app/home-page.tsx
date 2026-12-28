@@ -1,5 +1,6 @@
 import { FolderPlusIcon } from "lucide-react"
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
+import { Link, Navigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
 import { Composer, type Message } from "@/app/composer"
@@ -9,12 +10,12 @@ import { NeedRow } from "@/app/needs"
 import { useNeeds } from "@/app/needs-data"
 import { Rows, Section } from "@/app/page"
 import { PlanLimits } from "@/app/plan-limits"
-import { PlanRow } from "@/app/settings/plan-row"
 import { useUsed } from "@/app/thread-list-data"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { gyoza } from "@/lib/gyoza"
 import { useNow } from "@/lib/now"
+import { doneCount, firstRun, seen, skipped, steps, watch } from "@/lib/onboarding"
 
 export function HomePage() {
   const projects = useProjects()
@@ -34,6 +35,8 @@ export function HomePage() {
     start(path, m)
   }
 
+  const left = useSyncExternalStore(watch, () => skipped(), () => false)
+  const looked = useSyncExternalStore(watch, () => seen(), () => false)
   const lines = useNeeds().map((n) => <NeedRow key={n.key} need={n} />)
 
   // Reading the plans takes a moment, and which screen comes next depends on them.
@@ -43,18 +46,8 @@ export function HomePage() {
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Looking for your plans</p>
     </div>
   )
-  if (plans.data && !plans.data.some((p) => p.signed_in || p.models.some((m) => m.id.includes("/")))) return (
-    <div data-page="" className="flex h-full flex-col overflow-y-auto px-6 scrollbar-thin">
-      <div className="absolute inset-x-0 top-0 h-8" data-tauri-drag-region />
-      <div className="mx-auto mt-[24vh] flex w-full max-w-2xl flex-col gap-6 pb-12 max-md:mt-6">
-        <div className="flex flex-col gap-2 text-center">
-          <h1 className="text-4xl font-semibold tracking-tight">Connect a plan to start</h1>
-          <p className="text-sm text-muted-foreground">Use a plan you already pay for. You sign in on that company's page, and Gyoza never sees your login.</p>
-        </div>
-        <Rows>{plans.data.map((p) => <PlanRow key={p.tool} plan={p} />)}</Rows>
-      </div>
-    </div>
-  )
+  const setup = steps({ plans: plans.data, projects: projects.data, seen: looked, loose: isLoose })
+  if (plans.data && projects.data && firstRun(setup, left)) return <Navigate replace to="/start" />
   const signed = new Set((plans.data ?? []).filter((p) => p.signed_in).map((p) => p.tool))
   const limits = (used.data?.limits ?? []).filter((l) => signed.has(l.tool))
   for (const tool of signed) {
@@ -81,6 +74,9 @@ export function HomePage() {
             <Button variant="outline" size="sm" className="self-center" onClick={() => setAdding(true)}><FolderPlusIcon /> Add a folder to start</Button>
           )}
           {projects.isError && <p className="text-sm text-destructive">Gyoza could not read your projects.</p>}
+          {doneCount(setup) < 4 && (
+            <Button variant="ghost" size="sm" className="self-center text-muted-foreground" render={<Link to="/start" />}>Finish setting up · {doneCount(setup)} of 4</Button>
+          )}
           <AddProject open={adding} onOpenChange={setAdding} />
         </div>
 

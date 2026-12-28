@@ -10,11 +10,13 @@ import { ProjectPage } from "@/app/project-page"
 import { SettingsPage } from "@/app/settings-page"
 import { PersonalPage } from "@/app/personal-page"
 import { SharedPage } from "@/app/shared-page"
+import { StartPage } from "@/app/start-page"
 import { TeamPage } from "@/app/team-page"
 import { ThreadsPage } from "@/app/threads-page"
 
 export const ROUTES = [
   ["/", HomePage],
+  ["/start", StartPage],
   ["/project/:path", ProjectPage],
   ["/threads", ThreadsPage],
   ["/knowledge", KnowledgePage],

@@ -11,7 +11,8 @@ The sidebar starts with what you steer and keeps memory lower down.
 - **New chat**, **Needs you**, **Pull requests**, **All chats**, **Search**.
 - **Needs you** carries a count of everything waiting for you. It shows when something needs you.
 - **Projects**, each with its agents and latest chats inside. A lead Gyoza made by itself is not listed.
-- **Agents**: persistent agents with no project, personal agents, and a count of the agents in projects. The Agents page lists both.
+- **Agents**: persistent agents with no project, personal agents.
+- **Team** and a count of the agents in projects. The Agents page lists both.
 - **Team**: the organization and its teams.
 - **Memory**: **Knowledge**, **Memory** and **Learning**, each still its own page. **Learning** carries a count of what waits for your yes.
 - **Settings**, light or dark, updates.
@@ -154,6 +155,17 @@ The app is not notarized by Apple yet, so macOS blocks the first open of a downl
 ## Learning
 
 Chats, tickets and agents work without it. **Turn on learning** on Memory, Knowledge or Learning turns it on. What it learns stays on this Mac, or in your LangSmith account if you give a key. It does what `gyoza setup --nightly` does, including background jobs that learn every 15 minutes and check for due turns every minute with the app closed. **Turn off learning** in Settings › General, or **Stop learning** in Search, stops the jobs that learn and removes the learning settings. What was already learned stays.
+
+## Get started
+
+A new person opens on **Get started** (`/start`), four steps that read what is already on the computer:
+
+1. **Connect an agent**: Claude Code, Codex and Grok Build, each shown installed or not and signed in or not, with **Install** or **Sign in**.
+2. **Pick or add a project**: a folder, or a GitHub repo to copy here.
+3. **Run a starter task**: **Run it** opens a chat in that project that asks the agent to explain the project, how to run it and its tests, and one small first fix, asking before any change.
+4. **Know where results show up**: **Needs you** and **Pull requests**.
+
+It opens by itself until an agent is signed in and a first chat exists, or until **Skip for now**. After that, **New chat** shows **Finish setting up** while steps are left, and **More › Get started** opens it any time.
 
 ## Connect a plan
 
