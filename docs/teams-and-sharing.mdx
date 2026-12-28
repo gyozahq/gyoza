@@ -45,7 +45,7 @@ Agents use `list_team`, `send_message`, `check_inbox`, `wait_for_answer`. Persis
 
 ### Coding history
 
-A cloud agent you allow can read your coding history: list and read your recent threads, and list and file tickets. It is off for every agent until you turn it on for that agent, on its page under **Persistent agents**, or with `gyoza team history NAME on|off`. On, the connector gains `list_threads`, `read_thread`, `list_tickets` and `add_ticket`. The agent still needs its own key, and a teammate's agent has none of this.
+A cloud agent you link can read your coding history: list and read your recent threads, and list and file tickets. It is on by default, and you can turn it off for that agent on its page under **Persistent agents**, or with `gyoza team history NAME on|off`. Agents added before this count as on unless you turn them off. On, the connector gains `list_threads`, `read_thread`, `list_tickets` and `add_ticket`. The agent still needs its own key, and a teammate's agent has none of this.
 
 ### A message starts a run
 
