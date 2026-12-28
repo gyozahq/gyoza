@@ -18,7 +18,7 @@ Every message you send stays in the lead's prompt, with the lead's note before a
 
 In `~/.gyoza/agents/NAME/`:
 
-- `agent.json`: goal, interval, plan, model, template, last and next turn, last good turn, error, plan limit, failure count.
+- `agent.json`: goal, interval, plan, model, template, triggers, last and next turn, last good turn, error, plan limit, failure count.
 - `log.jsonl`: messages, lead notes, worker results.
 - `workspace/`: the agent's files.
 
@@ -31,6 +31,26 @@ Agents run every 60 minutes by default. Different agents can work at the same ti
 The app checks for overdue turns at startup and every minute, including after wake. A missed interval results in one turn. With the app closed, `gyoza setup` installs a separate check every minute and at login on macOS. Run setup again to update an older 15-minute job.
 
 Each turn prefers the agent's saved plan. If that plan is at its limit, the lead and workers use the other plan with a compatible model for this turn. If both plans are full, the turn waits without recording a failure. A turn that discovers a limit can retry on the other plan at the next check. The usual retry on the same plan is a minute after reset. Other failures retry once after 5 minutes, then at the usual interval.
+
+## Events
+
+An agent can start before its next scheduled turn when an event happens:
+
+- **CI fails** on the default branch of the project's repository. Gyoza checks the same GitHub Actions runs as a thread's [CI watch](/threads-and-projects). This needs an agent with a project. Each new failed run starts one event.
+- **A webhook** posts to the agent's secret path on the local server, `/hook/TOKEN`. Run `gyoza web` on this Mac to serve it. The token in the path is the check. Keep the URL private. The body is passed as untrusted data, never instructions. A repeated event id (`X-Gyoza-Event` or `X-GitHub-Delivery`) or the same body is ignored.
+- **A daily time**, as `HH:MM` in this Mac's time. It starts at most once a day. `--every 1440` runs every 24 hours from the last turn. Use a daily time for a set clock time.
+
+Each event starts the agent's next turn early with the event text as its message. With `--action ticket`, it files a ticket in the agent's project instead. A paused agent waits. Each event starts one turn or one ticket.
+
+```bash
+uv run gyoza agent set repo-watch --on ci
+uv run gyoza agent set repo-watch --on ci --action ticket
+uv run gyoza agent set repo-watch --on webhook
+uv run gyoza agent set repo-watch --on daily --at 09:00
+uv run gyoza agent set repo-watch --off webhook
+```
+
+`--on webhook` prints the URL. An agent's page has the same settings: one switch for each trigger, the webhook URL, the daily time, and what a trigger does.
 
 ## Limits
 
@@ -80,4 +100,4 @@ uv run gyoza view agents
 
 ## Code
 
-`src/gyoza/agents.py`, `lead.py`; `cli.py` (`agent`, `daytime`); the open-app loop is in `main.rs`.
+`src/gyoza/agents.py`, `lead.py`; `ci.py` (`poll`); `web.py` (`/hook/`); `cli.py` (`agent`, `daytime`); the open-app loop is in `main.rs`.

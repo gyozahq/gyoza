@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -123,3 +124,183 @@ def test_host_prints_a_user_systemd_unit_without_installing_it_on_linux(tmp_path
     assert start.endswith(" host")
     assert "WantedBy=default.target" in text and "Restart=always" in text
     assert not list(tmp_path.rglob("*.service"))
+
+
+def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monkeypatch):
+    import base64
+    import json
+    import stat
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    from gyoza import devices, push, web
+
+    monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
+    monkeypatch.setattr(push, "FILE", tmp_path / "push.json")
+    monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+    monkeypatch.setattr(devices, "tailnet", lambda: ())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(web, "APP", tmp_path / "none")
+    for folder in ("Gyoza.app", ".gyoza"):
+        (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
+    (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
+
+    received = []
+
+    class PushEndpoint(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            received.append((self.path, dict(self.headers), self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+            self.send_response(201)
+            self.end_headers()
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), PushEndpoint)
+    threading.Thread(target=target.serve_forever, daemon=True).start()
+
+    def b64(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    def browser_keys():
+        key = ec.generate_private_key(ec.SECP256R1())
+        public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        return key, public, os.urandom(16)
+
+    def subscription(key, public, auth, path):
+        return {"endpoint": f"http://127.0.0.1:{target.server_port}/{path}", "keys": {"p256dh": b64(public), "auth": b64(auth)}}
+
+    server = devices.Server(("127.0.0.1", 0), None)
+    port = server.server_port
+    server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(path, body, key):
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Gyoza-Token": key, "Host": f"127.0.0.1:{port}"})
+        try:
+            with urllib.request.urlopen(ask) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    devices.turn(True)
+    code1 = devices.code()["url"].split("#")[1]
+    key1 = post("/pair", [code1, "iPhone"], "pair")[1]
+    key_ua1, pub1, auth1 = browser_keys()
+    sub1 = subscription(key_ua1, pub1, auth1, "allowed")
+    assert post("/push", {"subscription": sub1}, key1) == (200, '{"subscribed": true}')
+    assert post("/push", {"action": "info"}, key1)[0] == 200
+    info = json.loads(post("/push", {"action": "info"}, key1)[1])
+    assert info == {"key": push.public_key(), "subscribed": True, "https": False}
+    assert post("/push", {"subscription": {"endpoint": "bad", "keys": {}}}, key1)[0] == 400
+    for bad in ("http://192.168.1.1/push", "https://10.0.0.1/push"):
+        assert post("/push", {"subscription": {**sub1, "endpoint": bad}}, key1)[0] == 400
+    assert stat.S_IMODE(push.FILE.stat().st_mode) == 0o600
+    assert len(devices.push_targets()) == 1
+
+    code2 = devices.code()["url"].split("#")[1]
+    key2 = post("/pair", [code2, "iPad"], "pair")[1]
+    key_ua2, pub2, auth2 = browser_keys()
+    assert post("/push", {"subscription": subscription(key_ua2, pub2, auth2, "removed")}, key2) == (200, '{"subscribed": true}')
+    assert len(devices.push_targets()) == 2
+    second = next(d["id"] for d in devices.view()["devices"] if d["name"] == "iPad")
+    devices.remove(second)
+    assert len(devices.push_targets()) == 1
+    assert not any("push" in d for d in json.loads(devices.FILE.read_text())["devices"] if d["id"] == second)
+
+    item1 = {"key": "thread:claude:/tmp/a.jsonl:waiting", "title": "A thread is waiting", "body": "Fix the header", "url": "/#/thread/claude%3A%2Ftmp%2Fa.jsonl"}
+    item2 = {"key": "ticket:GYOZA-3", "title": "Ticket needs your check", "body": "Check the page", "url": "/#/project/%2Fwork%2Fsite?ticket=GYOZA-3"}
+    current = []
+    monkeypatch.setattr(push, "needs", lambda: list(current))
+
+    current[:] = [item1]
+    assert len(push.notify_new()) == 1
+    current[:] = [item1]
+    assert push.notify_new() == []
+    current[:] = [item1, item2]
+    assert len(push.notify_new()) == 1
+    assert [path for path, _, _ in received] == ["/allowed", "/allowed"]
+    assert not [path for path, _, _ in received if path == "/removed"]
+
+    def read_push(headers, body):
+        token = headers["Authorization"].split("t=")[1].split(",")[0]
+        head, claims, signature = token.split(".")
+        key_part = headers["Authorization"].split("k=")[1]
+        verifier = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), push._unb64(key_part))
+        raw = push._unb64(signature)
+        verifier.verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+                        f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+        assert json.loads(push._unb64(claims))["aud"] == f"http://127.0.0.1:{target.server_port}"
+        salt, rest = body[:16], body[20:]
+        as_pub = rest[1:1 + rest[0]]
+        cipher = rest[1 + rest[0]:]
+        shared = key_ua1.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+        ikm = HKDF(hashes.SHA256(), 32, salt=auth1, info=b"WebPush: info\x00" + pub1 + as_pub).derive(shared)
+        cek = HKDF(hashes.SHA256(), 16, salt=salt, info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
+        nonce = HKDF(hashes.SHA256(), 12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)
+        return json.loads(AESGCM(cek).decrypt(nonce, cipher, b"")[:-1])
+
+    first = read_push(received[0][1], received[0][2])
+    second_msg = read_push(received[1][1], received[1][2])
+    assert first == {"title": item1["title"], "body": item1["body"], "url": item1["url"]}
+    assert second_msg == {"title": item2["title"], "body": item2["body"], "url": item2["url"]}
+
+    assert post("/push", {"subscription": None}, key1) == (200, '{"subscribed": false}')
+    assert devices.push_targets() == []
+    server.shutdown()
+    target.shutdown()
+
+
+def test_device_server_serves_tailscale_https_when_certificate_is_ready(tmp_path, monkeypatch):
+    import datetime
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    from gyoza import devices, web
+
+    monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
+    monkeypatch.setattr(web, "APP", tmp_path / "none")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for folder in ("Gyoza.app", ".gyoza"):
+        (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
+    (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mac.tail1.ts.net")])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("mac.tail1.ts.net")]), critical=False).sign(key, hashes.SHA256()))
+    cert_file, key_file = tmp_path / "tailscale.crt", tmp_path / "tailscale.key"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    monkeypatch.setattr(devices, "tailnet", lambda: ("127.0.0.1", "mac.tail1.ts.net"))
+    monkeypatch.setattr(devices, "certificate", lambda: (cert_file, key_file))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        tls_port = s.getsockname()[1]
+    monkeypatch.setattr(devices, "TLS_PORT", tls_port)
+    monkeypatch.setattr(devices, "keep", lambda: None)
+    devices.turn(True)
+
+    server = devices.tls_server(devices.known)
+    assert server is not None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ctx = ssl._create_unverified_context()
+    ask = urllib.request.Request(f"https://127.0.0.1:{tls_port}/pair", headers={"Host": f"mac.tail1.ts.net:{tls_port}"})
+    page = urllib.request.urlopen(ask, context=ctx).read().decode()
+    assert "Use Gyoza here" in page
+    assert devices.code()["url"].startswith(f"https://mac.tail1.ts.net:{tls_port}/pair#")
+    server.shutdown()

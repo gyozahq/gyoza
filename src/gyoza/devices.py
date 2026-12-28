@@ -12,23 +12,27 @@ import os
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from functools import lru_cache
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 FILE = Path.home() / ".gyoza" / "devices.json"
 PORT = int(os.environ.get("GYOZA_DEVICES_PORT") or 8791)
+TLS_PORT = int(os.environ.get("GYOZA_DEVICES_TLS_PORT") or PORT + 1)
+TLS_ON = False
 CODE_LASTS = 300
 # The command line tool inside the Tailscale app, for when none is on PATH.
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
 # What only the Mac itself may do: accounts, connectors, providers, and other devices.
 MAC_ONLY = {"accounts", "connectors", "devices", "import", "learning", "open", "open-url", "provider", "workspace"}
-AGENT_RIGHTS = ("--connectors", "--push", "--runs")
+AGENT_RIGHTS = ("--connectors", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
 def mac_only(args: list[str]) -> bool:
@@ -109,6 +113,57 @@ def _up() -> bool:
         return s.connect_ex(("127.0.0.1", PORT)) == 0
 
 
+def _tls_up(at: str) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.2)
+        return s.connect_ex((at, TLS_PORT)) == 0
+
+
+def _tailscale_tool() -> str:
+    return tailscale_tool()
+
+
+def certificate() -> tuple[Path, Path] | None:
+    """This Mac's own Tailscale certificate, asked from Tailscale when missing or old. None without Tailscale."""
+    away = tailnet()
+    if len(away) < 2 or not away[1] or not (tool := _tailscale_tool()):
+        return None
+    base = Path.home() / ".gyoza"
+    cert, key = base / "tailscale.crt", base / "tailscale.key"
+    if cert.is_file() and key.is_file() and time.time() - cert.stat().st_mtime < 7 * 86400:
+        return cert, key
+    base.mkdir(parents=True, exist_ok=True)
+    try:
+        done = subprocess.run([tool, "cert", "--cert-file", str(cert), "--key-file", str(key), away[1]],
+                              capture_output=True, timeout=30, env={**os.environ, "TAILSCALE_BE_CLI": "1"})
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    if done and done.returncode == 0 and cert.is_file() and key.is_file() and cert.stat().st_size and key.stat().st_size:
+        os.chmod(key, 0o600)
+        os.chmod(cert, 0o600)
+        return cert, key
+    if cert.is_file() and key.is_file() and cert.stat().st_size and key.stat().st_size:
+        return cert, key
+    return None
+
+
+def tls_server(check):
+    """HTTPS server on the Tailscale address only, or None when Tailscale or its certificate is missing."""
+    from . import web
+
+    pair, away = certificate(), tailnet()
+    if not pair or len(away) < 2 or not away[1]:
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        ctx.load_cert_chain(str(pair[0]), str(pair[1]))
+        server = Server((away[0], TLS_PORT), web.handler(check, web.local_network(TLS_PORT), device=True))
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    except (OSError, ssl.SSLError, ValueError):
+        return None
+    return server
+
+
 def view() -> dict:
     state, away = _read(), tailnet()
     return {"on": bool(state.get("on")), "address": away[0] if away else address(), "away": bool(away),
@@ -140,7 +195,7 @@ def code() -> dict:
     from . import web
 
     if not web.screens():
-        raise SystemExit("Other devices have no screens to open yet. In the gyoza repo run: "
+        raise SystemExit("Other devices have no screens to open yet. Open the installed Gyoza app once, or in the gyoza repo run: "
                          "npm --prefix app/web ci && npm --prefix app/web run build")
     away = tailnet()
     at = (away[0] if away else "") or address()
@@ -153,9 +208,10 @@ def code() -> dict:
     if not _read().get("on"):
         turn(True, start=False)
     keep()
+    base = f"https://{away[1]}:{TLS_PORT}" if len(away) > 1 and away[1] and _tls_up(away[0]) else f"http://{at}:{PORT}"
     made = secrets.token_urlsafe(16)
     _change(lambda s: s.update(code={"hash": _hash(made), "until": time.time() + CODE_LASTS}))
-    return {"url": f"http://{at}:{PORT}/pair#{made}", "lasts": CODE_LASTS}
+    return {"url": f"{base}/pair#{made}", "lasts": CODE_LASTS}
 
 
 def pair(made: str, name: str) -> str:
@@ -188,6 +244,72 @@ def remove(device: str) -> dict:
     return view()
 
 
+def _device(s: dict, key: str) -> dict | None:
+    want = _hash(key)
+    return next((d for d in s.get("devices", []) if secrets.compare_digest(d["hash"], want)), None)
+
+
+def push_info(key: str) -> dict:
+    """What a paired device needs to subscribe: the public key, the https state and whether it is subscribed."""
+    from . import push
+
+    d = _device(_read(), key)
+    return {"key": push.public_key(), "subscribed": bool(d and d.get("push")), "https": TLS_ON}
+
+
+def _push_endpoint(endpoint: str) -> bool:
+    """Push services use public HTTPS addresses. Local HTTP stays only for tests on this Mac."""
+    parts = urllib.parse.urlsplit(endpoint)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return False
+    if parts.scheme == "http":
+        return host in ("127.0.0.1", "localhost")
+    if parts.scheme != "https" or host == "localhost" or host.endswith(".local"):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return True
+
+
+def push_save(key: str, subscription: dict | None) -> bool:
+    """Stores or removes one device's push subscription next to its pairing."""
+    def save(s: dict) -> bool:
+        d = _device(s, key)
+        if not d or not s.get("on"):
+            return False
+        if subscription is None:
+            d.pop("push", None)
+            return True
+        endpoint = subscription.get("endpoint") if isinstance(subscription, dict) else None
+        keys = subscription.get("keys") if isinstance(subscription, dict) else None
+        if not isinstance(endpoint, str) or not _push_endpoint(endpoint) or not isinstance(keys, dict):
+            raise ValueError("bad subscription")
+        if not all(isinstance(keys.get(k), str) and keys.get(k) for k in ("p256dh", "auth")):
+            raise ValueError("bad subscription")
+        d["push"] = {"endpoint": endpoint, "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}}
+        return True
+    return _change(save)
+
+
+def push_targets() -> list[tuple[str, dict]]:
+    """The device id and push subscription of every paired device that allowed notifications."""
+    state = _read()
+    if not state.get("on"):
+        return []
+    return [(d["id"], d["push"]) for d in state.get("devices", []) if isinstance(d.get("push"), dict)]
+
+
+def drop_push(device: str, endpoint: str) -> None:
+    """Forgets a subscription the push service no longer knows."""
+    def drop(s: dict) -> None:
+        for d in s.get("devices", []):
+            if d["id"] == device and (d.get("push") or {}).get("endpoint") == endpoint:
+                d.pop("push", None)
+    _change(drop)
+
+
 class Server(ThreadingHTTPServer):
     """Drops a connection that arrives on any address but this computer's private ones and its Tailscale one."""
 
@@ -206,11 +328,28 @@ def make_server(port: int = PORT) -> Server:
 
 
 def serve() -> None:
+    global TLS_ON
     server = make_server()
+    extra: list[Server] = []
+
+    def tls() -> None:
+        global TLS_ON
+        while _read().get("on"):
+            if TLS_ON or TLS_PORT == PORT:
+                time.sleep(10)
+                continue
+            if (made := tls_server(known)) is not None:
+                TLS_ON = True
+                extra.append(made)
+                threading.Thread(target=made.serve_forever, daemon=True).start()
+                return
+            time.sleep(10)
 
     def watch() -> None:
         while _read().get("on"):
             time.sleep(2)
-        server.shutdown()
+        for one in [server, *extra]:
+            one.shutdown()
+    threading.Thread(target=tls, daemon=True).start()
     threading.Thread(target=watch, daemon=True).start()
     server.serve_forever()
