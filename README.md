@@ -18,7 +18,7 @@ It clones the repo, builds the screens and opens Gyoza in your browser.
 
 ## Mac app
 
-The Mac download is coming. The app will not be notarized by Apple at first, so macOS will block the first open. You will open **System Settings**, then **Privacy & Security**, and click **Open Anyway** next to Gyoza.
+The Mac download is coming, for Apple silicon and Intel Macs. The app will not be notarized by Apple at first, so macOS will block the first open. You will open **System Settings**, then **Privacy & Security**, and click **Open Anyway** next to Gyoza.
 
 ## Try first
 
