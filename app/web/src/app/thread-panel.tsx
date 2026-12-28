@@ -270,7 +270,7 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
       {items.map((item, i) => diffs.get(item.file)?.lines.some((l) => l.kind !== "del" && l.kind !== "hunk" && l.at === item.line)
         ? <Button key={i} size="sm" variant="ghost" className="justify-start truncate" onClick={() => setPicked(item.file)}>{item.file}:{item.line}</Button>
         : <div key={i}>{item.file}:{item.line}<FindingRow item={item} /></div>)}
-      {data.remote && <PullStatus folder={folder} branch={data.branch} busy={busy} onAsk={onAsk} />}
+      {data.remote && <PullStatus thread={thread} folder={folder} branch={data.branch} busy={busy} onAsk={onAsk} />}
       {notes.length > 0 && (
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={send}>Send {plural(notes.length, "note")} to the agent</Button>
@@ -308,15 +308,41 @@ function ChangesTab({ folder, thread, busy, onAsk, wide, onWide, focus }: Props)
   )
 }
 
-function PullStatus({ folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { branch: string }) {
+function PullStatus({ thread, folder, branch, busy, onAsk }: Pick<Props, "folder" | "busy" | "onAsk"> & { thread: string; branch: string }) {
+  const queries = useQueryClient()
   const { data, error } = useQuery({
     queryKey: ["pull", folder, branch], queryFn: () => gyoza.pullStatus(folder), refetchInterval: 60000, retry: false,
   })
+  const watch = useQuery({
+    queryKey: ["pr-watch", thread], queryFn: () => gyoza.prWatch(thread), refetchInterval: 60000, retry: false,
+  })
+  const [problem, setProblem] = useState("")
+  const turn = (on: boolean) => {
+    setProblem("")
+    gyoza.prWatch(thread, on)
+      .then(() => void queries.invalidateQueries({ queryKey: ["pr-watch", thread] }))
+      .catch((e) => setProblem(sentence(e)))
+  }
+  // The minute refresh also checks the watch: new failures and comments go to the thread's agent.
+  useEffect(() => {
+    if (!data?.number || !watch.data?.on) return
+    void gyoza.prPoll(thread)
+      .then((state) => { if (!state.on) void queries.invalidateQueries({ queryKey: ["pr-watch", thread] }) })
+      .catch(() => {})
+  }, [data, watch.data?.on, thread, queries])
   if (error) return <p className="text-xs text-muted-foreground">{sentence(error)}</p>
   if (!data?.number) return null
   return (
     <section className="flex max-h-56 shrink-0 flex-col gap-2 overflow-y-auto rounded-xl border bg-card p-2 text-xs scrollbar-thin">
-      <WebLink href={data.url}>#{data.number} {data.title} · {data.state}</WebLink>
+      <div className="flex items-center gap-2">
+        <WebLink href={data.url}>#{data.number} {data.title} · {data.state}</WebLink>
+        <label className="ml-auto flex items-center gap-1.5 text-muted-foreground">
+          <Switch size="sm" aria-label="Watch pull request" checked={!!watch.data?.on} disabled={busy || watch.isPending}
+            onCheckedChange={turn} />
+          Watch
+        </label>
+      </div>
+      {(problem || watch.error) && <p className="text-destructive">{sentence(problem || watch.error)}</p>}
       {data.checks.map((check, i) => (
         <div key={i}>
           <WebLink href={check.url}>{check.name} · {check.state}</WebLink>
