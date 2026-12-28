@@ -937,3 +937,12 @@ def test_automation_templates_create_project_agents_with_their_trigger_and_actio
     out = agents.turn("weekly-deps", lambda plan, system, prompt, cwd, model: seen.append(prompt) or '{"note": "deps updated", "tasks": []}',
                       lambda *a: "ok")
     assert out["note"] == "deps updated" and "Goal: Update dependencies and open a pull request." in seen[0]
+
+    old = tmp_path / "old"
+    old.mkdir()
+    agents.new("old-lead", "Keep the queue moving.", project=str(old))
+    assert cli.main(["agent", "new", "old-nightly", "--project", str(old), "--goal=Check nightly.", "--every=1440",
+                     "--plan=claude-code", "--model=sonnet", "--on=daily", "--at=02:00", "--action=ticket"]) == 0
+    old_rows = {a["name"]: a for a in agents.overview() if a["project"] == str(old)}
+    assert old_rows["old-lead"]["lead"] and not old_rows["old-nightly"]["lead"]
+    assert agents.lead_of(str(old)) == "old-lead"

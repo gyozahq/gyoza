@@ -686,11 +686,7 @@ def pull_status(folder: str) -> dict:
     pr = json.loads(p.stdout)
     checks = [{"name": c.get("name") or c.get("context"), "state": c.get("conclusion") or c.get("status") or c.get("state"),
                "url": c.get("detailsUrl") or c.get("targetUrl")} for c in pr["statusCheckRollup"]]
-    comments = [{"text": c["body"], "url": c["url"]} for c in pr["comments"] + pr["reviews"] if c["body"].strip()]
-    for page in pulls._api(folder, f"/{pr['number']}/comments?per_page=100", pages=True):
-        for c in page:
-            line = c.get("line") or c.get("original_line") or ""
-            comments.append({"text": f"{c['path']}:{line} {c['body']}", "url": c["html_url"]})
+    comments = pulls._comments(folder, pr["number"], pr)
     return {**{k: pr[k] for k in ("number", "url", "title", "state")}, "checks": checks, "comments": comments}
 
 

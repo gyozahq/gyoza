@@ -152,6 +152,29 @@ def turn_on(email: str = "", key: str = "", endpoint: str = "") -> list[str]:
     return [f"{command.removeprefix('$ ')} {line.strip()}" for command, line in zip(log, log[1:]) if "(failed:" in line]
 
 
+def turn_off() -> str:
+    """Turns learning off: takes its settings out of kf.toml and stops the jobs that learn."""
+    from knowledge_factory.config import config_path
+    from knowledge_factory.setup import set_env
+
+    path = config_path()
+    if path.exists():
+        path.write_text(set_env(path.read_text(), {}, drop=("KF_PERSON", "KF_TRACE_PERSON")))
+    if sys.platform == "darwin":
+        folder = Path.home() / "Library" / "LaunchAgents"
+        for name in ("com.knowledge-factory.nightly", "dev.gyoza.daytime"):
+            plist = folder / f"{name}.plist"
+            if plist.exists():
+                subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
+                plist.unlink()
+    else:
+        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+        keep = "".join(ln + "\n" for ln in cur.splitlines() if "kf run" not in ln and "# gyoza daytime" not in ln)
+        if keep != cur:
+            subprocess.run(["crontab", "-"], input=keep, text=True, check=False)
+    return "Learning is off."
+
+
 LEVEL_TTL = 60
 EMPTY_TTL = 6 * 3600
 

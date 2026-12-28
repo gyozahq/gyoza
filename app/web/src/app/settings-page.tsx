@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from "react-router"
 
+import { SETTINGS_TABS } from "@/app/palette"
 import { Page } from "@/app/page"
 import { Connections } from "@/app/settings/connections"
 import { Copies } from "@/app/settings/copies"
@@ -11,15 +12,8 @@ import { WorkspaceSection } from "@/app/settings/workspace"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
 
-const SECTIONS = [
-  ["general", "General", General],
-  ["connections", "Plans and connections", Connections],
-  ["devices", "Devices", Devices],
-  ["workspace", "Workspace", WorkspaceSection],
-  ["copies", "Copies", Copies],
-  ["usage", "Usage", UsageSection],
-  ["privacy", "Privacy", Privacy],
-] as const
+const BODIES = { general: General, connections: Connections, devices: Devices, workspace: WorkspaceSection, copies: Copies, usage: UsageSection, privacy: Privacy }
+const SECTIONS = SETTINGS_TABS.map(([key, name]) => [key, name, BODIES[key]] as const)
 
 export function SettingsPage() {
   const { section } = useParams()

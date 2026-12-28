@@ -1,15 +1,157 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { renderSVG } from "uqr"
 
 import { Rows, Section } from "@/app/page"
 import { Failed, Loading, past, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { gyoza } from "@/lib/gyoza"
+import { gyoza, type PushInfo, type PushSubscriptionBody } from "@/lib/gyoza"
+
+function toBase64Url(value: ArrayBuffer | null) {
+  if (!value) return ""
+  let raw = ""
+  new Uint8Array(value).forEach((b) => { raw += String.fromCharCode(b) })
+  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+function fromBase64Url(value: string) {
+  const raw = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4))
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0))
+}
+
+function subscriptionBody(sub: PushSubscription): PushSubscriptionBody {
+  return { endpoint: sub.endpoint, keys: { p256dh: toBase64Url(sub.getKey("p256dh")), auth: toBase64Url(sub.getKey("auth")) } }
+}
+
+const errorText = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "")
+
+/** The notification switch on a paired device. Browsers allow push only over HTTPS. */
+function DeviceNotifications() {
+  const [info, setInfo] = useState<PushInfo | null>(null)
+  const [on, setOn] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const secure = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window
+
+  useEffect(() => {
+    let live = true
+    gyoza.pushInfo().then(async (data) => {
+      if (!live) return
+      setInfo(data)
+      if (!secure) return
+      const reg = await navigator.serviceWorker.register("./sw.js")
+      const sub = await reg.pushManager.getSubscription()
+      if (sub && !data.subscribed) await gyoza.savePush(subscriptionBody(sub))
+      if (live) setOn(!!sub)
+    }).catch((e) => { if (live) setError(errorText(e)) })
+    return () => { live = false }
+  }, [secure])
+
+  const toggle = async (next: boolean) => {
+    setError("")
+    setBusy(true)
+    try {
+      if (!secure) throw new Error("This browser cannot show notifications here. Open Gyoza over HTTPS.")
+      if (next) {
+        const allowed = Notification.permission === "granted" || (await Notification.requestPermission()) === "granted"
+        if (!allowed) throw new Error("Notifications are blocked for this browser. Allow them in the browser's settings, then try again.")
+      }
+      const reg = await navigator.serviceWorker.register("./sw.js")
+      if (!next) {
+        const sub = await reg.pushManager.getSubscription()
+        if (sub) await sub.unsubscribe()
+        await gyoza.savePush(null)
+        setOn(false)
+        return
+      }
+      if (!info?.key) throw new Error("Could not get the notification key from your Mac.")
+      const key = fromBase64Url(info.key)
+      const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+      await gyoza.savePush(subscriptionBody(sub))
+      setOn(true)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const about = secure
+    ? "A notification says when a thread waits for an answer or fails, an agent waits or fails, or a ticket needs your check. Your Mac must be awake to send it."
+    : info?.https
+      ? "This device needs HTTPS: pair it again with a new code from your Mac to open Gyoza over HTTPS."
+      : "This device needs HTTPS: turn on Tailscale on this Mac and this device, then pair again with a new code from your Mac."
+
+  return (
+    <Section title="Notifications">
+      <Rows>
+        <Row title="Notify me on this device" about={about}>
+          <Switch aria-label="Notify me on this device" checked={on} disabled={!secure || busy || !info} onCheckedChange={toggle} />
+        </Row>
+      </Rows>
+      {error && <Failed text={error} />}
+    </Section>
+  )
+}
+
+/** The one-use code as a QR code and address. */
+function CodeCard({ url }: { url: string }) {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-xl border p-5">
+      <div className="size-48 overflow-hidden rounded-lg bg-white p-2" role="img" aria-label="Code to scan" dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 1 }) }} />
+      <code className="text-center text-xs break-all text-muted-foreground select-all">{url}</code>
+    </div>
+  )
+}
+
+function PairBody() {
+  const queries = useQueryClient()
+  const state = useQuery({ queryKey: ["devices"], queryFn: gyoza.devices, retry: false })
+  const allow = useMutation({
+    mutationFn: gyoza.allowDevices,
+    onSuccess: (data) => queries.setQueryData(["devices"], data),
+  })
+  const code = useMutation({ mutationFn: gyoza.deviceCode })
+  const make = code.mutate
+  const on = state.data?.on
+  useEffect(() => { if (on) make() }, [on, make]) // a new code each time the dialog opens
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Pair a device</DialogTitle>
+        <DialogDescription>A phone or another computer can use this Gyoza while your Mac is awake.</DialogDescription>
+      </DialogHeader>
+      {state.isPending && <Loading rows={1} />}
+      {state.isError && <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>}
+      {state.data && !on && (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-muted-foreground">Allow other devices to connect a phone or another computer on this network.</p>
+          <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(true)}>{allow.isPending && <Spinner />} Allow other devices</Button>
+        </div>
+      )}
+      {allow.isError && <Failed text={String(allow.error).replace(/^Error: /, "")} />}
+      {on && code.isPending && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Making a code</p>}
+      {on && code.isError && <Failed text={String(code.error).replace(/^Error: /, "")} />}
+      {on && code.data && <CodeCard url={code.data.url} />}
+      {on && code.data && <p className="text-xs text-muted-foreground">Scan it with the phone's camera, or open the address on the other computer. It works once, for five minutes.</p>}
+    </>
+  )
+}
+
+/** Shows a code to pair a phone or another computer from anywhere in the app. */
+export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">{open && <PairBody />}</DialogContent>
+    </Dialog>
+  )
+}
 
 /** Phones and other computers that may use this Gyoza. Only the Mac itself can change this list. */
-export function Devices() {
+function MacDevices() {
   const queries = useQueryClient()
   const state = useQuery({ queryKey: ["devices"], queryFn: gyoza.devices, refetchInterval: 5_000, retry: false })
   const [had, setHad] = useState(0) // devices there were when the code was made, to tell when it was used
@@ -39,12 +181,7 @@ export function Devices() {
             </Row>
           )}
         </Rows>
-        {on && waiting && (
-          <div className="flex flex-col items-center gap-3 rounded-xl border p-5">
-            <div className="size-48 overflow-hidden rounded-lg bg-white p-2" role="img" aria-label="Code to scan" dangerouslySetInnerHTML={{ __html: renderSVG(code.data.url, { border: 1 }) }} />
-            <code className="text-center text-xs break-all text-muted-foreground select-all">{code.data.url}</code>
-          </div>
-        )}
+        {on && waiting && <CodeCard url={code.data.url} />}
         {(change.isError || code.isError) && <Failed text={String(change.error ?? code.error).replace(/^Error: /, "")} />}
       </Section>
       {!!devices.length && (
@@ -60,4 +197,8 @@ export function Devices() {
       )}
     </>
   )
+}
+
+export function Devices() {
+  return localStorage.getItem("gyoza-device") ? <DeviceNotifications /> : <MacDevices />
 }

@@ -93,6 +93,8 @@ export type SharedChat = { id: string; with?: string; title: string; by?: string
 export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
 export type TeamMessage = { id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | "" }
 export type DeviceList = { on: boolean; address: string; devices: { id: string; name: string; added: number; seen: number }[] }
+export type PushInfo = { key: string; subscribed: boolean; https: boolean }
+export type PushSubscriptionBody = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type ConnectorState = "on" | "sign-in" | "off" | "failed"
 export type Connector = { name: string; claude?: ConnectorState; codex?: ConnectorState; cloud?: ConnectorState; claude_name?: string; codex_name?: string }
 export type Workspace = {
@@ -140,6 +142,19 @@ export type Changes = {
   ahead: number; behind: number
   conflicts: string[]
 }
+export type PullCheck = { name: string; state: string; url?: string }
+export type PullRequest = {
+  folder: string; project: string; repo: string; number: number; title: string; body: string; url: string
+  state: string; draft: boolean; branch: string; base: string; sha: string
+  additions: number; deletions: number; created: number; updated: number; merged: number
+  mergeable: string; merge_state: string; review_decision: string
+  checks: PullCheck[]; checks_state: "passing" | "failing" | "pending" | "none"
+  group: "ready" | "attention" | "draft" | "merged"
+  ticket: string; thread: string; watching: boolean
+}
+export type PullDetail = PullRequest & {
+  diff: string; comments: { text: string; url: string }[]; merge_methods: string[]
+}
 export type Script = { name: string; cmd: string }
 export type SetupFile = { name: string; folder: string; path: string; shown: string }
 export type SetupHook = SetupFile & { event: string; matcher: string; file: string }
@@ -160,6 +175,13 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+
+/** Push calls go to the device server directly, with this paired device's key. */
+async function pushCall<T>(body: object): Promise<T> {
+  const r = await fetch("/push", { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || "" }, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error((await r.text()).trim() || `Push failed (${r.status})`)
+  return r.json() as Promise<T>
+}
 
 /** Whether a thread works in this folder as its own copy of a repo. */
 export const isCopy = (folder: string) => folder.includes("/.gyoza/worktrees/")
@@ -187,6 +209,8 @@ export const gyoza = {
   /** With no key, what Gyoza learns stays on this Mac. */
   turnOnLearning: async (email = "", key = "", endpoint = "") =>
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
+  /** Stops learning's scheduled runs and removes its settings from kf.toml. */
+  turnOffLearning: () => text("learning", "off"),
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   /** The project a first message is about, or an empty path. */
@@ -294,6 +318,8 @@ export const gyoza = {
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
   deviceCode: () => run<{ url: string; lasts: number }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
+  pushInfo: () => pushCall<PushInfo>({ action: "info" }),
+  savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),
   addConnector: (name: string, target: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "add", name, target, tools),
   removeConnector: (name: string, tools: "claude" | "codex" | "both") => run<{ ok: boolean }>("connectors", "remove", name, tools),
@@ -416,6 +442,13 @@ export const gyoza = {
     run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, ...(on === undefined ? [] : [on ? "on" : "off"])),
   /** One pull request watch check: new failures and comments go to the thread's agent. */
   prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
+  pulls: () => run<PullRequest[]>("view", "pulls", "--all"),
+  pull: (folder: string, number: number) => run<PullDetail>("prs", "show", folder, String(number)),
+  /** Joins the pull request into its base, reviews it, and pushes if it passes. */
+  reviewPull: (folder: string, number: number) => run<{ merged: number[]; commit: string; ran: string }>("prs", "review", folder, String(number)),
+  /** Merges the pull request on GitHub only if its head is still the one shown. */
+  mergePull: (folder: string, number: number, head: string, method: string) =>
+    run<{ merged: number; method: string; head: string }>("prs", "merge", folder, String(number), head, "--method", method),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string; binary?: boolean }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   /** Replaces a file's text in the thread's folder. */
@@ -449,6 +482,15 @@ export const desktop = "__TAURI_INTERNALS__" in window
 
 /** A paired phone or computer: it can use the Mac, but settings kept for the Mac are read-only. */
 export const paired = !desktop && (window as unknown as { __GYOZA_PAIRED__?: boolean }).__GYOZA_PAIRED__ === true
+
+/** Opens a web link in the browser on the Mac, or a new tab in a browser or phone. */
+export async function openLink(href: string) {
+  if (!desktop) {
+    window.open(href, "_blank", "noopener")
+    return
+  }
+  await gyoza.openUrl(href)
+}
 
 export function openShell(id: string, folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void, kept: (on: boolean) => void) {
   const onData = new (bridge().Channel)()

@@ -1,0 +1,203 @@
+"""`gyoza host`: run Gyoza headless on an always-on computer, with the device server and the minute loop in one process."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+INTERVAL = 60
+
+
+def screens() -> None:
+    """Stops with the build command unless the clone's screens are built."""
+    from . import web
+
+    if not web.repo_screens():
+        raise SystemExit("gyoza host needs the app's screens. In the gyoza folder run: "
+                         "npm --prefix app/web ci && npm --prefix app/web run build")
+
+
+def unit() -> str:
+    """A user systemd unit for `gyoza host`. `gyoza host --systemd` prints it and installs nothing."""
+    exe = Path(sys.executable).with_name("gyoza")
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+    return "\n".join([
+        "[Unit]",
+        "Description=Gyoza host",
+        "Wants=network-online.target",
+        "After=network-online.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        f"ExecStart={exe} host",
+        f"Environment=PATH={os.environ.get('PATH', '')}",
+        f"Environment=SHELL={shell}",
+        "Restart=always",
+        "RestartSec=5",
+        "",
+        "[Install]",
+        "WantedBy=default.target",
+        "",
+    ])
+
+
+def keep_awake():
+    """Keeps a Mac mini awake while the host runs. On Linux it tries systemd-inhibit and ignores failure."""
+    if sys.platform == "darwin":
+        cmd = ["caffeinate", "-is", "-w", str(os.getpid())]
+    elif tool := shutil.which("systemd-inhibit"):
+        cmd = [tool, "--what=idle:sleep", "--who=Gyoza", "--why=Agents working", "--mode=block", "sleep", "infinity"]
+    else:
+        return None
+    try:
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+def start_turn(name: str) -> None:
+    """Starts one due agent turn in the background, without holding the host loop."""
+    subprocess.Popen([sys.executable, "-m", "gyoza.cli", "agent", "turn", name, "--scheduled"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def dispatch() -> list[str]:
+    """Runs the agent part of the minute loop: workspace sync, wakes, triggers and due turns."""
+    from . import agents, mainchat, space
+
+    space.due()
+    if any(w["next"] <= time.time() for w in mainchat.wakes()):
+        subprocess.Popen([sys.executable, "-m", "gyoza.cli", "wake"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if poll := getattr(agents, "poll_triggers", None):
+        try:
+            poll()
+        except Exception as e:  # noqa: BLE001 - a broken trigger check must not stop due turns
+            print(f"host: agent triggers failed: {e}"[:400], file=sys.stderr, flush=True)
+    names = agents.due()
+    for name in names:
+        start_turn(name)
+        print(f"Started turn: {name}", flush=True)
+    return names
+
+
+def ci_poll() -> None:
+    """Polls CI and pull request watches in this process."""
+    from . import ci
+
+    ci.main(["poll"])
+
+
+def push_scan() -> None:
+    """Sends new notices when this build has push; otherwise does nothing."""
+    try:
+        from . import push
+    except ImportError:
+        return
+    push.notify_new()
+
+
+def tick() -> None:
+    """One pass of the minute loop. A broken step is reported and the other steps still run."""
+    for name, step in (("agent turns", dispatch), ("ci poll", ci_poll), ("push scan", push_scan)):
+        try:
+            step()
+        except Exception as e:  # noqa: BLE001 - a failed check must not stop the host
+            print(f"host: {name} failed: {e}"[:400], file=sys.stderr, flush=True)
+
+
+def loop(stop: threading.Event, once: bool = False, interval: float = INTERVAL) -> None:
+    """Runs the minute loop until `stop` is set, or one pass when `once` is true."""
+    while not stop.is_set():
+        tick()
+        if once:
+            return
+        stop.wait(interval)
+
+
+def start_server(port: int | None = None):
+    """The device server on the usual port, or the one given."""
+    from . import devices
+
+    return devices.make_server(devices.PORT if port is None else port)
+
+
+def _start_tls(stop: threading.Event, extra: list) -> None:
+    """Starts the Tailscale HTTPS server when this build has one, for push notices."""
+    from . import devices
+
+    make = getattr(devices, "tls_server", None)
+    if not make:
+        return
+
+    def watch() -> None:
+        while not stop.is_set():
+            if not getattr(devices, "TLS_ON", False):
+                made = make(devices.known)
+                if made is not None:
+                    devices.TLS_ON = True
+                    extra.append(made)
+                    threading.Thread(target=made.serve_forever, daemon=True).start()
+                    return
+            stop.wait(10)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def run(server=None, once: bool = False, stop: threading.Event | None = None) -> int:
+    """Serves paired devices and runs the minute loop in the foreground until stopped."""
+    from . import devices
+
+    screens()
+    try:
+        server = server or start_server()
+    except OSError as e:
+        raise SystemExit(f"Gyoza host could not use port {devices.PORT} ({e.strerror}). Another host may already be running.") from None
+    devices.turn(True, start=False)
+    stop = stop or threading.Event()
+    extra = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _start_tls(stop, extra)
+    pid = Path.home() / ".gyoza" / "host.pid"
+    handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, lambda *_: stop.set())
+    awake = None
+    try:
+        pid.parent.mkdir(parents=True, exist_ok=True)
+        pid.write_text(str(os.getpid()))
+        try:
+            made = devices.code()
+            print(f"Pair a phone: {made['url']}  (works once, for {made['lasts'] // 60} minutes)", flush=True)
+        except SystemExit as e:
+            print(f"No pairing code yet: {e}  Run `gyoza devices code` when it is ready.", flush=True)
+        awake = keep_awake()
+        print("Gyoza host is running. Press Ctrl+C to stop.", flush=True)
+        loop(stop, once)
+    finally:
+        stop.set()
+        if awake:
+            try:
+                awake.terminate()
+            except OSError:
+                pass
+        for one in [server, *extra]:
+            one.shutdown()
+            one.server_close()
+        thread.join(timeout=5)
+        for sig, old in handlers.items():
+            signal.signal(sig, old)
+        try:
+            if pid.exists() and pid.read_text().strip() == str(os.getpid()):
+                pid.unlink()
+        except OSError:
+            pass
+    return 0
