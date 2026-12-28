@@ -1052,6 +1052,10 @@ def main(argv: list[str] | None = None) -> int:
             setup_link()
         from knowledge_factory import cli as kf
 
+        from .host import cron_missing
+
+        if cron_missing() and not dry:  # the nightly step would crash; `gyoza host` runs it instead
+            argv = [a for a in argv if a != "--nightly"]
         code = kf.main(argv)
         if code == 0:
             print(daytime(dry))

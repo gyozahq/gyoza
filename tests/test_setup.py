@@ -119,3 +119,16 @@ def test_setup_schedules_with_cron_on_linux_and_degrades_when_cron_is_missing(mo
 
     monkeypatch.setattr(subprocess, "run", missing)
     assert "gyoza host --systemd" in cli.daytime(dry=False)
+    from gyoza import knowledge
+    monkeypatch.setenv("KF_CONFIG", str(tmp_path / "kf.toml"))
+    monkeypatch.setattr(knowledge.shutil, "which", lambda name: None)
+    assert knowledge.turn_off() == "Learning is off."
+    from knowledge_factory import cli as kf
+    from gyoza import host
+    seen = []
+    monkeypatch.setattr(host, "cron_missing", lambda: True)
+    monkeypatch.setattr(kf, "main", lambda argv: seen.append(argv) or 0)
+    monkeypatch.setattr(cli, "setup_link", lambda: None)
+    monkeypatch.setattr(cli, "daytime", lambda dry: "")
+    assert cli.main(["setup", "--local", "--nightly"]) == 0
+    assert seen == [["setup", "--local"]]

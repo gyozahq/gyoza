@@ -130,6 +130,7 @@ def turn_on(email: str = "", key: str = "", endpoint: str = "") -> list[str]:
 
     from . import chat
     from .cli import daytime, setup_link
+    from .host import cron_missing
 
     email, key, endpoint = email.strip(), key.strip(), endpoint.strip() or "https://api.smith.langchain.com"
     if key:
@@ -146,7 +147,7 @@ def turn_on(email: str = "", key: str = "", endpoint: str = "") -> list[str]:
     if not any(shutil.which(tool) for tool in ("claude", "codex")):
         raise SystemExit("Connect Claude Code or Codex first. Gyoza learns with your own plan.")
     setup_link()
-    log = setup(email, key, endpoint, run_nightly=True)
+    log = setup(email, key, endpoint, run_nightly=not cron_missing())
     daytime(dry=False)
     # A failure line follows the "$ command" it belongs to.
     return [f"{command.removeprefix('$ ')} {line.strip()}" for command, line in zip(log, log[1:]) if "(failed:" in line]
@@ -167,7 +168,7 @@ def turn_off() -> str:
             if plist.exists():
                 subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
                 plist.unlink()
-    else:
+    elif shutil.which("crontab"):
         cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
         keep = "".join(ln + "\n" for ln in cur.splitlines() if "kf run" not in ln and "# gyoza daytime" not in ln)
         if keep != cur:

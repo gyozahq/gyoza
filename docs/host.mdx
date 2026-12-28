@@ -68,6 +68,9 @@ Linger keeps your user services running after you log out, so the host starts at
 - Triggers that start turns or file tickets, when you turn them on.
 - Push notices to paired devices that allowed them.
 - CI and pull request checks on threads you watch.
+- Learning, when it is on: `gyoza watch` every 15 minutes and the nightly run at 03:17. Jobs that cron or launchd already schedule are left to them.
+
+At startup the host warns if Tailscale is not running, and on Linux if `bubblewrap` or cron is missing.
 
 ## What still needs the Mac app
 

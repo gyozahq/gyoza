@@ -170,9 +170,18 @@ def tls_server(check):
     return server
 
 
+def _link_local(at: str) -> bool:
+    """A self-assigned address (169.254.x.x), which a phone cannot open."""
+    try:
+        return ipaddress.ip_address(at).is_link_local
+    except ValueError:
+        return False
+
+
 def view() -> dict:
     state, away = _read(), tailnet()
-    return {"on": bool(state.get("on")), "address": away[0] if away else address(), "away": bool(away),
+    near = "" if away else address()
+    return {"on": bool(state.get("on")), "address": away[0] if away else "" if _link_local(near) else near, "away": bool(away),
             "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "seen": d.get("seen", 0)}
                         for d in state.get("devices", [])]}
 
@@ -209,7 +218,7 @@ def code() -> dict:
         local = ipaddress.ip_address(at).is_private
     except ValueError:
         local = at.lower().endswith(".local")
-    if not at or not (local or at in away):
+    if not at or _link_local(at) or not (local or at in away):
         raise SystemExit("This computer has no private or Tailscale address. Run `tailscale up` first.")
     if not _read().get("on"):
         turn(True, start=False)
