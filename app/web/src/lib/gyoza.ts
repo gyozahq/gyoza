@@ -202,6 +202,8 @@ export type SetupHook = SetupFile & { event: string; matcher: string; file: stri
 export type SetupSide = { instructions: SetupFile[]; skills: SetupFile[]; subagents: SetupFile[]; hooks: SetupHook[] }
 export type AgentFiles = { claude: SetupSide; codex: SetupSide }
 type Output = { t: "out"; text: string } | { t: "done"; code: number; ms: number }
+/** A sign-in's address and one-time code, as the tool's own login prints them. */
+export type SignIn = { t: "signin"; url?: string; code?: string }
 /** A thread's own copy of a repo. One that can't be read carries only its path and the error. */
 export type Copy = { path: string } & (
   | { error: string }
@@ -405,7 +407,7 @@ export const gyoza = {
     usageReport<Usage>(Date.now() / 1000 - days * 86400, Date.now() / 1000 + 3600, project, tool),
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
   /** Runs a tool's own installer or sign-in, which opens the browser. */
-  connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
+  connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output | SignIn) => void) => stream("connect", id, [tool, step], on),
   reply: (id: string, message: object) => bridge().invoke("reply", { id, message }),
   stop: (id: string) => bridge().invoke("stop", { id }),
   /** Speech to text on this Mac. `words` are names to expect. */

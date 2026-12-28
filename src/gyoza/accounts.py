@@ -139,7 +139,7 @@ def status(tool: str, name: str) -> tuple[bool, str]:
     if tool == "codex":
         r = _call(env, ["codex", "login", "status"])
         said = r.stdout + r.stderr
-        return "Logged in" in said, "ChatGPT plan" if "ChatGPT" in said else ""
+        return "Logged in" in said or "API key configured" in said, "ChatGPT plan" if "ChatGPT" in said else ("API key" if "API key configured" in said else "")
     try:
         d = json.loads(_call(env, ["claude", "auth", "status"]).stdout)
     except ValueError:

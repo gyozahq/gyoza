@@ -985,7 +985,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["connect"]:
         from . import connect
 
-        return connect.step(*[*argv[1:3], "", ""][:2])
+        tool, step = (argv[1:3] + ["", ""])[:2]
+        return connect.step(tool, step, remote="--remote" in argv[3:])
     if argv[:1] == ["teach"] and len(argv) >= 3 and argv[1] in ("remember", "wrong"):
         from . import knowledge
 

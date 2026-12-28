@@ -23,7 +23,7 @@ Run these on the host:
 git clone https://github.com/gyozahq/gyoza && cd gyoza
 uv sync
 npm --prefix app/web ci && npm --prefix app/web run build
-claude auth login   # or: codex login
+claude auth login   # or: codex login, grok login
 tailscale up
 ```
 
@@ -44,6 +44,8 @@ uv run gyoza devices code
 ```
 
 A code works once, for five minutes. The host turns devices on when it starts. Remove a device with `gyoza devices remove ID`.
+
+You can also sign in to Codex and Grok Build from **Settings, Plans and connections** in a paired browser. Codex uses its one-time code on a host, since the browser is on another computer. Install tools and configure API keys on the host itself.
 
 The host keeps a Mac mini awake while it runs. On Linux it asks systemd to block idle sleep when it can, and keeps running if that is not available.
 

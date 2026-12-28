@@ -71,9 +71,31 @@ export function Confirm({ label, title, about, onYes }: { label: string; title: 
 
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const copy = async () => {
+    try {
+      if (navigator.clipboard) await navigator.clipboard.writeText(text)
+      else {
+        const input = document.createElement("textarea")
+        input.value = text
+        input.style.position = "fixed"
+        input.style.opacity = "0"
+        document.body.appendChild(input)
+        input.select()
+        const ok = document.execCommand("copy")
+        input.remove()
+        if (!ok) throw new Error("Copy unavailable")
+      }
+      setCopied(true)
+      setFailed(false)
+    } catch {
+      setCopied(false)
+      setFailed(true)
+    }
+  }
   return (
-    <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false))}>
-      {copied ? "Copied" : "Copy"}
+    <Button variant="outline" size="sm" onClick={() => void copy()}>
+      {copied ? "Copied" : failed ? "Select to copy" : "Copy"}
     </Button>
   )
 }

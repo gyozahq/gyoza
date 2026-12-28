@@ -50,11 +50,18 @@ def _forward(feed, to) -> None:
                 return
 
 
-def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=None) -> int:
+def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=None, watch=None) -> int:
     """Runs one shell command in the folder, printing each output line as an event, then how it ended.
-    Stopping this process stops the command and anything it started. `feed` carries the app's replies to it."""
+    Stopping this process stops the command and anything it started. `feed` carries the app's replies to it.
+    `watch` may edit each event and return another event to send after it."""
     t0 = time.time()
-    emit = lambda e: (out.write(json.dumps(e) + "\n"), out.flush())  # noqa: E731
+
+    def emit(e):
+        extra = watch(e) if watch else None
+        out.write(json.dumps(e) + "\n")
+        if extra:
+            out.write(json.dumps(extra) + "\n")
+        out.flush()
     if not Path(folder).expanduser().is_dir():
         emit({"t": "out", "text": f"no such folder: {folder}"})
         emit({"t": "done", "code": 1, "ms": 0})

@@ -169,6 +169,12 @@ It opens by itself until an agent is signed in and a first chat exists, or until
 
 ## Connect a plan
 
-With no plan connected, **New chat** shows Claude Code, Codex and Grok Build. **Install** runs that company's own installer, after showing you the command. **Sign in** starts the tool's own sign-in and opens its page in your browser. If no browser opens, for example on a remote Linux machine, copy the address it shows; for Claude Code, paste the code from that page back into Gyoza. Gyoza never sees or keeps the login. The same buttons are in **Settings, Plans and connections**, where Claude also offers **Use API billing**.
+With no plan connected, **New chat** shows Claude Code, Codex and Grok Build. **Install** runs that company's own installer, after showing you the command. **Sign in** starts the tool's own sign-in. In the Mac app it opens the sign-in page in your browser. If no browser opens, for example on a remote Linux machine or an always-on host, copy the address it shows:
+
+- **Codex** shows a one-time code to enter on its page when no browser on this computer can finish the sign-in (Linux without a display, an SSH session, or a paired browser on a host). If its page says device sign-in is off for your account, turn it on in your ChatGPT security settings, or choose **Use API key** on the host itself.
+- **Grok Build** shows the code to confirm on its page when its sign-in asks for one. It takes no pasted code.
+- **Claude Code** asks for the code from its page; paste it back into Gyoza.
+
+Gyoza passes a pasted code or key to the tool and does not keep it. The same buttons are in **Settings, Plans and connections**, where Claude also offers **Use API billing** and Codex offers **Use API key** (the key goes to the tool's own login on stdin).
 
 **Add account**, in the same place, signs a second Claude Code or Codex account in to its own folder. **Use** makes it the account for every new run: chats, tickets, leads and agents. Each account keeps its own limit. When the account in use reaches its limit, the thread offers the others to switch to. Gyoza never switches by itself.

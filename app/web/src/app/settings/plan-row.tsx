@@ -27,20 +27,26 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
   const queries = useQueryClient()
   const [asking, setAsking] = useState(false)
   const now = useNow()
-  const [url, setUrl] = useState("")
+  const paired = Boolean((window as unknown as { __GYOZA_PAIRED__?: boolean }).__GYOZA_PAIRED__)
+  const hostSignIn = Boolean((window as unknown as { __GYOZA_HOST_SIGNIN__?: boolean }).__GYOZA_HOST_SIGNIN__)
+  const [signIn, setSignIn] = useState<{ url?: string; code?: string }>({})
   const run = useRef("")
   const go = useMutation({
     mutationFn: async (step: "install" | "login" | "key") => {
       const id = run.current = crypto.randomUUID()
       let last = ""
-      setUrl("")
+      let exitCode: number | undefined
+      setSignIn({})
       await gyoza.connect(id, tool, step, (e) => {
-        if (e.t !== "out") return
-        const link = e.text.match(/https:\/\/\S+/)?.[0]
-        if (link) { if (step !== "install") setUrl(link) }
-        else if (e.text.trim()) last = e.text.replace("Paste code here if prompted >", "").trim()
+        if (e.t === "signin") setSignIn((s) => ({ url: e.url || s.url, code: e.code || s.code }))
+        else if (e.t === "out") {
+          const text = e.text.replace("Paste code here if prompted >", "").trim()
+          if (text) last = text
+        }
+        else if (e.t === "done") exitCode = e.code
       })
       if (run.current !== id) return // cancelled
+      if (exitCode !== 0) throw new Error(last || "The command did not finish successfully.")
       const now = (await queries.fetchQuery({ queryKey: ["plans"], queryFn: gyoza.plans, staleTime: 0 })).find((p) => p.tool === tool)
       if (step === "install" ? !now?.installed : !now?.signed_in) throw new Error(last)
       return step === "install" && !now?.signed_in
@@ -49,9 +55,15 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
   })
   const cancel = () => { const id = run.current; run.current = ""; void gyoza.stop(id); go.reset() }
   const step = go.variables
-  const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a few minutes.` : "Finish signing in in your browser. This page updates by itself.")
+  const reply = (value: string) => gyoza.reply(run.current, { code: value })
+  const submit = step === "key" && tool === "codex"
+    ? { send: reply, label: "Save key", placeholder: "Paste your API key", aria: "API key", sent: "Key sent.", secret: true }
+    : tool === "claude" ? { send: reply } : undefined
+  const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a few minutes.`
+    : step === "key" && tool === "codex" ? "Your key goes directly to the tool's sign-in."
+      : "Finish signing in in your browser. This page updates by itself.")
     : plan.signed_in ? plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1)
-      : plan.installed ? `Uses ${name}.` : `Not on this Mac yet. Uses ${name}.`
+      : plan.installed ? `Uses ${name}.` : paired ? "Install this tool on the host first." : `Not on this Mac yet. Uses ${name}.`
 
   return (
     <Row
@@ -61,14 +73,14 @@ export function PlanRow({ plan, limit, billing }: { plan: Plan; limit?: number; 
         {plan.signed_in && !!limit && limit * 1000 > now && <span className="block text-wait">At its limit until {clock(limit)}</span>}
         {go.isError && <span role="alert" className="block text-destructive">{step === "install" ? "It did not install." : "Sign-in did not finish."} {go.error.message}</span>}
       </>}
-      extra={go.isPending && step !== "install" && url && <SignInSteps key={url} url={url} send={tool === "claude" ? (code) => gyoza.reply(run.current, { code }) : undefined} />}
+      extra={go.isPending && step !== "install" && (signIn.url || signIn.code || submit) && <SignInSteps url={signIn.url} code={signIn.code} submit={submit} />}
     >
       {go.isPending ? <><Spinner /><Button variant="ghost" size="sm" onClick={cancel}>Cancel</Button></>
         : plan.signed_in ? <Badge variant="outline" className="text-good">Signed in</Badge>
           : plan.installed ? <>
-            {billing && tool === "claude" && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => go.mutate("key")}>Use API billing</Button>}
-            <Button size="sm" onClick={() => go.mutate("login")}>Sign in</Button>
-          </> : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Install</Button>}
+            {!paired && billing && (tool === "claude" || tool === "codex") && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => go.mutate("key")}>{tool === "claude" ? "Use API billing" : "Use API key"}</Button>}
+            {(!paired || (hostSignIn && tool !== "claude")) && <Button size="sm" onClick={() => go.mutate("login")}>Sign in</Button>}
+          </> : !paired && <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Install</Button>}
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent>
           <AlertDialogHeader>
