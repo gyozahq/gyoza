@@ -164,7 +164,7 @@ export function Connections() {
           <Rows>
             {plans.data.map((p) => (
               <Fragment key={p.tool}>
-                <PlanRow plan={p} limit={limits.data?.[p.tool]?.resets} />
+                <PlanRow plan={p} limit={limits.data?.[p.tool]?.resets} billing />
                 {p.tool !== "grok" && p.installed && <Accounts tool={p.tool} />}
               </Fragment>
             ))}
