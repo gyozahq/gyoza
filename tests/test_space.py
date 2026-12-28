@@ -9,9 +9,9 @@ from pathlib import Path
 LOOK = """
 from gyoza.knowledge import _setup
 from knowledge_factory.hub import PRODUCTION
-import json
+import json, sys
 org, store, _, me = _setup()
-print(json.dumps(store.kb("org").pull(PRODUCTION).files))
+print(json.dumps(store.kb(sys.argv[1]).pull(PRODUCTION).files))
 """
 
 
@@ -32,7 +32,7 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
         def __call__(self, *args):
             done = subprocess.run([sys.executable, "-m", "gyoza.cli", *args], env=self.env, cwd=self.home, capture_output=True, text=True)
             assert done.returncode == 0, done.stderr[-1500:]
-            return json.loads(done.stdout)
+            return json.loads(done.stdout) if done.stdout[:1] in "[{" else done.stdout
 
         def skill(self, name, text):
             path = self.home / ".claude" / "skills" / name / "SKILL.md"
@@ -47,9 +47,9 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
                 {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}]))
             return f"claude:{path}"
 
-        def knows(self):
+        def knows(self, scope="org"):
             code = "from knowledge_factory.config import apply_env; apply_env()\n" + LOOK
-            done = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=self.home, capture_output=True, text=True)
+            done = subprocess.run([sys.executable, "-c", code, scope], env=self.env, cwd=self.home, capture_output=True, text=True)
             assert done.returncode == 0, done.stderr[-1500:]
             return json.loads(done.stdout)
 
@@ -91,3 +91,31 @@ def test_a_teammate_joins_and_sees_only_what_was_shared(tmp_path):
     assert ana.knows() == {"skills/release-notes/SKILL.md": "Write them short, with a picture."}
     bo("workspace", "sync")
     assert bo("view", "shared")["chats"] == []
+
+    # A push the repo turns down once is sent again, and the new file is not lost.
+    hook = repo / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\n[ ! -e once ] || { rm once; exit 1; }\n")
+    hook.chmod(0o755)
+    (repo / "once").touch()
+    ana.skill("menus", "One page.")
+    ana("teach", "share", "skills/menus/SKILL.md", "org")
+    ana("workspace", "sync")
+    bo("workspace", "sync")
+    assert not (repo / "once").exists() and ana.knows() == bo.knows() and "skills/menus/SKILL.md" in bo.knows()
+
+    # Ana puts Bo in a team: he gets its knowledge and chats, and someone outside the team does not see the chats.
+    ana("teams", "ana", "tea")
+    ana("teams", "bo", "tea")
+    ana.skill("blends", "Two leaves.")
+    ana("teach", "share", "skills/blends/SKILL.md", "team:tea")
+    ana("share", "chat", ana.chat("blend", "Plan the blend"), "team:tea", "Plan the blend")
+    ana("workspace", "sync")
+    bo("workspace", "sync")
+    cy("workspace", "connect", str(repo))
+    assert bo.knows("team:tea") == {"skills/blends/SKILL.md": "Two leaves."}
+    assert [c["title"] for c in bo("view", "shared")["chats"]] == ["Plan the blend"] and cy("view", "shared")["chats"] == []
+    ana("teams", "bo")
+    ana("workspace", "sync")
+    bo("workspace", "sync")
+    assert {"name": "bo", "teams": []} in bo("view", "people") and bo("view", "shared")["chats"] == []

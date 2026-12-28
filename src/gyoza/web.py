@@ -14,7 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
-UI = APP / "web" / "dist" if (APP / "web" / "dist").is_dir() else APP / "ui"
+SCREENS = Path(__file__).resolve().parent / "screens"  # packed into the Mac app's engine by app/engine.sh
+UI = next((d for d in (SCREENS, APP / "web" / "dist") if d.is_dir()), APP / "ui")
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".png": "image/png"}
 

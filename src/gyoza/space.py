@@ -101,10 +101,11 @@ def _people(ws: dict) -> None:
     mine = folder / f"{me['id']}.json"
     first = not any(folder.glob("*.json"))
     was = _json(mine)
-    card = {"name": me["name"], "role": was.get("role") or ("owner" if first else "member"), "joined": was.get("joined") or int(time.time())}
+    card = {"name": me["name"], "role": was.get("role") or ("owner" if first else "member"), "joined": was.get("joined") or int(time.time()),
+            "person": os.environ.get("KF_PERSON") or was.get("person", "")}  # what teams.json calls them
     if card != was:
         mine.write_text(json.dumps(card, indent=1))
-    ws["members"] = sorted(({**{k: p.get(k) for k in ("name", "role", "joined")}, "id": f.stem} for f in folder.glob("*.json")
+    ws["members"] = sorted(({**{k: p.get(k) for k in ("name", "role", "joined", "person")}, "id": f.stem} for f in folder.glob("*.json")
                             if (p := _json(f)).get("name")), key=lambda p: p["joined"] or 0)
     about = ROOT / "workspace.json"
     if card["role"] == "owner" and _json(about).get("name") != ws["name"]:
@@ -132,23 +133,50 @@ def _chats(ws: dict) -> None:
 
 
 def theirs() -> list[dict]:
-    """Chats that teammates share, newest first."""
-    me = workspace.load()["me"].get("id", "")
+    """Chats that teammates share with everyone or with a team this person is in, newest first."""
+    from . import knowledge
+
+    me, who = workspace.load()["me"].get("id", ""), os.environ.get("KF_PERSON", "").lower()
+    mine = {"org", *(f"team:{t}" for p in knowledge.people() if p["name"].lower() == who for t in p["teams"])}
     rows = [{**_json(f), "id": f"space:{f.stem}"} for f in (ROOT / "chats").glob("*.json") if not f.name.startswith(f"{me}-")]
-    return sorted((r for r in rows if r.get("text")), key=lambda r: -r.get("at", 0))
+    return sorted((r for r in rows if r.get("text") and r.get("with", "org") in mine), key=lambda r: -r.get("at", 0))
 
 
-def _knowledge(ws: dict) -> bool:
+def _teams(ws: dict) -> tuple[bool, list]:
+    """Brings who is in which team to the same list on both sides, keeping what either side added or removed.
+    Returns whether it changed here, and the list."""
+    from . import knowledge
+
+    def pairs(rows: dict) -> set:
+        return {(n.lower(), t) for n, teams in rows.items() if knowledge.PERSON.fullmatch(n) and isinstance(teams, list)
+                for t in teams if isinstance(t, str) and knowledge.TEAM.fullmatch(t)}
+
+    def teams_of(who: str) -> list:
+        return sorted(t for n, t in now if n == who)
+
+    file, rows = ROOT / "teams.json", {p["name"]: p["teams"] for p in knowledge.people()}
+    here, there, old = pairs(rows), pairs(_json(file)), {tuple(p) for p in ws["space"].get("teams", [])}
+    now = here & there | (here | there) - old
+    names = {n.lower(): n for n in (os.environ["KF_PERSON"], *rows)}
+    for who in {n for n, _ in now ^ here}:
+        knowledge.set_teams(names.get(who, who), teams_of(who))
+    if now != there:
+        file.write_text(json.dumps({who: teams_of(who) for who in sorted({n for n, _ in now})}, indent=1))
+    return now != here, sorted(now)
+
+
+def _knowledge(ws: dict) -> dict:
     """Brings each shared level to the same live files on both sides. Whoever changed a file wins; if both did,
-    the one already in the repo does. Returns whether anything changed here."""
+    the one already in the repo does. Returns what both sides now hold, to compare with next time."""
     if not os.environ.get("KF_PERSON"):
-        return False
+        return {}
     from knowledge_factory.hub import FILE, PRODUCTION
 
     from .knowledge import _changed, _setup
 
+    received, teams = _teams(ws)
     org, store, _, me = _setup()
-    base, received = ws["space"].setdefault("base", {}), False
+    base = dict(ws["space"].get("base", {}))
     for scope in ["org", *(f"team:{t}" for t in org.teams(me))]:
         folder, kb = ROOT / "knowledge" / scope.replace(":", "-"), store.kb(scope)
         try:
@@ -180,7 +208,7 @@ def _knowledge(ws: dict) -> bool:
         from knowledge_factory import people
 
         people.refresh_all(org, store)
-    return received
+    return {"base": base, "teams": teams}
 
 
 def sync() -> dict:
@@ -198,7 +226,7 @@ def sync() -> dict:
                 _git("clean", "-fdq")
             _people(ws)
             _chats(ws)
-            _knowledge(ws)
+            both = _knowledge(ws)
             _git("add", "-A")
             if _git("status", "--porcelain"):
                 _git("commit", "-q", "-m", f"From {ws['me']['name']}")
@@ -212,6 +240,7 @@ def sync() -> dict:
                 raise SystemExit(f"Could not send to the team's repo: {done.stderr.strip().splitlines()[-1]}")
         else:
             raise SystemExit("The team's repo kept changing. Gyoza tries again shortly.")
+        ws["space"].update(both)  # only once it is sent, so a retry still knows which changes are this person's
         now = workspace.load()  # the person may have changed something meanwhile
         now.update(space={**ws["space"], "at": time.time()}, members=ws["members"], me={**now["me"], "id": ws["me"]["id"]})
         if now["name"] == ws["name"] or not any(m["id"] == ws["me"]["id"] and m["role"] == "owner" for m in ws["members"]):

@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 out=app/src-tauri/engine
+[ -f app/web/dist/index.html ] || { echo "Build the screens first: npm run build in app/web" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/gyoza-engine.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 if [ $# -gt 0 ]; then
@@ -17,6 +18,12 @@ else
   uv pip install "$@" -r "$work/requirements.txt"
   uv pip install "$@" --no-deps .
 fi
+
+# The screens a paired phone or computer opens.
+for package in "$work"/engine/lib/python3.*/site-packages/gyoza; do
+  rm -rf "$package/screens"
+  cp -R app/web/dist "$package/screens"
+done
 
 # pip's own launchers point at the folder they were built in, so these find Python beside themselves.
 # Only the link used to start one is followed, which keeps the path through `current` across app updates.
