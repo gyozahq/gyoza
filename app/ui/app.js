@@ -569,6 +569,10 @@ const HOW = {
   claude: [["Add", "claude mcp add <name> <command or url>"], ["Sign in", "type /mcp in Claude Code"]],
   codex: [["Add", "codex mcp add <name> --url <url>"], ["Sign in", "codex mcp login <name>"]],
 };
+const MORE = {
+  claude: ["Open Claude connectors", "https://claude.ai/customize/connectors"],
+  codex: ["Open Codex config docs", "https://developers.openai.com/codex/config-reference"],
+};
 async function connectorsPage(fresh = false) {
   crumb("Connectors");
   page(BUN);
@@ -580,14 +584,18 @@ async function connectorsPage(fresh = false) {
     const mine = cs.filter((c) => c[p.k] && c[p.k] !== "off");
     const how = p.k === "cloud"
       ? `<div class="hs"><span>Connect</span>In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then paste the link.</div><div class="hs"><span></span><button class="btn" data-link="${esc(grok.name)}">Copy connect link</button></div>`
-      : (p.ok ? "" : `<div class="hs"><span>Log in</span><code>${p.k === "codex" ? "codex login" : "claude"}</code></div>`) + HOW[p.k].map(([t, c]) => `<div class="hs"><span>${t}</span><code>${esc(c)}</code></div>`).join("");
+      : (p.ok ? "" : `<div class="hs"><span>Log in</span><code>${p.k === "codex" ? "codex login" : "claude"}</code></div>`) + HOW[p.k].map(([t, c]) => `<div class="hs"><span>${t}</span><code>${esc(c)}</code></div>`).join("")
+        + `<div class="hs"><span></span><button class="btn" data-open="${MORE[p.k][1]}">${MORE[p.k][0]}</button></div>`;
     return `<section class="csec"><div class="ch">${PLANLOGO[p.logo]}<div class="grow"><b>${esc(p.name)}</b><span class="about">${p.ok ? `${plural(mine.length, "connector")}${p.plan ? ` · ${esc(cap(p.plan))}` : ""}` : "Not connected yet"}</span></div>
       <span class="cs ${p.ok ? "on" : ""}">${p.ok ? "Connected" : "Not connected"}</span></div>
-      ${mine.length ? `<div class="cgrid">${mine.map((c) => `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>${c[p.k] === "sign-in" ? `<span class="cs sign-in">Sign in</span>` : ""}</div>`).join("")}</div>` : ""}
+      ${mine.length ? `<div class="cgrid">${mine.map((c) => { const src = p.k === "claude" ? c.claude_source : c.codex_source, ro = p.k === "claude" ? c.claude_readonly : c.codex_readonly; return `<div class="ccard">${logo(c.name)}<b>${esc(c.name)}</b>${src ? `<span class="meta">${esc(src)}${ro ? " · read-only here" : ""}</span>` : ""}${c[p.k] === "sign-in" ? `<span class="cs sign-in">Sign in</span>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="how">${how}</div>${p.k === "cloud" ? `<p class="hint">Grok Bot keeps its other connectors in its own cloud, so only Gyoza shows here.</p>` : ""}</section>`;
   };
   page(ptop("connectors", "Connectors", "Each plan keeps its own connectors and logins. Gyoza reads only their names.", `<button class="btn" id="recheck">Check again</button>`) + P.map(sec).join(""));
   $("recheck").onclick = () => connectorsPage(true);
+  main.querySelectorAll("[data-open]").forEach((b) => (b.onclick = async () => {
+    await kf(["open-url", b.dataset.open]).catch(() => {});
+  }));
   main.querySelectorAll("[data-link]").forEach((b) => (b.onclick = async () => {
     const url = String(await kf(["team", "link", b.dataset.link])).trim();
     await navigator.clipboard.writeText(url); b.textContent = "Copied. Paste it in Grok Bot";
@@ -1094,7 +1102,7 @@ async function runTurn(tool, folder, text, resume, box, f, fork) {
 }
 
 // Opens a new thread and sends its first message with the given agent, or the one picked last.
-// `from` is the message box the text was sent from: its Browser switch and files go along.
+// `from` is the message box the text was sent from: its browser choice and files go along.
 async function openThread(folder, name, text, tool = "", from = null) {
   const browser = from?.elements.browser.value || "", files = from?.sending || [];
   startChat(folder, name);
@@ -1732,13 +1740,13 @@ async function fillModels(f, folder = "") {
     const m = p?.models.find((x) => x.id === model);
     const acc = f.elements.access.value;
     const fresh = tool === "claude" && !f.dataset.tool, off = fresh ? skips() : []; // a started thread keeps its own
-    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : acc === "ask" ? "Ask first" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me on" title="This thread can see and control Chrome">Browser on</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
+    btn.innerHTML = `${MARK[tool]}<span class="mn">${esc(m ? m.name : model || p?.name || "Model")}</span>${effort ? `<span class="me">${esc(cap(effort))}</span>` : ""}${acc !== "edit" ? `<span class="me ${acc}">${acc === "plan" ? "Plan" : acc === "ask" ? "Ask first" : "Full"}</span>` : ""}${tool === "claude" && f.elements.browser.value ? `<span class="me ${f.elements.browser.value === "on" ? "on" : ""}" title="This thread's Chrome setting">Browser ${f.elements.browser.value}</span>` : ""}${off.length ? `<span class="me" title="Starts without ${off.join(" and ")}">Trimmed</span>` : ""}${DOWN}`;
     btn.title = p ? `${p.name} on your ${p.plan || "plan"}` : "";
     const groups = list.filter((x) => !f.dataset.tool || x.tool === f.dataset.tool);
     const access = f.elements.access.value;
     pop.innerHTML = `<div class="mg">Access</div><div class="effs">${ACCESS.filter(([k]) => tool !== "grok" || k !== "ask").map(([k, n, t]) => `<button type="button" class="ef ${k === access ? "on" : ""}" data-access="${k}" title="${t}">${n}</button>`).join("")}</div>
       <div class="mg">Thinking</div><div class="effs">${["", ...EFFORTS[tool]].map((x) => `<button type="button" class="ef ${x === effort ? "on" : ""}" data-effort="${x}">${x ? cap(x) : "Default"}</button>`).join("")}</div>`
-      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "Off"], ["1", "On"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="Claude sees and controls your Chrome, with your sign-ins. Uses the thread’s permission checks.">${n}</button>`).join("")}</div>` : "")
+      + (tool === "claude" ? `<div class="mg">Browser</div><div class="effs">${[["", "As in Claude"], ["on", "On"], ["off", "Off"]].map(([k, n]) => `<button type="button" class="ef ${k === f.elements.browser.value ? "on" : ""}" data-browser="${k}" title="As in Claude follows your Claude setting. On sees and controls Chrome with your sign-ins and uses the thread’s permission checks. Off turns Chrome off for this thread.">${n}</button>`).join("")}</div>` : "")
       + (fresh ? `<div class="mg">Thread loads</div><div class="effs">${[["rules", `Personal rules${rules ? ` · ${rules.files} files, ${rules.kb} KB` : ""}`, "Your own rule files in ~/.claude/rules"],
         ["connectors", "All connectors", "Off keeps only Gyoza's two; the project's connectors are dropped too"]].map(([k, n, t]) => `<button type="button" class="ef ${off.includes(k) ? "" : "on"}" data-load="${k}" aria-pressed="${!off.includes(k)}" title="${t}">${n}</button>`).join("")}</div>` : "")
       + groups.map((g) => `<div class="mg">${MARK[g.tool]}${esc(g.name)}<span>${esc(limits[g.tool]?.text.replace(/^\w+: /, "") || cap(g.plan || " "))}</span></div>
@@ -1843,11 +1851,13 @@ document.addEventListener("click", (e) => {
   threadMenu(b);
 });
 document.addEventListener("keydown", (e) => e.key === "Escape" && $("tmenu")?.remove());
-// Browser use is off unless switched on in a thread; the choice is kept by the thread's session id.
+// Browser use follows Claude unless set on or off; the choice is kept by the thread's session id.
 function setBrowser(f, on, session = f.dataset.session) {
+  if (on === "1") on = "on";
+  if (!["on", "off"].includes(on)) on = "";
   f.elements.browser.value = on;
   f.dataset.session = session || "";
-  if (session) on ? localStorage.setItem(`browser:${session}`, "1") : localStorage.removeItem(`browser:${session}`);
+  if (session) on ? localStorage.setItem(`browser:${session}`, on) : localStorage.removeItem(`browser:${session}`);
 }
 // The `@query` or `/query` under the caret, if the trigger starts a word.
 function triggerAt(text, caret, mark, atStart) {
@@ -2066,7 +2076,7 @@ function stream(tool, folder, text, resume, box, f, fork) {
 
     try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, "--live", ...(f.through ? ["--through", f.through] : []), ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser"] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: ["--live", ...(f.through ? ["--through", f.through] : []), ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser", f.elements.browser.value] : []), ...sending.flatMap((p) => ["--attach", p]), "--", tool, folder, text], id: run.id, onEvent: ch });
     } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
     if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
     if (result?.chat) {

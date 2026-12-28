@@ -2,6 +2,7 @@
 go through each tool's own mcp command without echoing keys or damaging its config."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,46 @@ def test_turning_a_connector_off_for_a_thread_drops_only_that_one(tmp_path):
     call = list(chat._codex({"type": "item.completed", "item": {
         "type": "mcp_tool_call", "id": "2", "server": "github", "tool": "search", "arguments": {}, "result": {}}}))
     assert call[0]["connector"] == "github"
+
+
+
+
+def test_connectors_list_where_each_comes_from_and_read_only_ones(monkeypatch, tmp_path):
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "claude").write_text("""#!/bin/sh
+cat <<'END'
+Checking MCP server health...
+claude.ai Acme: https://acme.example/mcp (HTTP) - ✓ Connected
+plugin:toolkit:kit: https://kit.example/mcp (HTTP) - ✓ Connected
+cli-one: cli-one-mcp - ✓ Connected
+END
+""")
+    (bins / "codex").write_text("""#!/bin/sh
+echo '[{"name":"codex-one","enabled":true,"auth_status":"logged_in"},{"name":"codex-off","enabled":false}]'
+""")
+    for exe in (bins / "claude", bins / "codex"):
+        exe.chmod(0o755)
+    settings = Path.home() / ".claude.json"
+    data = json.loads(settings.read_text()) if settings.exists() else {}
+    data.setdefault("mcpServers", {})["claude-config-one"] = {"command": "x", "env": {"TOKEN": "secret-value"}}
+    settings.write_text(json.dumps(data))
+    config = Path.home() / ".codex" / "config.toml"
+    config.parent.mkdir(exist_ok=True)
+    with config.open("a") as f:
+        f.write('\n[mcp_servers.config-one]\ncommand = "x"\n')
+    monkeypatch.setattr(chat, "_env", lambda: {**os.environ, "PATH": f"{bins}:{os.environ['PATH']}"})
+    rows = {r["name"]: r for r in chat.connectors()}
+    assert rows["acme"]["claude"] == "on" and rows["acme"]["claude_source"] == "Claude account" and rows["acme"]["claude_readonly"]
+    assert rows["kit"]["claude_source"] == "Plugin: toolkit" and rows["kit"]["claude_readonly"]
+    assert rows["cli-one"]["claude_source"] == "Claude config" and not rows["cli-one"]["claude_readonly"]
+    assert rows["codex-one"]["codex"] == "on" and rows["codex-one"]["codex_source"] == "Codex config"
+    assert rows["codex-off"]["codex"] == "off" and not rows["codex-off"]["codex_readonly"]
+    assert rows["config-one"]["codex"] == "on" and rows["config-one"]["codex_source"] == "Codex config"
+    assert rows["claude-config-one"]["claude"] == "on" and rows["claude-config-one"]["claude_source"] == "Claude config"
+    assert "secret-value" not in json.dumps(rows)
+    with pytest.raises(ValueError):
+        chat.manage_connectors("off", "acme", "claude")
 
 
 def test_managing_connectors_uses_each_tools_own_command_and_keeps_its_config(monkeypatch):

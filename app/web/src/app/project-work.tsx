@@ -88,7 +88,7 @@ function Running({ ticket, chat }: { ticket: Ticket; chat: string }) {
         <span className="truncate">{stopped ? "No news for a while" : step ? describe(step).title : "Starting"}</span>
       </p>
     }>
-      <TicketPrompts folder={ticket.copy} />
+      <TicketPrompts folder={ticket.copy} thread={ticket.session || threadKey(chat)} />
       {(ticket.session || chat) && <Prompts thread={ticket.session || threadKey(chat)} />}
       {stopped && <Button size="sm" variant="outline" className="self-start" disabled={act.isPending} onClick={() => act.mutate(() => gyoza.go([ticket.id]))}>Continue</Button>}
       <Problem act={act} />

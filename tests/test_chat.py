@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from gyoza import chat, git, grok, lead, local, tickets
@@ -401,18 +402,107 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
             if stop:
                 assert code != 0 and not (scratch / "allowed").exists()
             else:
-                expected = ["session", "question", *(["approval"] * 4)]
-                if tool == "codex":
-                    expected += ["question", "steered"]
-                else:
-                    expected.append("steered")
-                expected += ["delta", "steered", "text"]
                 if tool == "claude":
-                    expected.append("text")
+                    expected = ["session", "question", "resolved"]
+                    for _ in range(3):
+                        expected += ["approval", "resolved"]
+                    expected += ["approval", "steered", "resolved", "delta", "steered", "text", "text"]
                     assert last_text == "SWITCHED" and e["tokens"]["out"] == 3
+                else:
+                    expected = ["session", "question", "resolved"]
+                    for _ in range(4):
+                        expected += ["approval", "resolved"]
+                    expected += ["question", "resolved", "steered", "delta", "steered", "text"]
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"
+
+
+
+
+def test_person_threads_keep_tools_and_browser_choice(tmp_path):
+    folder = str(tmp_path)
+    plain = chat.command("claude", folder, "open the page")
+    assert "--chrome" not in plain and "--no-chrome" not in plain
+    assert plain[plain.index("--permission-mode") + 1] == "acceptEdits"
+    assert "--strict-mcp-config" not in plain and "--setting-sources" not in plain
+
+    on = chat.command("claude", folder, "open the page", access="edit", browser="on")
+    assert "--chrome" in on and "--no-chrome" not in on
+    assert on[on.index("--permission-mode") + 1] == "auto"
+    off = chat.command("claude", folder, "open the page", access="full", browser="off")
+    assert "--no-chrome" in off and "--chrome" not in off
+    assert off[off.index("--permission-mode") + 1] == "bypassPermissions"
+    plan = chat.command("claude", folder, "plan", access="plan", browser="on")
+    assert plan[plan.index("--permission-mode") + 1] == "plan" and "--chrome" in plan
+
+    # Leads keep only Gyoza's own tools and no Chrome.
+    lead = chat.command("claude", folder, "status", asked=True)
+    assert "--no-chrome" in lead and "--strict-mcp-config" in lead
+    assert lead[lead.index("--tools") + 1] == ""
+
+    # Report runs stay restricted on both tools.
+    report = chat.command("claude", folder, "check CI", access="plan", report=True)
+    assert "--no-chrome" in report and "--chrome" not in report
+    assert report[report.index("--permission-mode") + 1] == "plan"
+    assert report[report.index("--tools") + 1] == "" and "--setting-sources" in report
+    codex = chat.command("codex", folder, "check CI", access="plan", report=True)
+    assert "--ignore-user-config" in codex and "shell_tool" in codex and "multi_agent" in codex
+    codex_plain = chat.command("codex", folder, "hi")
+    assert "--ignore-user-config" not in codex_plain and "shell_tool" not in codex_plain
+
+
+def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path):
+    from gyoza import live, push
+
+    folder, bins = tmp_path / "app", tmp_path / "bin"
+    folder.mkdir()
+    bins.mkdir()
+    claude = bins / "claude"
+    claude.write_text(r'''#!/usr/bin/env python3
+import json, sys
+def emit(d): print(json.dumps(d), flush=True)
+first = json.loads(sys.stdin.readline())
+assert first["type"] == "user"
+emit({"type": "system", "subtype": "init", "session_id": "prompt-session"})
+emit({"type": "control_request", "request_id": "r1", "request": {
+    "subtype": "can_use_tool", "tool_name": "mcp__github__search", "input": {"query": "hi"}}})
+answer = json.loads(sys.stdin.readline())
+assert answer["type"] == "control_response"
+assert answer["response"]["response"]["behavior"] == "allow", answer
+emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Found it."}]}})
+emit({"type": "result", "subtype": "success", "result": "Found it.", "usage": {"input_tokens": 1, "output_tokens": 1}})
+''')
+    claude.chmod(0o755)
+    code = """import os, sys
+from gyoza import chat
+chat._env = lambda: dict(os.environ, PATH=sys.argv[1] + os.pathsep + os.environ["PATH"])
+sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False, interactive=True))
+"""
+    env = {**os.environ, "PYTHONPATH": str(Path(chat.__file__).parents[1])}
+    p = subprocess.Popen([sys.executable, "-c", code, str(bins), str(folder)], env=env, cwd=folder,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        event = None
+        for line in p.stdout:
+            e = json.loads(line)
+            if e["t"] == "approval":
+                event = e
+                break
+        assert event and event["name"] == "mcp__github__search"
+        prompt = next((x for x in live.pending() if x["folder"] == str(folder)), None)
+        assert prompt and prompt["t"] == "approval" and prompt["name"] == "mcp__github__search"
+        needs = [x for x in push.needs() if x["key"] == f"prompt:{prompt['token']}"]
+        assert needs and needs[0]["title"] == "A thread needs permission"
+        assert live.requests(str(folder), {"token": prompt["token"], "id": prompt["id"], "decision": "once"})
+        rest = [json.loads(line) for line in p.stdout]
+        assert any(e["t"] == "resolved" and e["id"] == "r1" for e in rest)
+        assert p.wait(timeout=10) == 0
+        assert rest and rest[-1]["t"] == "done"
+        assert not [x for x in live.pending() if x["folder"] == str(folder)]
+    finally:
+        if p.poll() is None:
+            p.kill()
 
 
 def test_handover_gives_another_tool_the_summary_and_links_both_threads(tmp_path, monkeypatch, capsys):

@@ -75,6 +75,6 @@ export function useHandover() {
   return async (chat: string, folder: string, to: Tool, access: Access) => {
     const made = await gyoza.handover(chat)
     const gave = to === "grok" && access === "ask" ? "edit" : access
-    startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: false, own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
+    startNew(folder, { tool: to, model: "", effort: "", access: gave, browser: "", own: false, from: "", without: [], off: [], text: made.text, files: [], handover: chat })
   }
 }

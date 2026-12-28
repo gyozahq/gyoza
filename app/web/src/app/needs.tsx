@@ -23,6 +23,7 @@ export function useNeeds(): Need[] {
   const agents = useAgents()
   const tickets = useTicketList("")
   const waiting = useQuery({ queryKey: ["waiting"], queryFn: gyoza.waiting, retry: false })
+  const prompts = useQuery({ queryKey: ["prompts"], queryFn: gyoza.pendingPrompts, retry: false, refetchInterval: 4_000 })
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false })
   const needs = useAttentionNeeds()
   const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
@@ -34,6 +35,20 @@ export function useNeeds(): Need[] {
   const limited = idle.filter((a) => a.limit * 1000 > Date.now())
   const failing = idle.filter((a) => a.error && !limited.includes(a))
   const asking = recent(projects.data).filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed")
+  const known = new Set(asking.filter((c) => needs[c.id] === "waiting").map((c) => c.id))
+  const copies = new Map((tickets.data ?? []).map((t) => [t.copy, t]))
+  const names: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok Build" }
+  const ask = (prompt: NonNullable<typeof prompts.data>[number]) => {
+    const who = names[prompt.tool ?? ""] ?? "A thread"
+    if (prompt.t === "question") return `${who} asks: ${prompt.questions[0]?.text ?? "a question"}`
+    return `${who} needs permission: ${prompt.name}`
+  }
+  const asked = (prompts.data ?? []).flatMap((prompt): Need[] => {
+    if (prompt.chat && known.has(prompt.chat)) return []
+    const ticket = copies.get(prompt.folder)
+    const to = prompt.chat ? threadPath({ id: prompt.chat }) : ticket ? `${projectPath(ticket.project)}?ticket=${ticket.id}` : "/needs"
+    return [{ kind: "wait", key: `prompt:${prompt.token}`, to, title: ask(prompt) }]
+  })
   const planned = new Map<string, number>()
   for (const t of tickets.data ?? []) if (t.status === "todo" && !t.from && t.note?.startsWith(PLANNED)) planned.set(t.project, (planned.get(t.project) ?? 0) + 1)
   const limits = (["claude", "codex"] as const).flatMap((tool) => {
@@ -46,6 +61,7 @@ export function useNeeds(): Need[] {
       `${PLAN_NAME[l.tool]} is at its limit until ${clock(l.resets)}. ${l.count === 1 ? "One agent waits" : `${l.count} agents wait`}.`,
       `limit:${l.tool}`, "/settings")),
     ...asking.map((c): Need => ({ kind: "thread", key: c.id, to: threadPath(c), title: chatTitle(c.title), need: needs[c.id] as "waiting" | "failed" })),
+    ...asked,
     ...[...planned].map(([path, n]) => wait(
       `${path.split("/").pop()}: a plan of ${n} ${n === 1 ? "part" : "parts"} waits for your go`,
       `plan:${path}`, `${projectPath(path)}?tab=todo`)),
