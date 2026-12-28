@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
-import { gyoza, isCopy, type Tool } from "@/lib/gyoza"
+import { gyoza, isCopy, type Plan, type PlanModel, type Tool } from "@/lib/gyoza"
 
 export type { Message }
 
@@ -37,6 +37,30 @@ const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: s
   (model?.efforts?.length ? model.efforts : plan?.efforts) ?? []
 // The last picks, under the same names the previous screens used.
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
+/** A plan's current models, and the ones to fold away. A plan that does not say shows its first three and any the person added. */
+const isOlder = (m: PlanModel, n: number) => m.older ?? (n > 2 && !m.id.includes("/"))
+const newest = (p: Plan) => p.models.filter((m, n) => !isOlder(m, n))
+const older = (p: Plan) => p.models.filter(isOlder)
+
+/** One model: a click picks it, its side menu picks how long it thinks. `effort` is set on the picked one. */
+function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanModel; effort?: string; onPick: (effort?: string) => void }) {
+  const levels = levelsOf(plan, model)
+  const picked = effort !== undefined
+  const label = <><ToolLogo tool={plan.tool} /> {model.name}{picked && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}</>
+  if (!levels.length) return <DropdownMenuItem onClick={() => onPick()}>{label}</DropdownMenuItem>
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger onClick={() => onPick()}>{label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-44">
+        <DropdownMenuRadioGroup value={picked ? effort : "none"} onValueChange={(v: string) => onPick(v)}>
+          <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
+          {["", ...levels].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  )
+}
+
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
 export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", onSend, onReview, words, children }: {
@@ -328,7 +352,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
               <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
+            <DropdownMenuContent align="start" className="w-56">
               {offered.map((p, n) => (
                 <DropdownMenuGroup key={p.tool}>
                   {n > 0 && <DropdownMenuSeparator />}
@@ -336,24 +360,15 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                     {p.name}
                     {limits.data?.[p.tool] && <span className="text-wait">{limits.data[p.tool]!.text.replace(/^.*reached, /, "")}</span>}
                   </DropdownMenuLabel>
-                  {p.models.map((m) => {
-                    const levels = levelsOf(p, m)
-                    const picked = p.tool === tool && m.id === model
-                    return (
-                      <DropdownMenuSub key={m.id}>
-                        <DropdownMenuSubTrigger onClick={() => { pickModel(p.tool, m.id); setModelOpen(false) }}>
-                          <ToolLogo tool={p.tool} /> {m.name}
-                          {picked && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent className="w-44">
-                          <DropdownMenuRadioGroup value={picked ? effort : "none"} onValueChange={(v: string) => { pickModel(p.tool, m.id, v); setModelOpen(false) }}>
-                            <DropdownMenuLabel className="font-normal">Thinking</DropdownMenuLabel>
-                            {["", ...levels].map((e) => <DropdownMenuRadioItem closeOnClick key={e} value={e}>{word(e)}</DropdownMenuRadioItem>)}
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    )
-                  })}
+                  {newest(p).map((m) => <ModelItem key={m.id} plan={p} model={m} effort={p.tool === tool && m.id === model ? effort : undefined} onPick={(level) => { pickModel(p.tool, m.id, level); setModelOpen(false) }} />)}
+                  {older(p).length > 0 && (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger className="text-muted-foreground">More {p.name} models</DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="max-h-80 w-52">
+                        {older(p).map((m) => <ModelItem key={m.id} plan={p} model={m} effort={p.tool === tool && m.id === model ? effort : undefined} onPick={(level) => { pickModel(p.tool, m.id, level); setModelOpen(false) }} />)}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  )}
                 </DropdownMenuGroup>
               ))}
             </DropdownMenuContent>

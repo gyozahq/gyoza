@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { gyoza, isCopy } from "@/lib/gyoza"
+import { cn } from "@/lib/utils"
 
 /** The command that runs in each new copy of this project. */
 function CopySetup({ folder }: { folder: string }) {
@@ -130,7 +131,7 @@ export function ProjectPage() {
         <TabsList>{TABS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
       </Tabs>
       <div className="flex-1 overflow-y-auto px-6 scrollbar-thin">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-8 pb-12">
+          <div className={cn("mx-auto flex w-full flex-col gap-8 pt-8 pb-12", tab === "todo" ? "max-w-6xl" : "max-w-2xl")}>
             {tab === "chats" && (
               <>
                 <Composer placeholder={`Start a chat in ${name}`} folder={path} onSend={(m) => start(path, m)} />

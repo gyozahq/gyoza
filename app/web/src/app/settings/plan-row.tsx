@@ -38,7 +38,7 @@ export function PlanRow({ plan, limit }: { plan: Plan; limit?: number }) {
   const cancel = () => { const id = run.current; run.current = ""; void gyoza.stop(id); go.reset() }
   const step = go.variables
   const about = go.isPending ? (step === "install" ? `Installing from ${maker}. This can take a minute.` : "Finish signing in in your browser. This page updates by itself.")
-    : plan.signed_in ? [plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1), plan.models.map((m) => m.name).join(", ")].filter(Boolean).join(" · ")
+    : plan.signed_in ? plan.plan && plan.plan[0].toUpperCase() + plan.plan.slice(1)
       : plan.installed ? `Sign in with ${name}.` : `Not on this Mac yet. Uses ${name}.`
 
   return (

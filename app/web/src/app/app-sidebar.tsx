@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { ChevronRightIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "lucide-react"
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -24,7 +24,7 @@ import { ago, chatTitle, gyoza, isCopy, type Chat, type Project } from "@/lib/gy
 import { arranged, panes } from "@/lib/layout"
 import { cn } from "@/lib/utils"
 
-const PAGES = [["/", "New chat"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
+const PAGES = [["/", "New chat"], ["/board", "Board"], ["/knowledge", "Knowledge"], ["/memory", "Memory"], ["/learning", "Learning"]] as const
 
 function toggleTheme() {
   const dark = document.documentElement.classList.toggle("dark")
@@ -79,7 +79,7 @@ function Panes({ project, chats }: { project: string; chats: Chat[] }) {
 }
 
 /** A project that opens to its latest chats, each with the logo of the agent in it. */
-function ProjectItem({ project, at, chats, first }: { project: Project; at: string; chats: Chat[]; first: boolean }) {
+function ProjectItem({ project, at, chats, first, hidden, onHide }: { project: Project; at: string; chats: Chat[]; first: boolean; hidden: boolean; onHide: () => void }) {
   const key = `open:${project.path}`
   const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1")
   const toggle = () => {
@@ -91,7 +91,7 @@ function ProjectItem({ project, at, chats, first }: { project: Project; at: stri
   const need = (["waiting", "failed"] as const).find((n) => needs.includes(n))
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-8" render={<Link to={projectPath(project.path)} />}>
+      <SidebarMenuButton isActive={at === `/project/${project.path}`} className="h-auto py-1.5 pr-14" render={<Link to={projectPath(project.path)} />}>
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{project.name}</span>
           <span className={cn("text-xs text-muted-foreground", need && needClass(need))}>
@@ -117,8 +117,35 @@ function ProjectItem({ project, at, chats, first }: { project: Project; at: stri
           ))}
         </SidebarMenuSub>
       )}
+      <button type="button" onClick={onHide} aria-label={`${hidden ? "Keep" : "Hide"} ${project.name} in the sidebar`} title={hidden ? "Keep in the sidebar" : "Hide from the sidebar"}
+        className="absolute top-3.5 right-8 rounded p-1 text-muted-foreground opacity-0 group-hover/menu-item:opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100">
+        {hidden ? <EyeIcon className="size-3.5" /> : <EyeOffIcon className="size-3.5" />}
+      </button>
       <Panes project={project.path} chats={chats} />
     </SidebarMenuItem>
+  )
+}
+
+const FEW = 5
+
+/** The projects used last, then the rest and the hidden ones behind one button. */
+function Projects({ projects, at, chats }: { projects: Project[]; at: string; chats: Chat[] }) {
+  const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem("projects:hidden") ?? "[]"))
+  const [all, setAll] = useState(false)
+  const flip = (path: string) => {
+    const next = hidden.includes(path) ? hidden.filter((p) => p !== path) : [...hidden, path]
+    localStorage.setItem("projects:hidden", JSON.stringify(next))
+    setHidden(next)
+  }
+  const few = projects.filter((p) => !hidden.includes(p.path)).slice(0, FEW)
+  const shown = all ? projects : projects.filter((p) => few.includes(p) || at === `/project/${p.path}`)
+  return (
+    <>
+      {shown.map((p) => <ProjectItem key={p.path} first={p === few[0]} project={p} at={at} chats={chats} hidden={hidden.includes(p.path)} onHide={() => flip(p.path)} />)}
+      {projects.length > few.length && (
+        <Button variant="ghost" size="xs" className="self-start text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${projects.length}`}</Button>
+      )}
+    </>
   )
 }
 
@@ -240,7 +267,7 @@ export function AppSidebar() {
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
           {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
           {projects.data?.length === 0 && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
-          {projects.data?.filter((p) => !isLoose(p.path)).map((p, i) => <ProjectItem key={p.path} first={i === 0} project={p} at={at} chats={chats} />)}
+          {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
         </Group>
       </SidebarContent>
       <SidebarFooter>

@@ -378,6 +378,40 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         ["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
 
+CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def _claude_models(env: dict) -> list[dict]:
+    """The models Claude Code itself offers, with their versions, from the first answer it gives any app.
+    Nothing is sent to a model. Falls back to the plain names, which always mean the newest."""
+    found: list[dict] = []
+    try:
+        p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                              "--setting-sources", "", "--strict-mcp-config"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, env=env, cwd=Path.home())
+    except OSError:
+        p = None
+    if p:
+        stop = threading.Timer(15, p.kill)
+        stop.start()
+        try:
+            p.stdin.write('{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n')
+            p.stdin.flush()
+            for line in p.stdout:
+                if '"control_response"' in line:
+                    found = json.loads(line)["response"].get("response", {}).get("models") or []
+                    break
+        except (OSError, ValueError, KeyError):
+            pass
+        finally:
+            stop.cancel()
+            p.kill()
+            p.wait()
+    out = [{"id": m["value"], "name": m.get("displayName") or m["value"], "efforts": m.get("supportedEffortLevels") or [],
+            "older": bool(m.get("overflow"))} for m in found if m.get("value") not in (None, "default")]
+    return out or [{"id": m, "name": m.title(), "efforts": CLAUDE_EFFORTS} for m in ("opus", "sonnet", "haiku", "fable")]
+
+
 def models() -> list[dict]:
     """Each plan this Mac is signed in to, read from the tools' own status commands, with the models it can pick."""
     import subprocess
@@ -397,11 +431,9 @@ def models() -> list[dict]:
         st = json.loads(run("claude", "auth", "status") or "{}")
     except json.JSONDecodeError:
         st = {}
-    claude_efforts = ["low", "medium", "high", "xhigh", "max"]
     out.append({"tool": "claude", "name": "Claude", "installed": here("claude"), "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
-                "models": [{"id": m, "name": m.title(), "efforts": claude_efforts} for m in ("opus", "sonnet", "haiku", "fable")],
-                "efforts": claude_efforts})
+                "models": _claude_models(env) if here("claude") else [], "efforts": CLAUDE_EFFORTS})
     status = run("codex", "login", "status")
     try:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
