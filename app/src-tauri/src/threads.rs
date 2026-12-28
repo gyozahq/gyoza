@@ -248,7 +248,7 @@ impl Threads {
         Ok(Self::at(home, codex))
     }
 
-    fn at(home: PathBuf, codex: PathBuf) -> Self {
+    pub(crate) fn at(home: PathBuf, codex: PathBuf) -> Self {
         Self { claude: home.join(".claude/projects"), codex: codex.join("sessions"), grok: home.join(".gyoza/grok"), home }
     }
 

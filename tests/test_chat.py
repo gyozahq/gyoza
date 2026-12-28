@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from gyoza import chat, git, grok, lead, local, tickets
@@ -424,21 +425,108 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
             if stop:
                 assert code != 0 and not (scratch / "allowed").exists()
             else:
-                expected = ["session", "question", *(["approval"] * 4)]
-                if tool == "codex":
-                    expected += ["question", "steered"]
-                else:
-                    expected.append("steered")
-                expected += ["delta", "steered", "text"]
                 if tool == "claude":
-                    expected.append("text")
+                    expected = ["session", "question", "resolved"]
+                    for _ in range(3):
+                        expected += ["approval", "resolved"]
+                    expected += ["approval", "steered", "resolved", "delta", "steered", "text", "text"]
                     assert last_text == "SWITCHED" and e["tokens"]["out"] == 3
                 else:
-                    expected.append("usage")
+                    expected = ["session", "question", "resolved"]
+                    for _ in range(4):
+                        expected += ["approval", "resolved"]
+                    expected += ["question", "resolved", "steered", "delta", "steered", "text", "usage"]
                     assert e["tokens"]["context"] == 100 and e["tokens"]["window"] == 200_000 and e["tokens"]["out"] == 5
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"
+
+
+
+
+def test_person_threads_keep_tools_and_browser_choice(tmp_path):
+    folder = str(tmp_path)
+    plain = chat.command("claude", folder, "open the page")
+    assert "--chrome" not in plain and "--no-chrome" not in plain
+    assert plain[plain.index("--permission-mode") + 1] == "acceptEdits"
+    assert "--strict-mcp-config" not in plain and "--setting-sources" not in plain
+
+    on = chat.command("claude", folder, "open the page", access="edit", browser="on")
+    assert "--chrome" in on and "--no-chrome" not in on
+    assert on[on.index("--permission-mode") + 1] == "auto"
+    off = chat.command("claude", folder, "open the page", access="full", browser="off")
+    assert "--no-chrome" in off and "--chrome" not in off
+    assert off[off.index("--permission-mode") + 1] == "bypassPermissions"
+    plan = chat.command("claude", folder, "plan", access="plan", browser="on")
+    assert plan[plan.index("--permission-mode") + 1] == "plan" and "--chrome" in plan
+
+    # Leads keep only Gyoza's own tools and no Chrome.
+    lead = chat.command("claude", folder, "status", asked=True)
+    assert "--no-chrome" in lead and "--strict-mcp-config" in lead
+    assert lead[lead.index("--tools") + 1] == ""
+
+    # Report runs stay restricted on both tools.
+    report = chat.command("claude", folder, "check CI", access="plan", report=True)
+    assert "--no-chrome" in report and "--chrome" not in report
+    assert report[report.index("--permission-mode") + 1] == "plan"
+    assert report[report.index("--tools") + 1] == "" and "--setting-sources" in report
+    codex = chat.command("codex", folder, "check CI", access="plan", report=True)
+    assert "--ignore-user-config" in codex and "shell_tool" in codex and "multi_agent" in codex
+    codex_plain = chat.command("codex", folder, "hi")
+    assert "--ignore-user-config" not in codex_plain and "shell_tool" not in codex_plain
+
+
+def test_a_permission_prompt_reaches_needs_you_and_can_be_answered_away(tmp_path):
+    from gyoza import live, push
+
+    folder, bins = tmp_path / "app", tmp_path / "bin"
+    folder.mkdir()
+    bins.mkdir()
+    claude = bins / "claude"
+    claude.write_text(r'''#!/usr/bin/env python3
+import json, sys
+def emit(d): print(json.dumps(d), flush=True)
+first = json.loads(sys.stdin.readline())
+assert first["type"] == "user"
+emit({"type": "system", "subtype": "init", "session_id": "prompt-session"})
+emit({"type": "control_request", "request_id": "r1", "request": {
+    "subtype": "can_use_tool", "tool_name": "mcp__github__search", "input": {"query": "hi"}}})
+answer = json.loads(sys.stdin.readline())
+assert answer["type"] == "control_response"
+assert answer["response"]["response"]["behavior"] == "allow", answer
+emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Found it."}]}})
+emit({"type": "result", "subtype": "success", "result": "Found it.", "usage": {"input_tokens": 1, "output_tokens": 1}})
+''')
+    claude.chmod(0o755)
+    code = """import os, sys
+from gyoza import chat
+chat._env = lambda: dict(os.environ, PATH=sys.argv[1] + os.pathsep + os.environ["PATH"])
+sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False, interactive=True))
+"""
+    env = {**os.environ, "PYTHONPATH": str(Path(chat.__file__).parents[1])}
+    p = subprocess.Popen([sys.executable, "-c", code, str(bins), str(folder)], env=env, cwd=folder,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        event = None
+        for line in p.stdout:
+            e = json.loads(line)
+            if e["t"] == "approval":
+                event = e
+                break
+        assert event and event["name"] == "mcp__github__search"
+        prompt = next((x for x in live.pending() if x["folder"] == str(folder)), None)
+        assert prompt and prompt["t"] == "approval" and prompt["name"] == "mcp__github__search"
+        needs = [x for x in push.needs() if x["key"] == f"prompt:{prompt['token']}"]
+        assert needs and needs[0]["title"] == "A thread needs permission"
+        assert live.requests(str(folder), {"token": prompt["token"], "id": prompt["id"], "decision": "once"})
+        rest = [json.loads(line) for line in p.stdout]
+        assert any(e["t"] == "resolved" and e["id"] == "r1" for e in rest)
+        assert p.wait(timeout=10) == 0
+        assert rest and rest[-1]["t"] == "done"
+        assert not [x for x in live.pending() if x["folder"] == str(folder)]
+    finally:
+        if p.poll() is None:
+            p.kill()
 
 
 def test_handover_gives_another_tool_the_summary_and_links_both_threads(tmp_path, monkeypatch, capsys):
@@ -516,3 +604,79 @@ def test_a_chat_that_set_a_wake_gets_its_message_once_and_again_next_time(tmp_pa
     mainchat.wake(now)
     assert sent == [("claude", "/work", "run the tests", session)]
     assert next(w["next"] for w in mainchat.wakes() if w["id"] == "wake-1") == 1000 + 4 * 86400
+
+
+def test_vault_values_reach_a_run_and_never_the_saved_text(tmp_path, monkeypatch, capsys):
+    from knowledge_factory import importer
+
+    from gyoza import cli, devices, private, vault, web
+
+    bins = _ticket(tmp_path, monkeypatch)
+    repo, store, root = tmp_path / "app", tmp_path / "keychain", tmp_path / "projects"
+    store.mkdir()
+    # A stand-in Keychain: one file per account, named by its checksum.
+    (bins / "security").write_text(f"""#!/bin/sh
+cmd=$1; shift
+while [ $# -gt 0 ]; do
+  case $1 in -s) [ "$2" = gyoza-vault ] || exit 3; shift;; -a) acct=$2; shift;; -w) [ $# -gt 1 ] && pw=$2 && shift;; esac
+  shift
+done
+f="{store}/$(printf %s "$acct" | cksum | cut -d' ' -f1)"
+case $cmd in
+  add-generic-password) printf %s "$pw" > "$f";;
+  find-generic-password) [ -f "$f" ] || exit 44; cat "$f"; echo;;
+  delete-generic-password) rm "$f";;
+esac
+""")
+    (bins / "security").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bins}:{os.environ['PATH']}")
+    monkeypatch.setattr(vault, "FILE", tmp_path / "vault.json")
+    monkeypatch.setattr(importer, "ROOT", root)
+    url, token = "postgres://tester:hunter22@db.example/test", "shared-token-123456"
+    monkeypatch.setattr("sys.stdin", io.StringIO(url + "\n"))
+    assert cli.main(["vault", "set", "TEST_DATABASE_URL", "--project", str(repo)]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO(token))
+    assert cli.main(["vault", "set", "SHARED_TOKEN"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["kept"] == "keychain"
+    assert url not in vault.FILE.read_text() and token not in vault.FILE.read_text()
+    assert oct(vault.FILE.stat().st_mode & 0o777) == "0o600"
+
+    # The list holds names and scopes, never values; the Mac keeps changes to itself.
+    assert cli.main(["vault", "list", str(repo)]) == 0
+    listed = capsys.readouterr().out
+    assert url not in listed and token not in listed
+    assert json.loads(listed)["names"] == [{"name": "SHARED_TOKEN", "scope": "all"},
+                                           {"name": "TEST_DATABASE_URL", "scope": str(repo.resolve())}]
+    assert web.allowed(["vault", "list"]) and not web.allowed(["vault", "set", "X"])
+    assert devices.mac_only(["vault", "set", "X"]) and devices.mac_only(["vault", "remove", "X"])
+    assert not devices.mac_only(["vault", "list"])
+
+    # A ticket run in the project's copy gets both values, and nothing it saves keeps them.
+    (bins / "claude").write_text(f"""#!/bin/sh
+echo "$TEST_DATABASE_URL $SHARED_TOKEN" > "$0.env"
+mkdir -p '{root}/-app'
+echo '{{"type":"user","message":{{"content":"connect to '$TEST_DATABASE_URL'"}}}}' > '{root}/-app/cl.jsonl'
+echo '{{"type":"system","subtype":"init","session_id":"cl"}}'
+echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Used '$TEST_DATABASE_URL'"}}]}}}}'
+echo '{{"type":"result","subtype":"success","duration_ms":1,"usage":{{"input_tokens":1,"output_tokens":1}}}}'
+""")
+    (bins / "claude").chmod(0o755)
+    out = io.StringIO()
+    tickets.run("APP-1", "claude", out=out)
+    assert (bins / "claude.env").read_text().split() == [url, token]
+    assert url not in out.getvalue() and "Used [TEST_DATABASE_URL]" in out.getvalue()
+    saved = (root / "-app/cl.jsonl").read_text()
+    assert url not in saved and "[TEST_DATABASE_URL]" in saved
+    assert url not in tickets.FILE.read_text()
+    assert vault.redact({"note": f"failed on {url}"}) == {"note": "failed on [TEST_DATABASE_URL]"}
+
+    # A commit holding a value is flagged before a push.
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    (repo / "settings.py").write_text(f"DATABASE = {url!r}\n")
+    for args in (["add", "settings.py"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "settings"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    assert any("vault value TEST_DATABASE_URL" in hit for hit in private.found(repo, base=base))
+
+    assert cli.main(["vault", "remove", "TEST_DATABASE_URL", "--project", str(repo)]) == 0
+    assert json.loads(capsys.readouterr().out) == [{"name": "SHARED_TOKEN", "scope": "all"}]
+    assert vault.env(str(repo)) == {"SHARED_TOKEN": token} and len(list(store.iterdir())) == 1

@@ -68,7 +68,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
-    p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
+    p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
@@ -553,6 +553,28 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print("usage: gyoza provider add NAME BASE_URL ENV_VAR MODEL [MODEL...]; gyoza provider remove NAME", file=sys.stderr)
         return 2
+    if argv[:1] == ["vault"]:
+        from . import vault
+
+        names, project = argv[2:], ""
+        if "--project" in names[:-1]:
+            at = names.index("--project")
+            project = names[at + 1]
+            del names[at:at + 2]
+        if argv[1:2] == ["list"] and len(names) <= 1:
+            print(json.dumps({"keychain": vault.keychain(), "names": vault.names(names[0] if names else "")}))
+            return 0
+        if argv[1:2] == ["set"] and len(names) == 1:
+            print(json.dumps(vault.set_(names[0], sys.stdin.read(), project)))
+            if not vault.keychain():
+                print(f"No Keychain on this computer, so the value is in {vault.FILE}, readable only by you.", file=sys.stderr)
+            return 0
+        if argv[1:2] == ["remove"] and len(names) == 1:
+            print(json.dumps(vault.remove(names[0], project)))
+            return 0
+        print("usage: gyoza vault list [FOLDER]; gyoza vault set NAME [--project FOLDER] < value; "
+              "gyoza vault remove NAME [--project FOLDER]", file=sys.stderr)
+        return 2
     if argv[:2] == ["view", "limits"]:
         from . import chat
 
@@ -598,13 +620,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
         space.due(now=True)
         return 0
-    if argv in (["view", "learning"], ["learning", "on"]):
+    if argv == ["view", "learning"] or (argv[:1] == ["learning"] and len(argv) == 2 and argv[1] in ("on", "off")):
         from . import knowledge
 
         if argv[0] == "view":
             print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
-        else:  # the key comes on stdin, so it is never in a process list
+        elif argv[1] == "on":  # the key comes on stdin, so it is never in a process list
             print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
+        else:
+            print(knowledge.turn_off())
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
@@ -641,6 +665,11 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(templates.listed()))
         return 0
+    if argv[:2] == ["view", "prompts"]:
+        from . import live
+
+        print(json.dumps(live.pending()))
+        return 0
     if argv[:2] == ["view", "waiting"]:
         from . import knowledge
 
@@ -657,6 +686,16 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps(knowledge.activity(), default=str))
+        return 0
+    if argv[:2] == ["view", "usage"]:
+        from . import usage
+
+        rest = argv[2:]
+        since = float(rest[0]) if len(rest) > 0 and rest[0] else 0.0
+        until = float(rest[1]) if len(rest) > 1 and rest[1] else time.time() + 3600
+        project = rest[2] if len(rest) > 2 else ""
+        tool = rest[3] if len(rest) > 3 else ""
+        print(json.dumps(usage.report(since, until, project, tool)))
         return 0
     if argv[:2] == ["view", "pulls"]:
         from . import pulls
@@ -887,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("--attach", action="append", default=[], help="a file for the agent to read (repeatable)")
         c.add_argument("--without", default="", help="start a Claude thread without: rules,connectors")
         c.add_argument("--off", default=None, help="connectors to leave off for this thread, comma-separated")
-        c.add_argument("--browser", action="store_true", help="let Claude use Chrome for this message")
+        c.add_argument("--browser", choices=["on", "off"], default="", help="Claude's Chrome use: on or off (default: as in Claude)")
         c.add_argument("--ask", action="store_true", help="a message to the app itself, with only its own tools")
         c.add_argument("--through", default="", help="last assistant message or Codex turn to include in a fork")
         c.add_argument("--handover", default="", help="continue this thread here with its summary, and link the two threads")

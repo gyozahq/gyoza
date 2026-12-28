@@ -42,7 +42,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
   const key = `new:lead:${folder}`
   const state = useThreadState(key)
   const agents = useAgents()
-  const lead = agents.data?.find((a) => a.project === folder)
+  const lead = agents.data?.find((a) => a.project === folder && a.lead)
   const thread = useThread(lead?.chat ?? "")
   const queries = useQueryClient()
   const pick = usePickTool()
@@ -55,7 +55,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
     const session = state.session || lead?.session || ""
     const tool = (session && (state.tool ?? lead?.tool)) || pick()
     update(key, { lead: true, session })
-    void send(key, { ...m, tool, model: "", effort: "", own: false, without: [], browser: false }, folder, queries)
+    void send(key, { ...m, tool, model: "", effort: "", own: false, without: [], browser: "" }, folder, queries)
   }
 
   // A message handed over from Home is sent once, after the chat it joins is known.

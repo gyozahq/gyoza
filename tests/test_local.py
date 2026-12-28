@@ -53,9 +53,12 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert not any("cargo" in p for p in box["filesystem"]["allowRead"])  # only a Rust project reads it
     assert "--settings" not in chat.command("claude", site["path"], "plan the change", access="plan")
     assert "--include-hook-events" in edit
-    # Chrome is off unless the thread turns it on, and then full access does not skip the checks.
-    browsing = chat.command("claude", site["path"], "open the page", access="full", browser=True)
-    assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing and "--no-chrome" in edit
+    # Chrome follows Claude unless the thread sets it, and On keeps permission checks in full access.
+    assert "--chrome" not in edit and "--no-chrome" not in edit
+    browsing = chat.command("claude", site["path"], "open the page", access="full", browser="on")
+    assert "--chrome" in browsing and "auto" in browsing and "bypassPermissions" not in browsing
+    off = chat.command("claude", site["path"], "open the page", access="full", browser="off")
+    assert "--no-chrome" in off and "bypassPermissions" in off and "--chrome" not in off
 
     # A pasted image is saved, Codex gets it directly, and Claude may read its folder and no other attachment's.
     monkeypatch.setattr(chat, "PASTED", tmp_path / ".gyoza" / "attachments")
@@ -266,3 +269,34 @@ def test_chats_from_both_tools_group_under_their_project_folder(monkeypatch, tmp
     assert knowledge.levels([], _worker=True) == rows and len(calls) == 7
     added.rmdir()
     assert knowledge.levels([], _worker=True) == rows[:2]
+
+    # Usage is counted by the command line too, so Settings > Usage works in a browser and on a phone.
+    from gyoza import usage
+
+    project_path = tmp_path / "site"
+    stamp = "2026-01-02T03:04:05Z"
+    compact = lambda d: json.dumps(d, separators=(",", ":"))  # noqa: E731
+    (claude / "-site/usage.jsonl").write_text("\n".join(compact(d) for d in [
+        {"type": "user", "cwd": str(project_path), "timestamp": stamp, "message": {"content": "count this"}},
+        {"type": "assistant", "timestamp": stamp, "requestId": "r", "message": {"id": "m", "model": "claude-sonnet-5-6",
+            "usage": {"input_tokens": 1000, "cache_read_input_tokens": 500, "output_tokens": 100}, "content": []}},
+    ]) + "\n")
+    (codex / "2026/12/24/usage.jsonl").write_text("\n".join(compact(d) for d in [
+        {"type": "session_meta", "timestamp": stamp, "payload": {"cwd": str(project_path)}},
+        {"type": "turn_context", "timestamp": stamp, "payload": {"model": "gpt-5.6-sol"}},
+        {"type": "response_item", "timestamp": stamp, "payload": {"type": "message", "role": "user", "content": [{"text": "count codex"}]}},
+        {"type": "event_msg", "timestamp": stamp, "payload": {"type": "token_count", "rate_limits": {"primary": {"window_minutes": 300, "used_percent": 42, "resets_at": 1767400000}},
+            "info": {"last_token_usage": {"input_tokens": 2000, "cached_input_tokens": 500, "output_tokens": 200}, "total_token_usage": {"input_tokens": 2000}}}},
+    ]) + "\n")
+    monkeypatch.setattr(usage, "HOME", tmp_path)
+    monkeypatch.setattr(usage, "TEMP", ())
+    report = usage.report(0, 2_000_000_000, "", "")
+    assert report["all"]["calls"] == 2 and report["all"]["total"] == 3800
+    assert [g["tool"] for g in report["agents"]] == ["claude", "codex"]
+    assert str(project_path) in report["projects"]
+    assert report["limits"][0]["tool"] == "codex" and report["limits"][0]["used"] == 42
+    assert web.allowed(["view", "usage", "0", "2000000000", "", ""])
+    assert "usage_report" in web.SHIM and '["view", "usage"' in web.SHIM
+    capsys.readouterr()
+    assert cli.main(["view", "usage", "0", "2000000000", "", ""]) == 0
+    assert json.loads(capsys.readouterr().out) == report

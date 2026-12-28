@@ -2,13 +2,15 @@
 title: Connectors
 ---
 
-Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names and states (on, sign in, off). On the Connectors page you can add one to Claude Code, Codex or both, sign in, turn it off or on, and remove it. Each action runs that tool's own `mcp` command. Keys and tokens stay with the tool.
+Connectors are MCP servers. Claude Code and Codex keep their own lists and logins. Gyoza reads only names, states (on, sign in, off) and where each one comes from. The Connections page lists everything each tool loads: Claude's config servers from `claude mcp list`, its account connectors and plugin servers, and Codex's own config. Claude account connectors and plugin servers are read-only in Gyoza. Change them on your Claude account's connectors page. The page has buttons for Claude's connectors page and Codex's config docs.
+
+On the Connections page you can add one to Claude Code, Codex or both, sign in, turn it off or on, and remove it. Each action runs that tool's own `mcp` command. Adding uses `claude mcp add` or `codex mcp add`. Keys and tokens stay with the tool.
 
 A thread can also leave some of them off: **Connectors** in the message box, or `gyoza chat ... --off NAME,NAME`. They start on. Claude then gets `--disallowedTools` for those connectors' tools. Codex gets `-c mcp_servers.NAME.enabled=false` for each one in its config. Everything else loads as usual. An MCP tool call in the thread names the connector that ran it.
 
 - Add: `claude mcp add`, `codex mcp add`. A web address or a command.
 - Sign in: `claude mcp login NAME`, `codex mcp login NAME`.
-- Off or on: `claude mcp disable|enable NAME`, `codex mcp disable|enable NAME`. If a CLI has no such command, Gyoza asks the tool the same way its own screens do, and still never reads keys.
+- Off or on: `claude mcp disable|enable NAME`, `codex mcp disable|enable NAME`. If a CLI has no such command, Gyoza writes the same on or off value the tool's own screen writes, and never reads keys.
 - Remove: `claude mcp remove NAME`, `codex mcp remove NAME`.
 - Setup adds `knowledge-factory`: recall, remember, flag, share, approve.
 

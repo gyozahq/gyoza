@@ -12,16 +12,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { gyoza } from "@/lib/gyoza"
 import { setTextSize, TEXT_SIZES, textSize, watchTextSize } from "@/lib/text-size"
+import { setTheme, type Theme } from "@/lib/theme"
 
 const THEMES = [{ value: "system", label: "Same as this Mac" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]
-
-function setTheme(value: string) {
-  if (value === "system") localStorage.removeItem("theme")
-  else localStorage.setItem("theme", value)
-  const dark = value === "dark" || (value === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
-  document.documentElement.classList.toggle("dark", dark)
-  dispatchEvent(new Event("themechange"))
-}
 
 /** Follows the choice here and the sidebar's light and dark button. */
 function watchTheme(changed: () => void) {
@@ -59,7 +52,7 @@ export function General() {
     <>
       <Section title="Appearance">
         <Rows>
-          <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={setTheme} /></Row>
+          <Row title="Theme"><Pick label="Theme" value={theme} options={THEMES} onChange={(v) => setTheme(v as Theme)} /></Row>
           <Row title="Text size"><Pick label="Text size" value={size} options={TEXT_SIZES} onChange={(v) => setTextSize(Number(v))} /></Row>
           <BackdropRows />
         </Rows>

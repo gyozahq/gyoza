@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import agents, devices, local, tickets
+from . import agents, devices, local, tickets, vault
 
 FILE = Path.home() / ".gyoza" / "push.json"
 
@@ -117,7 +117,7 @@ def send(subscription: dict, item: dict) -> int:
     """Posts one encrypted notice. Returns the HTTP status, or 0 when it could not be sent."""
     endpoint = str(subscription.get("endpoint") or "")
     keys = subscription.get("keys") or {}
-    payload = json.dumps({"title": item["title"], "body": item.get("body", ""), "url": item["url"]}, ensure_ascii=False).encode()
+    payload = json.dumps(vault.redact({"title": item["title"], "body": item.get("body", ""), "url": item["url"]}), ensure_ascii=False).encode()
     try:
         body = encrypt(payload, str(keys.get("p256dh") or ""), str(keys.get("auth") or ""))
         request = urllib.request.Request(endpoint, data=body, method="POST", headers={
@@ -181,6 +181,33 @@ def needs() -> list[dict]:
         every = tickets.all_tickets()
     except Exception:
         every = []
+    try:
+        from . import live as livem
+
+        waiting = livem.pending()
+    except Exception:
+        waiting = []
+    seen = {item["url"] for item in out}
+    for p in waiting:
+        if p.get("chat"):
+            url = f"/#/thread/{urllib.parse.quote(str(p['chat']), safe='')}"
+        else:
+            tick = next((t for t in every if t.get("copy") == p.get("folder")), None)
+            url = (f"/#/project/{urllib.parse.quote(str(tick['project']), safe='')}?ticket={urllib.parse.quote(str(tick['id']), safe='')}"
+                   if tick else f"/#/project/{urllib.parse.quote(str(p.get('folder') or ''), safe='')}")
+        if url in seen:
+            continue
+        if p.get("t") == "question":
+            questions = p.get("questions") or []
+            what = next((str(q.get("text") or "") for q in questions if q.get("text")), "A question")
+            title = "A thread is waiting"
+        else:
+            what = str(p.get("name") or "Permission")
+            title = "A thread needs permission"
+        where = next((_chat_title(c.get("title", "")) for c in chats if c.get("id") == p.get("chat")), "")
+        out.append({"key": f"prompt:{p['token']}", "title": title,
+                    "body": _short((where + ": " if where else "") + what, 120), "url": url})
+        seen.add(url)
     for t in sorted(every, key=lambda x: -x.get("updated", 0)):
         note = str(t.get("note") or "")
         if t.get("status") != "review" or t.get("from") or (t.get("project") in led and not note.startswith("Your check:")):

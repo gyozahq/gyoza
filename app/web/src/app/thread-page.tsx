@@ -17,7 +17,7 @@ import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { ThreadFind } from "@/app/thread-find"
 import { ThreadTotal } from "@/app/thread-parts"
-import { markFor, merge, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
+import { markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
 import { Story } from "@/app/thread-story"
 import { ChangesButton } from "@/app/thread-panel"
@@ -243,7 +243,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
     if (!tool || !saved) return
     const next = `new:${crypto.randomUUID()}`
     const message: Sent = {
-      model: "", effort: "", browser: !!localStorage.getItem(`browser:${key}`), from: "", without: [],
+      model: "", effort: "", browser: readBrowser(key), from: "", without: [],
       off: localStorage.getItem(`off:${key}`)?.split(",").filter(Boolean) ?? [], ...state.settings,
       tool, access: state.settings.access ?? (localStorage.getItem("pick:access") as Sent["access"]) ?? "edit",
       text, files: turn.files ?? [], own: false,
@@ -363,7 +363,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
                 </MessageScrollerItem>
               ))}
               <Prompts thread={key} />
-              {!running && isCopy(folder) && <TicketPrompts folder={folder} />}
+              {!running && folder && <TicketPrompts folder={folder} thread={key} />}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
               {limit && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">

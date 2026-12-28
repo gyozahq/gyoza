@@ -8,6 +8,7 @@ from pathlib import Path
 
 from knowledge_factory.importer import SECRETS
 
+from . import vault
 from .git import _git
 
 # A value typed into the code, with letters and digits, not an expression that reads it from somewhere.
@@ -35,7 +36,7 @@ def _key(line: str) -> bool:
 
 
 def found(repo: str | Path, tip: str = "HEAD", base: str = "") -> list[str]:
-    """Where the commits up to `tip` hold a key, the person's home folder or their git email. It reads
+    """Where the commits up to `tip` hold a key, a vault value, the person's home folder or their git email. It reads
     the commits not in `base`, or else not on the remote a push goes to."""
     if not base:
         branch = _git(repo, "symbolic-ref", "-q", "HEAD", check=False)
@@ -48,6 +49,7 @@ def found(repo: str | Path, tip: str = "HEAD", base: str = "") -> list[str]:
     if p.returncode:
         raise SystemExit(f"Could not check for private details: {p.stderr.strip()}")
     rules = [("key or token", _key)]
+    rules += [(f"vault value {key.rsplit(':', 1)[1]}", lambda line, v=value: v in line) for key, value in vault.values().items()]
     if len(Path.home().parts) > 2:  # "/root" names nobody
         rules.append(("home folder path", re.compile(re.escape(str(Path.home())) + r"(?![\w-])").search))
     email = _git(repo, "config", "user.email", check=False)

@@ -5,7 +5,7 @@ import { recent, useProjects } from "@/app/data"
 import { gyoza, type Chat, type KnowledgeFile, type Level, type Loads, type Waiting } from "@/lib/gyoza"
 
 /** A slow view: the last copy shows at once while a fresh one loads behind it. */
-export function useKept<T>(name: string, load: () => Promise<T>, queryKey: string[] = ["knowledge", name], staleTime = 30_000) {
+export function useKept<T>(name: string, load: () => Promise<T>, queryKey: string[] = ["knowledge", name], staleTime = 30_000, enabled = true) {
   const key = `gyoza-knowledge:${name}`
   const [kept] = useState<T | undefined>(() => {
     try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? undefined } catch { return undefined }
@@ -20,6 +20,7 @@ export function useKept<T>(name: string, load: () => Promise<T>, queryKey: strin
     initialData: kept,
     initialDataUpdatedAt: 0,
     staleTime,
+    enabled,
   })
 }
 

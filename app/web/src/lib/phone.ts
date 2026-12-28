@@ -1,5 +1,8 @@
 const KEY = "gyoza-device"
 
+/** Whether this browser was paired from a Mac, so commands kept for the Mac stay hidden. */
+export const isPaired = () => !!localStorage.getItem(KEY)
+
 /** A Home Screen app may not get the browser's storage, so a paired device's key is also kept as a cookie. */
 export function keepSignedIn() {
   const key = localStorage.getItem(KEY)

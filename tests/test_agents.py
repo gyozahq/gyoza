@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -686,6 +687,9 @@ def test_a_message_wakes_a_local_agent_and_its_answer_comes_back(monkeypatch, tm
     assert [r[0] for r in ran] == ["codex", "codex", "claude"]  # replies and messages sent by a run start nothing
     assert ran[0][1] == str(project) and "-s workspace-write" in ran[0][2]
     assert ran[2][1] == str(team.root() / "work/grok") and "--permission-mode plan" in ran[2][2]
+    assert "not the person" in ran[2][2] and "never read or send keys" in ran[2][2]
+    # A message that looks like an option stays the message.
+    assert all("--version" not in chat.command(tool, str(project), "--version") for tool in ("claude", "codex", "grok"))
     status = {r["text"]: r["status"] for r in team.messages()}
     assert status["What year is it?"] == "replied" and status["Are you there?"] == "unread"
     inside = [r["text"] for r in team.inbox("claude")]
@@ -782,6 +786,25 @@ def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeyp
         "add_ticket", {"project": str(tmp_path / "missing"), "title": "Nowhere"})))
     assert "Not added" in str(asyncio.run(team.server("grok", cloud=True).call_tool(
         "add_ticket", {"project": str(project), "title": "  "})))
+    assert "not one of the person's projects" in str(asyncio.run(team.server("grok", cloud=True).call_tool(
+        "list_tickets", {"project": ""})))
+
+    # Over the team server, a wrong key gets nothing and turning history off holds without a restart.
+    import httpx
+
+    key = next(k for k, v in team.keys().items() if v["name"] == "grok")
+
+    async def served():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(team.http_app()), base_url="http://team") as client:
+            async def names(k):
+                r = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                                      headers={"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {k}"})
+                return [t["name"] for t in r.json()["result"]["tools"]] if r.status_code == 200 else r.status_code
+            before = await names(key)
+            assert cli.main(["team", "history", "grok", "off"]) == 0
+            return await names(key[:-1]), before, await names(key)
+    wrong, before, after = asyncio.run(served())
+    assert wrong == 401 and "list_threads" in before and "list_threads" not in after
 
 
 def test_a_failed_default_branch_ci_run_starts_the_agent_once(monkeypatch, tmp_path):
@@ -826,6 +849,7 @@ def test_a_failed_default_branch_ci_run_starts_the_agent_once(monkeypatch, tmp_p
     assert "untrusted" in event["text"] and "Assertion failed: 1 == 2" in event["text"]
     assert agents.load("app-lead")["next"] == 0 and "app-lead" in agents.due()
     assert agents.poll_triggers() == [] and len(agents.log("app-lead")) == 1
+    assert "workspace-write" not in chat.command("codex", str(project), "CI failed.", report=True)
 
     prompts = []
     monkeypatch.setattr(lead, "turn", lambda name, cfg=None: prompts.append(agents.conversation(agents.log(name)))
@@ -885,7 +909,11 @@ def test_a_daily_time_fires_once_a_day_and_a_webhook_checks_its_token(monkeypatc
     assert post(f"/hook/{token}", body)[0] == 200
     assert len(agents.log("hook")) == 1 and dispatched == ["hook"]
     assert post("/hook/not-a-token", body, {"X-Gyoza-Event": "delivery-2"})[0] == 403
-    assert len(agents.log("hook")) == 1
+    with pytest.raises(PermissionError):
+        agents.hook("tökén", "{}")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:  # a length below zero reads nothing
+        s.sendall(f"POST /hook/not-a-token HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: -1\r\n\r\n".encode())
+        assert s.recv(100).startswith(b"HTTP/1.0 403")
     seen = []
     agents.turn("hook", lambda plan, system, prompt, cwd, model: seen.append(prompt) or '{"note": "seen", "tasks": []}',
                 lambda *a: "ok")
@@ -897,3 +925,52 @@ def test_a_daily_time_fires_once_a_day_and_a_webhook_checks_its_token(monkeypatc
     assert devices.mac_only(["agent", "new", "x", "--on=webhook"])
     server.shutdown()
     server.server_close()
+
+
+def test_automation_templates_create_project_agents_with_their_trigger_and_action(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    project = tmp_path / "app"
+    project.mkdir()
+    lead_name = agents.lead_of(str(project))
+    monkeypatch.setattr(ci, "prepare", lambda folder: {"repo": "test/app", "branch": "main", "since": "2026-12-28T00:00:00+00:00"})
+    base = ["agent", "new"]
+    made = {
+        "nightly-check": ["--goal=Run the tests and file a ticket for each failure.", "--every=1440",
+                          "--plan=claude-code", "--model=sonnet", "--on=daily", "--at=02:00", "--action=ticket"],
+        "ci-fix": ["--goal=When CI fails on main, find the cause and fix it.", "--every=1440",
+                   "--plan=claude-code", "--model=sonnet", "--on=ci", "--action=turn"],
+        "weekly-deps": ["--goal=Update dependencies and open a pull request.", "--every=10080",
+                        "--plan=claude-code", "--model=sonnet"],
+        "webhook-ticket": ["--goal=Turn the webhook payload into a ticket.", "--every=1440",
+                           "--plan=claude-code", "--model=sonnet", "--on=webhook", "--action=ticket"],
+    }
+    for name, args in made.items():
+        assert cli.main([*base, name, "--project", str(project), *args]) == 0
+        assert agents.load(name)["project"] == str(project)
+
+    daily = agents.load("nightly-check")["triggers"]["daily"]
+    assert (daily["on"], daily["at"], daily["action"]) == (True, "02:00", "ticket")
+    ci_trigger = agents.load("ci-fix")["triggers"]["ci"]
+    assert (ci_trigger["on"], ci_trigger["repo"], ci_trigger["branch"], ci_trigger["action"]) == (True, "test/app", "main", "turn")
+    weekly = agents.load("weekly-deps")
+    assert weekly["every"] == 10080 and not any(t.get("on") for t in weekly["triggers"].values())
+    hook = agents.load("webhook-ticket")
+    assert hook["triggers"]["webhook"]["on"] and hook["triggers"]["webhook"]["action"] == "ticket"
+    assert agents.hook_url(hook).startswith("http://127.0.0.1:8790/hook/")
+
+    rows = {a["name"]: a for a in agents.overview()}
+    assert rows[lead_name]["lead"] and all(not rows[n]["lead"] for n in made)
+    assert agents.lead_of(str(project)) == lead_name
+    seen = []
+    out = agents.turn("weekly-deps", lambda plan, system, prompt, cwd, model: seen.append(prompt) or '{"note": "deps updated", "tasks": []}',
+                      lambda *a: "ok")
+    assert out["note"] == "deps updated" and "Goal: Update dependencies and open a pull request." in seen[0]
+
+    old = tmp_path / "old"
+    old.mkdir()
+    agents.new("old-lead", "Keep the queue moving.", project=str(old))
+    assert cli.main(["agent", "new", "old-nightly", "--project", str(old), "--goal=Check nightly.", "--every=1440",
+                     "--plan=claude-code", "--model=sonnet", "--on=daily", "--at=02:00", "--action=ticket"]) == 0
+    old_rows = {a["name"]: a for a in agents.overview() if a["project"] == str(old)}
+    assert old_rows["old-lead"]["lead"] and not old_rows["old-nightly"]["lead"]
+    assert agents.lead_of(str(old)) == "old-lead"

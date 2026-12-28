@@ -16,6 +16,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import vault
+
 FILE = Path.home() / ".gyoza" / "tickets.json"
 STATES = ("todo", "doing", "review", "done")
 DEFAULT_MODEL = {"claude": "sonnet"}  # an agent not listed uses its own default
@@ -44,7 +46,7 @@ def _change():
         d = _load()
         yield d
         with tempfile.NamedTemporaryFile("w", dir=FILE.parent, prefix="tickets-", suffix=".tmp", delete=False) as tmp:
-            tmp.write(json.dumps(d, indent=1))
+            tmp.write(json.dumps(vault.redact(d), indent=1))
         os.replace(tmp.name, FILE)
 
 

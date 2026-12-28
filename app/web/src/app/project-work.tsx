@@ -88,7 +88,7 @@ function Running({ ticket, chat }: { ticket: Ticket; chat: string }) {
         <span className="truncate">{stopped ? "No news for a while" : step ? describe(step).title : "Starting"}</span>
       </p>
     }>
-      <TicketPrompts folder={ticket.copy} />
+      <TicketPrompts folder={ticket.copy} thread={ticket.session || threadKey(chat)} />
       {(ticket.session || chat) && <Prompts thread={ticket.session || threadKey(chat)} />}
       {stopped && <Button size="sm" variant="outline" className="self-start" disabled={act.isPending} onClick={() => act.mutate(() => gyoza.go([ticket.id]))}>Continue</Button>}
       <Problem act={act} />
@@ -216,7 +216,7 @@ export function StartedThread({ id }: { id: string }) {
 /** The project's work as it stands, shown under the conversation. */
 export function Work({ folder }: { folder: string }) {
   const tickets = useTicketList(folder).data ?? []
-  const lead = useAgents().data?.find((a) => a.project === folder)
+  const lead = useAgents().data?.find((a) => a.project === folder && a.lead)
   const threadOf = useTicketThread()
   const [all, setAll] = useState(false)
   const oldest = (a: Ticket, b: Ticket) => a.created - b.created
