@@ -25,16 +25,19 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setattr(web, "APP", tmp_path / "none")  # a gyoza installed on its own, without the repo
+    server = devices.Server(("127.0.0.1", 0), None)
+    port = server.server_port
+    server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Without built screens there is no old fallback, only a plain page with the build command.
+    page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    assert "Build the screens" in page and web.BUILD.replace("&", "&amp;") in page
     with pytest.raises(SystemExit, match="no screens"):
         devices.code()
     for folder in ("Gyoza.app", ".gyoza"):
         (tmp_path / folder).mkdir()
     (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
     (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
-    server = devices.Server(("127.0.0.1", 0), None)
-    port = server.server_port
-    server.RequestHandlerClass = web.handler(devices.known, web.local_network(port), device=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def post(path, body, key, host=f"127.0.0.1:{port}"):
         ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Gyoza-Token": key, "Host": host})
@@ -67,6 +70,23 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     assert post("/api", {"args": ["devices", "code"]}, key) == (403, "Do this on your Mac.")
     assert post("/api", ["devices", "view"], key) == (403, "Do this on your Mac.")
     assert all(post("/api", ["agent", "new", "x", "--goal=g", o], key)[0] == 403 for o in ('--connectors=["gmail"]', "--conn=[]", "--push=on", "--runs=9"))
+    # A browser and a device may run only the commands the screens use.
+    assert web.allowed(["tickets", "list"]) and web.allowed(["git", "save", "/app", "a.txt"])
+    assert not web.allowed([]) and not web.allowed(["tickets", "list", 1])
+    assert not web.allowed(["vault", "set", "X"]) and not web.allowed(["git", "remove", "/app", "--force"])
+    assert post("/api", ["vault", "set", "X"], key) == (403, "command not allowed")
+    assert post("/api", {"args": ["vault", "set", "X"]}, key) == (403, "command not allowed")
+    # Only the Mac may change accounts, connectors, providers, devices, workspace and other Mac-only work.
+    assert all(devices.mac_only(cmd) for cmd in (
+        ["accounts", "add", "claude", "work"], ["connectors", "add", "g", "cmd", "claude"], ["devices", "code"],
+        ["import", "x"], ["learning", "on"], ["open", "x", "y"], ["open-url", "https://example.com"],
+        ["provider", "remove", "p"], ["workspace", "rename", "x"], ["agent", "set", "a", "--push", "on"],
+        ["agent", "new", "a", "--runs", "2"], ["team", "wake", "a", "https://x", "k"], ["team", "history", "a", "off"],
+        ["prs", "merge", "/app", "1", "abc"], ["vault", "set", "X"], ["vault", "remove", "X"]))
+    assert not any(devices.mac_only(cmd) for cmd in (
+        ["tickets", "list"], ["view", "pulls"], ["prs", "show", "/app", "1"], ["prs", "review", "/app", "1"],
+        ["vault", "list"], ["agent", "new", "a", "--goal", "g"], ["git", "save", "/app", "a.txt"], ["team", "send", "x", "y"]))
+    assert post("/api", ["learning", "on"], key) == (403, "Do this on your Mac.")
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()

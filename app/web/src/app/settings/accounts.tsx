@@ -3,7 +3,7 @@ import { PlusIcon } from "lucide-react"
 import { useState } from "react"
 
 import { Confirm, Failed, Row } from "@/app/settings/parts"
-import { TOOLS } from "@/app/settings/plan-row"
+import { TOOLS } from "@/app/settings/tools"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"

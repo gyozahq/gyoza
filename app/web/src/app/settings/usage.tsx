@@ -6,7 +6,8 @@ import { Link } from "react-router"
 import { projectPath, threadPath } from "@/app/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows, Section } from "@/app/page"
-import { Failed, Loading, past, Pick, Row } from "@/app/settings/parts"
+import { past } from "@/app/settings/past"
+import { Failed, Loading, Pick, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -14,6 +15,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { gyoza, type Tool, type Usage } from "@/lib/gyoza"
+import { useNow } from "@/lib/now"
 import { cn } from "@/lib/utils"
 
 const NAMES: Record<Tool, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }
@@ -144,7 +146,7 @@ function ByProject({ projects, days, tool }: { projects: string[]; days: number;
 }
 
 function Limits({ limits }: { limits: Usage["limits"] }) {
-  const now = Date.now() / 1000
+  const now = useNow() / 1000
   return (
     <Section title="Plan limits">
       {limits.length === 0 ? <p className="text-sm text-muted-foreground">No limit information in these chats yet.</p> : (

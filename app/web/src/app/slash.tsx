@@ -1,39 +1,6 @@
-import { useEffect, useState } from "react"
-
 import { format, useBindings, type ActionId } from "@/app/shortcuts"
+import type { Slash } from "@/app/slash-store"
 import { Command, CommandGroup, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
-import { gyoza, type Tool } from "@/lib/gyoza"
-
-export type Slash = { name: string; about: string; kind: string; insert: string }
-
-/** `/` at the start, still naming the command: no space yet. */
-export const slashQuery = (text: string) => {
-  const m = text.match(/^\/([^\s]*)$/)
-  return m ? m[1].toLowerCase() : null
-}
-
-export function useSlash(folder: string, tool: Tool, draft: string) {
-  const [all, setAll] = useState<Slash[]>([])
-  const [pick, setPick] = useState(0)
-  const [error, setError] = useState("")
-  const [shut, setShut] = useState(false)
-  const q = slashQuery(draft)
-  const rows = all.filter((c) => !q || c.name.toLowerCase().includes(q) || c.insert.toLowerCase().includes(q))
-  const open = q !== null && !shut && rows.length > 0 // anything else that starts with / is an ordinary message
-
-  useEffect(() => {
-    let gone = false
-    gyoza.commands(folder, tool).then(
-      (list) => { if (!gone) { setAll(list); setError("") } },
-      (e) => { if (!gone) { setError(String(e).replace(/^Error: /, "")) } },
-    )
-    return () => { gone = true }
-  }, [folder, tool])
-
-  useEffect(() => { setPick(0); setShut(false) }, [q, tool, folder])
-
-  return { open, rows, pick, setPick, error, setError, close: () => setShut(true) }
-}
 
 const SHORTCUTS: Record<string, ActionId> = { model: "modelMenu", access: "accessMenu", review: "changes" }
 

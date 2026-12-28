@@ -197,7 +197,7 @@ def code() -> dict:
 
     if not web.screens():
         raise SystemExit("Other devices have no screens to open yet. Open the installed Gyoza app once, or in the gyoza repo run: "
-                         "npm --prefix app/web ci && npm --prefix app/web run build")
+                         + web.BUILD)
     away = tailnet()
     at = (away[0] if away else "") or address()
     try:

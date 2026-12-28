@@ -18,7 +18,7 @@ import pytest
 from knowledge_factory import importer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from gyoza import agents, chat, ci, cli, devices, git, lead, local, pulls, team, tickets, web
+from gyoza import agents, chat, ci, cli, devices, git, lead, local, look, pulls, team, tickets, web
 
 
 def test_a_persistent_agent_plans_runs_its_workers_and_remembers_what_it_did(monkeypatch, tmp_path):
@@ -260,16 +260,28 @@ def test_a_lead_merges_what_passes_review_starts_runs_within_its_cap_and_files_t
             ' {"do": "extend", "ticket": "APP-3", "body": "Also the footer."},'
             ' {"do": "review", "ticket": "APP-1"}, {"do": "file", "title": "Broken thing"}]}')
     started, shown, running = [], [], threading.Event()
+    proof = tmp_path / "proof" / "page.png"
+    proof.parent.mkdir(parents=True)
+    proof.write_bytes(b"\x89PNG\r\n\x1a\nproof")
+    monkeypatch.setattr(look, "PICTURES", proof.parent)
 
     def slow(*a):  # the review only answers once a run has started
         assert running.wait(5), "the run waited for the review"
-        return 'Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  "notes": "",\n  "later": ["Try Codex"]\n}\n```'
+        return ('Tried a lone { in the file.\n```json\n{\n  "ok": true,\n  "ran": "pytest: 1 passed",\n  '
+                f'"screen": true,\n  "picture": "{proof}",\n  "notes": "",\n  "later": ["Try Codex"]\n}}\n```')
 
     lead.turn("app-lead", lead=lambda *a: shown.append(a[1]) or plan,
               spawn=lambda *a: started.append(a) or running.set(), reviewer=slow)
     by = {t["id"]: t["status"] for t in tickets.all_tickets()}
     assert by == {"APP-1": "done", "APP-2": "doing", "APP-3": "todo", "APP-4": "todo"}
     assert tickets.all_tickets()[0]["note"] == "Try later: Try Codex"  # an extra does not hold the merge
+    assert tickets.all_tickets()[0]["picture"] == str(proof)  # a picture from the look tool proves the page worked
+    # A screen review needs a picture from the look folder; one elsewhere does not count.
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"x")
+    for picture in ("", str(outside)):
+        said = json.dumps({"ok": True, "ran": "pytest", "screen": True, "picture": picture})
+        assert lead.verdict(said, str(repo), "")[0] == "waiting"
     assert "changed: done.txt" in shown[0]  # the lead sees what each copy touches, to keep runs apart
     assert tickets.all_tickets()[2]["body"] == "Also the footer."
     assert (repo / "done.txt").read_text() == "resolved\n" and "Finished (APP-1)" in run("log", "--oneline")  # committed, then merged
@@ -749,6 +761,11 @@ def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeyp
 
     # A new agent has the history tools, with nothing written in keys.json yet.
     assert "history" not in next(v for v in team.keys().values() if v["name"] == "grok")
+    bare = tools("grok", cloud=True)
+    assert {"list_team", "send_message", "check_inbox", "wait_for_answer", "list_threads"} <= set(bare)
+    assert not {"approve_knowledge", "approve_test", "pull_knowledge"} & set(bare)
+    with pytest.raises(ToolError):
+        asyncio.run(team.server("grok", cloud=True).call_tool("approve_knowledge", {"scope": "org", "item": "x"}))
     assert member()["history"] and "list_threads" in tools()
     monkeypatch.setenv("GYOZA_TEAM_URL", "https://team.example.com/mcp")
     assert team.link("muse").startswith("https://team.example.com/mcp?key=")
@@ -800,6 +817,7 @@ def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeyp
                 r = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                                       headers={"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {k}"})
                 return [t["name"] for t in r.json()["result"]["tools"]] if r.status_code == 200 else r.status_code
+            assert await names("") == 401 and await names("wrong-key") == 401
             before = await names(key)
             assert cli.main(["team", "history", "grok", "off"]) == 0
             return await names(key[:-1]), before, await names(key)
@@ -909,6 +927,8 @@ def test_a_daily_time_fires_once_a_day_and_a_webhook_checks_its_token(monkeypatc
     assert post(f"/hook/{token}", body)[0] == 200
     assert len(agents.log("hook")) == 1 and dispatched == ["hook"]
     assert post("/hook/not-a-token", body, {"X-Gyoza-Event": "delivery-2"})[0] == 403
+    assert post("/hook/", body, {"X-Gyoza-Event": "delivery-x"})[0] == 403
+    assert post(f"/hook/{token}/more", body, {"X-Gyoza-Event": "delivery-x"})[0] == 403
     with pytest.raises(PermissionError):
         agents.hook("tökén", "{}")
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:  # a length below zero reads nothing

@@ -1,11 +1,7 @@
+import { tone } from "@/app/thread-tone"
 import type { Step } from "@/lib/gyoza"
-import { describe, type Kind } from "@/lib/steps"
+import { describe } from "@/lib/steps"
 import { cn } from "@/lib/utils"
-
-const TONE: Partial<Record<Kind, string>> = { edit: "bg-yuzu", run: "bg-foreground/60" }
-
-export const failed = (step: Step) => step.t === "tool" && !!step.error
-export const tone = (step: Step) => (failed(step) ? "bg-destructive" : TONE[describe(step).kind] ?? "bg-foreground/25")
 
 export const Count = ({ added, removed }: { added: number; removed: number }) => (
   <span className="tabular-nums"><span className="text-good">+{added}</span> <span className="text-destructive">−{removed}</span></span>

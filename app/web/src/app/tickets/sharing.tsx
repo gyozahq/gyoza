@@ -4,10 +4,9 @@ import { useState } from "react"
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { usePeople } from "@/app/tickets/people"
 import { gyoza } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
-
-export const usePeople = (folder: string) => useQuery({ queryKey: ["people", folder], queryFn: () => gyoza.people(folder), staleTime: 60_000 })
 
 /** A person as their first letters. */
 export function Person({ name, className }: { name: string; className?: string }) {

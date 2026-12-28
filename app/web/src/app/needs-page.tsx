@@ -1,4 +1,5 @@
-import { NeedRow, useNeeds } from "@/app/needs"
+import { NeedRow } from "@/app/needs"
+import { useNeeds } from "@/app/needs-data"
 import { Page, Rows } from "@/app/page"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 

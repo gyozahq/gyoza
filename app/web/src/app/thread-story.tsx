@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { ChevronRightIcon, Maximize2Icon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Streamdown } from "streamdown"
 
-import { replyLinks } from "@/app/web-link"
+import { replyLinks } from "@/app/reply-links"
 
 import { ToolLogo } from "@/app/marks"
 import { Count, Marks } from "@/app/thread-parts"
@@ -14,14 +14,14 @@ import { Spinner } from "@/components/ui/spinner"
 import { Trace } from "@/components/ui/trace"
 import type { Hit } from "@/lib/find"
 import { gyoza, type Tool } from "@/lib/gyoza"
+import { useOpened } from "@/lib/opened"
 import { chapters, describe, edited, leadOf, split, took, type Chapter } from "@/lib/steps"
 import { cn } from "@/lib/utils"
 
 const FOLD = 700 // letters of an older answer shown before the rest folds away
 
 function ChapterRow({ chapter, running, step, onOpen }: { chapter: Chapter; running?: boolean; step?: number; onOpen: (step: number) => void }) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (step !== undefined) setOpen(true) }, [step])
+  const [open, setOpen] = useOpened(step !== undefined, false)
   return (
     <li data-from={chapter.from} className="group/chapter relative">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-5 rounded-2xl px-4 py-2.5 pr-12 text-left transition-colors hover:bg-muted">
@@ -54,9 +54,8 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
   const tools = work.filter((s) => s.t === "tool")
   const { lead, rest } = leadOf(reply)
   const [all, setAll] = useState(false)
-  const [how, setHow] = useState(newest)
   const inWork = hit?.where === "work" || hit?.where === "tool"
-  useEffect(() => { if (inWork) setHow(true) }, [inWork])
+  const [how, setHow] = useOpened(inWork, newest)
   const changes = useQuery({ queryKey: ["changes", folder], queryFn: () => gyoza.changes(folder), enabled: !!folder && files.length > 0 })
   const known = new Set((changes.data?.files ?? []).flatMap((f) => [f.path, f.from].filter(Boolean) as string[]))
   const whole = all || newest || running || rest.length <= FOLD || hit?.where === "reply"

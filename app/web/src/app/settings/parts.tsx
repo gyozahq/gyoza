@@ -8,10 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ago } from "@/lib/gyoza"
-
-/** How long ago, as words that read well in a sentence. */
-export const past = (seconds: number) => (ago(seconds) === "now" ? "just now" : `${ago(seconds)} ago`)
 
 /** One row of a list: what it is, a grey line under it, and its control on the right. */
 export function Row({ title, about, children }: { title: React.ReactNode; about?: React.ReactNode; children?: React.ReactNode }) {

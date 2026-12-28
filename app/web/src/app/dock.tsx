@@ -45,7 +45,7 @@ export function Divisions({ tree, resize }: { tree: Tree; resize: (id: string, s
 const slot = (id: string) => "slot-" + id
 
 /** The panels can change parents. Keep each chat and shell mounted in its own portal. */
-export function Mount({ id, children }: { id: string; children: ReactNode }) {
+export function Mount({ id, layout, children }: { id: string; layout: unknown; children: ReactNode }) {
   const [attached, attach] = useState(false)
   const [host] = useState(() => {
     const el = document.createElement("div")
@@ -56,10 +56,12 @@ export function Mount({ id, children }: { id: string; children: ReactNode }) {
     const target = document.getElementById(slot(id))
     if (target && target !== host.parentElement) {
       target.append(host)
+      // The portal renders once its host is in the page.
+      // oxlint-disable-next-line react/set-state-in-effect
       if (!attached) attach(true)
     }
     if (!target) host.remove()
-  })
+  }, [id, host, attached, layout])
   useLayoutEffect(() => () => host.remove(), [host])
   return attached ? createPortal(children, host) : null
 }

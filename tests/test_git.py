@@ -16,6 +16,14 @@ from gyoza import accounts, chat, ci, cli, devices, git, lead, local, tickets, w
 
 def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(git, "ROOT", tmp_path / "copies")
+    # Ignore the person's git template and hooks, so commits hold only what the test writes.
+    empty = tmp_path / "empty-git"
+    (empty / "info").mkdir(parents=True)
+    (empty / "info" / "exclude").write_text("")
+    config = tmp_path / "gitconfig"
+    config.write_text(f"[core]\n\thooksPath = {empty}\n")
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     repo = tmp_path / "app"
     repo.mkdir()
     run = lambda *a, cwd=repo: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)  # noqa: E731
@@ -257,6 +265,22 @@ def test_changes_keep_uncommitted_work_apart_from_one_commit(tmp_path, monkeypat
         m.setattr(Path, "home", lambda: repo)
         with pytest.raises(SystemExit, match="own working tree"):
             git.write_file(str(repo), "a.txt", "bad\n")
+    own = tmp_path / ".gyoza" / "settings"
+    own.mkdir(parents=True)
+    subprocess.run(["git", "init", "-qb", "main"], cwd=own, check=True)
+    (own / "cfg").write_text("one\n")
+    copy_dir = tmp_path / ".gyoza" / "worktrees" / "app" / "one"
+    copy_dir.mkdir(parents=True)
+    subprocess.run(["git", "init", "-qb", "main"], cwd=copy_dir, check=True)
+    (copy_dir / "cfg").write_text("one\n")
+    with monkeypatch.context() as m:  # Gyoza's own folder and its copies are the one exception
+        m.setattr(Path, "home", lambda: tmp_path)
+        m.setattr(git, "ROOT", tmp_path / ".gyoza" / "worktrees")
+        for call in (lambda: git.write_file(str(own), "cfg", "bad\n"), lambda: git.file_text(str(own), "cfg")):
+            with pytest.raises(SystemExit, match="own working tree"):
+                call()
+        assert git.write_file(str(copy_dir), "cfg", "two\n") == {"ok": True}
+    assert (own / "cfg").read_text() == "one\n" and (copy_dir / "cfg").read_text() == "two\n"
     (repo / "escape").unlink()
     (repo / "linkdir").unlink()
 
