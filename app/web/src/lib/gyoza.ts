@@ -91,7 +91,7 @@ export type Connector = { name: string; claude?: ConnectorState; codex?: Connect
 export type Workspace = {
   name: string; me: { name: string }
   space: string; synced: number // the team's repo, empty while on this computer only
-  members: { name: string; role: string; joined: number; you: boolean }[]
+  members: { name: string; role: string; joined: number; you: boolean; person?: string }[]
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
 export type Usage = {

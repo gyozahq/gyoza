@@ -26,11 +26,16 @@ function Row({ Icon, name, note, to }: { Icon: typeof UserIcon; name: string; no
 }
 
 /** Puts a person in a team, next to the teams they are already in. */
-function AddPerson({ team, people }: { team: string; people: { name: string; teams: string[] }[] }) {
+function AddPerson({ team, people, members }: { team: string; people: { name: string; teams: string[] }[]; members: { name: string; person?: string }[] }) {
   const queries = useQueryClient()
   const [name, setName] = useState("")
   const add = useMutation({
-    mutationFn: () => gyoza.setTeams(name.trim(), [...new Set([...people.find((p) => p.name === name.trim())?.teams ?? [], team])]),
+    mutationFn: () => {
+      const typed = name.trim()
+      const who = members.find((m) => m.name.toLowerCase() === typed.toLowerCase())?.person || typed
+      const known = people.find((p) => p.name.toLowerCase() === who.toLowerCase())
+      return gyoza.setTeams(known?.name ?? who, [...new Set([...known?.teams ?? [], team])])
+    },
     onSuccess: async () => { setName(""); await queries.invalidateQueries({ queryKey: ["team-people"] }) },
   })
   return (
@@ -67,7 +72,7 @@ export function TeamPage() {
       )}
       <Section title="People" action={org && <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/settings/workspace" />}>Manage</Button>}>
         {!!members.length && <Rows>{members.map((m) => <Row key={m.name} Icon={UserIcon} name={m.name} note={m.you ? "You" : undefined} />)}</Rows>}
-        {!org && <AddPerson team={id} people={people} />}
+        {!org && <AddPerson team={id} people={people} members={workspace?.members ?? []} />}
       </Section>
       <Section title="Knowledge">
         {files.length ? <Rows>{files.map((f) => <Row key={f.key} Icon={BookOpenIcon} name={f.name} note={f.kind} to={`/knowledge?scope=${encodeURIComponent(f.scope)}&path=${encodeURIComponent(f.path)}`} />)}</Rows>

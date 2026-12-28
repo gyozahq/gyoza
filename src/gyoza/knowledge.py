@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -559,11 +560,12 @@ def _set_row(table: str, key: str, values: list[str]) -> None:
     f.write_text(text)
 
 
+PERSON, TEAM = re.compile(r"[A-Za-z0-9@._+-]{1,80}"), re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+
+
 def set_teams(name: str, teams: list[str]) -> str:
     """Put a person in these teams (an empty list leaves them in none)."""
-    import re
-
-    if not re.fullmatch(r"[A-Za-z0-9@._+-]{1,80}", name) or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t) for t in teams):
+    if not PERSON.fullmatch(name) or not all(TEAM.fullmatch(t) for t in teams):
         raise SystemExit("names: letters, digits and dashes; teams: lowercase letters, digits and dashes")
     _set_row("people", name, teams)
     return f"{name}: {', '.join(teams) or 'no team'}"

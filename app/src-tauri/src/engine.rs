@@ -29,14 +29,27 @@ fn theirs(gyoza: &Path) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|p| p.join("gyoza")).find(|p| p.is_file())
 }
 
+/// The folder in the app that holds its engine. A development build has none.
+fn carried() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.parent()?.join("Resources/engine"))
+}
+
+/// Links ~/.gyoza/screens to the app's screens, so whichever engine runs can show them on paired devices.
+pub fn link_screens() {
+    if let Some(from) = carried().map(|p| p.join("screens")).filter(|p| p.is_dir()) {
+        let link = home().join("screens");
+        let _ = std::fs::create_dir_all(home());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::os::unix::fs::symlink(from, link);
+    }
+}
+
 /// Where `gyoza` is, unpacking the app's engine first if that is the one to use.
 pub fn bin() -> Result<PathBuf, String> {
     if let Some(found) = theirs(&home()) {
         return Ok(found);
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let carried = exe.parent().and_then(Path::parent).map(|p| p.join("Resources/engine"));
-    match carried.filter(|p| p.join("version").is_file()) {
+    match carried().filter(|p| p.join("version").is_file()) {
         Some(from) => unpack(&from, &home().join("engine")),
         None => Ok("gyoza".into()), // a development build carries none
     }
