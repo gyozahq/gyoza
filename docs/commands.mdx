@@ -27,6 +27,18 @@ gyoza view setup FOLDER                  # instruction files, skills, subagents 
 gyoza web                             # --port N --no-open
 ```
 
+## Host and devices
+
+```bash
+gyoza host                           # --systemd prints a user systemd unit and exits
+gyoza devices on|off
+gyoza devices code
+gyoza devices view
+gyoza devices remove ID
+```
+
+`gyoza host` runs the device server and the minute loop in the foreground on an always-on computer. See [Always-on host](/host).
+
 ## Accounts
 
 ```bash
@@ -82,7 +94,7 @@ gyoza tickets run ID claude|codex    # --access --model --say --without
 
 ```bash
 gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR
-gyoza agent new NAME --project DIR   # that project's lead: --runs N --push on|off
+gyoza agent new NAME --project DIR   # attach to a project: one is its lead, others are automations; --runs N --push on|off
 gyoza agent set NAME                 # --runs N --push on|off --on ci|webhook|daily --at HH:MM --action turn|ticket --off ci|webhook|daily|all
 gyoza agent pause|resume NAME
 gyoza agent turn [NAME]              # without a name, run due agents in parallel
@@ -116,6 +128,8 @@ gyoza teams PERSON [TEAM...]
 
 ```bash
 gyoza setup          # --email --company --endpoint --only --nightly --dry-run
+gyoza learning on    # turn learning on with the defaults
+gyoza learning off   # stop the jobs that learn and remove its settings
 gyoza run            # nightly: --model --judge
 gyoza watch          # daytime: --model --hours
 gyoza status

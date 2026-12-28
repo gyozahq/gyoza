@@ -11,6 +11,7 @@ Object.defineProperty(globalThis, "localStorage", {
 })
 
 const { binding, bindings, closeOnEscape, closeTop, format, matches, problem, rebind, reset } = await import("./src/app/shortcuts.ts")
+const { filterPalette, paletteCommands } = await import("./src/app/palette.ts")
 
 beforeEach(() => {
   store.clear()
@@ -61,4 +62,53 @@ test("Esc closes what was opened last, and only then has nothing left to close",
   const list = closeOnEscape(() => { closed.push("list"); list() })
   assert.deepEqual([closeTop(), closeTop(), closeTop()], [true, true, false])
   assert.deepEqual(closed, ["list", "find"])
+})
+
+const fullPalette = {
+  mac: true,
+  hasPulls: true,
+  templates: [{ id: "triage", name: "Issue triage", about: "Sorts issues", path: "/templates/triage" }],
+  learning: true,
+  thread: {
+    id: "claude:abc",
+    saved: true,
+    handoff: [{ tool: "codex" as const, name: "Codex" }],
+    pr: { number: 12, title: "Fix the menu", url: "https://example.com/pr/12" },
+    watching: false,
+  },
+}
+
+test("the palette lists every action with its shortcut and hides Mac-only ones on a phone", () => {
+  const mac = paletteCommands(fullPalette)
+  for (const id of [
+    "newChat", "newAgent", "newAgent:triage", "addProject", "showCode", "openPr", "watchPr", "handoff:codex",
+    "toggleTheme", "stopLearning", "needs", "pulls", "settings:general", "settings:devices",
+  ]) assert.ok(mac.some((c) => c.id === id), id)
+  assert.equal(mac.find((c) => c.id === "newChat")?.shortcut, "newThread")
+  assert.equal(mac.find((c) => c.id === "settings:general")?.shortcut, "settings")
+
+  const phone = paletteCommands({ ...fullPalette, mac: false })
+  assert.equal(phone.some((c) => c.macOnly), false)
+  for (const id of ["showCode", "startLearning", "stopLearning"]) assert.equal(phone.some((c) => c.id === id), false, id)
+  for (const id of ["newChat", "newAgent", "addProject", "openPr", "watchPr", "handoff:codex", "toggleTheme", "needs", "settings:general"]) {
+    assert.ok(phone.some((c) => c.id === id), id)
+  }
+})
+
+test("palette typing filters actions by title and keywords", () => {
+  const all = paletteCommands(fullPalette)
+  assert.deepEqual(filterPalette(all, "toggle theme").map((c) => c.id), ["toggleTheme"])
+  assert.ok(filterPalette(all, "add folder").some((c) => c.id === "addProject"))
+  assert.ok(filterPalette(all, "new agent").some((c) => c.id === "newAgent:triage"))
+  assert.ok(filterPalette(all, "watch pull").some((c) => c.id === "watchPr"))
+  assert.ok(filterPalette(all, "settings").every((c) => c.group === "Settings"))
+  assert.deepEqual(filterPalette(all, "no such action"), [])
+})
+
+test("thread commands follow the open thread, its pull request and learning state", () => {
+  const bare = paletteCommands({ mac: true, learning: false })
+  assert.ok(bare.some((c) => c.id === "startLearning"))
+  assert.equal(bare.some((c) => c.id === "stopLearning" || c.id === "openPr" || c.id === "watchPr" || c.id.startsWith("handoff:") || c.id === "pulls"), false)
+  const watching = paletteCommands({ ...fullPalette, thread: { ...fullPalette.thread, watching: true } })
+  assert.ok(watching.find((c) => c.id === "watchPr")?.title.startsWith("Stop watching"))
 })

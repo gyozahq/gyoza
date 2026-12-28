@@ -7,6 +7,7 @@ type Bridge = {
 
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
+export const desktop = "__TAURI_INTERNALS__" in window
 
 export type Tool = "claude" | "codex" | "grok"
 export type Browser = "" | "on" | "off"
@@ -34,6 +35,7 @@ export type Agent = {
   goal: string; every: number; plan: "claude-code" | "codex"; model: string; good: number; closed: boolean
   workspace: string; log: AgentEntry[]; runs?: number; push?: boolean; connectors?: string[]
   triggers?: Partial<Record<TriggerKind, Trigger>>
+  lead?: boolean; created?: number; auto?: boolean
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
 }
 /** A ready-made agent: what it does and the apps it can use. */
@@ -149,6 +151,19 @@ export type Changes = {
   ahead: number; behind: number
   conflicts: string[]
 }
+export type PullCheck = { name: string; state: string; url?: string }
+export type PullRequest = {
+  folder: string; project: string; repo: string; number: number; title: string; body: string; url: string
+  state: string; draft: boolean; branch: string; base: string; sha: string
+  additions: number; deletions: number; created: number; updated: number; merged: number
+  mergeable: string; merge_state: string; review_decision: string
+  checks: PullCheck[]; checks_state: "passing" | "failing" | "pending" | "none"
+  group: "ready" | "attention" | "draft" | "merged"
+  ticket: string; thread: string; watching: boolean
+}
+export type PullDetail = PullRequest & {
+  diff: string; comments: { text: string; url: string }[]; merge_methods: string[]
+}
 export type Script = { name: string; cmd: string }
 export type SetupFile = { name: string; folder: string; path: string; shown: string }
 export type SetupHook = SetupFile & { event: string; matcher: string; file: string }
@@ -169,6 +184,10 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+const usageReport = <T,>(since: number, until: number, project: string, tool: string): Promise<T> =>
+  desktop
+    ? (bridge().invoke("usage_report", { since, until, project, tool }) as Promise<T>)
+    : run<T>("view", "usage", String(since), String(until), project, tool)
 
 /** Push calls go to the device server directly, with this paired device's key. */
 async function pushCall<T>(body: object): Promise<T> {
@@ -203,6 +222,8 @@ export const gyoza = {
   /** With no key, what Gyoza learns stays on this Mac. */
   turnOnLearning: async (email = "", key = "", endpoint = "") =>
     JSON.parse(String(await bridge().invoke("gyoza", { args: ["learning", "on"], input: JSON.stringify({ email, key, endpoint }) }))) as { failed: string[] },
+  /** Stops learning's scheduled runs and removes its settings from kf.toml. */
+  turnOffLearning: () => text("learning", "off"),
   /** Tints the Mac window's glass; null follows the system. */
   windowTheme: (theme: "light" | "dark" | null) => (window as unknown as { __TAURI__: { window: { getCurrentWindow: () => { setTheme: (t: string | null) => Promise<void> } } } }).__TAURI__.window.getCurrentWindow().setTheme(theme),
   /** The project a first message is about, or an empty path. */
@@ -228,8 +249,7 @@ export const gyoza = {
   teamPeople: () => run<{ name: string; teams: string[] }[]>("view", "people"),
   used: () => {
     const until = Date.now() / 1000
-    return bridge().invoke("usage_report", { since: until - 60 * 86400, until, project: "", tool: "" }) as
-      Promise<{ chats: Record<string, Used>; tickets: Record<string, Used> }>
+    return usageReport<{ chats: Record<string, Used>; tickets: Record<string, Used> }>(until - 60 * 86400, until, "", "")
   },
   copy: (folder: string, name: string, start = "") =>
     run<{ path: string; branch: string; base: string; setup?: string }>("git", "copy", folder, name, ...(start ? ["--from", start] : [])),
@@ -250,9 +270,14 @@ export const gyoza = {
   agents: () => run<Agent[]>("view", "agents"),
   addLead: (name: string, folder: string) => text("agent", "new", name, "--project", folder, "--every", "30"),
   templates: () => run<Template[]>("view", "templates"),
-  newAgent: (o: { name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string }) =>
+  newAgent: (o: {
+    name: string; goal: string; project: string; every: number; tool: Tool; model: string; template?: string
+    on?: TriggerKind[]; at?: string; action?: TriggerAction
+  }) =>
     text("agent", "new", o.name, `--goal=${o.goal}`, `--project=${o.project}`, `--every=${o.every}`,
-      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : [])),
+      `--plan=${o.tool === "codex" ? "codex" : "claude-code"}`, `--model=${o.model}`, ...(o.template ? [`--template=${o.template}`] : []),
+      ...(o.on?.length ? [`--on=${o.on.join(",")}`] : []), ...(o.at ? [`--at=${o.at}`] : []),
+      ...(o.on?.length && o.action ? [`--action=${o.action}`] : [])),
   agentTurn: (name: string) => text("agent", "turn", name),
   // "--" keeps a message that starts with a dash from being read as an option.
   agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
@@ -320,7 +345,7 @@ export const gyoza = {
   /** The version of a newer app, if there is one. With `install`, the app replaces itself and restarts. */
   appUpdate: (install: boolean) => bridge().invoke("app_update", { install }) as Promise<string | null>,
   usage: (days: number, project: string, tool: string) =>
-    bridge().invoke("usage_report", { since: Date.now() / 1000 - days * 86400, until: Date.now() / 1000 + 3600, project, tool }) as Promise<Usage>,
+    usageReport<Usage>(Date.now() / 1000 - days * 86400, Date.now() / 1000 + 3600, project, tool),
   activity: () => run<{ weeks: Week[] }>("view", "activity"),
   /** Runs a tool's own installer or sign-in, which opens the browser. */
   connect: (id: string, tool: Tool, step: "install" | "login" | "key", on: (e: Output) => void) => stream("connect", id, [tool, step], on),
@@ -403,16 +428,17 @@ export const gyoza = {
   }, on: (e: Event) => void) {
     const flag = (name: string, value: string) => (value ? [name, value] : [])
     const args = [
-      o.tool, o.folder, o.text, "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
+      "--live", "--access", o.access, ...flag("--resume", o.resume), ...flag("--through", o.through || ""), ...(o.fork ? ["--fork"] : []),
       ...(o.handover ? ["--handover", o.handover] : []),
       ...flag("--model", o.model), ...flag("--effort", o.effort), ...flag("--without", o.without.join(",")), "--off", o.off.join(","),
       ...(o.browser ? ["--browser", o.browser] : []), ...(o.lead ? ["--lead"] : []), ...(o.main ? ["--main"] : []), ...o.files.flatMap((f) => ["--attach", f]),
+      "--", o.tool, o.folder, o.text,
     ]
     return stream("chat", o.run, args, on)
   },
   /** One message to Gyoza itself, which can look things up in the app and act on them. */
   ask: (o: { run: string; tool: Tool; text: string; resume: string; files: string[] }, on: (e: Event) => void) =>
-    stream("chat", o.run, [o.tool, ".", o.text, "--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f])], on),
+    stream("chat", o.run, ["--ask", ...(o.resume ? ["--resume", o.resume] : []), ...o.files.flatMap((f) => ["--attach", f]), "--", o.tool, ".", o.text], on),
   /** Starts, continues or sends back tickets; `say` reaches their agents. */
   prompts: (folder: string) => run<(Prompt & { token: string; folder?: string; tool?: Tool; session?: string; chat?: string })[]>("tickets", "prompts", folder),
   answer: (folder: string, response: object) => bridge().invoke("gyoza", { args: ["tickets", "reply", folder], input: JSON.stringify(response) }),
@@ -430,6 +456,13 @@ export const gyoza = {
     run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, ...(on === undefined ? [] : [on ? "on" : "off"])),
   /** One pull request watch check: new failures and comments go to the thread's agent. */
   prPoll: (thread: string) => run<{ on: boolean; repo: string; number: number }>("ci", "pr", thread, "poll"),
+  pulls: () => run<PullRequest[]>("view", "pulls", "--all"),
+  pull: (folder: string, number: number) => run<PullDetail>("prs", "show", folder, String(number)),
+  /** Joins the pull request into its base, reviews it, and pushes if it passes. */
+  reviewPull: (folder: string, number: number) => run<{ merged: number[]; commit: string; ran: string }>("prs", "review", folder, String(number)),
+  /** Merges the pull request on GitHub only if its head is still the one shown. */
+  mergePull: (folder: string, number: number, head: string, method: string) =>
+    run<{ merged: number; method: string; head: string }>("prs", "merge", folder, String(number), head, "--method", method),
   changes: (folder: string, commit?: string) => run<Changes>("view", "changes", folder, ...(commit ? [commit] : [])),
   file: (folder: string, path: string, rev?: string) => run<{ text: string; binary?: boolean }>("view", "file", folder, path, ...(rev ? [rev] : [])),
   /** Replaces a file's text in the thread's folder. */
@@ -459,7 +492,17 @@ export const chatTitle = (title?: string) =>
 export const usedText = (u: Used) =>
   `${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)}M` : `${Math.round(u.total / 1000)}k`} · $${u.cost.toFixed(2)}`
 
-export const desktop = "__TAURI_INTERNALS__" in window
+/** A paired phone or computer: it can use the Mac, but settings kept for the Mac are read-only. */
+export const paired = !desktop && (window as unknown as { __GYOZA_PAIRED__?: boolean }).__GYOZA_PAIRED__ === true
+
+/** Opens a web link in the browser on the Mac, or a new tab in a browser or phone. */
+export async function openLink(href: string) {
+  if (!desktop) {
+    window.open(href, "_blank", "noopener")
+    return
+  }
+  await gyoza.openUrl(href)
+}
 
 export function openShell(id: string, folder: string, cols: number, rows: number, receive: (data: string) => void, fail: (e: unknown) => void, kept: (on: boolean) => void) {
   const onData = new (bridge().Channel)()

@@ -451,14 +451,23 @@ def commit_diff(folder: str | Path, commit: str, limit: int = 400_000) -> dict:
     return {"files": files, "diff": diff[:limit], "cut": len(diff) > limit}
 
 
-def file_text(folder: str, path: str, rev: str = "") -> dict:
-    """A file's text in the working tree, or at `rev` when given. Missing files come back empty."""
+def _in_tree(folder: str, path: str) -> tuple[Path, Path]:
+    """The folder and file, when the file is in a project's own working tree. The home folder and
+    Gyoza's own folder, apart from its copies, are never a project, even when they are git repos."""
     f = Path(folder).expanduser().resolve()
     target = (f / path).resolve()
     if f not in target.parents:
         raise SystemExit("That file is outside the folder.")
-    if ".git" in target.relative_to(f).parts or _git(f, "rev-parse", "--show-toplevel", check=False) != str(f):
+    home, own = Path.home().resolve(), (Path.home() / ".gyoza").resolve()
+    settings = f == home or (f.is_relative_to(own) and not f.is_relative_to(ROOT.resolve()))
+    if settings or ".git" in target.relative_to(f).parts or _git(f, "rev-parse", "--show-toplevel", check=False) != str(f):
         raise SystemExit("Only files in a project's own working tree can be saved.")
+    return f, target
+
+
+def file_text(folder: str, path: str, rev: str = "") -> dict:
+    """A file's text in the working tree, or at `rev` when given. Missing files come back empty."""
+    f, target = _in_tree(folder, path)
     if rev:
         if rev != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{4,40}\^?", rev):
             raise SystemExit("That commit is not in this folder.")
@@ -486,12 +495,7 @@ def file_text(folder: str, path: str, rev: str = "") -> dict:
 
 def write_file(folder: str, path: str, text: str) -> dict:
     """Save a file's text in the working tree. Only files inside the folder, never through a symlink out."""
-    f = Path(folder).expanduser().resolve()
-    target = (f / path).resolve()
-    if f not in target.parents:
-        raise SystemExit("That file is outside the folder.")
-    if ".git" in target.relative_to(f).parts or _git(f, "rev-parse", "--show-toplevel", check=False) != str(f):
-        raise SystemExit("Only files in a project's own working tree can be saved.")
+    _, target = _in_tree(folder, path)
     if not target.is_file():
         raise SystemExit("That file is not in the folder.")
     try:
@@ -686,11 +690,7 @@ def pull_status(folder: str) -> dict:
     pr = json.loads(p.stdout)
     checks = [{"name": c.get("name") or c.get("context"), "state": c.get("conclusion") or c.get("status") or c.get("state"),
                "url": c.get("detailsUrl") or c.get("targetUrl")} for c in pr["statusCheckRollup"]]
-    comments = [{"text": c["body"], "url": c["url"]} for c in pr["comments"] + pr["reviews"] if c["body"].strip()]
-    for page in pulls._api(folder, f"/{pr['number']}/comments?per_page=100", pages=True):
-        for c in page:
-            line = c.get("line") or c.get("original_line") or ""
-            comments.append({"text": f"{c['path']}:{line} {c['body']}", "url": c["html_url"]})
+    comments = pulls._comments(folder, pr["number"], pr)
     return {**{k: pr[k] for k in ("number", "url", "title", "state")}, "checks": checks, "comments": comments}
 
 

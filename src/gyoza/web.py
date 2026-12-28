@@ -18,9 +18,11 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".s
          ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 RUNNING: dict = {}  # chat messages in progress by the page's id for each, so Stop ends the right one
+BODY = 64_000_000  # the largest request: a pasted image or a saved file
 
 # Stands in for the desktop bridge: same invoke("gyoza"), invoke("chat"), ticket and thread calls, over HTTP.
 SHIM = """<script>(() => {
+  window.__GYOZA_PAIRED__ = __PAIRED__;
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
@@ -31,6 +33,7 @@ SHIM = """<script>(() => {
     tickets_list: ({ folder }) => ["tickets", "list", folder], tickets_add: ({ folder, title, body }) => ["tickets", "add", folder, title, body],
     tickets_set: ({ id, fields }) => ["tickets", "set", id, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)], tickets_begin: ({ id }) => ["tickets", "begin", id],
     threads_projects: ({ older }) => older ? ["view", "projects", "--all"] : ["view", "projects"], threads_live: () => ["view", "live"], threads_read: ({ id, since }) => ["view", "chat", id, String(since)],
+    usage_report: ({ since, until, project, tool }) => ["view", "usage", String(since), String(until), project || "", tool || ""],
   };
   async function invoke(cmd, opts = {}) {
     if (own[cmd]) return JSON.parse(await invoke("gyoza", { args: own[cmd](opts) }));
@@ -94,9 +97,17 @@ def local_network(port: int):
     return ok
 
 
+def repo_screens() -> Path | None:
+    """The screens built in this clone at app/web/dist."""
+    folder = APP / "web" / "dist"
+    return folder.resolve() if (folder / "index.html").is_file() else None
+
+
 def screens() -> Path | None:
     """The app's built screens: a repo copy's own, else the ones the installed app links to each time it opens."""
-    found = (APP / "web" / "dist", Path.home() / ".gyoza" / "screens", APP / "ui")
+    if built := repo_screens():
+        return built
+    found = (Path.home() / ".gyoza" / "screens", APP / "ui")
     return next((d.resolve() for d in found if (d / "index.html").is_file()), None)
 
 
@@ -104,7 +115,10 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"])
+    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or args in (["export"], ["attach-image"], ["learning", "on"], ["learning", "off"])
+            or (args[:2] == ["view", "pulls"] and (len(args) == 2 or args[2:] == ["--all"]))
+            or (args[:2] in (["prs", "show"], ["prs", "review"]) and len(args) == 4)
+            or (args[:2] == ["prs", "merge"] and len(args) >= 5)
             or (args[0] == "open-url" and len(args) == 2)
             or (args[0] == "open" and len(args) in (3, 4))
             or (args[:2] == ["export", "--reveal"] and len(args) == 3)
@@ -170,7 +184,8 @@ def handler(known, host_ok, device: bool = False):
                 return self.send(404, b"not found")
             body = path.read_bytes()
             if path.name == "index.html":
-                body = body.replace(b"<head>", b"<head>" + SHIM.encode(), 1)
+                shim = SHIM.replace("__PAIRED__", "true" if device else "false")
+                body = body.replace(b"<head>", b"<head>" + shim.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
@@ -182,7 +197,7 @@ def handler(known, host_ok, device: bool = False):
                 if not token or "/" in token:
                     return self.send(403, b"forbidden")
                 try:
-                    size = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                    size = max(0, min(int(self.headers.get("Content-Length") or 0), 100_000))
                     body = self.rfile.read(size).decode("utf-8", "replace")
                 except (ValueError, OSError):
                     return self.send(400, b"bad request")
@@ -200,7 +215,13 @@ def handler(known, host_ok, device: bool = False):
             if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
                 return self.send(403, b"This device is not connected. Pair it again from your Mac." if device else b"forbidden")
             try:
-                args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send(400, b"bad request")
+            if not 0 <= size <= (1000 if pairing else BODY):  # a pairing has no key yet, so it may send little
+                return self.send(413, b"too big")
+            try:
+                args = json.loads(self.rfile.read(size) or b"[]")
             except ValueError:
                 return self.send(400, b"bad request")
             if pairing:
@@ -281,11 +302,12 @@ def handler(known, host_ok, device: bool = False):
 
 def serve(port: int = 8790, open_browser: bool = True) -> int:
     if not screens():
-        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or run it from a copy of the gyoza repo.")
+        raise SystemExit("gyoza web needs the app's screens. Open the installed Gyoza app once, or in a copy of the gyoza repo run: "
+                         "npm --prefix app/web ci && npm --prefix app/web run build")
     token = secrets.token_urlsafe(24)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), handler(
-            lambda key: secrets.compare_digest(key, token), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
+            lambda key: secrets.compare_digest(key.encode(), token.encode()), {f"127.0.0.1:{port}", f"localhost:{port}"}.__contains__))
     except OSError as e:
         raise SystemExit(f"Gyoza could not use port {port} ({e.strerror}). If it is already running, use the tab it "
                          "opened. Otherwise pick another with --port.") from None

@@ -2,10 +2,12 @@
 
 import json
 import os
+import sys
 import socket
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -46,11 +48,18 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     assert url.startswith("http://100.101.102.103:")
     code = url.split("#")[1]
     assert post("/pair", ["wrong", "x"], "pair")[0] == 403
+    for size in ("100000000", "-1"):  # before it pairs, a device may send only a little, and never a length below zero
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            s.sendall(f"POST /pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Gyoza-Token: pair\r\nContent-Length: {size}\r\n\r\n".encode())
+            assert s.recv(100).startswith(b"HTTP/1.0 413")
     status, key = post("/pair", [code, "iPhone"], "pair")
     assert status == 200 and post("/pair", [code, "x"], "pair")[0] == 403
-    assert "the app" in urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    html = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    assert "the app" in html and "usage_report" in html
     see = {"args": ["tickets", "list"]}
     assert post("/api", see, key)[0] == 200 and post("/api", see, "guess")[0] == 403
+    usage_status, usage_body = post("/api", {"args": ["view", "usage", "0", "2000000000", "", ""]}, key)
+    assert usage_status == 200 and "all" in json.loads(usage_body)
     away = [f"100.101.102.103:{port}", f"mac.tail1.ts.net:{port}"]
     assert [post("/api", see, key, h)[0] for h in away] == [200, 200]
     for host in (f"outside.example:{port}", f"other.tail1.ts.net:{port}", f"100.101.102.104:{port}"):
@@ -61,6 +70,67 @@ def test_a_phone_pairs_once_and_can_be_removed(tmp_path, monkeypatch):
     devices.remove(devices.view()["devices"][0]["id"])
     assert [post("/api", see, key, h)[0] for h in (f"127.0.0.1:{port}", *away)] == [403, 403, 403]
     server.shutdown()
+
+
+def test_host_runs_one_dispatch_and_serves_a_paired_device_headless(tmp_path, monkeypatch, capsys):
+    from gyoza import devices, host, web
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
+    monkeypatch.setattr(devices, "keep", lambda: None)
+    monkeypatch.setattr(devices, "tailnet", lambda: ())
+    monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+    repo = tmp_path / "repo"
+    dist = repo / "app" / "web" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("<head>host screens")
+    monkeypatch.setattr(web, "APP", repo / "app")
+    server = host.start_server(0)
+    port = server.server_port
+    monkeypatch.setattr(devices, "PORT", port)
+    calls, seen = [], {}
+
+    def dispatch():
+        calls.append("dispatch")
+        printed = capsys.readouterr().out
+        url = next(line.split("Pair a phone: ", 1)[1].split()[0] for line in printed.splitlines() if "Pair a phone: " in line)
+        seen["url"] = url
+        assert url.startswith(f"http://127.0.0.1:{port}/pair#")
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+        assert "host screens" in page
+        pair = urllib.request.Request(
+            f"http://127.0.0.1:{port}/pair", json.dumps([url.split("#", 1)[1], "iPhone"]).encode(),
+            {"X-Gyoza-Token": "pair", "Host": f"127.0.0.1:{port}", "Content-Type": "application/json"})
+        key = urllib.request.urlopen(pair).read().decode()
+        assert key
+        ask = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api", json.dumps(["tickets", "list"]).encode(),
+            {"X-Gyoza-Token": key, "Host": f"127.0.0.1:{port}", "Content-Type": "application/json"})
+        seen["api"] = json.loads(urllib.request.urlopen(ask).read().decode())
+
+    monkeypatch.setattr(host, "dispatch", dispatch)
+    monkeypatch.setattr(host, "ci_poll", lambda: calls.append("ci"))
+    monkeypatch.setattr(host, "push_scan", lambda: calls.append("push"))
+    monkeypatch.setattr(host, "keep_awake", lambda: None)
+    assert host.run(server=server, once=True) == 0
+    assert calls == ["dispatch", "ci", "push"]
+    assert seen["url"].startswith(f"http://127.0.0.1:{port}/pair#") and isinstance(seen["api"], list)
+
+
+def test_host_prints_a_user_systemd_unit_without_installing_it_on_linux(tmp_path, monkeypatch, capsys):
+    from gyoza import cli, host
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(host.shutil, "which", lambda name: None)
+    assert host.keep_awake() is None
+    assert cli.main(["host", "--systemd"]) == 0
+    text = capsys.readouterr().out
+    start = next(line for line in text.splitlines() if line.startswith("ExecStart="))
+    assert start.endswith(" host")
+    assert "WantedBy=default.target" in text and "Restart=always" in text
+    assert not list(tmp_path.rglob("*.service"))
 
 
 def test_push_sends_each_new_item_once_and_skips_removed_devices(tmp_path, monkeypatch):

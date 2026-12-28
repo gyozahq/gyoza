@@ -87,7 +87,8 @@ def _env() -> dict:
     login-shell PATH, since an app opened from the Dock starts with a bare PATH."""
     env = {k: v for k, v in accounts.use(os.environ).items() if not _own(k)}
     try:
-        path = subprocess.run([os.environ.get("SHELL", "/bin/zsh"), "-lc", "printf %s \"$PATH\""], capture_output=True,
+        shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+        path = subprocess.run([shell, "-lc", "printf %s \"$PATH\""], capture_output=True,
                               text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         path = ""
@@ -296,6 +297,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
     interactive = interactive or access == "ask"
     if not interactive:
         text = _prompt(text, attach)
+    if text.startswith("-"):  # a message is never read as one of the tool's options
+        text = " " + text
     if tool == "grok":
         if access == "ask":
             raise ValueError("Ask first requires Claude Code or Codex")
@@ -320,7 +323,7 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
                 *(["--resume", resume] if resume else []), *(["--fork-session"] if resume and fork else []),
                 "--model", model or "sonnet"]
     if tool == "codex":
-        codex_box = "read-only" if asked else codex_box
+        codex_box = "read-only" if asked or report else codex_box
         if interactive:
             head = ["codex", "app-server", "--enable", "default_mode_request_user_input"]
             if asked:

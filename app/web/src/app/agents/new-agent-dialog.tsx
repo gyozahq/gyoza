@@ -37,7 +37,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
-function Form({ template }: { template?: Template }) {
+function Form({ template, onDone }: { template?: Template; onDone?: () => void }) {
   const projects = useProjects()
   const plans = usePlans()
   const agents = useAgents()
@@ -57,7 +57,7 @@ function Form({ template }: { template?: Template }) {
 
   const taken = agents.data?.map((a) => a.name) ?? []
   const name = typed || suggest(template?.name ?? goal, project, taken)
-  const lead = agents.data?.find((a) => project && a.project === project)
+  const lead = agents.data?.find((a) => project && a.project === project && a.lead)
   // Making an agent under a name in use would replace that agent.
   const problem = lead ? `${lead.name} already leads this project.` : taken.includes(name) ? "Another agent has this name." : ""
   const ready = !!model && !!agents.data && !problem && !!(goal.trim() || project || template)
@@ -66,6 +66,7 @@ function Form({ template }: { template?: Template }) {
     mutationFn: () => gyoza.newAgent({ name, goal: goal.trim() || template?.about || "", template: template?.path, project, every: minutes, tool: model!.tool, model: model!.model }),
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: ["agents"] })
+      onDone?.()
       navigate(`/agent/${encodeURIComponent(name)}`)
     },
   })
@@ -118,16 +119,19 @@ function Form({ template }: { template?: Template }) {
 }
 
 /** Makes an agent, from nothing or from a template. `children` is what opens it. */
-export function NewAgentDialog({ template, children }: { template?: Template; children?: React.ReactElement }) {
+export function NewAgentDialog({ template, open, onOpenChange, children }: {
+  template?: Template; open?: boolean; onOpenChange?: (open: boolean) => void; children?: React.ReactElement
+}) {
+  const trigger = children ?? (open === undefined ? <Button><PlusIcon /> New agent</Button> : null)
   return (
-    <Dialog>
-      <DialogTrigger render={children ?? <Button><PlusIcon /> New agent</Button>} />
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {trigger && <DialogTrigger render={trigger} />}
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{template?.name ?? "New agent"}</DialogTitle>
           <DialogDescription>{template?.about ?? "It keeps at one job on a schedule, on your own plan."}</DialogDescription>
         </DialogHeader>
-        <Form template={template} />
+        <Form template={template} onDone={() => onOpenChange?.(false)} />
       </DialogContent>
     </Dialog>
   )

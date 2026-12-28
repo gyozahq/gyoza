@@ -42,6 +42,19 @@ def test_setup_schedules_watch_and_agent_turns_independently(monkeypatch, tmp_pa
     assert "claude plugin install x (failed: no git)" in capsys.readouterr().out
     assert (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists()
 
+    # Turning learning off removes its settings and the jobs that learn; agent checks stay.
+    (tmp_path / "kf.toml").write_text('[env]\nKF_PERSON = "ana"\nKF_STORE = "local"\n')
+    nightly = tmp_path / "Library/LaunchAgents/com.knowledge-factory.nightly.plist"
+    nightly.write_text("nightly")
+    calls.clear()
+    assert web.allowed(["learning", "off"]) and cli.main(["learning", "off"]) == 0
+    assert "Learning is off." in capsys.readouterr().out
+    saved = (tmp_path / "kf.toml").read_text()
+    assert "KF_PERSON" not in saved and 'KF_STORE = "local"' in saved
+    assert not (tmp_path / "Library/LaunchAgents/dev.gyoza.daytime.plist").exists() and not nightly.exists()
+    assert (tmp_path / "Library/LaunchAgents/dev.gyoza.agents.plist").exists()
+    assert ["launchctl", "unload", str(nightly)] in calls
+
 
 def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(tmp_path, monkeypatch):
     import tomllib
@@ -75,3 +88,30 @@ def test_a_person_can_share_what_an_agent_learned_with_a_team_and_with_everyone(
     assert tomllib.loads((tmp_path / "kf.toml").read_text()) == {"people": {"ana": ["design"]}, "owners": {"org": ["ana"]}}
     with pytest.raises(SystemExit):
         knowledge.share("domain/billing.md", "team:sales")
+
+
+def test_setup_schedules_with_cron_on_linux_and_degrades_when_cron_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    calls = []
+
+    class Done:
+        returncode = 0
+        stdout = ""
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw.get("input", "")))
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    out = cli.daytime(dry=False)
+    assert "cron:" in out and "agent turn" in out
+    assert [cmd for cmd, _ in calls] == [["crontab", "-l"], ["crontab", "-"]]
+    assert "agent turn" in calls[1][1]
+    assert not (tmp_path / "Library").exists()
+
+    def missing(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert "gyoza host --systemd" in cli.daytime(dry=False)

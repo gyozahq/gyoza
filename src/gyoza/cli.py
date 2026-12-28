@@ -68,7 +68,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--every", type=int, default=60, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
-    p.add_argument("--project", default="", help="make this agent the lead of a project's tickets")
+    p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
     p.add_argument("--runs", type=int, help="a lead's ticket runs at once (default 2)")
     p.add_argument("--connectors", help="the connectors it may use, as a JSON list of names (default none)")
     p.add_argument("--push", choices=["on", "off"], help="let a lead push after it merges (default off)")
@@ -180,9 +180,14 @@ def daytime(dry: bool) -> str:
     line = (f"*/15 * * * * PATH={quote(path)} {exe} watch >> {out} 2>&1 # gyoza daytime\n"
             f"* * * * * PATH={quote(path)} {exe} agent turn >> {out} 2>&1")
     if not dry:
-        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
-        keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
-        subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
+        try:
+            cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+            keep = "".join(ln + "\n" for ln in cur.splitlines() if "agent turn" not in ln and "# gyoza daytime" not in ln)
+            done = subprocess.run(["crontab", "-"], input=keep + line + "\n", text=True, check=False)
+        except OSError:
+            return "cron is not installed here. Use `gyoza host --systemd` to keep Gyoza running."
+        if done.returncode:
+            return "could not write the cron jobs. Use `gyoza host --systemd` to keep Gyoza running."
     return f"cron: {line}"
 
 
@@ -201,13 +206,14 @@ def open_file(folder: str, path: str, line: str | None = None) -> int:
         raise SystemExit("line must be a positive integer")
 
     configured = os.environ.get("GYOZA_EDITOR")
-    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or "open"]
-    if not cmd:
-        raise SystemExit("empty editor command")
+    fallback = "open" if sys.platform == "darwin" else (shutil.which("xdg-open") or "")
+    cmd = shlex.split(configured) if configured else [shutil.which("cursor") or shutil.which("code") or fallback]
+    if not cmd or not cmd[0]:
+        raise SystemExit("No editor found. Set GYOZA_EDITOR.")
     if line and Path(cmd[0]).name in ("cursor", "code"):
         cmd += ["-g", f"{target}:{line}"]
     else:
-        if line and configured and Path(cmd[0]).name != "open":
+        if line and configured and Path(cmd[0]).name not in ("open", "xdg-open"):
             cmd.append(f"+{line}")
         cmd.append(str(target))
     try:
@@ -363,6 +369,16 @@ def main(argv: list[str] | None = None) -> int:
         w.add_argument("--no-open", action="store_true", help="print the address without opening a browser")
         a = w.parse_args(argv[1:])
         return web.serve(a.port, not a.no_open)
+    if argv[:1] == ["host"]:
+        from . import host
+
+        h = argparse.ArgumentParser(prog="gyoza host", description="run Gyoza headless on this computer")
+        h.add_argument("--systemd", action="store_true", help="print a user systemd unit and exit")
+        a = h.parse_args(argv[1:])
+        if a.systemd:
+            print(host.unit())
+            return 0
+        return host.run()
     if argv[:1] == ["update"]:
         return update("--dry-run" in argv)
     if argv[:1] == ["agent"]:
@@ -582,13 +598,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"text": knowledge.share(argv[2], argv[3])}))
         space.due(now=True)
         return 0
-    if argv in (["view", "learning"], ["learning", "on"]):
+    if argv == ["view", "learning"] or (argv[:1] == ["learning"] and len(argv) == 2 and argv[1] in ("on", "off")):
         from . import knowledge
 
         if argv[0] == "view":
             print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
-        else:  # the key comes on stdin, so it is never in a process list
+        elif argv[1] == "on":  # the key comes on stdin, so it is never in a process list
             print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
+        else:
+            print(knowledge.turn_off())
         return 0
     if argv[:2] == ["view", "curator"]:
         from . import knowledge
@@ -646,6 +664,21 @@ def main(argv: list[str] | None = None) -> int:
         from . import knowledge
 
         print(json.dumps(knowledge.activity(), default=str))
+        return 0
+    if argv[:2] == ["view", "usage"]:
+        from . import usage
+
+        rest = argv[2:]
+        since = float(rest[0]) if len(rest) > 0 and rest[0] else 0.0
+        until = float(rest[1]) if len(rest) > 1 and rest[1] else time.time() + 3600
+        project = rest[2] if len(rest) > 2 else ""
+        tool = rest[3] if len(rest) > 3 else ""
+        print(json.dumps(usage.report(since, until, project, tool)))
+        return 0
+    if argv[:2] == ["view", "pulls"]:
+        from . import pulls
+
+        print(json.dumps(pulls.list_all("--all" in argv[2:]), default=str))
         return 0
     if argv[:2] in (["view", "projects"], ["view", "live"]):
         from . import local

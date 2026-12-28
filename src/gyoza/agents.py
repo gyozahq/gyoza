@@ -84,12 +84,10 @@ def root() -> Path:
 
 def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", template: str = "",
         model: str = "", project: str = "") -> Path:
-    """Makes an agent. One with a `project` is that project's lead, and a project has one."""
+    """Makes an agent. One with a `project` belongs to that project: one is its lead, others are its automations."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
         raise ValueError("name: lowercase letters, digits and dashes")
     project = os.path.abspath(Path(project).expanduser()) if project else ""  # as tickets name it
-    if project and (other := next((c["name"] for c in _all() if c.get("project") == project and c["name"] != name), "")):
-        raise ValueError(f"{other} already leads this project")
     d = root() / name
     (d / "workspace").mkdir(parents=True, exist_ok=True)
     kept = templates.keep(template, d) if template else ""
@@ -99,11 +97,20 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
     return d
 
 
+def _lead_name(project: str, agents: list[dict] | None = None) -> str:
+    """The project's lead: an auto lead or one made for its ticket queue. Other project agents are automations."""
+    rows = [c for c in (agents if agents is not None else _all()) if c.get("project") == project]
+    marked = [c for c in rows if c.get("auto") or c.get("goal") == LEAD_GOAL or "runs" in c or "push" in c]
+    # An older lead made before automations has none of these marks: the oldest agent without triggers leads.
+    marked = marked or [c for c in rows if not any(t.get("on") for t in (c.get("triggers") or {}).values())]
+    return min(marked, key=lambda c: c.get("created", 0))["name"] if marked else ""
+
+
 def lead_of(project: str, tool: str = "claude") -> str:
     """The name of the project's lead, made if it has none. One made this way is marked `auto`:
     it only works on tickets the person has started."""
     project = os.path.abspath(Path(project).expanduser())
-    if name := next((c["name"] for c in _all() if c.get("project") == project), ""):
+    if name := _lead_name(project):
         return name
     slug = re.sub(r"[^a-z0-9]+", "-", Path(project).name.lower()).strip("-")[:30] or "project"
     name = next(n for i in range(1, 100) if not (root() / (n := f"{slug}-lead{'' if i == 1 else i}")).exists())
@@ -482,7 +489,7 @@ def turn(name: str, lead=_lead, worker=_worker, refresh=None, *, scheduled=False
         if not tool:
             return {"note": "Waiting for a free plan.", "tasks": []}
         cfg["plan"] = "claude-code" if tool == "claude" else "codex"
-        if not cfg.get("project"):
+        if not cfg.get("project") or _lead_name(cfg["project"]) != name:
             return _turn(name, cfg, lead, worker, refresh)
         from . import lead as project_lead
 
@@ -580,9 +587,11 @@ def due(now: float | None = None) -> list[str]:
 
 
 def wake(project: str) -> None:
-    """Makes a project's leads due now, so a finished ticket is reviewed and the next one starts."""
+    """Makes a project's lead due now, so a finished ticket is reviewed and the next one starts."""
+    project = os.path.abspath(Path(project).expanduser())
+    lead = _lead_name(project)
     for c in _all():
-        if c.get("project") == project:
+        if c.get("project") == project and (not lead or c["name"] == lead):
             update(c["name"], next=0)
 
 
@@ -703,13 +712,13 @@ def hook(token: str, body: str, event: str = "") -> dict:
         raise PermissionError("unknown token")
     name = next((c["name"] for c in _all()
                  if (t := (c.get("triggers") or {}).get("webhook") or {}).get("on")
-                 and t.get("token") and secrets.compare_digest(str(t["token"]), token)), "")
+                 and t.get("token") and secrets.compare_digest(str(t["token"]).encode(), token.encode())), "")
     if not name:
         raise PermissionError("unknown token")
     with _trigger_lock(name):
         cfg = load(name)
         entry = dict((cfg.get("triggers") or {}).get("webhook") or {})
-        if not (entry.get("on") and entry.get("token") and secrets.compare_digest(str(entry["token"]), token)):
+        if not (entry.get("on") and entry.get("token") and secrets.compare_digest(str(entry["token"]).encode(), token.encode())):
             raise PermissionError("unknown token")
         if cfg.get("paused"):
             return {"agent": name, "kind": "webhook", "fired": False, "paused": True}
@@ -781,18 +790,35 @@ def _next(cfg: dict) -> float:
     return cfg.get("next", cfg.get("last", 0) + cfg["every"] * 60)
 
 
+def _closed() -> bool:
+    """Whether agent turns are also scheduled while the app is closed."""
+    home = Path.home()
+    if sys.platform == "darwin" and (home / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist").exists():
+        return True
+    if sys.platform != "darwin" and (home / ".config" / "systemd" / "user" / "gyoza-host.service").exists():
+        return True
+    try:
+        os.kill(int((home / ".gyoza" / "host.pid").read_text().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def overview() -> list[dict]:
     """Each agent for the app, with its state. `closed` says turns also run while the app is closed."""
-    closed = (Path.home() / "Library" / "LaunchAgents" / "dev.gyoza.daytime.plist").exists()
+    closed = _closed()
+    all_agents = _all()
+    leads = {p: _lead_name(p, all_agents) for p in {c.get("project") for c in all_agents if c.get("project")}}
     out = []
-    for c in _all():
+    for c in all_agents:
         rows = log(c["name"])
-        leads = [r for r in rows if r["kind"] == "lead"]
-        good = next((r["at"] for r in reversed(leads) if r["status"] == "ok"), 0)
-        error = leads[-1]["note"] if leads and leads[-1]["status"] == "failed" else ""
+        lead_rows = [r for r in rows if r["kind"] == "lead"]
+        good = next((r["at"] for r in reversed(lead_rows) if r["status"] == "ok"), 0)
+        error = lead_rows[-1]["note"] if lead_rows and lead_rows[-1]["status"] == "failed" else ""
         with _one_turn(c["name"]) as free:
             doing = "" if free else c.get("doing") or "Working"
         out.append({"good": good, "error": error, "limit": 0, **c, "triggers": c.get("triggers") or {},
+                    "lead": bool(c.get("project")) and leads.get(c["project"]) == c["name"],
                     "next": _next(c) if c.get("last") else 0,
                     "model": model(c), "closed": closed, "doing": doing,
                     "workspace": str(root() / c["name"] / "workspace"), "log": rows[-40:]})

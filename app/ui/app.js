@@ -2076,7 +2076,7 @@ function stream(tool, folder, text, resume, box, f, fork) {
 
     try {
       if (cp.id) s.querySelector(".msg").insertAdjacentHTML("beforeend", `<button type="button" class="rewind" data-folder="${esc(folder)}" data-id="${cp.id}">Rewind to here</button>`);
-      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: [tool, folder, text, "--live", ...(f.through ? ["--through", f.through] : []), ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser", f.elements.browser.value] : []), ...sending.flatMap((p) => ["--attach", p])], id: run.id, onEvent: ch });
+      if (!run.stopping) await window.__TAURI__.core.invoke("chat", { args: ["--live", ...(f.through ? ["--through", f.through] : []), ...(resume ? ["--resume", resume] : []), ...(fork ? ["--fork"] : []), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(access !== "edit" ? ["--access", access] : []), ...(without ? ["--without", without] : []), ...(tool === "claude" && f.elements.browser.value ? ["--browser", f.elements.browser.value] : []), ...sending.flatMap((p) => ["--attach", p]), "--", tool, folder, text], id: run.id, onEvent: ch });
     } catch (err) { out.insertAdjacentHTML("beforeend", `<div class="err">${esc(err)}</div>`); }
     if (!result) ch.onmessage(JSON.stringify({ t: "done", ok: false }));
     if (result?.chat) {

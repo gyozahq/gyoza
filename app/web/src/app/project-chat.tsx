@@ -41,7 +41,7 @@ export function ProjectChat({ folder, name }: { folder: string; name: string }) 
   const key = `new:lead:${folder}`
   const state = useThreadState(key)
   const agents = useAgents()
-  const lead = agents.data?.find((a) => a.project === folder)
+  const lead = agents.data?.find((a) => a.project === folder && a.lead)
   const thread = useThread(lead?.chat ?? "")
   const queries = useQueryClient()
   const pick = usePickTool()
