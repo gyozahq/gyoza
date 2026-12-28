@@ -596,6 +596,7 @@ sys.exit(chat.send("claude", sys.argv[2], "search", access="edit", ticket=False,
         monkeypatch.setattr(devices, "FILE", tmp_path / "devices.json")
         monkeypatch.setattr(devices, "keep", lambda: None)
         monkeypatch.setattr(devices, "address", lambda: "127.0.0.1")
+        monkeypatch.setattr(web, "screens", lambda: tmp_path)
         monkeypatch.setattr(devices, "tailnet", lambda: ())
         monkeypatch.setenv("PYTHONPATH", env["PYTHONPATH"])
         server = devices.Server(("127.0.0.1", 0), None)
