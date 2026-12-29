@@ -7,8 +7,8 @@ import { recent, useProjects } from "@/app/data"
 import { InPane } from "@/app/pane-focus"
 import { cloudLabel } from "@/app/settings/cloud-list"
 import { AgentConversationPane } from "@/components/agent-conversation-pane"
-import { conversationFromRows, type AgentRef } from "@/lib/conversation"
-import { chatTitle, gyoza, type Member, type TeamMessage } from "@/lib/gyoza"
+import { conversationFromRows, participantsOf } from "@/lib/conversation"
+import { chatTitle, gyoza, type Member } from "@/lib/gyoza"
 
 const PAGE = 50
 
@@ -20,17 +20,6 @@ function homeOf(id: string, members: Member[] | undefined) {
   if (found?.where === "this Mac" || found?.where === "cloud") return `/personal/${encodeURIComponent(id)}`
   if (found?.where === "always-on agent") return `/agent/${encodeURIComponent(id)}`
   return undefined
-}
-
-/** The viewer's agent and the other one, from the conversation's first message. Teammates' agents have no page here. */
-function participantsOf(first: TeamMessage, me: string, members: Member[] | undefined): [AgentRef, AgentRef] {
-  const sender = !first.from_person || first.from_person === me
-  const [mine, other] = sender ? [first.from, first.to] : [first.to, first.from]
-  const otherMine = sender ? !first.to_person || first.to_person === me : !first.from_person || first.from_person === me
-  return [
-    { id: mine, name: label(mine), owner: "me" },
-    { id: other, name: label(other), owner: otherMine ? "me" : "teammate", href: otherMine ? homeOf(other, members) : undefined },
-  ]
 }
 
 /** One conversation between two agents about one task, drawn full width or beside the thread it came from. */
@@ -54,9 +43,9 @@ export function ConversationPage() {
   const shown = fetched.slice(-limit)
   const first = shown.find((m) => m.id === id) ?? shown[0]
   const me = workspace.data?.me.name ?? ""
-  const participants = first ? participantsOf(first, me, members.data) : undefined
+  const participants = first ? participantsOf(first, me, label, (m) => homeOf(m, members.data), (h) => workspace.data?.members.find((m) => m.person === h)?.name) : undefined
   const chat = first?.origin_thread ? recent(projects.data).find((c) => c.id === first.origin_thread) : undefined
-  const title = participants ? `${participants[1].name} and ${participants[0].name}` : ""
+  const title = participants ? `${participants[0].name} and ${participants[1].name}` : ""
   useEffect(() => { if (title) setConversationTitle(id, title) }, [id, title])
 
   const back = () => (history.state?.idx > 0 ? navigate(-1) : navigate("/team/org"))
@@ -84,12 +73,13 @@ export function ConversationPage() {
         conversationId={id}
         origin={chat ? { threadId: chat.id, title: chatTitle(chat.title), href: `/thread/${encodeURIComponent(chat.id)}` } : undefined}
         participants={participants}
+        start={first && first.id === id ? { by: first.from === participants[0].id ? participants[0].name : participants[1].name, at: new Date(first.at * 1000).toISOString() } : undefined}
         messages={conversationFromRows(shown, id)}
         hasMore={fetched.length > limit}
         status={rows.isError ? "error" : rows.isPlaceholderData ? "loading" : "ready"}
         errorText={rows.error instanceof Error ? rows.error.message.replace(/^Error: /, "") : undefined}
         onLoadMore={() => setLimit(limit + PAGE)}
-        onOpenAgent={(agent) => { const to = homeOf(agent, members.data); if (to) navigate(to) }}
+        onOpenAgent={(href) => navigate(href)}
         onNavigate={(href) => navigate(href)}
         onClose={inPane ? undefined : back}
       />

@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Message, MessageContent, MessageHeader } from "@/components/ui/message"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { segments, type AgentRef, type ConversationMessage, type MessageRef } from "@/lib/conversation"
 import { cn } from "@/lib/utils"
 
@@ -18,12 +17,14 @@ export type AgentConversationPaneProps = {
   origin?: { threadId: string; title: string; href: string }
   /** [0] is the viewer's side, shown on the right. */
   participants: [AgentRef, AgentRef]
+  /** Who sent the conversation's first message and when, only when that message is loaded. Tells two conversations of one pair apart without quoting their text. */
+  start?: { by: string; at: string }
   messages: ConversationMessage[]
   hasMore: boolean
   status: "loading" | "ready" | "error"
   errorText?: string
   onLoadMore(): void
-  onOpenAgent(id: string): void
+  onOpenAgent(href: string): void
   /** Opens an in-app address (a reference or the originating thread) without leaving the app. Omit to let links navigate. */
   onNavigate?(href: string): void
   /** Omit when the pane already has a close control of its own. */
@@ -50,7 +51,7 @@ function Time({ at, className }: { at: string; className?: string }) {
 
 function Face({ agent, id, className }: { agent?: AgentRef; id?: string; className?: string }) {
   if (agent?.avatar) return <img src={agent.avatar} alt="" className={cn("size-7 shrink-0 rounded-full object-cover", className)} />
-  return <AgentMark name={agent?.id ?? id ?? "?"} className={cn("w-7", className)} />
+  return <AgentMark name={agent?.mark ?? agent?.id ?? id ?? "?"} className={cn("w-7", agent?.owner === "teammate" && "hue-rotate-180", className)} />
 }
 
 /** Lets a plain click on an in-app address stay in the app; modified clicks keep the browser's own behaviour. */
@@ -94,14 +95,12 @@ function Note({ message, to }: { message: ConversationMessage; to: string }) {
     <p data-slot="message-note" className="flex flex-wrap group-data-[align=end]/message:justify-end items-center gap-x-1.5 gap-y-0.5 text-xs text-wait">
       <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
       <span>Waiting for reply from {to}</span>
-      <span className="whitespace-nowrap text-muted-foreground">· sent <Time at={message.at} /></span>
     </p>
   )
   if (message.state === "working") return (
     <p data-slot="message-note" className="flex flex-wrap group-data-[align=end]/message:justify-end items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-live" aria-hidden="true" />
       <span className="text-foreground">Agent run active for {to}</span>
-      <span className="whitespace-nowrap">· sent <Time at={message.at} /></span>
     </p>
   )
   if (message.state === "failed") return (
@@ -113,25 +112,19 @@ function Note({ message, to }: { message: ConversationMessage; to: string }) {
   return null
 }
 
-/** The other agent: a link when the viewer may open it, otherwise its name and whose it is. */
-function OtherAgent({ agent, onOpenAgent }: { agent: AgentRef; onOpenAgent(id: string): void }) {
-  if (agent.href) return (
-    <Button variant="outline" size="sm" aria-label={`Open ${agent.name}`} onClick={() => onOpenAgent(agent.id)}>
-      <span>Open</span><span className="max-sm:hidden">{agent.name}</span>
-    </Button>
+/** An agent's name in the title: a button that opens it when the viewer may, otherwise plain text. */
+function AgentName({ agent, onOpenAgent }: { agent: AgentRef; onOpenAgent(href: string): void }) {
+  if (!agent.href) return (
+    <span className="whitespace-nowrap">
+      {agent.name}
+      {agent.owner !== "me" && <span className="sr-only">{agent.owner === "teammate" ? ", a teammate's agent. Only they can open it." : ", an agent whose owner is not known."}</span>}
+    </span>
   )
-  if (agent.owner !== "teammate") return null
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<span tabIndex={0} />}
-        data-slot="teammate-agent"
-        className="rounded-4xl bg-secondary px-2 py-0.5 text-xs whitespace-nowrap text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        Teammate&apos;s agent
-      </TooltipTrigger>
-      <TooltipContent>{agent.name} belongs to a teammate. Only they can open it.</TooltipContent>
-    </Tooltip>
+    <button type="button" aria-label={`Open ${agent.name.replace(/^Your /, "your ")}`} onClick={() => onOpenAgent(agent.href!)}
+      className="relative rounded-sm whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3 underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+      {agent.name}
+    </button>
   )
 }
 
@@ -154,7 +147,7 @@ function Loading() {
 
 /** Two agents talking about one task: who said what and when, on two sides, with the thread it came from. */
 export function AgentConversationPane({
-  conversationId, origin, participants, messages, hasMore, status, errorText, onLoadMore, onOpenAgent, onNavigate, onClose,
+  conversationId, origin, participants, start, messages, hasMore, status, errorText, onLoadMore, onOpenAgent, onNavigate, onClose,
 }: AgentConversationPaneProps) {
   const [mine, other] = participants
   const titleId = useId()
@@ -178,11 +171,11 @@ export function AgentConversationPane({
     <section aria-labelledby={titleId} data-slot="agent-conversation-pane" data-conversation={conversationId} className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 items-start gap-3 border-b border-border px-5 pt-4 pb-3 max-md:px-4">
         <div className="flex shrink-0 items-center pt-0.5" aria-hidden="true">
-          <Face agent={other} />
-          <Face agent={mine} className="-ml-2" />
+          <Face agent={mine} />
+          <Face agent={other} className="-ml-2" />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 id={titleId} className="truncate text-base font-semibold tracking-tight">{other.name} and {mine.name}</h1>
+          <h1 id={titleId} className="text-base font-semibold tracking-tight"><span className="whitespace-nowrap">{mine.name}</span> and <AgentName agent={other} onOpenAgent={onOpenAgent} /></h1>
           {origin ? (
             <a href={origin.href} onClick={follow(origin.href, onNavigate)} title={origin.title} data-slot="conversation-origin" className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
               <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -190,11 +183,10 @@ export function AgentConversationPane({
               <span className="truncate">{origin.title}</span>
             </a>
           ) : (
-            <p className="text-sm text-muted-foreground">Not started from a thread</p>
+            <p className="text-sm text-muted-foreground">Direct exchange{start && ` · started by ${start.by.replace(/^Your /, "your ")}${when(start.at) ? ` · ${when(start.at)}` : ""}`}</p>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <OtherAgent agent={other} onOpenAgent={onOpenAgent} />
           {onClose && <Button variant="ghost" size="icon-sm" aria-label="Close conversation" onClick={onClose}><XIcon /></Button>}
         </div>
       </header>
