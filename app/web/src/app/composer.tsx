@@ -9,7 +9,7 @@ import { CheckpointBar } from "@/app/checkpoint"
 import { useAttach } from "@/app/attachments-hook"
 import { Autocomplete } from "@/app/autocomplete"
 import { rankItems, triggerAt, type PickItem } from "@/app/autocomplete-logic"
-import { useLimits, usePlans, useHandover } from "@/app/data"
+import { useLimits, usePlans } from "@/app/data"
 import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
@@ -100,8 +100,6 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const [modelOpen, setModelOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
   const [connOpen, setConnOpen] = useState(false)
-  const [handoff, setHandoff] = useState("")
-  const handoverTo = useHandover()
   useShortcut("modelMenu", () => active && setModelOpen(true))
   useShortcut("accessMenu", () => active && setAccessOpen(true))
   const box = useRef<HTMLTextAreaElement>(null)
@@ -270,16 +268,6 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   }
 
   const ready = !!state.draft.trim() && !attach.saving
-  /** Starts this thread again on the other tool: a new thread in the same folder, with a summary
-   * of the conversation so far and the files changed, and both threads pointing at each other. */
-  const handover = async (to: Tool) => {
-    if (!chat) return
-    setModelOpen(false)
-    setHandoff("")
-    try {
-      await handoverTo(chat, folder, to, accessFor(to, state.settings.access))
-    } catch (e) { setHandoff(String(e).replace(/^Error: /, "")) }
-  }
   const send = () => {
     if (!ready) return
     const text = state.draft.trim()
@@ -416,16 +404,6 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                   )}
                 </DropdownMenuGroup>
               ))}
-              {chat && offered.some((p) => p.tool !== tool) && (
-                <>
-                  <DropdownMenuSeparator />
-                  {offered.filter((p) => p.tool !== tool).map((p) => (
-                    <DropdownMenuItem key={p.tool} onClick={() => void handover(p.tool)}>
-                      <ToolLogo tool={p.tool} /> Continue this in {p.name}
-                    </DropdownMenuItem>
-                  ))}
-                </>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu open={accessOpen} onOpenChange={setAccessOpen}>
@@ -556,7 +534,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
         </InputGroupAddon>
       </InputGroup>
       </div>
-      {(note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem || handoff) && <p className="px-2 text-xs text-destructive">{note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem || handoff}</p>}
+      {(note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem) && <p className="px-2 text-xs text-destructive">{note || (state.draft.startsWith("/") && slash.error) || attach.problem || pickProblem}</p>}
     </div>
   )
 }

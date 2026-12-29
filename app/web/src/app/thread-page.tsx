@@ -1,6 +1,6 @@
 import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftIcon, ArrowRightIcon, BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, ArrowRightLeftIcon, BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -17,6 +17,7 @@ import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { TOOLS } from "@/app/settings/tools"
+import { HandoffDialog } from "@/app/thread-handoff"
 import { ThreadFind } from "@/app/thread-find"
 import { ThreadTotal } from "@/app/thread-parts"
 import { accessFor, markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
@@ -209,6 +210,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const [at, setAt] = useState(0)
   const [saveNote, setSaveNote] = useState("")
   const [stage, setStage] = useState<{ turn: number; step: number } | null>(null)
+  const [handoff, setHandoff] = useState(false)
   const board = useRef<HTMLDivElement>(null)
 
   const chat = recent(projects.data).find((c) => c.id === saved)
@@ -366,10 +368,16 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         {!find && saved && chat && !isCopy(folder) && <ChatAccess chat={chat} />}
         {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
+        {!find && saved && chat && !!turns.length && tool && (
+          <Button variant="ghost" size="sm" aria-label="Hand off" onClick={() => setHandoff(true)}><ArrowRightLeftIcon /> <span className="max-sm:hidden">Hand off</span></Button>
+        )}
         {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
         {!find && saved && chat && <HandoverLinks chat={chat} thread={thread.data} />}
         {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
       </div>
+      {handoff && saved && chat && tool && (
+        <HandoffDialog open={handoff} onOpenChange={setHandoff} chat={saved} folder={folder} tool={tool} access={state.settings.access} />
+      )}
       {find && <ThreadFind query={query} hits={hits} at={Math.min(at, Math.max(hits.length - 1, 0))} onQuery={(q) => { setQuery(q); setAt(0) }} onStep={stepFind} onClose={closeFind} />}
       <MessageScrollerProvider defaultScrollPosition="last-anchor" autoScroll>
         <MessageScroller className="flex-1">

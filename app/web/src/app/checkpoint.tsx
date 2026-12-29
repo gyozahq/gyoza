@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query"
 import { ArrowRightLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useState } from "react"
 
-import { useHandover, usePlans } from "@/app/data"
+import { usePlans } from "@/app/data"
+import { HandoffDialog } from "@/app/thread-handoff"
 import { ToolLogo } from "@/app/marks"
 import type { Access } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
@@ -17,15 +18,10 @@ const SECTIONS = [["Decisions", "decisions"], ["Files touched", "files"], ["Next
 export function CheckpointBar({ chat, folder, tool, access, used }: { chat: string; folder: string; tool: Tool; access: Access; used: number }) {
   const point = useQuery({ queryKey: ["checkpoint", chat, used], queryFn: () => gyoza.threadCheckpoint(chat) })
   const plans = usePlans()
-  const handover = useHandover()
-  const [problem, setProblem] = useState("")
+  const [to, setTo] = useState<Tool | null>(null)
   const tools = (plans.data ?? []).filter((p) => p.signed_in || p.models.some((m) => m.id.includes("/")))
   const cp = point.data
   if (!cp) return null
-  const go = (to: Tool) => {
-    setProblem("")
-    handover(chat, folder, to, access).catch((e: unknown) => setProblem(String(e).replace(/^Error: /, "")))
-  }
   return (
     <Collapsible className="mx-2 rounded-xl border text-xs" data-checkpoint="">
       <div className="flex items-center gap-2 py-1 pr-1 pl-2.5">
@@ -42,7 +38,7 @@ export function CheckpointBar({ chat, folder, tool, access, used }: { chat: stri
             <DropdownMenuGroup>
               <DropdownMenuLabel className="font-normal text-muted-foreground">Starts from this checkpoint</DropdownMenuLabel>
               {tools.map((p) => (
-                <DropdownMenuItem key={p.tool} onClick={() => go(p.tool)}>
+                <DropdownMenuItem key={p.tool} onClick={() => setTo(p.tool)}>
                   <ToolLogo tool={p.tool} /> {p.name}{p.tool === tool && <span className="ml-auto text-muted-foreground">Same tool</span>}
                 </DropdownMenuItem>
               ))}
@@ -58,7 +54,7 @@ export function CheckpointBar({ chat, folder, tool, access, used }: { chat: stri
           </div>
         ))}
       </CollapsibleContent>
-      {problem && <p className="px-2.5 pb-1.5 text-destructive">{problem}</p>}
+      {to && <HandoffDialog open onOpenChange={(open) => { if (!open) setTo(null) }} chat={chat} folder={folder} tool={tool} access={access} initialTool={to} />}
     </Collapsible>
   )
 }
