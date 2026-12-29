@@ -43,7 +43,7 @@ export function ChatAccess({ chat }: { chat: Chat }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="@max-[420px]/thread:hidden" disabled={change.isPending} />}>
-        <AccessIcon to={access} /> {change.isError ? "Not saved. Try again" : access ? whereName(access) : "Only you"} <ChevronDownIcon className="opacity-50" />
+        <AccessIcon to={access} /> <span className="@max-[640px]/thread:sr-only">{change.isError ? "Not saved. Try again" : access ? whereName(access) : "Only you"}</span> <ChevronDownIcon className="opacity-50" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuGroup>

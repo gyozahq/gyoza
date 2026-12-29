@@ -42,7 +42,7 @@ export function ChangesButton({ folder, busy, open, onClick }: { folder: string;
   const pending = data?.files.filter((f) => !f.committed).length ?? 0
   return (
     <Button variant={open ? "secondary" : "ghost"} size="sm" aria-pressed={open} onClick={onClick}>
-      <FileDiffIcon /> Changes
+      <FileDiffIcon /> <span className="@max-[640px]/thread:sr-only">Changes</span>
       {pending > 0 && <span className="text-muted-foreground tabular-nums">{pending}</span>}
     </Button>
   )

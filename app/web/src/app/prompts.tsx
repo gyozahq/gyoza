@@ -1,11 +1,20 @@
 import { useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { ShieldQuestionIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { TOOLS } from "@/app/settings/tools"
 import { resolvePrompt, useThreadState } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { gyoza, type Prompt } from "@/lib/gyoza"
+import { gyoza, type Prompt, type Tool } from "@/lib/gyoza"
 
-function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) => Promise<void> }) {
+function Request({ prompt, reply, stop }: { prompt: Prompt & { tool?: Tool }; reply: (message: object) => Promise<void>; stop?: boolean }) {
+  const card = useRef<HTMLFieldSetElement>(null)
+  // After the thread has placed its own scroll, so the buttons are on screen.
+  useEffect(() => {
+    const later = setTimeout(() => card.current?.scrollIntoView({ block: "nearest" }), 400)
+    return () => clearTimeout(later)
+  }, [])
+  const who = prompt.tool ? TOOLS[prompt.tool] : "The agent"
   const [answers, set] = useState<Record<string, string>>({})
   const [busy, wait] = useState(false)
   const [error, fail] = useState("")
@@ -15,14 +24,15 @@ function Request({ prompt, reply }: { prompt: Prompt; reply: (message: object) =
     catch (e) { fail(String(e)); wait(false) }
   }
   return (
-    <fieldset disabled={busy} className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm">
+    <fieldset ref={card} disabled={busy} className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm">
       {prompt.t === "approval" && <>
-        <p className="font-medium">{prompt.name}</p>
+        <p className="flex items-center gap-2 font-medium"><ShieldQuestionIcon className="size-4 shrink-0 text-wait" /> {who} wants to use {prompt.name}</p>
         <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all">{prompt.text}</pre>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void send({ decision: "once" })}>Allow once</Button>
           <Button variant="outline" onClick={() => void send({ decision: "thread" })}>Allow for this thread</Button>
           <Button variant="outline" onClick={() => void send({ decision: "deny" })}>Deny</Button>
+          {stop && <Button variant="ghost" onClick={() => void send({ stop: true })}>Stop the run</Button>}
         </div>
       </>}
       {prompt.t === "question" && <>
@@ -70,9 +80,9 @@ export function TicketPrompts({ folder, thread }: { folder: string; thread?: str
       await gyoza.answer(folder, { ...message, token: prompt.token, id: prompt.id })
       await pending.refetch()
     }
-    return <div key={prompt.token}>
-      <Request prompt={prompt} reply={reply} />
-      <Button size="sm" variant="outline" onClick={() => void reply({ stop: true })}>Stop</Button>
+    return <div key={prompt.token} className="flex flex-col gap-2">
+      <Request prompt={prompt} reply={reply} stop />
+      {prompt.t === "question" && <Button size="sm" variant="outline" className="self-start" onClick={() => void reply({ stop: true })}>Stop the run</Button>}
     </div>
   })
 }

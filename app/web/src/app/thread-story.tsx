@@ -6,6 +6,7 @@ import { Streamdown } from "streamdown"
 import { replyLinks } from "@/app/reply-links"
 
 import { ToolLogo } from "@/app/marks"
+import { TOOLS } from "@/app/settings/tools"
 import { Count, Marks } from "@/app/thread-parts"
 import type { SentTurn } from "@/app/thread-store"
 import { StepLine } from "@/app/work"
@@ -154,6 +155,7 @@ export function Story({ turn, tool, newest, running, folder, hit, onFile, onOpen
   // A plain answer stays plain text. Only work gets a card.
   if (!tools.length && !running) return reply ? (
     <div data-step={work.length} className="px-1">
+      {tool && <p className="mb-2 flex items-center gap-2 text-sm text-muted-foreground"><ToolLogo tool={tool} className="size-4" /> {TOOLS[tool]}</p>}
       <Streamdown components={replyLinks} className="text-[0.9375rem] leading-relaxed">{reply}</Streamdown>
       {children}
       <UsageLine tokens={turn.tokens} usd={turn.usd} running={running} />
