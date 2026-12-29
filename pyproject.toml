@@ -1,6 +1,6 @@
 [project]
 name = "gyoza"
-version = "0.1.3"
+version = "0.1.4"
 description = "Your own agents, learning from how you use them: same-day lessons, persistent agents, and a small Mac app. Runs on your Claude or Codex plan."
 readme = "README.md"
 license = "MIT"
