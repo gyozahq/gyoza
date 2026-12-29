@@ -284,7 +284,7 @@ mod tests {
         fs::create_dir_all(home.join(".gyoza")).unwrap();
         fs::write(&file, r#"{"counts": {"APP": 1}, "items": [{"id": "APP-1", "title": "Old", "project": "/x/app", "status": "todo", "copy": "", "note": "Codex: limit reached", "review": "Add the year.", "unrun": "Open Settings.", "later": 7}]}"#).unwrap();
         let python = |code: &str| {
-            let mut c = Command::new("python3");
+            let mut c = Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.venv/bin/python"));
             c.args(["-c", &format!("import json; from gyoza import tickets as t; {code}")])
                 .env("HOME", &home)
                 .env("PYTHONPATH", concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"));

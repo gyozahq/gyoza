@@ -2,8 +2,6 @@
 grouped by the project folder they ran in. Nothing leaves the machine.
 """
 
-from __future__ import annotations
-
 import fcntl
 import json
 import os

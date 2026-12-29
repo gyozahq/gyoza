@@ -5,8 +5,6 @@ in what others changed field by field, then sends what changed here. Notes, thre
 this Mac. A deleted ticket stays in the shared file as a mark, so it goes for everyone.
 Off until the person turns it on for a project."""
 
-from __future__ import annotations
-
 import json
 import subprocess
 import uuid

@@ -1,8 +1,6 @@
 """Custom OpenAI-compatible model providers for Codex. Only names, URLs, model ids and the
 environment variable that holds the key are stored. The key itself is never written."""
 
-from __future__ import annotations
-
 import json
 import os
 import re

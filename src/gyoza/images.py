@@ -2,8 +2,6 @@
 agent wrote. The page asks for each picture by its path when it comes into view.
 """
 
-from __future__ import annotations
-
 import base64
 import hashlib
 import os

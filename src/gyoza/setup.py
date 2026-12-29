@@ -1,8 +1,6 @@
 """What Claude Code and Codex load for one project: instruction files, skills, subagents and hooks.
 Only names, event and matcher names, and paths of files that exist. Settings values stay unread."""
 
-from __future__ import annotations
-
 import json
 import re
 import tomllib

@@ -1,8 +1,6 @@
 """The workspace: the people building together and the chats each one shares. Kept in ~/.gyoza/workspace.json
 on this computer. Teammates see the shared part once it is connected to a repo (see space.py)."""
 
-from __future__ import annotations
-
 import getpass
 import json
 import os

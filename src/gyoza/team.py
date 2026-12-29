@@ -6,8 +6,6 @@ A message to Claude Code or Codex on this Mac starts a run for it, and what the 
 Each agent has one such run at a time, and a run started by a message starts no other.
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import fcntl

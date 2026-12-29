@@ -2,8 +2,6 @@
 Each device pairs once with a short-lived code and gets its own key, which can be removed at any time.
 `gyoza host` runs the same server in the foreground, with the minute loop, on an always-on computer."""
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import ipaddress

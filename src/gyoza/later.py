@@ -1,8 +1,6 @@
 """Send at reset: a message or ticket held while its plan is at its limit, started on its own once
 the plan resets. The minute loop calls `due`; each item starts once and its output goes to a log."""
 
-from __future__ import annotations
-
 import fcntl
 import json
 import subprocess

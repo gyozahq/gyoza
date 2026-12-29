@@ -1,7 +1,5 @@
 """An explicit, single-writer handoff of one Gyoza thread to a trusted host."""
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json

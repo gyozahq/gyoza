@@ -1,7 +1,5 @@
 """Run a project's own commands (tests, dev server, builds) and stream their output to the app."""
 
-from __future__ import annotations
-
 import json
 import os
 import re

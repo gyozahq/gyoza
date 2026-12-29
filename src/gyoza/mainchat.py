@@ -1,8 +1,6 @@
 """A chat the person starts. It does the work itself, and starts threads for parts that are better done on
 their own. It can belong to a project or to none."""
 
-from __future__ import annotations
-
 import json
 import os
 import subprocess

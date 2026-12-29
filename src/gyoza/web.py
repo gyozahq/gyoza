@@ -2,8 +2,6 @@
 same `gyoza` commands the desktop app runs. Bound to 127.0.0.1, and every call needs the start token.
 """
 
-from __future__ import annotations
-
 import ipaddress
 import json
 import secrets

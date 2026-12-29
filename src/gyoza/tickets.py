@@ -2,8 +2,6 @@
 the ticket follows that thread: doing while it runs, review when it has finished, done once merged.
 Another agent can take a ticket over: it gets its own thread in the same copy, and the ticket keeps both."""
 
-from __future__ import annotations
-
 import fcntl
 import io
 import json

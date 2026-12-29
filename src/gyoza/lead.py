@@ -5,8 +5,6 @@ ticket runs go at once, the model, commits, no merge without a passing review, n
 and no push that carries private details.
 """
 
-from __future__ import annotations
-
 import io
 import json
 import os

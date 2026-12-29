@@ -14,8 +14,6 @@ Prints one JSON event per line while the agent works:
   One "done" is printed at the end. Tokens and time add up across every result; a limit or failure stays.
 """
 
-from __future__ import annotations
-
 import base64
 import fcntl
 import hashlib

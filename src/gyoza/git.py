@@ -3,8 +3,6 @@ several agents can change the same project at once. From the changes pane a pers
 commit, open a pull request, or merge the copy back and remove it.
 """
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json

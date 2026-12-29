@@ -1,7 +1,5 @@
 """Looks for private details in the commits a push would send."""
 
-from __future__ import annotations
-
 import re
 import subprocess
 from pathlib import Path

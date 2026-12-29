@@ -1,7 +1,5 @@
 """The first-run page's state, kept with the install so every browser sees the same steps."""
 
-from __future__ import annotations
-
 import fcntl
 import json
 import os

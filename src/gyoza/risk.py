@@ -4,8 +4,6 @@ A tier comes from the size of a change, the paths it touches and whether it chan
 high for auth, secrets, payments, CI or migrations, or a very large change; medium for a
 mid-sized change or code with no test; low for the rest."""
 
-from __future__ import annotations
-
 import fcntl
 import json
 import os

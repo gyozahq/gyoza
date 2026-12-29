@@ -2,8 +2,6 @@
 The account service only says who is signed in and which computers are theirs. It never sees chats or files, and it
 grants nothing here: a signed-in browser gets nothing until you approve it on this computer, to view or to control."""
 
-from __future__ import annotations
-
 import base64
 import fcntl
 import hashlib

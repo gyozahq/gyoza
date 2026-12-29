@@ -1,7 +1,5 @@
 """The bundled catalog, cached community templates and templates shared through the team repo."""
 
-from __future__ import annotations
-
 import io
 import json
 import re

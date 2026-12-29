@@ -10,11 +10,11 @@ trap 'rm -rf "$work"' EXIT
 if [ $# -gt 0 ]; then
   cp -R "$1" "$work/engine"
 else
-  uv python install 3.13 --no-bin --install-dir "$work/pythons"
+  uv python install 3.14 --no-bin --install-dir "$work/pythons"
   # uv also leaves a short version link beside the real folder.
-  mv "$(find "$work/pythons" -maxdepth 1 -type d -name 'cpython-3.13.*')" "$work/engine"
+  mv "$(find "$work/pythons" -maxdepth 1 -type d -name 'cpython-3.14.*')" "$work/engine"
   uv export --frozen --no-dev --no-emit-project --no-hashes -o "$work/requirements.txt"
-  set -- --python "$work/engine/bin/python3.13" --break-system-packages --compile-bytecode
+  set -- --python "$work/engine/bin/python3.14" --break-system-packages --compile-bytecode
   uv pip install "$@" -r "$work/requirements.txt"
   uv pip install "$@" --no-deps .
 fi
