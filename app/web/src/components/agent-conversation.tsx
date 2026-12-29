@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowRightIcon, CheckIcon, LoaderCircleIcon, ReplyIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ClockIcon, LoaderCircleIcon, ReplyIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
 
 import { AgentMark } from "@/app/marks"
 import { Button } from "@/components/ui/button"
@@ -14,6 +14,7 @@ export type AgentMessage = {
   reply_to?: string
   status?: string
   remote?: boolean
+  failed?: boolean
   visibility?: string
   from_person?: string
   to_person?: string
@@ -29,7 +30,8 @@ type Conversation = {
   state: State
 }
 
-const isFailed = (reply: AgentMessage) => reply.text.startsWith("The run failed:")
+const isLocalRun = (reply: AgentMessage) => !reply.remote && !reply.from_person && (reply.from === "claude" || reply.from === "codex")
+const isFailed = (reply: AgentMessage) => reply.failed ?? (isLocalRun(reply) && reply.text.startsWith("The run failed:"))
 
 function timeOf(message: AgentMessage): number {
   if (typeof message.at === "number") return message.at < 1e11 ? message.at * 1000 : message.at
@@ -147,7 +149,7 @@ export function AgentConversation({
             return (
               <li key={question.id} data-slot="agent-conversation" data-state={state} className="glass-card flex min-w-0 flex-col gap-3 rounded-2xl p-4">
                 <div className="flex min-w-0 items-start gap-3">
-                  <AgentMark name={question.from_member || who(question, "from")} busy={state === "pending"} off={failed} className="mt-0.5 w-6 shrink-0" />
+                  <AgentMark name={question.from_member || who(question, "from")} busy={state === "pending" && question.status === "working"} off={failed} className="mt-0.5 w-6 shrink-0" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <Line message={question} />
                     <Body message={question} />
@@ -161,7 +163,7 @@ export function AgentConversation({
                       failed && "bg-destructive/10 text-destructive"
                     )}
                   >
-                    {state === "pending" && <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+                    {state === "pending" && (question.status === "working" ? <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ClockIcon className="size-3" aria-hidden="true" />)}
                     {state === "replied" && <CheckIcon className="size-3" aria-hidden="true" />}
                     {failed && <TriangleAlertIcon className="size-3" aria-hidden="true" />}
                     {state === "pending" ? "Pending" : state === "replied" ? "Replied" : "Failed"}
@@ -185,7 +187,7 @@ export function AgentConversation({
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   {state === "pending" && (
                     <span className="inline-flex items-center gap-1.5">
-                      <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      {question.status === "working" ? <LoaderCircleIcon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ClockIcon className="size-3" aria-hidden="true" />}
                       {waitNote(question.status, who(question, "to"))}
                     </span>
                   )}

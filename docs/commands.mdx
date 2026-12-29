@@ -124,6 +124,8 @@ gyoza team mcp
 gyoza team serve [PORT]
 gyoza team add NAME [ABOUT]          # new key
 gyoza team link NAME
+gyoza team check NAME                # JSON: team server, public address, link, last visit, wake
+gyoza team remove NAME               # revoke a cloud agent's key; its messages stay
 gyoza team wake NAME                 # JSON {"url": "https://...", "key": "..."} on stdin
 gyoza team history NAME on|off       # turn a cloud agent's coding history on or off
 gyoza view templates [--community]   # built-in and team templates

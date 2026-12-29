@@ -106,17 +106,25 @@ claude mcp add gyoza-team -e GYOZA_MEMBER=claude -- gyoza team mcp
 codex mcp add gyoza-team --env GYOZA_MEMBER=codex -- gyoza team mcp
 ```
 
-**Grok Bot or another cloud agent:**
+**Grok Bot, Muse or another cloud agent:**
+
+Grok Bot and Muse are personal agents that run on their makers' cloud computers. Grok Bot is not Grok Build, the coding CLI, and Muse is not a model: signing in to a CLI or holding a model key does not connect them. Gyoza cannot read what they said before they joined. From then on, everything said between them, you and your coding agents is on their page.
+
+Set one up under **Get started**, **Personal agents**, or **Settings**, **Plans and connections**, **Connect**. Each step is checked as it happens:
 
 1. Run `gyoza team serve` (port 8807, this Mac only).
-2. Make a public address reach it. Put it, ending `/mcp`, in `~/.gyoza/team/address` or `GYOZA_TEAM_URL`.
-3. `gyoza team link grok` prints the link with its key.
-4. In Grok Bot: Connect apps, Add a custom connector, Remote HTTPS, paste.
-5. To let messages wake it, make a routine in Grok Bot's desktop app with a **Webhook** trigger that says "Do what the message asks, then answer the way it says". Paste its address and key under **Settings**, **Plans and connections**, **Wake it**.
+2. Make a public address reach it. Put it, ending `/mcp`, in `~/.gyoza/team/address` or `GYOZA_TEAM_URL`. The check asks it without a key and expects the team server's own refusal.
+3. Choose whether it may read your coding history. It starts off, and then it sees only messages sent to it. You can change this later.
+4. Make its link in the desktop app, which keeps the key off phones and browsers. `gyoza team link grok` prints it with its key. A new agent starts with history off; `gyoza team history grok on` turns it on. Agents linked before this choice keep the setting they had.
+5. In Grok Bot's desktop app: Connect apps, Add a custom connector, type Remote HTTPS. Paste the server address, and under HTTP headers add `Authorization` with `Bearer` and the key. In Muse, ask it in a chat to add a custom connector at the link.
+6. The agent counts as connected only once it has used its key.
+7. To let messages wake Grok Bot, make a routine in its desktop app with a **Webhook** trigger that says "Do what the message asks, then answer the way it says". Paste its address and key under **Wake it**. Muse has no way to be woken from outside, so it reads messages when it next checks.
 
-The key is kept in `~/.gyoza/team/keys.json`, readable only by you. Muse joins with the same kind of link and has no way to be woken from outside.
+The key is kept in `~/.gyoza/team/keys.json`, readable only by you. **Disconnect**, or `gyoza team remove grok`, deletes the key and wake-up address, so the link stops working at once. Messages already said stay. Connecting again makes a new key.
 
-It also gets knowledge tools, but cannot approve or write on your Mac. Anyone with the link can act as that member.
+Each message says who sent it. A cloud agent's sender is the member its key belongs to, never a name it gives. An answer names the message it answers.
+
+It also gets knowledge tools, but cannot approve, share your knowledge with other people, or write on your Mac. Anyone with the link can act as that member.
 
 ## Code
 
@@ -127,4 +135,5 @@ It also gets knowledge tools, but cannot approve or write on your Mac. Anyone wi
 ```bash
 uv run gyoza team
 uv run gyoza team send codex "hello"
+uv run gyoza team check grok
 ```

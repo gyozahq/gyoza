@@ -122,10 +122,12 @@ export type Waiting = {
 export type Used = { total: number; cost: number }
 export type Found = Chat & { snippet: string }
 export type SharedChat = { id: string; with?: string; title: string; by?: string; at: number }
-export type Member = { name: string; where: string; seen?: number; unread?: number; wakes?: boolean; history?: boolean }
+export type Member = { name: string; where: string; seen?: number; unread?: number; unread_from?: Record<string, number>; wakes?: boolean; history?: boolean }
+/** Each step a cloud agent needs, checked now: the team server, its public address, the link, and the agent's own visit. */
+export type TeamCheck = { name: string; server: boolean; address: string; public: boolean; linked: boolean; seen: number; wakes: boolean; history: boolean }
 export type TeamMessage = {
   id: string; at: number; from: string; to: string; text: string; status: "working" | "unread" | "replied" | ""
-  reply_to?: string; remote?: boolean; visibility?: string; origin_thread?: string
+  reply_to?: string; remote?: boolean; visibility?: string; origin_thread?: string; failed?: boolean; root?: string
   from_person?: string; to_person?: string; from_member?: string; to_member?: string
 }
 export type DeviceList = { on: boolean; address: string; https?: boolean; warning?: string; devices: { id: string; name: string; added: number; seen: number }[] }
@@ -389,11 +391,12 @@ export const gyoza = {
   exportKnowledge: () => run<{ path: string }>("export"),
   reveal: (path: string) => text("export", "--reveal", path),
   team: () => run<Member[]>("team"),
-  teamMessages: (opts?: { thread?: string; limit?: number; offset?: number }) => run<TeamMessage[]>("team", "messages",
+  teamMessages: (opts?: { thread?: string; member?: string; limit?: number; offset?: number }) => run<TeamMessage[]>("team", "messages",
     ...(opts?.thread ? ["--thread", opts.thread] : []),
+    ...(opts?.member ? ["--with", opts.member] : []),
     ...(opts?.limit === undefined ? [] : ["--limit", String(opts.limit)]),
     ...(opts?.offset === undefined ? [] : ["--offset", String(opts.offset)])),
-  teamRead: () => run<unknown>("team", "read"),
+  teamRead: (from: string, ids: string) => run<unknown>("team", "read", "--from", from, "--ids", ids),
   /** Sends a message, and returns what became of it in words. */
   teamSend: (to: string, message: string, opts?: { from?: string; replyTo?: string; thread?: string }) => text("team", "send", to, message,
     ...(opts?.from ? ["--from", opts.from] : []),
@@ -404,6 +407,9 @@ export const gyoza = {
   teamHistory: (name: string, on: boolean) => run<Member[]>("team", "history", name, on ? "on" : "off"),
   /** The address a cloud agent connects to. It holds that agent's key. */
   teamLink: (name: string) => text("team", "link", name),
+  teamCheck: (name: string) => run<TeamCheck>("team", "check", name),
+  /** Revokes a cloud agent's key, so its link stops working. Its messages stay. */
+  teamRemove: (name: string) => run<Member[]>("team", "remove", name),
   devices: () => run<DeviceList>("devices"),
   allowDevices: (on: boolean) => run<DeviceList>("devices", on ? "on" : "off"),
   deviceCode: () => run<{ url: string; lasts: number; https?: boolean; warning?: string }>("devices", "code"),
