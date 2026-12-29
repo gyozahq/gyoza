@@ -35,18 +35,34 @@ type State = {
   forkFrom: string // the thread this one is copied from, until the first message starts the new session
   lead?: boolean // a project's ongoing chat with its lead
 }
-type Entry = { state: State; listeners: Set<() => void>; queries?: QueryClient }
+type Entry = { keys: Set<string>; state: State; listeners: Set<() => void>; queries?: QueryClient }
 
 const EMPTY: State = { prompts: [], draft: "", files: [], settings: {}, turns: [], queue: [], run: "", stopping: false, error: "", marks: [], folder: "", session: "", chat: "", lastSent: "", forkFrom: "" }
 const entries = new Map<string, Entry>() // kept while the app is open, so leaving a page loses nothing
 
+function readDraft(key: string) {
+  try { return localStorage.getItem(`draft:${key}`) ?? "" } catch { return "" }
+}
+
+function writeDraft(key: string, draft: string) {
+  try {
+    if (draft) localStorage.setItem(`draft:${key}`, draft)
+    else localStorage.removeItem(`draft:${key}`)
+  } catch {}
+}
+
 function entry(key: string) {
   let e = entries.get(key)
-  if (!e) entries.set(key, (e = { state: EMPTY, listeners: new Set() }))
+  if (!e) {
+    const keys = new Set([key])
+    try { const first = localStorage.getItem(`draft-alias:${key}`); if (first) keys.add(first) } catch {}
+    entries.set(key, (e = { keys, state: { ...EMPTY, draft: readDraft(key) }, listeners: new Set() }))
+  }
   return e
 }
 
 function set(e: Entry, patch: Partial<State>) {
+  if ("draft" in patch) e.keys.forEach((k) => writeDraft(k, patch.draft ?? ""))
   e.state = { ...e.state, ...patch }
   e.listeners.forEach((l) => l())
 }
@@ -227,6 +243,10 @@ async function turn(e: Entry, message: Message) {
           set(e, { limit: { tool: event.tool, text: event.text, message } })
         } else if (event.t === "session" && event.id) {
           entries.set(event.id, e) // the thread is now findable from the lists
+          // Its draft is found again under its saved id after a reload, and cleared under both.
+          e.keys.forEach((k) => { if (k !== event.id) try { localStorage.setItem(`draft-alias:${event.id}`, k) } catch {} })
+          e.keys.add(event.id)
+          writeDraft(event.id, e.state.draft)
           set(e, { session: event.id })
           keepBrowser(event.id)
         } else if (event.t === "done") {

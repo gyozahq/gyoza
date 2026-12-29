@@ -41,7 +41,6 @@ export function useNeeds(): Need[] {
   const failing = idle.filter((a) => a.error && !limited.includes(a))
   const asking = recent(projects.data).filter((c) => needs[c.id] === "waiting" || needs[c.id] === "failed")
   const known = new Set(asking.filter((c) => needs[c.id] === "waiting").map((c) => c.id))
-  const copies = new Map((tickets.data ?? []).map((t) => [t.copy, t]))
   const names: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok Build" }
   const ask = (prompt: NonNullable<typeof prompts.data>[number]) => {
     const who = names[prompt.tool ?? ""] ?? "A thread"
@@ -50,8 +49,7 @@ export function useNeeds(): Need[] {
   }
   const asked = (prompts.data ?? []).flatMap((prompt): Need[] => {
     if (prompt.chat && known.has(prompt.chat)) return []
-    const ticket = copies.get(prompt.folder)
-    const to = prompt.chat ? threadPath({ id: prompt.chat }) : ticket ? `${projectPath(ticket.project)}?ticket=${ticket.id}` : "/needs"
+    const to = prompt.chat ? threadPath({ id: prompt.chat }) : `/needs?prompt=${encodeURIComponent(prompt.token)}`
     return [{ kind: "wait", key: `prompt:${prompt.token}`, to, title: ask(prompt) }]
   })
   const planned = new Map<string, number>()
