@@ -21,10 +21,10 @@ export function BudgetFields({ kind, who, budget, spent, disabled }: { kind: "ti
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {kind === "ticket" && <span className="text-foreground">Budget</span>}
-        <Input aria-label="Token budget" inputMode="numeric" placeholder="Tokens" className="w-28" value={count} disabled={disabled}
+        <Input aria-label="Token budget" inputMode="numeric" placeholder="Tokens" className="w-16 sm:w-28" value={count} disabled={disabled}
           onChange={(e) => setCount(e.target.value.replace(/[^\d]/g, ""))} />
         <span>tokens or $</span>
-        <Input aria-label="Dollar budget" inputMode="decimal" placeholder="$" className="w-20" value={usd} disabled={disabled}
+        <Input aria-label="Dollar budget" inputMode="decimal" placeholder="$" className="w-12 sm:w-20" value={usd} disabled={disabled}
           onChange={(e) => setUsd(e.target.value.replace(/[^\d.]/g, ""))} />
         {changed && <Button size="sm" variant="outline" disabled={disabled || save.isPending} onClick={() => save.mutate()}>{count || usd ? "Set budget" : "Clear budget"}</Button>}
       </div>

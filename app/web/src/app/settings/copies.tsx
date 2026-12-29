@@ -18,6 +18,8 @@ function CopyRow({ copy, onWarning }: { copy: Copy; onWarning: (text: string) =>
     mutationFn: () => gyoza.removeCopy(copy.path, asked?.code),
     onSuccess: ({ warning }) => {
       onWarning(warning ?? "")
+      setAsked(undefined)
+      queries.setQueryData<Copy[]>(["copies"], (old) => old?.filter((c) => c.path !== copy.path))
       return queries.invalidateQueries({ queryKey: ["copies"] })
     },
     onError: (e) => {
