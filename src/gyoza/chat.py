@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from knowledge_factory import importer
 
 from . import accounts, ask, grok, images, jail, live, mainchat, move, providers, vault
+from .model_names import model_name
 from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, nearly_full, save_checkpoint, split_setup, trim, update_mark, window_of
 
 SHORT = 600  # characters of an error message shown live
@@ -456,13 +457,16 @@ def _claude_models(env: dict) -> list[dict]:
         mid = m.get("resolvedModel") or alias
         if not mid or not re.search(r"\d", mid):
             continue
-        row = out.setdefault(mid, {"id": mid, "name": mid, "older": bool(m.get("overflow")), "aliases": []})
+        row = out.setdefault(mid, {"id": mid, "older": bool(m.get("overflow")), "aliases": []})
         if alias and alias != mid:
             row["aliases"].append(alias)
         if alias != "default" or "efforts" not in row:
+            row["name"] = model_name(mid, m.get("displayName"))
             row["efforts"] = m.get("supportedEffortLevels") or []
+        if "default" in row["aliases"] and not row["name"].startswith("Default · "):
+            row["name"] = "Default · " + row["name"]
     return sorted(out.values(), key=lambda m: "default" not in m["aliases"]) or [
-        {"id": mid, "name": f"{mid} (fallback)", "efforts": []}
+        {"id": mid, "name": f"{model_name(mid)} (fallback)", "efforts": []}
         for mid in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5")]
 
 
@@ -495,8 +499,6 @@ def models() -> list[dict]:
         ms = []
     extra = providers.codex_models() if here("codex") else []
     signed = "Logged in" in status or "API key configured" in status
-    listed = [{"id": m["slug"], "name": m["slug"],
-               "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms]
     home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
     try:
         config = tomllib.loads((home / "config.toml").read_text())
@@ -504,9 +506,12 @@ def models() -> list[dict]:
         default = profile.get("model") or config.get("model")
     except (OSError, ValueError):
         default = None
-    listed.sort(key=lambda m: m["id"] != default)
-    if not listed and default and default != "default":
-        listed.append({"id": default, "name": f"{default} (fallback)", "efforts": []})
+    ms.sort(key=lambda m: m["slug"] != default)
+    listed = [{"id": m["slug"], "name": model_name(m["slug"], m.get("display_name"), default=m["slug"] == default),
+               "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]}
+              for m in ms if re.search(r"\d", m["slug"])]
+    if not listed and default and re.search(r"\d", default):
+        listed.append({"id": default, "name": f"{model_name(default, default=True)} (fallback)", "efforts": []})
     out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": signed,
                 "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if signed else ""),
                 "models": (listed if signed else []) + extra,

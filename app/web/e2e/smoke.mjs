@@ -178,14 +178,18 @@ async function run(browser, route) {
     await load()
     if (route === thread("new:smoke")) {
       doing = "resolved model picker"
-      await page.getByRole("button", { name: "Model: claude-opus-5-6" }).click()
+      await page.getByRole("button", { name: "Model: Default · Claude Opus 5.6" }).click()
       const menu = page.getByRole("menu")
-      for (const id of ["claude-opus-5-6", "claude-sonnet-5-6", "codex-main", "grok-4.6"]) {
-        await menu.getByText(id, { exact: true }).waitFor()
+      for (const [id, label] of [["claude-opus-5-6", "Default · Claude Opus 5.6"], ["claude-sonnet-5-6", "Claude Sonnet 5.6"],
+        ["gpt-6.3-astra", "GPT-6.3 Astra"], ["grok-4.6", "Default · Grok 4.6"]]) {
+        await menu.getByTitle(id, { exact: true }).filter({ hasText: label }).waitFor()
       }
-      await menu.getByText("claude-sonnet-5-6", { exact: true }).hover()
+      for (const label of await menu.locator('[role="menuitem"]').allTextContents()) {
+        if (/\b(?:claude|grok|codex)-|\bgpt-\d[\d.]*-|^(default|opus|sonnet|haiku|fable)$/i.test(label.trim())) fail(`Unresolved model: ${label}`)
+      }
+      await menu.getByText("Claude Sonnet 5.6", { exact: true }).hover()
       await page.getByRole("menuitemradio", { name: "High", exact: true }).click()
-      await page.getByRole("button", { name: "Model: claude-sonnet-5-6" }).waitFor()
+      await page.getByRole("button", { name: "Model: Claude Sonnet 5.6" }).waitFor()
       await close()
       doing = "More options"
       await page.getByRole("button", { name: "More options" }).click()

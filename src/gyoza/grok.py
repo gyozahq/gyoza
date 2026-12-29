@@ -7,6 +7,8 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .model_names import model_name
+
 ROOT = Path.home() / ".gyoza" / "grok"
 
 
@@ -26,7 +28,9 @@ def plans(env: dict) -> list[dict]:
             match = re.match(r"\s*(?:Default model:\s*|[*-]\s*)?(grok[\w.:-]+)(?:\s|$)", line)
             if match:
                 mid = match[1]
-                models[mid] = {"id": mid, "name": mid, "efforts": []}
+                default = "Default model:" in line or "(default)" in line or line.strip().startswith("*")
+                if mid not in models or default:
+                    models[mid] = {"id": mid, "name": model_name(mid, default=default), "efforts": []}
     return [{"tool": "grok", "name": "Grok Build", "installed": True, "signed_in": ready, "plan": "",
              "models": list(models.values()), "efforts": []}]
 
