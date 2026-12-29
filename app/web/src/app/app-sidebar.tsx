@@ -41,7 +41,7 @@ const MORE: Record<Surface, string> = { knowledge: "/knowledge", learning: "/lea
 /** The advanced pages not turned on yet, one click each, and the switches for them. */
 function More({ at, off }: { at: string; off: Surface[] }) {
   return (
-    <Group name="More" folded>
+    <Group name="More" folded grid>
       {ADVANCED.filter(([key]) => off.includes(key)).map(([key, name]) => (
         <SidebarMenuItem key={key}>
           <SidebarMenuButton isActive={at === MORE[key]} className="text-muted-foreground" render={<Link to={MORE[key]} />}>{name}</SidebarMenuButton>
@@ -55,7 +55,7 @@ function More({ at, off }: { at: string; off: Surface[] }) {
 }
 
 /** A sidebar group that folds, and stays folded after a restart. */
-function Group({ name, to, action, folded, children }: { name: string; to?: string; folded?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
+function Group({ name, to, action, folded, grid, children }: { name: string; to?: string; folded?: boolean; grid?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
   const key = `folded:${name}`
   const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (folded ? "1" : "0")) !== "1")
   const here = useLocation().pathname === to
@@ -75,7 +75,9 @@ function Group({ name, to, action, folded, children }: { name: string; to?: stri
         </SidebarGroupLabel>
         {action}
         <CollapsibleContent>
-          <SidebarGroupContent><SidebarMenu>{children}</SidebarMenu></SidebarGroupContent>
+          <SidebarGroupContent>
+            <SidebarMenu className={grid ? "max-md:grid max-md:grid-cols-2 max-md:gap-x-1" : undefined}>{children}</SidebarMenu>
+          </SidebarGroupContent>
         </CollapsibleContent>
       </SidebarGroup>
     </Collapsible>
@@ -289,8 +291,8 @@ export function AppSidebar() {
 
   return (
     <Sidebar>
-      <SidebarHeader className="gap-2 px-3 pt-10">
-        <Link to="/" className="mb-1 flex items-center gap-2 px-1 text-base font-semibold tracking-tight">
+      <SidebarHeader className="gap-2 px-3 pt-10 max-md:pt-2">
+        <Link to="/" className="mb-1 flex items-center gap-2 px-1 text-base font-semibold tracking-tight max-md:mb-0">
           <Mark className="text-foreground dark:text-live" />
           gyoza
         </Link>
@@ -318,7 +320,12 @@ export function AppSidebar() {
           <SidebarGroupAction className="top-2.5" onClick={() => setAdding(true)} aria-label="Add a project"><PlusIcon /></SidebarGroupAction>
         }>
           {projects.isPending && [0, 1, 2].map((n) => <SidebarMenuSkeleton key={n} showIcon />)}
-          {projects.isError && <p className="px-2 text-xs text-destructive">Could not read your projects.</p>}
+          {projects.isError && (
+            <div className="flex items-center gap-1 px-2 text-xs text-destructive">
+              <span>Could not read your projects.</span>
+              <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => void projects.refetch()}>Try again</Button>
+            </div>
+          )}
           {projects.data?.every((p) => isLoose(p.path)) && <p className="px-2 text-xs text-muted-foreground">Add a folder with the plus.</p>}
           {projects.data && <Projects projects={projects.data.filter((p) => !isLoose(p.path))} at={at} chats={chats} />}
         </Group>

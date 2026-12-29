@@ -35,7 +35,12 @@ SHIM = """<script>(() => {
   window.__GYOZA_HOST_SIGNIN__ = __HOST_SIGNIN__;
   const q = new URLSearchParams(location.search);
   if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
-  const call = (path, args) => fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
+  const call = async (path, args) => {
+    const r = await fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
+    // Only a missing or stale key locks the page; a refused command answers 403 with its own reason.
+    if (r.status === 403 && /^(forbidden|This device is not connected)/.test(await r.clone().text())) window.dispatchEvent(new Event("gyoza-unauthorized"));
+    return r;
+  };
   class Channel { onmessage() {} }
   // Browsers leave this out on a plain network address.
   crypto.randomUUID ??= () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
