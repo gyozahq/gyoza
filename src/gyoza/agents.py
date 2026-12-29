@@ -242,6 +242,18 @@ def set_model(name: str, value: str) -> None:
     update(name, model=value)
 
 
+def set_every(name: str, minutes: int) -> None:
+    """Changes how often an agent runs. Its next automatic turn is one new interval from now
+    unless triggers alone start it; paused and triggers stay as they are."""
+    if minutes < 1:
+        raise ValueError("Minutes between turns must be at least 1.")
+    cfg = load(name)
+    fields = {"every": minutes}
+    if not _event_only(cfg):
+        fields["next"] = time.time() + minutes * 60
+    update(name, **fields)
+
+
 def _finish(name: str, cfg: dict, error: str = "") -> None:
     """Records how a turn ended and when the next one is: after the reset for a plan limit, soon for
     a first other failure, else after the usual interval."""

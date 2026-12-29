@@ -335,6 +335,7 @@ export const gyoza = {
   agentSay: (name: string, message: string) => text("agent", "say", name, ...(message.startsWith("-") ? ["--"] : []), message),
   agentPause: (name: string, paused: boolean) => text("agent", paused ? "pause" : "resume", name),
   agentModel: (name: string, model: string) => text("agent", "model", name, model),
+  agentEvery: (name: string, minutes: number) => text("agent", "set", name, `--every=${minutes}`),
   agentRuns: (name: string, runs: number) => text("agent", "set", name, `--runs=${runs}`),
   agentWip: (name: string, wip: number) => text("agent", "set", name, `--wip=${wip}`),
   agentLight: (name: string, light: boolean) => text("agent", "set", name, `--light=${light ? "on" : "off"}`),

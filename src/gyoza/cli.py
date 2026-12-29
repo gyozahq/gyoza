@@ -70,7 +70,7 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--dispatch", action="store_true", help="start due turns without waiting for them")
     p.add_argument("--goal", default="")
-    p.add_argument("--every", type=int, default=60, help="minutes between turns")
+    p.add_argument("--every", type=int, default=None, help="minutes between turns")
     p.add_argument("--plan", default="claude-code", choices=["claude-code", "codex"])
     p.add_argument("--template", default="", help="a template folder with instructions.md and skills/")
     p.add_argument("--project", default="", help="attach this agent to a project (one is its lead)")
@@ -113,7 +113,7 @@ def agent(argv: list[str]) -> int:
         if a.action == "new":
             goal = a.goal or (agents.LEAD_GOAL if a.project else "")
             try:
-                made = agents.new(a.name, goal, a.every, a.plan, a.template, a.model, a.project)
+                made = agents.new(a.name, goal, a.every if a.every is not None else 60, a.plan, a.template, a.model, a.project)
             except ValueError as e:
                 raise SystemExit(str(e)) from e
         settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"wip": max(0, a.wip)} if a.wip is not None else {}),
@@ -122,6 +122,8 @@ def agent(argv: list[str]) -> int:
         try:
             if settings:
                 agents.update(a.name, **settings)
+            if a.action == "set" and a.every is not None:
+                agents.set_every(a.name, a.every)
             on, off = ",".join(a.on), ",".join(a.off)
             if on or off or a.at or a.trigger_action:
                 agents.configure(a.name, on=on, off=off, at=a.at, action=a.trigger_action)
