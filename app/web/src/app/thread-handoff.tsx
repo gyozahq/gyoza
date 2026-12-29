@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 
 import { useNewThread, usePlans } from "@/app/data"
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { gyoza, type Tool } from "@/lib/gyoza"
+import { forget, keepHandoff, kept, withSummary } from "@/lib/handoff"
 
 const clean = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "")
 
@@ -36,9 +37,13 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
   const [sending, setSending] = useState(false)
+  const started = useRef(false)
 
   useEffect(() => {
     if (!open) return
+    started.current = false
+    shown.current = ""
+    setAck(false)
     setTab("agent")
     setTarget(initialTool ?? "")
     setText("")
@@ -47,10 +52,15 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
     setError("")
   }, [open, chat, initialTool])
 
+  const restored = open && target ? kept(chat, target) : undefined
+  const [ack, setAck] = useState(false)
+  const shown = useRef("")
   const made = useQuery({ queryKey: ["handover", chat], queryFn: () => gyoza.handover(chat), enabled: open && !!chat, staleTime: Infinity })
   useEffect(() => {
-    if (made.data && !text) setText(made.data.text)
-  }, [made.data, text])
+    if (!made.data || !target) return
+    if (!text) setText(restored?.text ?? made.data.text)
+    if (shown.current !== target) { shown.current = target; setAck(false); setText(restored?.text ?? made.data.text) }
+  }, [made.data, text, restored, target])
 
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, enabled: open, staleTime: 60_000 })
   const ws = workspace.data
@@ -68,7 +78,9 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
   const chosen = to || options[0]?.value || ""
 
   const handoff = () => {
-    if (!target || !made.data || !text.trim()) return
+    if (!target || !made.data || !text.trim() || started.current || (restored && !ack)) return
+    started.current = true
+    keepHandoff(chat, target, text.trim())
     onOpenChange(false)
     startNew(folder, {
       tool: target, model: "", effort: "", access: accessFor(target, access), browser: "", own: false, from: "",
@@ -92,7 +104,7 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
 
   const addSummary = () => {
     if (!made.data) return
-    setQuestion((q) => (q.trim() ? `${q.trim()}\n\n${made.data.text}` : made.data.text))
+    setQuestion((q) => withSummary(q, made.data.text))
   }
 
   return (
@@ -130,12 +142,20 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
                         <Textarea aria-label="Handoff message" className="max-h-60 min-h-32 font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} />
                       )}
                     </label>
+                    {restored && (
+                      <div role="group" aria-label="Earlier handoff attempt" className="flex flex-col gap-2 rounded-lg border p-2 text-xs text-muted-foreground">
+                        <p>You sent this thread to {others.find((p) => p.tool === target)?.name} from here{restored.at ? ` at ${new Date(restored.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}, and it may have reached the agent. Your message is kept, not re-sent. Check the project's threads before sending a separate copy.</p>
+                        <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                          <span>I understand this may make a separate copy.</span></label>
+                        <button type="button" className="self-start underline" onClick={() => { forget(chat, target); setAck(false); setText(made.data!.text) }}>Discard and use a fresh summary</button>
+                      </div>
+                    )}
                     <p className="text-xs text-muted-foreground">Starts a new thread in this project and sends only this message. {others.find((p) => p.tool === target)?.name} starts on it right away and can read the project folder.</p>
                   </>
                 )}
                 <div className="flex flex-wrap justify-end gap-2 pt-1">
                   <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-                  <Button type="button" size="sm" disabled={!target || !made.data || !text.trim()} onClick={handoff}>
+                  <Button type="button" size="sm" disabled={!target || !made.data || !text.trim() || (!!restored && !ack)} onClick={handoff}>
                     {target ? `Continue in ${others.find((p) => p.tool === target)?.name}` : "Pick an agent"}
                   </Button>
                 </div>
@@ -166,7 +186,7 @@ export function HandoffDialog({ open, onOpenChange, chat, folder, tool, access, 
               <form className="flex min-w-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void ask() }}>
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Pick label="Send to" value={chosen} options={options} disabled={sending} onChange={setTo} />
-                  <Button type="button" variant="ghost" size="xs" disabled={!made.data} onClick={addSummary}>Add thread summary</Button>
+                  <Button type="button" variant="ghost" size="xs" disabled={!made.data || question.includes(made.data.text)} onClick={addSummary}>{made.data && question.includes(made.data.text) ? "Summary added" : "Add thread summary"}</Button>
                 </div>
                 <Textarea aria-label="Message to a teammate agent" placeholder="Ask a teammate's agent a question…" rows={4} value={question} disabled={sending} onChange={(e) => setQuestion(e.target.value)} />
                 <p className="text-xs text-muted-foreground">Only this message is shared. It is stored in the shared team repo, readable by everyone with repo access. Nothing runs automatically: your teammate chooses to answer.</p>

@@ -158,8 +158,10 @@ def exchange(process, records, protocol, background="", *, folder="", tool="", s
                     yield event
             else:
                 yield event
-    except (BrokenPipeError, OSError, ValueError, KeyError) as exc:
-        yield {"t": "error", "text": str(exc)}
+    except (BrokenPipeError, OSError, ValueError, KeyError):
+        name = {"claude": "Claude", "codex": "Codex", "grok": "Grok"}.get(tool, "The agent")
+        yield {"t": "error", "text": f"{name} stopped before Gyoza could confirm it received the message. "
+                                     "It may or may not have started on it, so check before sending again."}
     finally:
         with lock:
             left = list(prompts)

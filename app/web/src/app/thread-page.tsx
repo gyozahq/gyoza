@@ -18,6 +18,7 @@ import { usePointedAt } from "@/app/pointed-at"
 import { SwitchAccount } from "@/app/settings/accounts"
 import { TOOLS } from "@/app/settings/tools"
 import { HandoffDialog } from "@/app/thread-handoff"
+import { keepHandoff } from "@/lib/handoff"
 import { ThreadFind } from "@/app/thread-find"
 import { ThreadTotal } from "@/app/thread-parts"
 import { accessFor, markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
@@ -143,6 +144,40 @@ function EditMessage({ turn, restore, resend }: { turn: SentTurn; restore?: { fo
     </div>
     {error && <p className="text-destructive">{error}</p>}
   </fieldset>
+}
+
+/** After a handoff fails to start: the first attempt may still have reached the agent, and nothing here can
+ * prove otherwise. The person's edited message is kept on this computer, nothing is retried on its own, and
+ * a separate copy is sent only after they confirm the duplicate risk. */
+function HandoffRecovery({ message, folder }: { message: Sent; folder: string }) {
+  const startNew = useNewThread()
+  const [text, edit] = useState(message.text)
+  const [earlier, setEarlier] = useState<string | null>(null)
+  const [checking, check] = useState(false)
+  const [sure, confirm] = useState(false)
+  const [sent, send] = useState(false)
+  const again = async () => {
+    check(true)
+    try { setEarlier((await gyoza.thread(message.handover!)).handedTo ?? "") }
+    catch { setEarlier("") }
+    finally { check(false) }
+  }
+  const change = (value: string) => { edit(value); keepHandoff(message.handover!, message.tool, value) }
+  return <div className="flex flex-col gap-2 text-sm" role="group" aria-label="Handoff did not start">
+    <p className="text-muted-foreground">Nothing is sent again unless you choose to. Your message is kept on this computer and comes back in Hand off.</p>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" disabled={checking} onClick={() => void again()}>{checking ? "Checking…" : "Check again"}</Button>
+      {earlier && <Button size="sm" variant="outline" nativeButton={false} render={<Link to={threadPath({ id: earlier })} />}>Open previously linked thread</Button>}
+      {earlier !== null && <span className="text-muted-foreground">{earlier ? "A thread was linked from this one earlier. It may not be this attempt." : "No linked thread found. This attempt may still have reached the agent."}</span>}
+    </div>
+    <Textarea aria-label="Handoff message" className="max-h-60 min-h-24 font-mono text-xs" value={text} onChange={e => change(e.target.value)} />
+    <label className="flex items-start gap-2 text-muted-foreground">
+      <input type="checkbox" className="mt-1" checked={sure} onChange={e => confirm(e.target.checked)} />
+      <span>I understand the first attempt may already have reached the agent, so this makes a separate copy.</span>
+    </label>
+    <Button size="sm" variant="outline" className="self-end" disabled={sent || !sure || !text.trim()}
+      onClick={() => { send(true); keepHandoff(message.handover!, message.tool, text.trim()); startNew(folder, { ...message, text: text.trim() }) }}>Send a separate copy</Button>
+  </div>
 }
 
 /** The threads a chat started in one turn, read from what its tool answered. */
@@ -400,6 +435,7 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
               <Prompts thread={key} />
               {!running && folder && <TicketPrompts folder={folder} thread={key} />}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
+              {state.error && !running && (state.settings as Partial<Sent>).handover && (state.settings as Partial<Sent>).text && <HandoffRecovery message={state.settings as Sent} folder={folder} />}
               {limit && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
                   <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>

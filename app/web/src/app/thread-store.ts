@@ -1,3 +1,4 @@
+import { forget } from "@/lib/handoff"
 import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
@@ -267,6 +268,7 @@ async function turn(e: Entry, message: Message) {
 
   const ms = Date.now() - from
   const ok = !!done && done.ok !== false
+  if (ok && message.handover) forget(message.handover, tool)
   change((t) => ({ ...t, ms, tokens: done?.tokens ?? t.tokens, usd: done?.value_usd ?? t.usd }))
   set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })
   const mark = e.state.marks.at(-1)
