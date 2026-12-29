@@ -43,8 +43,6 @@ const ACCESS = {
   full: ["Full access", "Runs anything without asking, inside or outside the folder", UnlockIcon],
 } as const
 const word = (effort: string) => (!effort ? "Default" : effort === "xhigh" ? "Extra high" : effort[0].toUpperCase() + effort.slice(1))
-const levelsOf = (plan: { efforts?: string[] } | undefined, model: { efforts?: string[] } | undefined) =>
-  (model?.efforts?.length ? model.efforts : plan?.efforts) ?? []
 // The last picks, under the same names the previous screens used.
 const kept = (key: string) => localStorage.getItem(key) ?? undefined
 /** A plan's current models, and the ones to fold away. A plan that does not say shows its first three and any the person added. */
@@ -54,9 +52,9 @@ const older = (p: Plan) => p.models.filter(isOlder)
 
 /** One model: a click picks it, its side menu picks how long it thinks. `effort` is set on the picked one. */
 function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanModel; effort?: string; onPick: (effort?: string) => void }) {
-  const levels = levelsOf(plan, model)
+  const levels = model.efforts ?? []
   const picked = effort !== undefined
-  const label = <><ToolLogo tool={plan.tool} /> {model.name}{picked && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}</>
+  const label = <><ToolLogo tool={plan.tool} /> {model.name}{picked && effort && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}</>
   if (!levels.length) return <DropdownMenuItem onClick={() => onPick()}>{label}</DropdownMenuItem>
   return (
     <DropdownMenuSub>
@@ -161,10 +159,11 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const plan = offered.find((p) => p.tool === tool)
   const picked = !state.settings.tool || state.settings.tool === tool ? state.settings : {}
   const wanted = picked.model || (ticket ? ticketModel(ticket, tool) : keptPick(tool).model)
-  const model = ticket ? (wanted ?? "") : (plan?.models.find((m) => m.id === wanted)?.id ?? plan?.models[0]?.id ?? "")
-  const chosen = plan?.models.find((m) => m.id === model)
+  const chosen = plan?.models.find((m) => m.id === wanted || (wanted && m.aliases?.includes(wanted)))
+    ?? (ticket && wanted ? undefined : plan?.models[0])
+  const model = chosen?.id ?? (ticket ? wanted ?? "" : "")
   const effortWanted = picked.effort ?? keptPick(tool).effort ?? ""
-  const effort = levelsOf(plan, chosen).includes(effortWanted) ? effortWanted : ""
+  const effort = chosen?.efforts?.includes(effortWanted) ? effortWanted : ""
   const browser: Browser = tool === "claude" ? (state.settings.browser ?? readBrowser(state.session || key)) : ""
   const own = !started && (state.settings.own ?? kept("ownCopy") === "1")
   const branches = useQuery({ queryKey: ["branches", folder], queryFn: () => gyoza.branches(folder), enabled: !!folder && own && !started })
@@ -184,7 +183,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const pickModel = (to: Tool, id: string, level?: string) => {
     const next = offered.find((p) => p.tool === to)
     const chosenModel = next?.models.find((m) => m.id === id)
-    const allowed = levelsOf(next, chosenModel)
+    const allowed = chosenModel?.efforts ?? []
     const wanted = level ?? keptPick(to).effort ?? ""
     const nextEffort = allowed.includes(wanted) ? wanted : ""
     // On a ticket, changing only the thinking level is not a pick of the model.
@@ -230,7 +229,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     }
     if (name === "model") {
       if (!arg) { fail("Name a model, e.g. /model sonnet"); return "fail" as const }
-      const hit = plan?.models.find((x) => x.id === arg || x.name.toLowerCase() === arg.toLowerCase())
+      const hit = plan?.models.find((x) => x.id === arg || x.aliases?.includes(arg) || x.name.toLowerCase() === arg.toLowerCase())
       if (!hit) { fail(`No model named ${arg}`); return "fail" as const }
       pickModel(tool, hit.id)
       return true
@@ -402,7 +401,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label={`Model: ${modelName}`} title={`Model (${modelKeys})`} />}>
               <ToolLogo tool={tool} /> {modelName}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent align="start" className="w-72">
               {!offered.some((p) => p.models.length) && (
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="font-normal">

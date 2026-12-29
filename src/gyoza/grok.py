@@ -20,8 +20,15 @@ def plans(env: dict) -> list[dict]:
         ready = status.returncode == 0 and b"not authenticated" not in status.stdout + status.stderr
     except (OSError, subprocess.TimeoutExpired):
         ready = False
+    models = {}
+    if ready:
+        for line in status.stdout.decode(errors="replace").splitlines():
+            match = re.match(r"\s*(?:Default model:\s*|[*-]\s*)?(grok[\w.:-]+)(?:\s|$)", line)
+            if match:
+                mid = match[1]
+                models[mid] = {"id": mid, "name": mid, "efforts": []}
     return [{"tool": "grok", "name": "Grok Build", "installed": True, "signed_in": ready, "plan": "",
-             "models": [{"id": "", "name": "Grok Build default", "efforts": []}], "efforts": []}]
+             "models": list(models.values()), "efforts": []}]
 
 
 def path(session: str) -> Path | None:

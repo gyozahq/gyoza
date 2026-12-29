@@ -425,12 +425,8 @@ def command(tool: str, folder: str, text: str, resume: str = "", model: str = ""
         ["--model", model] if model else []) + (["--effort", effort] if effort else [])
 
 
-CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-
-
 def _claude_models(env: dict) -> list[dict]:
-    """The models Claude Code itself offers, with their versions, from the first answer it gives any app.
-    Nothing is sent to a model. Falls back to the plain names, which always mean the newest."""
+    """Read the signed-in CLI's model resolutions without sending a turn."""
     found: list[dict] = []
     try:
         p = subprocess.Popen(["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -454,9 +450,20 @@ def _claude_models(env: dict) -> list[dict]:
             stop.cancel()
             p.kill()
             p.wait()
-    out = [{"id": m["value"], "name": m.get("displayName") or m["value"], "efforts": m.get("supportedEffortLevels") or [],
-            "older": bool(m.get("overflow"))} for m in found if m.get("value") not in (None, "default")]
-    return out or [{"id": m, "name": m.title(), "efforts": CLAUDE_EFFORTS} for m in ("opus", "sonnet", "haiku", "fable")]
+    out = {}
+    for m in found:
+        alias = m.get("value")
+        mid = m.get("resolvedModel") or alias
+        if not mid or not re.search(r"\d", mid):
+            continue
+        row = out.setdefault(mid, {"id": mid, "name": mid, "older": bool(m.get("overflow")), "aliases": []})
+        if alias and alias != mid:
+            row["aliases"].append(alias)
+        if alias != "default" or "efforts" not in row:
+            row["efforts"] = m.get("supportedEffortLevels") or []
+    return sorted(out.values(), key=lambda m: "default" not in m["aliases"]) or [
+        {"id": mid, "name": f"{mid} (fallback)", "efforts": []}
+        for mid in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5")]
 
 
 def models() -> list[dict]:
@@ -480,7 +487,7 @@ def models() -> list[dict]:
         st = {}
     out.append({"tool": "claude", "name": "Claude", "installed": here("claude"), "signed_in": bool(st.get("loggedIn")),
                 "plan": st.get("subscriptionType") or ("API key" if st.get("loggedIn") else ""),
-                "models": _claude_models(env) if here("claude") else [], "efforts": CLAUDE_EFFORTS})
+                "models": _claude_models(env) if here("claude") else [], "efforts": []})
     status = run("codex", "login", "status")
     try:
         ms = [m for m in json.loads(run("codex", "debug", "models") or "{}").get("models", []) if m.get("visibility") == "list"]
@@ -488,8 +495,18 @@ def models() -> list[dict]:
         ms = []
     extra = providers.codex_models() if here("codex") else []
     signed = "Logged in" in status or "API key configured" in status
-    listed = [{"id": m["slug"], "name": m.get("display_name", m["slug"]),
+    listed = [{"id": m["slug"], "name": m["slug"],
                "efforts": [r.get("effort") if isinstance(r, dict) else r for r in m.get("supported_reasoning_levels", [])]} for m in ms]
+    home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        config = tomllib.loads((home / "config.toml").read_text())
+        profile = config.get("profiles", {}).get(config.get("profile"), {})
+        default = profile.get("model") or config.get("model")
+    except (OSError, ValueError):
+        default = None
+    listed.sort(key=lambda m: m["id"] != default)
+    if not listed and default and default != "default":
+        listed.append({"id": default, "name": f"{default} (fallback)", "efforts": []})
     out.append({"tool": "codex", "name": "Codex", "installed": here("codex"), "signed_in": signed,
                 "plan": "ChatGPT plan" if "ChatGPT" in status else ("API key" if signed else ""),
                 "models": (listed if signed else []) + extra,

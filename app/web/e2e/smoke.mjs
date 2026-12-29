@@ -177,6 +177,16 @@ async function run(browser, route) {
   try {
     await load()
     if (route === thread("new:smoke")) {
+      doing = "resolved model picker"
+      await page.getByRole("button", { name: "Model: claude-opus-5-6" }).click()
+      const menu = page.getByRole("menu")
+      for (const id of ["claude-opus-5-6", "claude-sonnet-5-6", "codex-main", "grok-4.6"]) {
+        await menu.getByText(id, { exact: true }).waitFor()
+      }
+      await menu.getByText("claude-sonnet-5-6", { exact: true }).hover()
+      await page.getByRole("menuitemradio", { name: "High", exact: true }).click()
+      await page.getByRole("button", { name: "Model: claude-sonnet-5-6" }).waitFor()
+      await close()
       doing = "More options"
       await page.getByRole("button", { name: "More options" }).click()
       await page.getByRole("menu").getByText("Browser", { exact: true }).waitFor()

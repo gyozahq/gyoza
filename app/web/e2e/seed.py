@@ -24,9 +24,10 @@ def stub(name: str, body: str) -> None:
     (bins / name).chmod(0o755)
 
 
-models = [{"value": "opus", "displayName": "Opus", "supportedEffortLevels": ["low", "high"]},
-          {"value": "sonnet", "displayName": "Sonnet", "supportedEffortLevels": ["low", "high"]},
-          {"value": "older", "displayName": "Older model", "overflow": True}]
+models = [{"value": "default", "resolvedModel": "claude-opus-5-6"},
+          {"value": "opus", "resolvedModel": "claude-opus-5-6", "supportedEffortLevels": ["low", "high"]},
+          {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "supportedEffortLevels": ["low", "high"]},
+          {"value": "claude-haiku-4-5", "overflow": True}]
 answer = json.dumps({"type": "control_response", "response": {"response": {"models": models}}})
 codex = json.dumps({"models": [{"slug": "codex-main", "display_name": "Codex", "visibility": "list",
                                 "supported_reasoning_levels": ["low", "high"]}]})
@@ -49,7 +50,7 @@ stub("codex", f'''case "$1 $2" in
   "mcp list") echo '[]';;
   *) echo 1.0.0;;
 esac''')
-stub("grok", 'echo "1.0.0"')
+stub("grok", 'echo "Default model: grok-4.6"')
 stub("gh", f'''case "$1 $2" in
   "pr list") echo '{pulls}';;
   "pr view") echo '{json.dumps(json.loads(pulls)[0])}';;
