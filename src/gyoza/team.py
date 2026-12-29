@@ -425,9 +425,9 @@ def _waiting(name: str) -> list[dict]:
     return [r for r in _rows(name) if r.get("run") and r["id"] not in answered]
 
 
-def messages(limit: int | None = None, thread: str = "", offset: int = 0, member: str = "") -> list[dict]:
+def messages(limit: int | None = None, thread: str = "", offset: int = 0, member: str = "", conversation: str = "") -> list[dict]:
     """Every message between members, newest last, each with its status: working, unread, replied or none.
-    A thread or member query keeps what belongs to it before any limit is applied."""
+    A thread, member or root query keeps what belongs to it before any limit is applied; a root is one whole conversation."""
     rows = []
     for f in root().glob("*.jsonl"):
         read, ids = _read_to(f.stem), _read_ids(f.stem)
@@ -459,8 +459,10 @@ def messages(limit: int | None = None, thread: str = "", offset: int = 0, member
         rows = [r for r in rows if r["root"] in roots and r.get("origin_thread", thread) == thread]
     if member:
         rows = [r for r in rows if member in (r["from"], r["to"])]
+    if conversation:
+        rows = [r for r in rows if r["root"] == conversation]
     if limit is None:
-        limit = 0 if thread else 50
+        limit = 0 if thread or conversation else 50
     end = len(rows) - max(0, offset)
     if end <= 0:
         return []

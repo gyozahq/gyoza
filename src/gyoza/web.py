@@ -132,7 +132,7 @@ def _team_messages(args: list) -> bool:
         return False
     rest = args[2:]
     while rest:
-        if rest[0] in ("--thread", "--with") and len(rest) >= 2 and rest[1] and not rest[1].startswith("--"):
+        if rest[0] in ("--thread", "--with", "--root") and len(rest) >= 2 and rest[1] and not rest[1].startswith("--"):
             rest = rest[2:]
         elif rest[0] in ("--limit", "--offset") and len(rest) >= 2 and rest[1].isdigit():
             rest = rest[2:]

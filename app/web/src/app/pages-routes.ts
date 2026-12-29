@@ -1,4 +1,5 @@
 import { AgentPage } from "@/app/agent-page"
+import { ConversationPage } from "@/app/conversation-page"
 import { AgentsPage } from "@/app/agents-page"
 import { HomePage } from "@/app/home-page"
 import { KnowledgePage } from "@/app/knowledge-page"
@@ -28,6 +29,7 @@ export const ROUTES = [
   ["/personal/:name", PersonalPage],
   ["/shared/:id", SharedPage],
   ["/team/:id", TeamPage],
+  ["/conversation/:id", ConversationPage],
   ["/agents", AgentsPage],
   ["/templates", TemplatesPage],
   ["/agent/:name", AgentPage],

@@ -1,5 +1,6 @@
 import { teamName } from "@/app/knowledge/data"
 import { chatTitle, type Chat, type Project } from "@/lib/gyoza"
+import { conversationTitle } from "@/app/conversation-title"
 import type { Pane } from "@/lib/layout"
 
 export const chatId = (p: Pane) => p.kind === "page" && p.path.startsWith("/thread/") ? decodeURIComponent(p.path.slice(8)) : ""
@@ -14,6 +15,7 @@ export function paneName(p: Pane, chats: Chat[]) {
     const [, page, rest = ""] = p.path.split("/")
     if (!page) return "Home"
     if (page === "team") return rest === "org" ? "Organization" : teamName(rest)
+    if (page === "conversation") return conversationTitle(decodeURIComponent(rest))
     if (page === "agent" || page === "project") return last(decodeURIComponent(rest)) || page
     return page[0].toUpperCase() + page.slice(1)
   }

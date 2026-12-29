@@ -14,6 +14,7 @@ import { useShown } from "@/app/more-data"
 import { madeAgents, projectAgents } from "@/lib/agents"
 import { useNeeds } from "@/app/needs-data"
 import { PaneIcon } from "@/app/pane-label"
+import { useConversationTitles } from "@/app/conversation-title"
 import { paneName } from "@/app/pane-name"
 import { screenPath, useScreen } from "@/app/screen-store"
 import { Search } from "@/app/search"
@@ -86,6 +87,7 @@ function Group({ name, to, action, folded, grid, children }: { name: string; to?
 
 /** The panes of a project's screen, once it holds more than one plain page. */
 function Panes({ project, chats }: { project: string; chats: Chat[] }) {
+  useConversationTitles()
   const screen = useScreen(project)
   const here = decodeURIComponent(useLocation().pathname) === `/screen/${project}`
   if (!screen || !arranged(screen.tree)) return null

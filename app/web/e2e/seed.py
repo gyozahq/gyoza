@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from gyoza import agents, local, tickets
+from gyoza import agents, local, team, tickets
 
 home = Path.home()
 bins = home / "bin"
@@ -118,5 +118,11 @@ with (agents.root() / "news" / "log.jsonl").open("w") as log:
                 {"kind": "worker", "title": "Read the log", "status": "done", "result": "Two commits.", "seconds": 12}):
         log.write(json.dumps({"at": now - 600, **row}) + "\n")
 
+ask, reply = "c0nversation0001a", "c0nversation0001b"
+for row in ({"id": ask, "at": now - 300, "from": "claude", "to": "codex", "text": "Can you check the cart total rounds to cents?"},
+            {"id": reply, "at": now - 240, "from": "codex", "to": "claude", "text": "It does. The total is rounded in cart.py.", "reply_to": ask}):
+    with (team.root() / f"{row['to']}.jsonl").open("a") as f:
+        f.write(json.dumps(row) + "\n")
+
 ids = {c["tool"]: c["id"] for p in local.projects() for c in p["chats"]}
-print(json.dumps({"shop": str(shop), **ids}))
+print(json.dumps({"shop": str(shop), "conversation": ask, **ids}))

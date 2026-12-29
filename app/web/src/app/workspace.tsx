@@ -21,6 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { desktop } from "@/lib/gyoza"
 import { add, arranged, change, loadLayout, move, next, open, panes, remove, savedChat, type Pane, type Side, type Tree } from "@/lib/layout"
 import { cn } from "@/lib/utils"
+import { useConversationTitles } from "@/app/conversation-title"
 
 const page = (path: string) => ({ id: crypto.randomUUID(), kind: "page" as const, path })
 
@@ -166,6 +167,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
       return saved ? [[title, saved]] : []
     }))
   })
+  useConversationTitles()
   const all = panes(tree)
   const current = all.find((p) => p.id === selected) ?? all[0]
   const chats = recent(projects.data)
@@ -351,6 +353,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
                     panel={all.some((item) => item.kind === "changes" && item.thread === id)}
                     review={(toggle) => tool("changes", toggle)}
                     openPath={(file) => insert({ id: crypto.randomUUID(), kind: "file", folder: dir, path: file.startsWith(dir + "/") ? file.slice(dir.length + 1) : file }, "right", p.id)}
+                    openConversation={(root) => insert(page(`/conversation/${encodeURIComponent(root)}`), "right", p.id)}
                     savedAs={(saved) => {
                       setTree((t) => savedChat(t, id, saved))
                       localStorage.setItem("pane-project:" + saved, owner || project)
