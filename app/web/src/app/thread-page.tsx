@@ -11,6 +11,7 @@ import { Attachments } from "@/app/attachments"
 import { Composer, type Message as Sent } from "@/app/composer"
 import { projectName, projectPath, recent, threadPath, useForkThread, useNewThread, useLimits, usePlans, useProjects, useThread } from "@/app/data"
 import { usePaneFocus } from "@/app/pane-focus"
+import { useShortcut } from "@/app/shortcuts"
 import { ProjectPicker } from "@/app/project-picker"
 import { StartedThread } from "@/app/project-work"
 import { usePointedAt } from "@/app/pointed-at"
@@ -264,13 +265,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const closeFind = () => { setFind(false); setQuery(""); setAt(0) }
   const stepFind = (dir: number) => { if (hits.length) setAt((n) => (n + dir + hits.length) % hits.length) }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (active && (e.metaKey || e.ctrlKey) && e.key === "f") { e.preventDefault(); setFind(true) }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  })
+  useShortcut("find", () => { if (active) setFind(true) })
 
   const hitTurn = hit?.turn ?? -1
   const hitStep = hit?.step ?? -1

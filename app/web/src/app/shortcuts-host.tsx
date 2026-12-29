@@ -5,8 +5,9 @@ import { recent, threadPath, useProjects } from "@/app/data"
 import { inOrder } from "@/app/thread-list-data"
 import { currentThreadId, stop, threadKey } from "@/app/thread-store"
 import {
-  ACTIONS, binding, closeTop, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
+  availableActions, binding, closeTop, fire, format, matches, overlayOpen, recordingNow, useBindings, type ActionId,
 } from "@/app/shortcuts"
+import { desktop } from "@/lib/gyoza"
 import { useSidebar } from "@/components/ui/sidebar-context"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Kbd } from "@/components/ui/kbd"
@@ -25,7 +26,7 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
           <DialogDescription>Everyday actions and the keys that run them. Change them in Settings.</DialogDescription>
         </DialogHeader>
         <Rows className="max-h-[min(28rem,70vh)] overflow-y-auto">
-          {ACTIONS.map((a) => (
+          {availableActions(desktop).map((a) => (
             <Row key={a.id} title={a.title} about={a.about}>
               <Kbd>{format(now[a.id])}</Kbd>
             </Row>
@@ -77,9 +78,10 @@ export function ShortcutsHost({ children }: { children: React.ReactNode }) {
         return
       }
       // Plus is Shift and = on many keyboards, so Larger text takes either.
-      const hit = ACTIONS.find((a) => !a.fixed && a.id !== "recall" && a.id !== "escape"
+      const hit = availableActions(desktop).find((a) => !a.fixed && a.id !== "recall" && a.id !== "escape"
         && (matches(e, binding(a.id)) || (a.id === "textBigger" && matches(e, { ...binding(a.id), shift: true }))))
       if (!hit || (open && hit.id !== "shortcuts" && !hit.id.startsWith("text"))) return
+      if (hit.id === "find" && !currentThread(pathname)) return // no thread on screen: the browser's own find
       e.preventDefault()
       const run: Partial<Record<ActionId, () => void>> = {
         shortcuts: () => setListing((v) => !v),

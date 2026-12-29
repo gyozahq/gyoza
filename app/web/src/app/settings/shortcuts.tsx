@@ -3,8 +3,9 @@ import { useEffect, useState } from "react"
 import { Rows, Section } from "@/app/page"
 import { Row } from "@/app/settings/parts"
 import {
-  ACTIONS, chordOf, format, isCustom, rebind, recordingNow, reset, setRecording, useBindings, type ActionId,
+  ACTIONS, availableActions, chordOf, format, isCustom, rebind, recordingNow, reset, setRecording, useBindings, type ActionId,
 } from "@/app/shortcuts"
+import { desktop } from "@/lib/gyoza"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 
@@ -66,11 +67,12 @@ function Bind({ id }: { id: ActionId }) {
 
 export function ShortcutsSettings() {
   useBindings()
-  const custom = ACTIONS.some((a) => isCustom(a.id))
+  const shown = availableActions(desktop)
+  const custom = shown.some((a) => isCustom(a.id))
   return (
     <Section title="Shortcuts" action={custom ? <Button variant="ghost" size="xs" onClick={() => reset()}>Reset all</Button> : undefined}>
       <Rows>
-        {ACTIONS.map((a) => (
+        {shown.map((a) => (
           <Row key={a.id} title={a.title} about={a.about}>
             <Bind id={a.id} />
           </Row>

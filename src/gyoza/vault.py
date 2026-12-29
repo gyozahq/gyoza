@@ -63,8 +63,10 @@ def names(folder: str = "") -> list[dict]:
 
 
 def set_(name: str, value: str, folder: str = "") -> dict:
-    if not NAME.match(name) or name in ("PATH", "HOME") or name.startswith("GYOZA_"):
+    if not NAME.match(name):
         raise SystemExit("A name is capital letters, digits and _, like TEST_DATABASE_URL.")
+    if name in ("PATH", "HOME") or name.startswith("GYOZA_"):
+        raise SystemExit("Names starting with GYOZA_, and PATH and HOME, are reserved by Gyoza. Pick another name.")
     value = value.strip("\r\n")
     if len(value) < SHORTEST:
         raise SystemExit(f"A value needs at least {SHORTEST} characters.")
