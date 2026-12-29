@@ -673,20 +673,22 @@ def main(argv: list[str] | None = None) -> int:
             team.set_history(argv[2], argv[3])
             print(json.dumps(team.members()))
         elif sub == ["messages"]:
-            limit, thread, offset, member, rest = None, "", 0, "", argv[2:]
+            limit, thread, offset, member, root, rest = None, "", 0, "", "", argv[2:]
             while rest:
                 if rest[:1] == ["--thread"] and len(rest) >= 2:
                     thread, rest = rest[1], rest[2:]
                 elif rest[:1] == ["--with"] and len(rest) >= 2:
                     member, rest = rest[1], rest[2:]
+                elif rest[:1] == ["--root"] and len(rest) >= 2:
+                    root, rest = rest[1], rest[2:]
                 elif rest[:1] == ["--limit"] and len(rest) >= 2 and rest[1].isdigit():
                     limit, rest = int(rest[1]), rest[2:]
                 elif rest[:1] == ["--offset"] and len(rest) >= 2 and rest[1].isdigit():
                     offset, rest = int(rest[1]), rest[2:]
                 else:
-                    print("usage: gyoza team messages [--thread ID] [--with NAME] [--limit N] [--offset N]", file=sys.stderr)
+                    print("usage: gyoza team messages [--thread ID] [--with NAME] [--root ID] [--limit N] [--offset N]", file=sys.stderr)
                     return 2
-            print(json.dumps(team.messages(limit=limit, thread=thread, offset=offset, member=member)))
+            print(json.dumps(team.messages(limit=limit, thread=thread, offset=offset, member=member, conversation=root)))
         elif sub == ["read"]:  # the person's or a member's unread messages, marked read
             if len(argv) == 4 and argv[2] == "--member":
                 print(json.dumps(team.inbox(argv[3])))
@@ -701,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(team.members()))
         else:
             print("usage: gyoza team | team send NAME TEXT [--reply-to ID] [--from MEMBER] [--thread ID] |"
-                  " messages [--thread ID] [--with NAME] [--limit N] [--offset N] | read [--member NAME | --from SENDER [--ids A,B]] | serve [PORT] | mcp |"
+                  " messages [--thread ID] [--with NAME] [--root ID] [--limit N] [--offset N] | read [--member NAME | --from SENDER [--ids A,B]] | serve [PORT] | mcp |"
                   " run NAME | add NAME [ABOUT] | wake NAME < JSON | link NAME | check NAME | remove NAME | history NAME on|off", file=sys.stderr)
             return 2
         return 0

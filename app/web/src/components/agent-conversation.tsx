@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowRightIcon, CheckIcon, ClockIcon, LoaderCircleIcon, ReplyIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ClockIcon, LoaderCircleIcon, MessagesSquareIcon, ReplyIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
 
 import { AgentMark } from "@/app/marks"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ export type AgentMessage = {
   status?: string
   remote?: boolean
   failed?: boolean
+  root?: string
   visibility?: string
   from_person?: string
   to_person?: string
@@ -58,19 +59,18 @@ function who(message: AgentMessage, side: "from" | "to") {
 }
 
 function conversations(messages: AgentMessage[]): Conversation[] {
-  const questions = messages.filter((message) => !message.reply_to).sort((a, b) => timeOf(a) - timeOf(b))
-  const known = new Set(questions.map((question) => question.id))
-  const repliesFor = (id: string) => messages.filter((message) => message.reply_to === id).sort((a, b) => timeOf(a) - timeOf(b))
-  const rows: Conversation[] = questions.map((question) => {
-    const replies = repliesFor(question.id)
-    const state: State = replies.some(isFailed) ? "failed" : replies.length ? "replied" : "pending"
+  const groups = new Map<string, AgentMessage[]>()
+  for (const message of messages) {
+    const root = message.root ?? message.id
+    groups.set(root, [...(groups.get(root) ?? []), message])
+  }
+  const rows: Conversation[] = [...groups].map(([root, rows]) => {
+    const sorted = rows.sort((a, b) => timeOf(a) - timeOf(b))
+    const question = sorted.find((message) => message.id === root) ?? sorted[0]
+    const replies = sorted.filter((message) => message !== question)
+    const state: State = sorted.some(isFailed) ? "failed" : replies.length || question.reply_to ? "replied" : "pending"
     return { question, replies, state }
   })
-  for (const message of messages) {
-    if (message.reply_to && !known.has(message.reply_to)) {
-      rows.push({ question: message, replies: [], state: isFailed(message) ? "failed" : "replied" })
-    }
-  }
   return rows.sort((a, b) => timeOf(a.question) - timeOf(b.question))
 }
 
@@ -108,6 +108,7 @@ export function AgentConversation({
   onDismiss,
   onReply,
   replyable,
+  onOpen,
   className,
 }: {
   messages: AgentMessage[]
@@ -116,6 +117,8 @@ export function AgentConversation({
   onDismiss?: (id: string) => void
   onReply?: (message: AgentMessage) => void
   replyable?: (message: AgentMessage) => boolean
+  /** Opens the whole conversation, by the id of its first message. */
+  onOpen?: (root: string) => void
   className?: string
 }) {
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
@@ -146,6 +149,7 @@ export function AgentConversation({
         <ol className="flex min-w-0 flex-col gap-3">
           {shown.map(({ question, replies, state }) => {
             const failed = state === "failed"
+            const target = onReply ? [question, ...replies].filter((m) => replyable?.(m)).at(-1) : undefined
             return (
               <li key={question.id} data-slot="agent-conversation" data-state={state} className="glass-card flex min-w-0 flex-col gap-3 rounded-2xl p-4">
                 <div className="flex min-w-0 items-start gap-3">
@@ -194,10 +198,16 @@ export function AgentConversation({
                   {(question.remote || replies.some((reply) => reply.remote)) && (
                     <span className="rounded-4xl bg-secondary px-2 py-0.5">team repo</span>
                   )}
-                  {(onReply && replyable?.(question)) || state !== "replied" ? (
+                  {onOpen || target || state !== "replied" ? (
                     <span className="ml-auto flex shrink-0 items-center gap-1">
-                      {onReply && replyable?.(question) && (
-                        <Button size="xs" variant="outline" onClick={() => onReply(question)}>
+                      {onOpen && (
+                        <Button size="xs" variant="outline" aria-label={`Open conversation: ${who(question, "from")} to ${who(question, "to")}`} onClick={() => onOpen(question.root ?? question.id)}>
+                          <MessagesSquareIcon className="size-3" aria-hidden="true" />
+                          Open
+                        </Button>
+                      )}
+                      {onReply && target && (
+                        <Button size="xs" variant="outline" onClick={() => onReply(target)}>
                           <ReplyIcon className="size-3" aria-hidden="true" />
                           Reply
                         </Button>

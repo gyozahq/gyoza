@@ -177,11 +177,12 @@ function TurnView({ turn, resend, first, title, newest, running, rewind, folder,
 
 export type Start = (Sent & { folder: string }) | { folder: string; forkFrom: string; tool?: Tool }
 
-export function ThreadView({ id, start, top, openPath, panel, review, savedAs, fallback }: {
+export function ThreadView({ id, start, top, openPath, openConversation, panel, review, savedAs, fallback }: {
   id: string
   start?: Start
   top: React.ReactNode
   openPath: (path: string) => void
+  openConversation: (root: string) => void
   panel: boolean
   review: (toggle: boolean) => void
   savedAs: (path: string) => void
@@ -393,7 +394,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
               ))}
               {!!linkedMessages.length && (
                 <div className="mt-6">
-                  <AgentConversation messages={linkedMessages} title="Teammate messages" />
+                  <AgentConversation messages={linkedMessages} title="Teammate messages" onOpen={openConversation} />
                 </div>
               )}
               <Prompts thread={key} />

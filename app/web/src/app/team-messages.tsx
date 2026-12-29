@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link } from "react-router"
-import { useState } from "react"
+import { Link, useNavigate } from "react-router"
+import { useEffect, useState } from "react"
 
 import { Pick } from "@/app/settings/parts"
 import { AgentConversation, type AgentMessage } from "@/components/agent-conversation"
@@ -12,18 +12,34 @@ import { gyoza } from "@/lib/gyoza"
 const preview = (text: string) => (text.length > 90 ? text.slice(0, 87) + "…" : text)
 const clean = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "")
 
+/** What is half written, kept while the page is away, such as when a conversation is opened and closed. */
+const draft: { replying: AgentMessage | null; kept: Map<string, { to: string; text: string }> } = { replying: null, kept: new Map() }
+const slot = (m: AgentMessage | null) => (m ? m.root ?? m.id : "")
+
 /** Opt-in, addressed send and correlated reply for teammate agent messages on the Team page. */
 export function TeamMessages() {
   const queries = useQueryClient()
+  const navigate = useNavigate()
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, staleTime: 60_000 })
   const ws = workspace.data
   const [limit, setLimit] = useState(50)
   const messages = useQuery({
     queryKey: ["team-messages", "team", limit], queryFn: () => gyoza.teamMessages({ limit }), refetchInterval: 10_000,
   }).data ?? []
-  const [to, setTo] = useState("")
-  const [text, setText] = useState("")
-  const [replying, setReplying] = useState<AgentMessage | null>(null)
+  const [replying, setReplying] = useState<AgentMessage | null>(draft.replying)
+  const [to, setTo] = useState(draft.kept.get(slot(draft.replying))?.to ?? "")
+  const [text, setText] = useState(draft.kept.get(slot(draft.replying))?.text ?? "")
+  useEffect(() => {
+    draft.replying = replying
+    if (text || to) draft.kept.set(slot(replying), { to, text })
+    else draft.kept.delete(slot(replying))
+  }, [to, text, replying])
+  const show = (m: AgentMessage | null, fallbackTo: string) => {
+    const kept = draft.kept.get(slot(m))
+    setReplying(m)
+    setTo(kept?.to ?? fallbackTo)
+    setText(kept?.text ?? "")
+  }
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
 
@@ -47,9 +63,8 @@ export function TeamMessages() {
     mutationFn: (input: { to: string; text: string; replyTo?: string }) =>
       gyoza.teamSend(input.to, input.text, input.replyTo ? { replyTo: input.replyTo } : undefined),
     onSuccess: async (said) => {
-      setText("")
-      setReplying(null)
-      setTo("")
+      draft.kept.delete(slot(replying))
+      show(null, "")
       setError("")
       setNotice(said)
       await refresh()
@@ -73,16 +88,13 @@ export function TeamMessages() {
   const incoming = (m: AgentMessage) => !!ws && m.to_person === ws.me.name && m.from_person !== ws.me.name
 
   const startReply = (m: AgentMessage) => {
-    setReplying(m)
-    setTo(m.from ?? "")
-    setText("")
+    show(m, m.from ?? "")
     setNotice("")
     setError("")
   }
   const cancelReply = () => {
-    setReplying(null)
-    setTo("")
-    setText("")
+    draft.kept.delete(slot(replying))
+    show(null, "")
   }
 
   if (workspace.isPending) return null
@@ -153,6 +165,7 @@ export function TeamMessages() {
         empty="No teammate messages yet."
         onReply={ws.space && ws.messages ? startReply : undefined}
         replyable={incoming}
+        onOpen={(root) => navigate(`/conversation/${encodeURIComponent(root)}`)}
       />
       {messages.length >= limit && (
         <div><Button variant="outline" size="sm" onClick={() => setLimit(limit + 50)}>Show older</Button></div>
