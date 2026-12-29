@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef } from "react"
 import { BotIcon, ClockIcon, CornerDownRightIcon, FileIcon, MessageSquareIcon, TicketIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 
 import { AgentMark } from "@/app/marks"
@@ -92,7 +92,7 @@ function Body({ message, onNavigate }: { message: ConversationMessage; onNavigat
  */
 function Note({ message, to }: { message: ConversationMessage; to: string }) {
   if (message.state === "pending") return (
-    <p data-slot="message-note" className="flex flex-wrap group-data-[align=end]/message:justify-end items-center gap-x-1.5 gap-y-0.5 text-xs text-wait">
+    <p data-slot="message-note" className="flex flex-wrap group-data-[align=end]/message:justify-end items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
       <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
       <span>Waiting for reply from {to}</span>
     </p>
@@ -115,14 +115,14 @@ function Note({ message, to }: { message: ConversationMessage; to: string }) {
 /** An agent's name in the title: a button that opens it when the viewer may, otherwise plain text. */
 function AgentName({ agent, onOpenAgent }: { agent: AgentRef; onOpenAgent(href: string): void }) {
   if (!agent.href) return (
-    <span className="whitespace-nowrap">
+    <span className="self-start whitespace-nowrap">
       {agent.name}
       {agent.owner !== "me" && <span className="sr-only">{agent.owner === "teammate" ? ", a teammate's agent. Only they can open it." : ", an agent whose owner is not known."}</span>}
     </span>
   )
   return (
     <button type="button" aria-label={`Open ${agent.name.replace(/^Your /, "your ")}`} onClick={() => onOpenAgent(agent.href!)}
-      className="relative rounded-sm whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3 underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+      className="relative self-start rounded-sm whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3 underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
       {agent.name}
     </button>
   )
@@ -150,7 +150,6 @@ export function AgentConversationPane({
   conversationId, origin, participants, start, messages, hasMore, status, errorText, onLoadMore, onOpenAgent, onNavigate, onClose,
 }: AgentConversationPaneProps) {
   const [mine, other] = participants
-  const titleId = useId()
   const scroller = useRef<HTMLDivElement>(null)
   const kept = useRef<{ first?: string; last?: string; height: number }>({ height: 0 })
   const byId = new Map(messages.map((m) => [m.id, m]))
@@ -168,14 +167,14 @@ export function AgentConversationPane({
   }, [messages])
 
   return (
-    <section aria-labelledby={titleId} data-slot="agent-conversation-pane" data-conversation={conversationId} className="flex h-full min-h-0 flex-col">
+    <section aria-label={`${mine.name} and ${other.name}`} data-slot="agent-conversation-pane" data-conversation={conversationId} className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 items-start gap-3 border-b border-border px-5 pt-4 pb-3 max-md:px-4">
         <div className="flex shrink-0 items-center pt-0.5" aria-hidden="true">
           <Face agent={mine} />
           <Face agent={other} className="-ml-2" />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 id={titleId} className="text-base font-semibold tracking-tight"><span className="whitespace-nowrap">{mine.name}</span> and <AgentName agent={other} onOpenAgent={onOpenAgent} /></h1>
+          <h1 className="flex flex-col text-base font-semibold tracking-tight sm:block"><AgentName agent={mine} onOpenAgent={onOpenAgent} /><span className="max-sm:sr-only"> and </span><AgentName agent={other} onOpenAgent={onOpenAgent} /></h1>
           {origin ? (
             <a href={origin.href} onClick={follow(origin.href, onNavigate)} title={origin.title} data-slot="conversation-origin" className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
               <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

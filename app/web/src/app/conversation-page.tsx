@@ -43,7 +43,7 @@ export function ConversationPage() {
   const shown = fetched.slice(-limit)
   const first = shown.find((m) => m.id === id) ?? shown[0]
   const me = workspace.data?.me.name ?? ""
-  const participants = first ? participantsOf(first, me, label, (m) => homeOf(m, members.data), (h) => workspace.data?.members.find((m) => m.person === h)?.name) : undefined
+  const participants = first ? participantsOf(first, [me, ...(workspace.data?.members ?? []).flatMap((m) => (m.you && m.person ? [m.person] : []))], label, (m) => homeOf(m, members.data), (h) => workspace.data?.members.find((m) => m.person === h)?.name) : undefined
   const chat = first?.origin_thread ? recent(projects.data).find((c) => c.id === first.origin_thread) : undefined
   const title = participants ? `${participants[0].name} and ${participants[1].name}` : ""
   useEffect(() => { if (title) setConversationTitle(id, title) }, [id, title])
