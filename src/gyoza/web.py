@@ -7,6 +7,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import secrets
+import ssl
+import urllib.parse
 import subprocess
 import sys
 import threading
@@ -33,12 +35,17 @@ h1 { font-size: 24px; margin: 0 } p { margin: 0; opacity: .7 } pre { font: 14px 
 SHIM = """<script>(() => {
   window.__GYOZA_PAIRED__ = __PAIRED__;
   window.__GYOZA_HOST_SIGNIN__ = __HOST_SIGNIN__;
+  window.__GYOZA_ACCOUNT__ = __ACCOUNT__;
   const q = new URLSearchParams(location.search);
-  if (q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
+  if (!window.__GYOZA_PAIRED__ && q.get("t")) { sessionStorage.setItem("gyoza-token", q.get("t")); history.replaceState(null, "", location.pathname + location.hash); }
   const call = async (path, args) => {
-    const r = await fetch(path, { method: "POST", headers: { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" }, body: JSON.stringify(args) });
+    const headers = window.__GYOZA_ACCOUNT__ ? {} : { "X-Gyoza-Token": localStorage.getItem("gyoza-device") || sessionStorage.getItem("gyoza-token") || "" };
+    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(args) });
     // Only a missing or stale key locks the page; a refused command answers 403 with its own reason.
     if (r.status === 403 && /^(forbidden|This device is not connected)/.test(await r.clone().text())) window.dispatchEvent(new Event("gyoza-unauthorized"));
+    // A signed-in browser: signed out, waiting for approval again, or the account service cannot vouch for it now.
+    if (window.__GYOZA_ACCOUNT__ && (r.status === 401 || (r.status === 403 && /^approval_required/.test(await r.clone().text())))) window.dispatchEvent(new Event("gyoza-account-closed"));
+    if (window.__GYOZA_ACCOUNT__ && r.status === 503) window.dispatchEvent(new Event("gyoza-account-unverified"));
     return r;
   };
   class Channel { onmessage() {} }
@@ -58,7 +65,11 @@ SHIM = """<script>(() => {
       if (!r.ok) throw await r.text();
       return;
     }
-    if (cmd === "stop") return call("/stop", [id || ""]);
+    if (cmd === "stop") {
+      const r = await call("/stop", [id || ""]);
+      if (!r.ok) throw await r.text();
+      return;
+    }
     const live = cmd === "chat" || cmd === "connect";
     const r = await call(live ? "/" + cmd : "/api", live ? [id || "", ...args] : { args, input });
     if (!r.ok) throw (await r.text()) || `gyoza failed (${r.status})`;
@@ -94,6 +105,33 @@ document.querySelector("button").onclick = async (e) => {
   location.replace("/");
 };
 </script></body></html>"""
+
+
+# What a signed-in browser sees here before you approve it on this computer: nothing from your work.
+WAIT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gyoza</title><style>
+:root { color-scheme: light dark } body { font: 17px system-ui; display: grid; place-content: center; min-height: 90vh; gap: 14px; padding: 24px; text-align: center }
+h1 { font-size: 22px; margin: 0 } p { margin: 0; opacity: .7 } button { font: inherit; padding: 10px 18px; border-radius: 12px; border: 1px solid #8884; background: none; color: inherit }
+</style></head><body><h1 data-wait>Waiting for approval on __HOST__</h1><p>On __HOST__, open Settings, Devices and allow this browser. Nothing from your work is shown here until you do.</p>
+<p>__WHO__</p><form method="post" action="/auth/leave"><button>Cancel</button></form><script>
+setInterval(async () => { try { const r = await fetch("/auth/state", { cache: "no-store" }); const s = await r.json(); if (s.grant || s.state === "closed") location.replace("/"); } catch {} }, 2000);
+</script></body></html>"""
+
+# What a browser sees once it has no access here, without any of your work.
+CLOSED = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gyoza</title><style>
+:root { color-scheme: light dark } body { font: 17px system-ui; display: grid; place-content: center; min-height: 90vh; gap: 12px; padding: 24px; text-align: center }
+h1 { font-size: 22px; margin: 0 } p { margin: 0; opacity: .7 }
+</style></head><body><h1 data-closed>This browser has no access here</h1><p>__WHY__</p></body></html>"""
+
+
+def _page(template: str, **values: str) -> bytes:
+    import html
+
+    out = template
+    for name, value in values.items():
+        out = out.replace(f"__{name}__", html.escape(value))
+    return out.encode()
 
 
 def local_network(port: int):
@@ -145,7 +183,7 @@ def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
         return False
-    return (args[0] in ("view", "drop", "devices") or args[:2] == ["project", "add"] or (args[:2] == ["project", "check"] and len(args) == 3)
+    return (args[0] in ("view", "drop", "devices", "account") or args[:2] == ["project", "add"] or (args[:2] == ["project", "check"] and len(args) == 3)
             or (args[:1] == ["start"] and args[1:] in (["seen"], ["skipped"]))
             or args in (["export"], ["attach-image"], ["learning", "on"], ["learning", "off"])
             or (args[:2] == ["view", "pulls"] and (len(args) == 2 or args[2:] == ["--all"]))
@@ -191,12 +229,17 @@ def gyoza(args: list[str], **kw) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-m", "gyoza.cli", *args], **kw)
 
 
-def handler(known, host_ok, device: bool = False, host_signin: bool = False):
+def handler(known, host_ok, device: bool = False, host_signin: bool = False, relay: bool = False):
     """`known` says whether a key may use this server. A `device` is a paired phone or computer: it cannot do
     what is kept for the Mac, and an answer goes on when its screen locks."""
     from . import devices
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            if isinstance(self.request, ssl.SSLSocket):
+                self.request.settimeout(15)
+            super().setup()
+
         def log_message(self, *_):
             pass
 
@@ -208,11 +251,85 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
             self.end_headers()
             self.wfile.write(body)
 
+        def secure(self) -> bool:
+            return isinstance(self.connection, ssl.SSLSocket)
+
+        def cookie(self) -> str:
+            from . import account
+
+            jar = {}
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                jar.setdefault(k, v)
+            return jar.get(account.COOKIE, "") if self.secure() else ""
+
+        def set_cookie(self, value: str, gone: bool = False) -> str:
+            from . import account
+
+            return f"{account.COOKIE}={value}; Secure; HttpOnly; SameSite=Lax; Path=/" + ("; Max-Age=0" if gone else "")
+
+        def credential_in_link(self) -> bool:
+            from . import account
+
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+            return any(k.lower() in account.CREDENTIALS for k in query)
+
+        def same_origin(self) -> bool:
+            return self.headers.get("Origin") == f"{'https' if self.secure() else 'http'}://{self.headers.get('Host')}"
+
+        def html(self, code: int, body: bytes, cookie: str = ""):
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "same-origin")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def account_state(self, visitor) -> dict:
+            from . import account
+
+            info = account.view()
+            if not visitor:
+                return {"state": "closed", "grant": ""}
+            return {"state": visitor["state"], "grant": visitor.get("grant", ""), "ask": visitor.get("ask", ""),
+                    "until": visitor.get("until", 0), "account": info["account"], "host": info["name"], "label": visitor["label"],
+                    "resume": visitor.get("resume", "") if visitor.get("grant") and visitor["state"] != "offline" else ""}
+
         def do_GET(self):
             if not host_ok(self.headers.get("Host") or ""):
                 return self.send(403, b"forbidden")
+            if device and self.credential_in_link():
+                return self.send(400, b"credential_in_url")
             if device and self.path.split("?")[0] == "/pair":
+                if relay:
+                    return self.send(404, b"not found")
                 return self.send(200, PAIR.encode(), "text/html; charset=utf-8")
+            if device and self.path.split("?")[0] == "/auth/handoff":
+                return self.send(405, b"method not allowed")
+            account_visitor = None
+            if device and (self.cookie() or relay or self.path == "/auth/state"):
+                from . import account
+
+                if self.headers.get("Authorization"):
+                    return self.send(401, b"bearer_not_accepted")
+                account_visitor = account.visitor(self.cookie())
+                route = self.path.split("?")[0]
+                if route == "/auth/state":
+                    return self.send(200, json.dumps(self.account_state(account_visitor)).encode(), "application/json")
+                if not account_visitor:
+                    if relay or self.cookie():
+                        return self.html(401, _page(CLOSED, WHY="Open this computer again from your account page on a signed-in browser."),
+                                         self.set_cookie("", gone=True) if self.cookie() else "")
+                elif not account_visitor.get("grant"):
+                    info = account.view()
+                    return self.html(403, _page(WAIT, HOST=info["name"] or "your computer",
+                                                WHO=f"Signed in as {info['account']} on {account_visitor['label']}."))
+                elif account_visitor["state"] == "offline":
+                    return self.html(503, _page(CLOSED, WHY="Your account could not be checked for a while, so this computer closed to "
+                                                            "this browser. It opens again by itself once the check works."))
             ui = screens()
             if not ui:
                 return self.send(200, NEED_SCREENS.encode(), "text/html; charset=utf-8")
@@ -224,12 +341,15 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
             body = path.read_bytes()
             if path.name == "index.html":
                 shim = SHIM.replace("__PAIRED__", "true" if device else "false").replace("__HOST_SIGNIN__", "true" if host_signin else "false")
+                shim = shim.replace("__ACCOUNT__", json.dumps(self.account_state(account_visitor)).replace("<", "\\u003c") if account_visitor else "null")
                 body = body.replace(b"<head>", b"<head>" + shim.encode(), 1)
             self.send(200, body, TYPES.get(path.suffix, "application/octet-stream"))
 
         def do_POST(self):
             path = self.path.split("?")[0]
-            if path.startswith("/hook/"):
+            if device and self.credential_in_link():
+                return self.send(400, b"credential_in_url")
+            if path.startswith("/hook/") and not relay:
                 if not host_ok(self.headers.get("Host") or ""):
                     return self.send(403, b"forbidden")
                 token = path[len("/hook/"):]
@@ -249,9 +369,20 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
                 except PermissionError:
                     return self.send(403, b"forbidden")
                 return self.send(200, json.dumps(answer).encode(), "application/json")
+            if device and path.startswith("/auth/"):
+                return self.auth(path)
+            if device and path.startswith("/peer/v0/"):
+                return self.peer(path[len("/peer/v0/"):])
             key = self.headers.get("X-Gyoza-Token", "")
-            pairing = device and self.path == "/pair" and key == "pair"
-            if not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
+            pairing = device and self.path == "/pair" and key == "pair" and not relay
+            visitor = None
+            if device and not pairing and (relay or self.cookie()):
+                if not host_ok(self.headers.get("Host") or ""):
+                    return self.send(403, b"forbidden")
+                visitor = self.signed_in()
+                if not visitor:
+                    return
+            elif not host_ok(self.headers.get("Host") or "") or not (pairing or known(key)):
                 return self.send(403, b"This device is not connected. Pair it again from your Mac." if device else b"forbidden")
             try:
                 size = int(self.headers.get("Content-Length") or 0)
@@ -266,7 +397,12 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
             if pairing:
                 made = devices.pair(*args) if isinstance(args, list) and len(args) == 2 and all(isinstance(a, str) for a in args) else ""
                 return self.send(200, made.encode()) if made else self.send(403, b"forbidden")
+            if visitor:
+                if not self.allowed_for(visitor, args):
+                    return
             if device and self.path == "/push":
+                if visitor:
+                    return self.send(403, b"Notifications need a paired device.")
                 if not isinstance(args, dict):
                     return self.send(400, b"bad request")
                 try:
@@ -286,6 +422,14 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
             data = ""
             if self.path == "/api" and isinstance(args, dict):
                 args, data = args.get("args"), str(args.get("input") or "")
+            if self.path == "/api" and isinstance(args, list) and args[:1] == ["move"]:
+                if (device or not all(isinstance(a, str) for a in args) or not (
+                        args == ["move", "peers"] or args[:2] in (["move", "list"], ["move", "back"]) and len(args) == 3
+                        or args[:2] in (["move", "preview"], ["move", "out"]) and len(args) == 5)):
+                    return self.send(403, b"Move is available only from the local computer.")
+                p = gyoza(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                out, err = p.communicate(data.encode())
+                return self.send(200, out) if p.returncode == 0 else self.send(409, err.strip())
             if self.path == "/api" and isinstance(args, list) and allowed(args):
                 if device and devices.mac_only(args):
                     return self.send(403, b"Do this on your Mac.")
@@ -295,8 +439,8 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
                     return self.send(200, out)
                 return self.send(500, (err.decode(errors="replace").strip().splitlines() or ["gyoza failed"])[-1].encode())
             if self.path == "/chat" and isinstance(args, list) and args and all(isinstance(a, str) for a in args):
-                return self.stream(args[0], ["chat", *args[1:]])
-            if (self.path == "/connect" and isinstance(args, list) and len(args) == 3
+                return self.stream(args[0], ["chat", *args[1:]], visitor["secret"] if visitor else "")
+            if (not visitor and self.path == "/connect" and isinstance(args, list) and len(args) == 3
                     and all(isinstance(a, str) for a in args)
                     and (not device or (host_signin and args[1:] in (["codex", "login"], ["grok", "login"])))):
                 return self.stream(args[0], ["connect", *args[1:], *(["--remote"] if device else [])])
@@ -316,8 +460,125 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
                 return self.send(200, b"")
             self.send(403, b"command not allowed")
 
-        def stream(self, run: str, args: list[str]):
+        def auth(self, path: str):
+            """A signed-in browser arriving with its one-time code, asking for control, or leaving."""
+            from . import account
+
+            if not host_ok(self.headers.get("Host") or ""):
+                return self.send(403, b"forbidden")
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send(400, b"bad request")
+            if not 0 <= size <= 2000:
+                return self.send(413, b"too big")
+            body = self.rfile.read(size)
+            if path == "/auth/handoff":
+                if not self.secure() or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                    return self.send(400, b"HTTPS form required")
+                if self.headers.get("Origin") not in (account.view()["directory"], "null"):
+                    return self.send(403, b"csrf")
+                form = urllib.parse.parse_qs(body.decode("utf-8", "replace"))
+                code = (form.get("code") or [""])[0]
+                try:
+                    made = account.arrive(code, self.headers.get("User-Agent", "")) if code else ""
+                except account.Unreachable:
+                    return self.html(503, _page(CLOSED, WHY="The account service could not verify this browser. Open this computer again when the service reconnects."))
+                if not made:
+                    return self.html(401, _page(CLOSED, WHY="This link was used, is too old, or is for another computer. "
+                                                            "Open the computer again from your account page."))
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.send_header("Set-Cookie", self.set_cookie(made))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if not self.same_origin():
+                return self.send(403, b"csrf")
+            secret = self.cookie()
+            if path == "/auth/leave":
+                if secret:
+                    account.leave(secret)
+                return self.html(200, _page(CLOSED, WHY="This browser disconnected. Open this computer from your account page to request access again."),
+                                 self.set_cookie("", gone=True))
+            if path == "/auth/ask":
+                found = account.visitor(secret, fresh=True) if secret else None
+                if not found:
+                    return self.send(401, b"signed_out")
+                if found["state"] != "ok":
+                    return self.send(503, b"revalidation_required")
+                try:
+                    grant = json.loads(body or b"{}").get("grant")
+                    found = account.ask(secret, grant) if secret else None
+                except (ValueError, AttributeError):
+                    return self.send(400, b"bad request")
+                return self.send(200 if found else 403, json.dumps({"asked": bool(found)}).encode(), "application/json")
+            return self.send(404, b"not found")
+
+        def peer(self, op: str):
+            """Another computer on your account, over its own signed channel: never a browser or an agent."""
+            from . import account
+
+            if not host_ok(self.headers.get("Host") or "") or not self.secure():
+                return self.send(403, b"forbidden")
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.send(400, b"bad request")
+            if not 0 <= size <= 1_000_000:
+                return self.send(413, b"too big")
+            code, body, headers = account.peer_request(op, self.headers.get("Host") or "", self.headers, self.rfile.read(size))
+            self.send_response(code)
+            for k, v in {"Content-Type": "text/plain; charset=utf-8", **headers}.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def signed_in(self):
+            """The signed-in browser behind this request, or None after answering why it may not go on."""
+            if self.headers.get("Authorization"):
+                self.send(401, b"bearer_not_accepted")
+                return None
+            if not self.same_origin():
+                self.send(403, b"csrf")
+                return None
+            return {"secret": self.cookie()}
+
+        def allowed_for(self, visitor: dict, args) -> bool:
+            """Checks a signed-in browser against what you allowed it here. A change is checked with the account service
+            at that moment; reading may rely on a check from the last few seconds."""
+            from . import account
+
+            command = args.get("args") if self.path == "/api" and isinstance(args, dict) else None
+            reading = isinstance(command, list) and all(isinstance(a, str) for a in command) and (account.reads(command) or _team_messages(command))
+            found = account.visitor(visitor["secret"], fresh=not reading)
+            if not found:
+                self.send(401, b"signed_out")
+                return False
+            if found["state"] == "offline":
+                self.send(503, b"revalidation_required")
+                return False
+            if not found.get("grant"):
+                self.send(403, b"approval_required")
+                return False
+            if not reading and found["grant"] != "control":
+                self.send(403, b"control_required: Ask for control, then allow it on the computer.")
+                return False
+            if self.path == "/chat" and isinstance(args, list) and len(args) >= 4 and all(isinstance(a, str) for a in args):
+                blocked = "already_sent" if args[0] in RUNNING else account.claim_send(visitor["secret"], args[0])
+                if blocked:
+                    self.send({"already_sent": 409, "send_limit": 429, "control_required": 403}.get(blocked, 400), blocked.encode())
+                    return False
+            return True
+
+        def stream(self, run: str, args: list[str], browser: str = ""):
             """Passes each line a command prints to the page as it arrives."""
+            from . import account
+
             p = gyoza(args, stdin=subprocess.PIPE if args[0] in ("chat", "connect") else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             RUNNING[run] = p
             self.send_response(200)
@@ -328,6 +589,11 @@ def handler(known, host_ok, device: bool = False, host_signin: bool = False):
             for line in p.stdout:
                 if gone:
                     continue  # a device that locked or lost the network finds the answer in the thread later
+                if browser:
+                    session = account.visitor(browser)
+                    if not session or not session.get("grant") or session["state"] == "offline":
+                        gone = True
+                        continue
                 try:
                     self.wfile.write(line)
                     self.wfile.flush()

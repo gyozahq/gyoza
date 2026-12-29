@@ -20,6 +20,7 @@ import { TOOLS } from "@/app/settings/tools"
 import { HandoffDialog } from "@/app/thread-handoff"
 import { keepHandoff } from "@/lib/handoff"
 import { ThreadFind } from "@/app/thread-find"
+import { ThreadMoveButton, ThreadMoveReceipt, ThreadMoveStatus, useThreadMoves } from "@/app/thread-move"
 import { ThreadTotal } from "@/app/thread-parts"
 import { accessFor, markFor, merge, readBrowser, send, sessionOf, stop, threadKey, update, useThreadState, type SentTurn } from "@/app/thread-store"
 import { Stage } from "@/app/thread-stage"
@@ -252,8 +253,10 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
   const chat = recent(projects.data).find((c) => c.id === saved)
   const folder = state.folder || start?.folder || chat?.cwd || thread.data?.turns[0]?.cwd || fallback
   const tool: Tool | undefined = state.tool ?? start?.tool ?? thread.data?.tool ?? chat?.tool
+  const moves = useThreadMoves(saved, tool)
 
   const submit = (m: Sent) => {
+    if (moves.active) return
     if (saved && !state.session) update(key, { session: key }) // a saved thread is resumed, not started again
     if (!saved && state.forkFrom && !state.session) update(key, { session: sessionOf(state.forkFrom) })
     void send(key, m, folder, queries)
@@ -390,8 +393,8 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
   const title = chatTitle(chat?.title || hint || thread.data?.turns[0]?.request || state.turns[0]?.request || started || "Thread")
   const lastTokens = turns.at(-1)?.tokens
   const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
-  const composer = (
-    <Composer placeholder={running ? "Write the next message" : turns.length ? "Reply" : "Ask anything, or say what to do"} thread={key} tool={tool} folder={folder} chat={saved} context={context} onSend={submit}
+  const composer = moves.active ? <ThreadMoveStatus thread={saved} move={moves.active} /> : (
+    <Composer placeholder={running ? "Write the next message" : turns.length ? "Reply" : "Ask anything, or say what to do"} thread={key} tool={tool} folder={folder} chat={saved} revision={thread.data?.time} context={context} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
   )
   if (stage && turns[stage.turn] && !find && !state.prompts.length)
@@ -404,10 +407,11 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
         {!find && saved && chat && !isCopy(folder) && <ChatAccess chat={chat} />}
         {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" aria-label="Export as Markdown" title="Export as Markdown" onClick={() => void save()}><DownloadIcon /> <span className="@max-[640px]/thread:sr-only">Export</span></Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
-        {!find && saved && chat && !!turns.length && tool && (
+        {!find && saved && chat && !!turns.length && tool && !moves.active && (
           <Button variant="ghost" size="sm" aria-label="Hand off" onClick={() => setHandoff(true)}><ArrowRightLeftIcon /> <span className="@max-[640px]/thread:sr-only">Hand off</span></Button>
         )}
-        {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
+        {!find && moves.enabled && !moves.active && !!turns.length && <ThreadMoveButton thread={saved} busy={busy || !!state.queue.length} />}
+        {!find && saved && chat && !moves.active && <ForkButtons chat={chat} folder={folder} />}
         {!find && saved && chat && <HandoverLinks chat={chat} thread={thread.data} />}
         {!find && folder && <ChangesButton folder={folder} busy={busy} open={panel} onClick={toggle} />}
       </div>
@@ -421,12 +425,16 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
             <div ref={board}>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-12 pt-6 pb-10 max-md:pt-10">
               {source && thread.isPending && !state.turns.length && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3 self-end rounded-2xl" /><Skeleton className="h-4 w-48" /><Skeleton className="h-20" /></div>}
-              {turns.map((t, n) => (
+              {turns.flatMap((t, n) => [
                 <MessageScrollerItem key={`${t.time}-${n}`} messageId={`${n}`} scrollAnchor data-turn={n} className="scroll-mt-8">
-                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} resend={saved && !running && tool !== "grok" && t.request && (!n || t.through) ? text => resend(t, text) : undefined}
-                    rewind={running ? undefined : markFor(t, state.marks, saved, folder)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
-                </MessageScrollerItem>
-              ))}
+                  <TurnView turn={t} first={n === 0} title={title} newest={n === turns.length - 1} tool={tool} onOpen={(step) => setStage({ turn: n, step })} running={busy && n === turns.length - 1} resend={saved && !running && !moves.active && tool !== "grok" && t.request && (!n || t.through) ? text => resend(t, text) : undefined}
+                    rewind={running || !!moves.active ? undefined : markFor(t, state.marks, saved, folder)} folder={folder} onFile={openPath} hit={hit?.turn === n ? hit : pointed?.turn === n ? pointed : undefined} />
+                </MessageScrollerItem>,
+                ...moves.results.filter(r => (n === 0 || Date.parse(t.time) <= r.returned_at * 1000) &&
+                  (n === turns.length - 1 || r.returned_at * 1000 < Date.parse(turns[n + 1].time)))
+                  .sort((a, b) => a.returned_at - b.returned_at).map(r =>
+                    <MessageScrollerItem key={r.id} messageId={`host-${r.id}`} scrollAnchor><ThreadMoveReceipt result={r} /></MessageScrollerItem>),
+              ])}
               {!!linkedMessages.length && (
                 <div className="mt-6">
                   <AgentConversation messages={linkedMessages} title="Teammate messages" onOpen={openConversation} />
@@ -436,7 +444,7 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
               {!running && folder && <TicketPrompts folder={folder} thread={key} />}
               {(state.error || thread.error) && <Marker className="text-destructive"><MarkerContent>{state.error || String(thread.error)}</MarkerContent></Marker>}
               {state.error && !running && (state.settings as Partial<Sent>).handover && (state.settings as Partial<Sent>).text && <HandoffRecovery message={state.settings as Sent} folder={folder} />}
-              {limit && (
+              {limit && !moves.active && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
                   <span className="text-wait">{limit.text.replace(": limit reached", " has reached its limit")}</span>
                   <Button size="sm" variant="outline" onClick={() => void holdForReset()}>Send at reset</Button>
@@ -445,7 +453,7 @@ export function ThreadView({ id, start, top, openPath, openConversation, panel, 
                 </div>
               )}
               {held && !limit && <p className="text-sm text-muted-foreground">{held}</p>}
-              {plan && !running && (
+              {plan && !running && !moves.active && (
                 <Button size="sm" className="self-start" onClick={() => {
                   update(key, { plan: undefined, settings: { ...state.settings, access: "edit" } })
                   submit({ ...plan, access: "edit", files: [], text: "Go ahead and carry out the plan." })

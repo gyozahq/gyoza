@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { renderSVG } from "uqr"
 
 import { Rows, Section } from "@/app/page"
+import { AccountDevices } from "@/app/settings/account-link"
 import { past } from "@/app/settings/past"
 import { Failed, Loading, Row } from "@/app/settings/parts"
 import { Button } from "@/components/ui/button"
@@ -10,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { gyoza, type PushInfo, type PushSubscriptionBody } from "@/lib/gyoza"
+import { accountBrowser, gyoza, type PushInfo, type PushSubscriptionBody } from "@/lib/gyoza"
 
 function toBase64Url(value: ArrayBuffer | null) {
   if (!value) return ""
@@ -218,5 +219,6 @@ function HostDevices() {
 }
 
 export function Devices() {
-  return localStorage.getItem("gyoza-device") ? <DeviceNotifications /> : <HostDevices />
+  if (accountBrowser) return <p className="text-sm text-muted-foreground">Account and device access is managed on the computer running Gyoza.</p>
+  return localStorage.getItem("gyoza-device") ? <DeviceNotifications /> : <><AccountDevices /><HostDevices /></>
 }

@@ -2,7 +2,7 @@ import { forget } from "@/lib/handoff"
 import type { QueryClient } from "@tanstack/react-query"
 import { useSyncExternalStore } from "react"
 
-import { gyoza, isCopy, type Browser, type Event, type Project, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
+import { accountBrowser, gyoza, isCopy, type Browser, type Event, type Project, type Prompt, type Ticket, type Tool, type Turn } from "@/lib/gyoza"
 import { place } from "@/lib/steps"
 
 export type Access = "inherit" | "ask" | "plan" | "edit" | "full"
@@ -134,6 +134,7 @@ export function markFor(turn: Turn, marks: State["marks"], chat: string, folder:
 export function send(key: string, message: Message, folder: string, queries: QueryClient) {
   const e = entry(key)
   e.queries = queries
+  if (accountBrowser && (e.state.run || localStorage.getItem(`account-send:${key}`))) return
   set(e, { queue: [...e.state.queue, message], folder: e.state.folder || folder })
   return drain(key)
 }
@@ -170,6 +171,9 @@ export function stop(key: string) {
 async function turn(e: Entry, message: Message) {
   const { tool, model, effort, access, files, text, title } = message
   const run = crypto.randomUUID()
+  const retained = !!accountBrowser && !!e.state.session
+  const keys = [...e.keys]
+  const clearAttempt = () => keys.forEach((key) => localStorage.removeItem(`account-send:${key}`))
   const from = Date.now()
   let folder = e.state.folder
   let done: Extract<Event, { t: "done" }> | undefined
@@ -189,6 +193,7 @@ async function turn(e: Entry, message: Message) {
     run, tool, settings: message, stopping: false, error: "", limit: undefined, plan: undefined,
     turns: [...e.state.turns, { time: new Date(from).toISOString(), request: text, cwd: folder, steps: [], files }],
   })
+  if (retained) keys.forEach((key) => localStorage.setItem(`account-send:${key}`, run))
   try {
     if (!e.state.session && message.own && folder && !e.state.lead && !isCopy(folder)) {
       try {
@@ -264,10 +269,15 @@ async function turn(e: Entry, message: Message) {
     }
   } catch (x) {
     set(e, { error: String(x) })
+    if (retained && /^(control_required|approval_required|signed_out|revalidation_required|csrf)/.test(String(x))) clearAttempt()
   }
 
   const ms = Date.now() - from
   const ok = !!done && done.ok !== false
+  if (retained && done) {
+    clearAttempt()
+    if (ok && e.state.draft.trim() === text) set(e, { draft: "", files: [], lastSent: text })
+  }
   if (ok && message.handover) forget(message.handover, tool)
   change((t) => ({ ...t, ms, tokens: done?.tokens ?? t.tokens, usd: done?.value_usd ?? t.usd }))
   set(e, { run: "", prompts: [], stopping: false, chat: done?.chat || e.state.chat, plan: ok && access === "plan" ? message : undefined })

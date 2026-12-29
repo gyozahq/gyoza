@@ -8,7 +8,7 @@ import { FirstOpen } from "@/app/first-open"
 import { WebAccess } from "@/app/web-access"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { gyoza } from "@/lib/gyoza"
+import { accountBrowser, gyoza } from "@/lib/gyoza"
 import { applyTextSize } from "@/lib/text-size"
 import { fitKeyboard, keepSignedIn } from "@/lib/phone"
 import "@/index.css"
@@ -32,7 +32,8 @@ fitKeyboard()
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
 
 const resume = localStorage.getItem("resume-panes")
-if (!location.hash && resume && /^\/(thread|screen)\//.test(resume)) history.replaceState(null, "", "#" + resume)
+if (!location.hash && accountBrowser?.resume) history.replaceState(null, "", "#/thread/" + encodeURIComponent(accountBrowser.resume))
+else if (!location.hash && resume && /^\/(thread|screen)\//.test(resume)) history.replaceState(null, "", "#" + resume)
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

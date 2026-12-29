@@ -63,6 +63,23 @@ loginctl enable-linger "$USER"
 
 Linger keeps your user services running after you log out, so the host starts at boot. `gyoza host --systemd` prints the unit and installs nothing. Check it with `systemctl --user status gyoza-host.service`, and read its log with `journalctl --user -u gyoza-host.service`.
 
+## Move a thread to the host
+
+Link both computers to the same account. On the destination host, open a terminal and name a trusted project checkout. Then approve the source computer by its instance ID. Account sign-in and browser approval do not give a computer permission to move work.
+
+```bash
+gyoza move allow app ~/code/app
+gyoza move grant app SOURCE_INSTANCE_ID
+```
+
+In a saved Claude Code or Codex thread on the source, choose **Move to host**. Pick the destination, enter the approved project label, and write one task. Review the exact summary, task and tracked diff before confirming. The host needs the source checkout's base commit. Full chat files, sessions, tool output, credentials, untracked files and ignored files do not move. Gyoza refuses known credential patterns and unsupported patches, but still review what you send for private content.
+
+The host starts a **separate provider session** in a checkout on the host using its own sign-in. Local replies in the original Gyoza thread pause. The host can finish the task even if the source disconnects. Open the original thread and choose **Bring back** once it finishes. The result appears there labeled with the host and separate session. Changes apply only if Git can apply them cleanly; otherwise the source preserves the returned patch without replacing local files.
+
+No answer does not mean the host did nothing. If a move is unconfirmed, **Check host** learns what happened. The original thread remains read-only until the host confirms a cancellation or release. There is no forced takeover or offline execution queue. If the execution process itself is interrupted or the result cannot be transferred safely, the work remains on the host for inspection; it is not automatically rerun. Revocation blocks further access through the move channel. This flow controls writes made through Gyoza, not provider tools opened separately.
+
+To use the CLI, prepare a move with `gyoza move preview THREAD HOST_INSTANCE_ID PROJECT` and supply `{"task":"…"}` on standard input. Review the returned `summary` and `diff`. Then invoke `gyoza move out` with the same arguments and provide the same `task` plus the returned `confirm` value on standard input. Use `gyoza move list THREAD` to find the move ID and `gyoza move back MOVE` to check for or return the result. To revoke an approval on the destination, run `gyoza move revoke PROJECT SOURCE_INSTANCE_ID`.
+
 ## What runs on the host
 
 - Persistent agents and project leads, every minute.

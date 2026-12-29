@@ -5,6 +5,18 @@ description: "Use the Gyoza on your Mac from another device"
 
 Your Mac keeps doing the work. Another device only shows it and sends your messages.
 
+## Find your computers by signing in
+
+If you have a Gyoza account service, open **Settings → Devices → Account and devices** on the computer that runs your threads. Enter the service's HTTPS address, choose **Link this computer**, and confirm its code while signed in on the account page. Open that account page on another device to see your linked computers and their last check-in.
+
+Open a computer from the list, then choose **Allow view** on the computer itself. A browser that can view can ask for control to send messages and make changes; **Allow control** is a separate approval. You can take back control, remove an individual browser's access, or unlink the computer without changing any existing QR pairings.
+
+In a saved thread's actions menu, choose **Continue on my other devices** to make that thread available for up to 30 minutes. Enable Continue links on your account page first. The computer shares an opaque link reference, not the thread's path, title or messages. The computer still needs to be reachable, and the browser still needs its own approval.
+
+Account access always uses HTTPS. It needs either a directly reachable HTTPS address or a configured relay and a host certificate. If the computer goes offline while the thread is open, a text draft stays in that browser. Nothing sends on reconnect until you choose to send it. If the account service is unavailable, recent approvals can briefly keep viewing, but new approvals and changes need a fresh check.
+
+## Pair with a QR code
+
 1. On your Mac, open **Settings**, then **Devices**, and turn on **Allow other devices**.
 2. Press **Show code**. Scan it with your phone's camera, or open the address on the other computer.
 3. Press **Connect this device**.

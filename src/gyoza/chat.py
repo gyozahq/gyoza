@@ -31,13 +31,14 @@ import tempfile
 import threading
 import time
 import tomllib
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from knowledge_factory import importer
 
-from . import accounts, ask, grok, images, jail, live, mainchat, providers, vault
+from . import accounts, ask, grok, images, jail, live, mainchat, move, providers, vault
 from .local import claude_call, codex_call, handover as handover_text, hit_of, hook_lines, nearly_full, save_checkpoint, split_setup, trim, update_mark, window_of
 
 SHORT = 600  # characters of an error message shown live
@@ -962,12 +963,14 @@ def on_stop() -> None:
         signal.signal(signal.SIGTERM, lambda *_: ([p.terminate() for p in list(RUNNING)], sys.exit(143)))
 
 
+@move.local_writer
 def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, model: str = "", effort: str = "",
          access: str = "inherit", attach: list[str] | None = None, without: list[str] | None = None,
          browser: str = "", ticket: bool = True, asked: bool = False, report: bool = False,
          fork: bool = False, off: list[str] | None = None, project: str = "", interactive: bool = False, through: str = "", background: bool = False,
          reviewer: bool = False, main: bool = False, handover: str = "", locked: bool = False,
-         unattended: bool = False, untrusted: bool = False, title: str = "") -> int:
+         unattended: bool = False, untrusted: bool = False, title: str = "", private_input: bool = False,
+         hosted_move: bool = False) -> int:
     """Run one message and print its events as they happen. `ticket` keeps the run on the folder's ticket.
     `unattended` is a run nobody watches; only then does Edit files add the sandbox. A reviewer is one.
     `locked` runs it in the system sandbox, which reads only the folder and what the tool needs to start.
@@ -1017,7 +1020,7 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         off = []
     account = accounts.current(tool)
     env = untrusted_env() if untrusted else _env()
-    if not (untrusted or locked or report):
+    if not (untrusted or locked or report or hosted_move):
         env |= vault.env(folder)
     if tool in accounts.TOOLS:  # the account this run's limit is filed under
         env = accounts.use(env, {tool: account})
@@ -1027,6 +1030,9 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         env = providers.with_key(env, model)
     if access == "edit" and unattended:
         env |= _project_env(folder)
+    if hosted_move:
+        for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"):
+            env.pop(key, None)
     owner = tickets.active(folder) if ticket and git.is_copy(folder) else None
     reply = ""
     capped = ""
@@ -1050,6 +1056,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
     interactive = (interactive or background or access == "ask") and tool != "grok" and not report
     cmd = command(tool, folder, text, resume, model, effort, access, attach, without, browser, asked, report,
                   fork, off, project, interactive, through, main, unattended, untrusted)
+    if hosted_move and tool == "claude":
+        cmd += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+    elif hosted_move and tool == "codex":
+        flags = _codex_off(folder, _codex_servers(folder))
+        cmd[-1:-1] = flags
     if interactive:
         paths = [str(Path(a).expanduser()) for a in attach or []]
         prompt = _prompt(text, paths)
@@ -1090,8 +1101,19 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
             print(json.dumps({"t": "error", "text": cmd}), file=out, flush=True)
             return 1
     try:
-        p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, bufsize=1)
+        with ExitStack() as inputs:
+            stdin = subprocess.PIPE if interactive else subprocess.DEVNULL
+            if private_input and not interactive and tool in ("claude", "codex"):
+                prompt_file = inputs.enter_context(tempfile.TemporaryFile(mode="w+"))
+                if tool == "claude":
+                    prompt_file.write(cmd.pop(2))
+                else:
+                    prompt_file.write(cmd[-1])
+                    cmd[-1] = "-"
+                prompt_file.seek(0)
+                stdin = prompt_file
+            p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=stdin, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, bufsize=1)
     except FileNotFoundError:
         print(json.dumps({"t": "error", "text": f"{tool} is not installed on this computer"}), file=out, flush=True)
         if owner:
