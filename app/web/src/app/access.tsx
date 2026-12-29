@@ -54,7 +54,7 @@ export function ChatAccess({ chat }: { chat: Chat }) {
             ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">{space ? "The words of this chat go to your team's repo, and stay up to date there." : "You have no team yet, so it stays on this Mac. Add one in Settings, Workspace."}</p>
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">{space ? "The words of this chat go to your team's repo, and stay up to date there." : "You have no team yet, so it stays on this computer. Add one in Settings, Team and copies."}</p>
       </DropdownMenuContent>
     </DropdownMenu>
   )

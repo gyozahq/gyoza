@@ -369,8 +369,9 @@ def _waiting(name: str) -> list[dict]:
     return [r for r in _rows(name) if r.get("run") and r["id"] not in answered]
 
 
-def messages(limit: int = 50) -> list[dict]:
-    """Every message between members, newest last, each with its status: working, unread, replied or none."""
+def messages(limit: int | None = None, thread: str = "", offset: int = 0) -> list[dict]:
+    """Every message between members, newest last, each with its status: working, unread, replied or none.
+    A thread query keeps that thread's questions and replies together before any limit is applied."""
     rows = []
     for f in root().glob("*.jsonl"):
         read = _read_to(f.stem)
@@ -391,7 +392,16 @@ def messages(limit: int = 50) -> list[dict]:
         else:  # read, and perhaps answered with a message of its own
             r["status"] = "replied" if later and "reply_to" not in r else ""
         r["remote"] = bool(r.get("remote"))
-    return rows[-limit:]
+    if thread:
+        ids = {r["id"] for r in rows if r.get("origin_thread") == thread}
+        rows = [r for r in rows if r.get("origin_thread") == thread or r.get("reply_to") in ids]
+    if limit is None:
+        limit = 0 if thread else 50
+    end = len(rows) - max(0, offset)
+    if end <= 0:
+        return []
+    start = max(0, end - limit) if limit > 0 else 0
+    return rows[start:end]
 
 
 def members() -> list[dict]:

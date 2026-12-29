@@ -19,7 +19,7 @@ export function PersonalPage() {
   const queries = useQueryClient()
   const [text, setText] = useState("")
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team })
-  const messages = useQuery({ queryKey: ["team-messages"], queryFn: gyoza.teamMessages, refetchInterval: 3_000 })
+  const messages = useQuery({ queryKey: ["team-messages"], queryFn: () => gyoza.teamMessages(), refetchInterval: 3_000 })
   const member = team.data?.find((m) => m.name === name && m.where === "cloud")
   const rows = (messages.data ?? []).filter((m) => m.from === name || m.to === name)
   const last = rows.at(-1)?.id

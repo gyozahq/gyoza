@@ -121,6 +121,21 @@ def screens() -> Path | None:
     return found.resolve() if (found / "index.html").is_file() else None
 
 
+def _team_messages(args: list) -> bool:
+    """Team history, optionally narrowed to a thread or a page."""
+    if args[:2] != ["team", "messages"]:
+        return False
+    rest = args[2:]
+    while rest:
+        if rest[0] == "--thread" and len(rest) >= 2 and rest[1] and not rest[1].startswith("--"):
+            rest = rest[2:]
+        elif rest[0] in ("--limit", "--offset") and len(rest) >= 2 and rest[1].isdigit():
+            rest = rest[2:]
+        else:
+            return False
+    return True
+
+
 def allowed(args: list) -> bool:
     """Only the commands the screens use."""
     if not args or not all(isinstance(a, str) for a in args):
@@ -141,7 +156,7 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["templates", "unshare"] and len(args) == 3)
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
-            or args[:1] == ["teams"] or args in (["team"], ["team", "messages"], ["team", "read"])
+            or args[:1] == ["teams"] or args in (["team"], ["team", "read"]) or _team_messages(args)
             or (args[:2] == ["team", "send"] and len(args) >= 4) or (args[:2] == ["team", "wake"] and len(args) == 3)
             or (args[:2] == ["team", "history"] and len(args) == 4)
             or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 3)

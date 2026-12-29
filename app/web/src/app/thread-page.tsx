@@ -191,8 +191,11 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const state = useThreadState(key)
   const source = saved || state.forkFrom || (start && "forkFrom" in start ? start.forkFrom : "")
   const thread = useThread(source)
-  const teamMessages = useQuery({ queryKey: ["team-messages"], queryFn: gyoza.teamMessages, enabled: !!saved, refetchInterval: saved ? 5_000 : false }).data ?? []
-  const linkedMessages = saved ? teamMessages.filter((m) => m.origin_thread === saved) : []
+  const teamMessages = useQuery({
+    queryKey: ["team-messages", "thread", saved], queryFn: () => gyoza.teamMessages({ thread: saved }),
+    enabled: !!saved, refetchInterval: saved ? 5_000 : false,
+  }).data ?? []
+  const linkedMessages = teamMessages
   const projects = useProjects()
   const queries = useQueryClient()
   const navigate = useNavigate()

@@ -603,7 +603,18 @@ def main(argv: list[str] | None = None) -> int:
             team.set_history(argv[2], argv[3])
             print(json.dumps(team.members()))
         elif sub == ["messages"]:
-            print(json.dumps(team.messages()))
+            limit, thread, offset, rest = None, "", 0, argv[2:]
+            while rest:
+                if rest[:1] == ["--thread"] and len(rest) >= 2:
+                    thread, rest = rest[1], rest[2:]
+                elif rest[:1] == ["--limit"] and len(rest) >= 2 and rest[1].isdigit():
+                    limit, rest = int(rest[1]), rest[2:]
+                elif rest[:1] == ["--offset"] and len(rest) >= 2 and rest[1].isdigit():
+                    offset, rest = int(rest[1]), rest[2:]
+                else:
+                    print("usage: gyoza team messages [--thread ID] [--limit N] [--offset N]", file=sys.stderr)
+                    return 2
+            print(json.dumps(team.messages(limit=limit, thread=thread, offset=offset)))
         elif sub == ["read"]:  # the person's or a member's unread messages, marked read
             if len(argv) == 4 and argv[2] == "--member":
                 print(json.dumps(team.inbox(argv[3])))

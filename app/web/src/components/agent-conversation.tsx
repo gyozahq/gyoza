@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowRightIcon, CheckIcon, LoaderCircleIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, LoaderCircleIcon, ReplyIcon, TriangleAlertIcon, UsersIcon, XIcon } from "lucide-react"
 
 import { AgentMark } from "@/app/marks"
 import { Button } from "@/components/ui/button"
@@ -102,12 +102,18 @@ function Body({ message, tone }: { message: AgentMessage; tone?: "failed" }) {
 export function AgentConversation({
   messages,
   title = "Agent messages",
+  empty = "No agent messages yet.",
   onDismiss,
+  onReply,
+  replyable,
   className,
 }: {
   messages: AgentMessage[]
   title?: string
+  empty?: string
   onDismiss?: (id: string) => void
+  onReply?: (message: AgentMessage) => void
+  replyable?: (message: AgentMessage) => boolean
   className?: string
 }) {
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set())
@@ -133,7 +139,7 @@ export function AgentConversation({
       </header>
 
       {shown.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No agent messages yet.</p>
+        <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
         <ol className="flex min-w-0 flex-col gap-3">
           {shown.map(({ question, replies, state }) => {
@@ -186,12 +192,22 @@ export function AgentConversation({
                   {(question.remote || replies.some((reply) => reply.remote)) && (
                     <span className="rounded-4xl bg-secondary px-2 py-0.5">team repo</span>
                   )}
-                  {state !== "replied" && (
-                    <Button size="xs" variant="ghost" className="ml-auto" onClick={() => dismiss(question.id)}>
-                      <XIcon className="size-3" aria-hidden="true" />
-                      Dismiss
-                    </Button>
-                  )}
+                  {(onReply && replyable?.(question)) || state !== "replied" ? (
+                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                      {onReply && replyable?.(question) && (
+                        <Button size="xs" variant="outline" onClick={() => onReply(question)}>
+                          <ReplyIcon className="size-3" aria-hidden="true" />
+                          Reply
+                        </Button>
+                      )}
+                      {state !== "replied" && (
+                        <Button size="xs" variant="ghost" onClick={() => dismiss(question.id)}>
+                          <XIcon className="size-3" aria-hidden="true" />
+                          Dismiss
+                        </Button>
+                      )}
+                    </span>
+                  ) : null}
                 </div>
               </li>
             )

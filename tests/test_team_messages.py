@@ -275,6 +275,51 @@ def test_a_local_thread_link_stays_private_and_its_reply_returns_there(tmp_path)
     assert not log.exists()
 
 
+UNRELATED_SEND = """
+import sys
+from gyoza import team
+for i in range(int(sys.argv[1])):
+    team.send("claude", "you", f"unrelated {i}")
+"""
+
+
+def test_an_originating_thread_keeps_its_history_behind_50_newer_messages(tmp_path):
+    repo = bare(tmp_path / "team.git")
+    log = tmp_path / "agents.log"
+    ana, bo = Person("ana", tmp_path, log), Person("bo", tmp_path, log)
+    ana.connect(repo)
+    bo.connect(repo)
+    ana.opt_in()
+    bo.opt_in()
+    thread = f"claude:{ana.home}/.claude/projects/-shop/thread-one.jsonl"
+    done = subprocess.run([sys.executable, "-c", ORIGIN_SEND, str(ana.home), thread, "Where is the fix?"],
+                          env=ana.env, cwd=ana.home, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-1500:]
+    ana.sync()
+    bo.sync()
+    ask = next(r for r in bo.messages() if r["text"] == "Where is the fix?")
+    bo.send("bo/claude", "ana/claude", "It is on main.", reply_to=ask["id"])
+    bo.sync()
+    ana.sync()
+    done = subprocess.run([sys.executable, "-c", UNRELATED_SEND, "55"], env=ana.env, cwd=ana.home,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-1500:]
+
+    newest = ana.messages()
+    assert len(newest) == 50
+    assert all(not r.get("origin_thread") for r in newest)
+    assert ask["id"] not in {r["id"] for r in newest}
+
+    rows = ana.cli("team", "messages", "--thread", thread)
+    assert {ask["id"], *(r["id"] for r in rows if r.get("reply_to") == ask["id"])} <= {r["id"] for r in rows}
+    question = next(r for r in rows if r["id"] == ask["id"])
+    reply = next(r for r in rows if r.get("reply_to") == ask["id"])
+    assert question["status"] == "replied" and reply["text"] == "It is on main."
+    one = ana.cli("team", "messages", "--thread", thread, "--limit", "1")
+    assert [r["id"] for r in one] == [reply["id"]]
+    assert not log.exists()
+
+
 CHAT_STUB = """#!{python}
 import json, os
 token = os.environ.get("GYOZA_TEAM_ORIGIN", "")
