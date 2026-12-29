@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
-import { desktop } from "@/lib/gyoza"
+import { AccountAccess } from "@/app/account-access"
+import { accountBrowser, desktop } from "@/lib/gyoza"
 
 /** In a browser, an app opened without the token `gyoza web` printed cannot read anything. */
 export function WebAccess({ children }: { children: React.ReactNode }) {
@@ -11,6 +12,7 @@ export function WebAccess({ children }: { children: React.ReactNode }) {
     addEventListener("gyoza-unauthorized", block)
     return () => removeEventListener("gyoza-unauthorized", block)
   }, [])
+  if (accountBrowser) return <AccountAccess>{children}</AccountAccess>
   if (!blocked) return children
   return (
     <div data-page="" className="flex h-full items-center justify-center px-6">

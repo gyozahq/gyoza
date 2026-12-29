@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { Attachments } from "@/app/attachments"
+import { useAccountAccess } from "@/app/account-access"
 import { CheckpointBar } from "@/app/checkpoint"
 import { useAttach } from "@/app/attachments-hook"
 import { Autocomplete } from "@/app/autocomplete"
@@ -73,12 +74,13 @@ function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanMod
 
 const keptPick = (tool: Tool): { model?: string; effort?: string } => JSON.parse(kept(`pick:${tool}`) ?? "{}")
 
-export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", context, onSend, onReview, words, children }: {
+export function Composer({ placeholder, thread, tool: started, folder = "", chat = "", revision, context, onSend, onReview, words, children }: {
   placeholder: string
   thread?: string // which thread this box belongs to; other pages are told apart by their address
   tool?: Tool // a thread stays with the agent it started with
   folder?: string
   chat?: string // saved chat id, for /rename
+  revision?: number
   context?: { used: number; window: number } // the last turn's context size and the model's window
   onSend: (m: Message) => void
   onReview?: () => void
@@ -86,6 +88,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   children?: React.ReactNode
 }) {
   const active = usePaneFocus()
+  const account = useAccountAccess()
   const navigate = useNavigate()
   const address = useLocation().pathname
   const key = thread ?? address
@@ -271,7 +274,11 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     update(key, { draft: `${row.insert} ` })
   }
 
-  const ready = !!state.draft.trim() && !attach.saving
+  const uncertain = !!account && !state.run && !!localStorage.getItem(`account-send:${key}`)
+  const draftBase = account && Number(localStorage.getItem(`draft-base:${key}`))
+  const changed = !!draftBase && !!revision && revision > draftBase
+  const canSend = !account || (!account.lost && account.status.state === "ok" && account.status.grant === "control" && !state.run && !uncertain && !changed)
+  const ready = canSend && !!state.draft.trim() && !attach.saving
   const send = () => {
     if (!ready) return
     const text = state.draft.trim()
@@ -279,13 +286,26 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
       if (taken === "fail") return
       if (taken) { update(key, { draft: "" }); return }
       const files = state.files
-      update(key, { draft: "", files: [], lastSent: text })
+      if (!account || !chat) update(key, { draft: "", files: [], lastSent: text })
       onSend({ text, files, tool, model, effort, access, browser, own, from: own ? from : "", without: started || tool !== "claude" ? [] : without, off: tool === "grok" ? [] : off })
     })
   }
 
   return (
     <div className="flex flex-col gap-2">
+      {account && state.draft && !state.run && !canSend && (
+        <p className="flex flex-wrap items-center gap-2 px-2 text-xs text-muted-foreground" role="status">
+          {uncertain ? "Gyoza could not confirm the last send. Check the latest messages on the computer before sending again."
+            : account.lost || account.status.state !== "ok" ? "Draft saved in this browser. Not sent."
+            : account.status.grant !== "control" ? "Draft saved in this browser. Ask for control to send."
+            : "The thread changed since this draft was saved. Review the latest messages before sending."}
+          {uncertain && !account.lost && account.status.state === "ok" && <Button size="xs" variant="ghost" onClick={() => { localStorage.removeItem(`account-send:${key}`); update(key, { error: "" }) }}>I checked</Button>}
+          {changed && !uncertain && !account.lost && account.status.state === "ok" && account.status.grant === "control" && <Button size="xs" variant="ghost" onClick={() => {
+            localStorage.setItem(`draft-base:${key}`, String(revision))
+            update(key, { error: "" })
+          }}>Use this draft</Button>}
+        </p>
+      )}
       {!!state.queue.length && (
         <Rows aria-label="Waiting to be sent">
           {state.queue.map((q, n) => (
@@ -332,7 +352,10 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           className="max-h-56 min-h-12 px-4 pt-3.5 text-[0.9375rem]"
           placeholder={placeholder}
           value={state.draft}
-          onChange={(e) => { update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false) }}
+          onChange={(e) => {
+            if (account && revision && !state.draft) localStorage.setItem(`draft-base:${key}`, String(revision))
+            update(key, { draft: e.target.value }); place(e.target); setIndex(0); setDismissed(false)
+          }}
           onClick={(e) => place(e.currentTarget)}
           onKeyUp={(e) => place(e.currentTarget)}
           onPaste={attach.paste}

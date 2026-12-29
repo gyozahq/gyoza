@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, FolderInputIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, FolderInputIcon, GitForkIcon, PencilIcon, PinIcon, PinOffIcon, SmartphoneIcon } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { useUsed } from "@/app/thread-list-data"
-import { ago, chatTitle, gyoza, isCopy, isLive, usedText, type Chat } from "@/lib/gyoza"
+import { ago, chatTitle, gyoza, isCopy, isLive, openLink, paired, usedText, type Chat } from "@/lib/gyoza"
 
 /** Rename, pin and archive one thread. `trigger` is the button that opens the menu. */
 export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.ReactElement }) {
@@ -23,6 +23,9 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
   const projects = useProjects().data
   const [name, setName] = useState<string>()
   const [forkNote, setForkNote] = useState("")
+  const [resume, setResume] = useState(false)
+  const account = useQuery({ queryKey: ["account-link"], queryFn: gyoza.accountLink, enabled: !paired && resume, retry: false })
+  const continuation = useMutation({ mutationFn: () => gyoza.continueThread(chat.id) })
   const mark = useMutation({
     mutationFn: (change: Parameters<typeof gyoza.markThread>[1]) => gyoza.markThread(chat.id, change),
     onSuccess: async () => {
@@ -51,7 +54,7 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={trigger} aria-label="Rename, pin, archive or fork">
+        <DropdownMenuTrigger render={trigger} aria-label="Thread actions">
           <EllipsisIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-52">
@@ -73,8 +76,25 @@ export function ThreadMenu({ chat, trigger }: { chat: Chat; trigger: React.React
           </DropdownMenuSub>
           <DropdownMenuItem onClick={() => void startFork(false)}><GitForkIcon /> Fork</DropdownMenuItem>
           {!isCopy(chat.cwd) && <DropdownMenuItem onClick={() => void startFork(true)}>Fork in a new copy</DropdownMenuItem>}
+          {!paired && <DropdownMenuItem onClick={() => { continuation.reset(); setResume(true) }}><SmartphoneIcon /> Continue on my other devices</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
+      <Dialog open={resume} onOpenChange={setResume}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Continue on my other devices</DialogTitle>
+            <DialogDescription>Put a link to this thread on your account page for up to 30 minutes. Only a link reference is shared. The thread and its messages stay on this computer, and each device still needs approval.</DialogDescription>
+          </DialogHeader>
+          {account.isPending && <p role="status" className="text-sm text-muted-foreground">Checking this computer’s account…</p>}
+          {account.data && !account.data.linked && <p className="text-sm text-muted-foreground">Link this computer in Settings → Devices first.</p>}
+          {continuation.data && <p role="status" className="text-sm">{continuation.data.resume?.accepted ? "This thread is now on your account page." : "The link was not confirmed. Make sure Continue links are enabled on your account page and try again."}</p>}
+          {(account.error || continuation.error) && <p role="alert" className="text-sm text-destructive">{String(account.error || continuation.error)}</p>}
+          <DialogFooter>
+            {account.data?.directory && <Button variant="outline" onClick={() => void openLink(account.data.directory).catch(() => setForkNote("Could not open the account page."))}>Open account page</Button>}
+            {account.data?.linked && !continuation.data?.resume?.accepted && <Button disabled={continuation.isPending} onClick={() => continuation.mutate()}>Make available</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {forkNote && <span className="absolute right-8 max-w-40 truncate text-xs text-muted-foreground">{forkNote}</span>}
       <Dialog open={name !== undefined || mark.isError} onOpenChange={(open) => { if (!open) close() }}>
         <DialogContent>

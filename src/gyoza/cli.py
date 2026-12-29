@@ -469,6 +469,7 @@ Start
   web                    open Gyoza in your browser
   host                   keep Gyoza running on an always-on computer
   devices on|off|code    use Gyoza from your phone or another computer
+  account link URL       show this computer on your other signed-in devices
   open FOLDER [PATH]     open a folder or file in your editor
   open-url URL           open a web link in your browser
   editor NAME            pick the editor: vscode, cursor, zed, xcode or default
@@ -945,6 +946,34 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(knowledge.curator(), default=str))
         return 0
+    if argv[:1] == ["account"]:
+        from . import account
+
+        rest = argv[1:]
+        if rest[:1] == ["link"] and len(rest) >= 2:
+            p = argparse.ArgumentParser(prog="gyoza account link", description="put this computer on your Gyoza account")
+            p.add_argument("directory", help="the account service's https:// address")
+            p.add_argument("--name", default="", help="how this computer is shown on your other devices")
+            p.add_argument("--tunnel", default="", help="relay host:port, to be reached away from your network")
+            p.add_argument("--pin", default="", help="the relay's key pin")
+            a = p.parse_args(rest[1:])
+            print(json.dumps(account.link(a.directory, a.name, a.tunnel, a.pin)))
+        elif rest == ["poll"]:
+            print(json.dumps(account.poll()))
+        elif rest == ["unlink"]:
+            print(json.dumps(account.unlink()))
+        elif len(rest) == 3 and rest[0] == "allow":
+            print(json.dumps(account.allow(rest[1], rest[2])))
+        elif len(rest) == 2 and rest[0] in ("limit", "drop"):
+            print(json.dumps(getattr(account, rest[0])(rest[1])))
+        elif len(rest) == 2 and rest[0] == "resume":
+            print(json.dumps(account.resume(None if rest[1] == "--clear" else rest[1])))
+        elif rest:
+            print("usage: gyoza account [link URL|poll|unlink|allow ID view|control|limit ID|drop ID|resume THREAD|--clear]", file=sys.stderr)
+            return 2
+        else:
+            print(json.dumps(account.view()))
+        return 0
     if argv[:1] == ["devices"]:
         from . import devices
 
@@ -1090,6 +1119,10 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             raise SystemExit(str(e)) from e
         return 0
+    if argv[:1] == ["move"]:
+        from . import move
+
+        return move.main(argv[1:])
     if argv[:1] == ["thread"]:
         from . import local
 

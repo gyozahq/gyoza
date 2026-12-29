@@ -2,14 +2,14 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 
 import { Spinner } from "@/components/ui/spinner"
-import { desktop } from "@/lib/gyoza"
+import { accountBrowser, desktop } from "@/lib/gyoza"
 
 /** In a browser: says when the computer running Gyoza cannot be reached, and reads everything again once it can. */
 export function Connection() {
   const queries = useQueryClient()
   const [lost, setLost] = useState(false)
   useEffect(() => {
-    if (desktop) return
+    if (desktop || accountBrowser) return
     let down = false, busy = false
     const check = async () => {
       if (busy || document.hidden) return

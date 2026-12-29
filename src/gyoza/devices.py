@@ -31,7 +31,7 @@ CODE_LASTS = 300
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 LINUX_TAILSCALE = ("/usr/bin/tailscale", "/usr/local/bin/tailscale")
 # What only the Mac itself may do: accounts, connectors, providers, agent settings, and other devices.
-MAC_ONLY = {"accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "templates", "workspace"}
+MAC_ONLY = {"account", "accounts", "connectors", "devices", "editor", "import", "learning", "open", "open-url", "provider", "templates", "workspace"}
 AGENT_RIGHTS = ("--connectors", "--model", "--push", "--runs", "--on", "--off", "--at", "--action")
 
 
@@ -205,7 +205,9 @@ def turn(on: bool, start: bool = True) -> dict:
 
 def keep() -> None:
     """Starts the server if it should be running and is not."""
-    if not _read().get("on") or _up():
+    from . import account
+
+    if not (_read().get("on") or account.active()) or _up():
         return
     logs = Path.home() / ".gyoza" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -417,13 +419,15 @@ def make_server(port: int = PORT) -> Server:
 
 
 def serve() -> None:
+    from . import account
+
     global TLS_ON
     server = make_server()
     extra: list[Server] = []
 
     def tls() -> None:
         global TLS_ON
-        while _read().get("on"):
+        while _read().get("on") or account.active():
             if TLS_ON or TLS_PORT == PORT:
                 time.sleep(10)
                 continue
@@ -435,10 +439,16 @@ def serve() -> None:
             time.sleep(10)
 
     def watch() -> None:
-        while _read().get("on"):
+        while _read().get("on") or account.active():
             time.sleep(2)
         for one in [server, *extra]:
             one.shutdown()
     threading.Thread(target=tls, daemon=True).start()
     threading.Thread(target=watch, daemon=True).start()
-    server.serve_forever()
+    linked = threading.Event()
+    threading.Thread(target=account.loop, args=(linked,), daemon=True).start()
+    threading.Thread(target=account.serve_relay, args=(known, linked), daemon=True).start()
+    try:
+        server.serve_forever()
+    finally:
+        linked.set()

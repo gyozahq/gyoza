@@ -11,6 +11,17 @@ type Bridge = {
 const tauri = () => (window as unknown as { __TAURI__: Bridge }).__TAURI__
 const bridge = () => tauri().core
 export const desktop = "__TAURI_INTERNALS__" in window
+export type BrowserAccess = {
+  state: "ok" | "grace" | "offline" | "closed"; grant: "" | "view" | "control"; ask?: "control";
+  host?: string; account?: string; label?: string; until?: number; resume?: string;
+}
+export const accountBrowser = (window as Window & { __GYOZA_ACCOUNT__?: BrowserAccess }).__GYOZA_ACCOUNT__
+export type AccountLink = {
+  directory: string; linked: boolean; relay: boolean; relay_ready: boolean; direct: boolean; account: string; name: string;
+  code: string; verify: string; interval: number; reached: number; error: string;
+  resume?: { thread: string; at: number; accepted?: boolean };
+  browsers: { id: string; label: string; grant: "" | "view" | "control"; ask: "" | "view" | "control"; seen: number }[];
+}
 
 export type Tool = "claude" | "codex" | "grok"
 export type Checkpoint = { goal: string; decisions: string[]; files: string[]; next: string[]; turns: number; at: number; saved: boolean }
@@ -19,6 +30,13 @@ export type Editor = "vscode" | "cursor" | "zed" | "xcode" | "default"
 export type Browser = "" | "on" | "off"
 export type ChatState = "live" | "done" | "failed" | "waiting"
 export type Chat = { id: string; tool: Tool; cwd: string; title: string; time: number; state?: ChatState; pinned?: boolean; archived?: boolean; project?: string; handedFrom?: string; handedTo?: string }
+export type MovePeer = { id: string; name: string; online?: boolean }
+export type MovePreview = { host: string; label: string; base: string; summary: string; diff: string; files: string[]; not_sent: string[]; confirm: string }
+export type MoveResult = { host: string; tool: "claude" | "codex"; session: string; reply: string; ok: boolean; limited: boolean; returned_at: number; changes: string; patch_path?: string }
+export type ThreadMove = {
+  id: string; state: "pending" | "away" | "receiving" | "returned" | "cancelled"; host: string; label: string
+  result?: MoveResult; host_state?: "accepted" | "running"
+}
 export type Project = { path: string; name: string; time: number; chats: Chat[]; synced?: boolean }
 export type Step =
   | { t: "text" | "think" | "setup"; text: string; parent_tool_use_id?: string }
@@ -229,6 +247,10 @@ export type Recurring = {
 
 const text = async (...args: string[]) => String(await bridge().invoke("gyoza", { args })).trim()
 const run = async <T>(...args: string[]) => JSON.parse(await text(...args)) as T
+const moveInput = async <T>(op: "preview" | "out", thread: string, host: string, label: string, task: string, confirm?: string) =>
+  JSON.parse(String(await bridge().invoke("gyoza", {
+    args: ["move", op, thread, host, label], input: JSON.stringify({ task, confirm }),
+  }))) as T
 const usageReport = <T,>(since: number, until: number, project: string, tool: string): Promise<T> =>
   desktop
     ? (bridge().invoke("usage_report", { since, until, project, tool }) as Promise<T>)
@@ -257,6 +279,13 @@ function stream<E>(command: "chat" | "exec" | "connect", id: string, args: strin
 }
 
 export const gyoza = {
+  movePeers: () => run<{ peers: MovePeer[]; available: boolean }>("move", "peers"),
+  threadMoves: (thread: string) => run<ThreadMove[]>("move", "list", thread),
+  previewMove: (thread: string, host: string, label: string, task: string) =>
+    moveInput<MovePreview>("preview", thread, host, label, task),
+  moveThread: (thread: string, host: string, label: string, task: string, confirm: string) =>
+    moveInput<ThreadMove>("out", thread, host, label, task, confirm),
+  returnThread: (move: string) => run<ThreadMove>("move", "back", move),
   /** Resolves when the engine is ready; the first open unpacks it and reports percent done. */
   engineOpen(on: (percent: number) => void) {
     const channel = new (bridge().Channel)()
@@ -416,6 +445,15 @@ export const gyoza = {
   deviceCode: () => run<{ url: string; lasts: number; https?: boolean; warning?: string }>("devices", "code"),
   removeDevice: (id: string) => run<DeviceList>("devices", "remove", id),
   renameDevice: (id: string, name: string) => run<DeviceList>("devices", "rename", id, name),
+  accountLink: () => run<AccountLink>("account"),
+  joinAccount: (url: string, name: string, tunnel: string, pin: string) => run<AccountLink>("account", "link", url, "--name", name, "--tunnel", tunnel, "--pin", pin),
+  pollAccount: () => run<AccountLink>("account", "poll"),
+  leaveAccount: () => run<AccountLink>("account", "unlink"),
+  setBrowserAccess: (id: string, grant: "view" | "control") => run<AccountLink>("account", "allow", id, grant),
+  limitBrowser: (id: string) => run<AccountLink>("account", "limit", id),
+  removeBrowser: (id: string) => run<AccountLink>("account", "drop", id),
+  continueThread: (id: string) => run<AccountLink>("account", "resume", id),
+  clearContinueThread: () => run<AccountLink>("account", "resume", "--clear"),
   pushInfo: () => pushCall<PushInfo>({ action: "info" }),
   savePush: (subscription: PushSubscriptionBody | null) => pushCall<{ subscribed: boolean }>({ subscription }),
   connectors: () => run<Connector[]>("view", "connectors"),

@@ -271,6 +271,10 @@ def run(server=None, once: bool = False, stop: threading.Event | None = None) ->
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     _start_tls(stop, extra)
+    from . import account
+
+    threading.Thread(target=account.loop, args=(stop,), daemon=True).start()
+    threading.Thread(target=account.serve_relay, args=(devices.known, stop), daemon=True).start()
     pid = Path.home() / ".gyoza" / "host.pid"
     handlers = {}
     if threading.current_thread() is threading.main_thread():
