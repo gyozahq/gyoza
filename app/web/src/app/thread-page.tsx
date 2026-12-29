@@ -1,6 +1,6 @@
 import { Prompts, TicketPrompts } from "@/app/prompts"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftIcon, ArrowRightIcon, ArrowRightLeftIcon, BellIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, ArrowRightLeftIcon, BellIcon, DownloadIcon, GitForkIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
@@ -297,9 +297,9 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
       a.download = name
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-      setSaveNote("Saved")
+      setSaveNote("Downloaded")
       setTimeout(() => setSaveNote(""), 1200)
-    } catch { setSaveNote("Could not save") }
+    } catch { setSaveNote("Could not export") }
   }
   const pointed = usePointedAt(saved ? threadPath({ id: saved }) : "", useLocation(), board, turns)
   // A saved thread opens at the top of its newest answer.
@@ -355,7 +355,7 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
   const lastTokens = turns.at(-1)?.tokens
   const context = lastTokens?.context && lastTokens?.window ? { used: lastTokens.context, window: lastTokens.window } : undefined
   const composer = (
-    <Composer placeholder={running ? "Write the next message" : "Reply"} thread={key} tool={tool} folder={folder} chat={saved} context={context} onSend={submit}
+    <Composer placeholder={running ? "Write the next message" : turns.length ? "Reply" : "Ask anything, or say what to do"} thread={key} tool={tool} folder={folder} chat={saved} context={context} onSend={submit}
       onReview={() => { setStage(null); review(false) }} />
   )
   if (stage && turns[stage.turn] && !find && !state.prompts.length)
@@ -366,10 +366,10 @@ export function ThreadView({ id, start, top, openPath, panel, review, savedAs, f
         {!isCopy(folder) && <span className="flex h-12 items-center pl-3 text-sm max-md:max-w-[60%] max-md:overflow-hidden max-md:pl-0">{own}</span>}
         {top}
         {!find && saved && chat && !isCopy(folder) && <ChatAccess chat={chat} />}
-        {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void save()}>Save</Button>}
+        {!find && saved && <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" aria-label="Export as Markdown" title="Export as Markdown" onClick={() => void save()}><DownloadIcon /> <span className="@max-[640px]/thread:sr-only">Export</span></Button>}
         {!find && saveNote && <span className="text-xs text-muted-foreground">{saveNote}</span>}
         {!find && saved && chat && !!turns.length && tool && (
-          <Button variant="ghost" size="sm" aria-label="Hand off" onClick={() => setHandoff(true)}><ArrowRightLeftIcon /> <span className="max-sm:hidden">Hand off</span></Button>
+          <Button variant="ghost" size="sm" aria-label="Hand off" onClick={() => setHandoff(true)}><ArrowRightLeftIcon /> <span className="@max-[640px]/thread:sr-only">Hand off</span></Button>
         )}
         {!find && saved && chat && <ForkButtons chat={chat} folder={folder} />}
         {!find && saved && chat && <HandoverLinks chat={chat} thread={thread.data} />}
@@ -448,7 +448,7 @@ function ForkButtons({ chat, folder }: { chat: Chat; folder: string }) {
   return (
     <>
       <Button variant="ghost" size="sm" className="md:@max-[340px]/thread:hidden" onClick={() => void go(false)}>
-        <GitForkIcon /> Fork
+        <GitForkIcon /> <span className="@max-[640px]/thread:sr-only">Fork</span>
       </Button>
       {!isCopy(folder || chat.cwd) && (
         <Button variant="ghost" size="sm" className="md:@max-[520px]/thread:hidden" onClick={() => void go(true)}>New copy</Button>

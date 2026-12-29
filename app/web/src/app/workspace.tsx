@@ -1,6 +1,6 @@
 import { useDndMonitor, useDraggable } from "@dnd-kit/core"
-import { Columns2Icon, Maximize2Icon, Minimize2Icon, PanelBottomIcon, PanelRightIcon, XIcon } from "lucide-react"
-import { useLayoutEffect, useRef, useState } from "react"
+import { CheckIcon, ChevronDownIcon, Columns2Icon, Maximize2Icon, Minimize2Icon, PanelBottomIcon, PanelRightIcon, XIcon } from "lucide-react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { AgentPage } from "@/app/agent-page"
@@ -9,6 +9,7 @@ import { Divisions, Edge, Mount } from "@/app/dock"
 import { PaneContent } from "@/app/pane-content"
 import { PageAction, PaneFocus } from "@/app/pane-focus"
 import { chatId, paneName, paneProject } from "@/app/pane-name"
+import { PaneIcon } from "@/app/pane-label"
 import { PanePicker } from "@/app/pane-picker"
 import { Pages } from "@/app/pages"
 import { saveScreen, screenOf, screenPath } from "@/app/screen-store"
@@ -16,7 +17,7 @@ import { format, useBindings, useShortcut } from "@/app/shortcuts"
 import { ThreadView, type Start } from "@/app/thread-page"
 import { threadKey, update, useThreadState } from "@/app/thread-store"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { desktop } from "@/lib/gyoza"
 import { add, arranged, change, loadLayout, move, next, open, panes, remove, savedChat, type Pane, type Side, type Tree } from "@/lib/layout"
 import { cn } from "@/lib/utils"
@@ -222,9 +223,11 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
     if (desktop && arranged(tree)) localStorage.setItem("resume-panes", project ? screenPath(project) : address)
     else localStorage.removeItem("resume-panes")
   }, [visible, tree, project, address])
-  // Coming to a screen puts the keyboard in its selected pane.
-  const focusId = visible && arranged(tree) ? current.id : ""
-  useLayoutEffect(() => { if (focusId) focusPane(focusId) }, [focusId, target.nav])
+  // Coming to a screen puts the keyboard in its selected pane. Tabbing into another pane selects it without moving the keyboard again.
+  const selectedNow = useRef(current.id)
+  selectedNow.current = current.id
+  const split = arranged(tree)
+  useLayoutEffect(() => { if (visible && split) focusPane(selectedNow.current) }, [visible, split, target.nav])
 
   function close(id: string) {
     const left = remove(tree, id)
@@ -332,11 +335,13 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
         const alone = all.length === 1 && !!id
         const top = <Top id={p.id} folder={several && !alone && !id ? owner : ""} title={alone ? "" : label} active={active} filled={filled}
           empty={p.kind === "empty"} cut={(side) => cut(side, p.id)} close={() => close(p.id)}
-          toggle={() => { select(p.id); fill(!filled); focus(p.id) }} />
+          toggle={() => { select(p.id); fill(!filled); focus(p.id) }}
+          open={all.length > 1 ? all.map((o) => ({ id: o.id, name: paneName(o, chats), icon: <PaneIcon pane={o} chats={chats} />, current: o.id === current.id })) : []}
+          go={(to) => { if (filled) fill(false); focus(to) }} />
         return (
           <Mount key={p.id} id={p.id} layout={filled ? current : tree}>
             <PaneFocus value={active}>
-              <section aria-label={label} id={"pane-" + p.id} data-pane="" data-current={active || undefined} data-path={p.kind === "page" ? p.path : undefined}
+              <section aria-label={label} aria-current={active && all.length > 1 ? "true" : undefined} id={"pane-" + p.id} data-pane="" data-current={active || undefined} data-path={p.kind === "page" ? p.path : undefined}
                 tabIndex={-1} className="relative flex h-full min-w-0 flex-col overflow-hidden outline-none"
                 // A menu drawn outside the pane reports here too; it must not take the selection back.
                 onPointerDownCapture={(e) => e.currentTarget.contains(e.target as Node) && select(p.id)}
@@ -371,16 +376,41 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
   )
 }
 
-function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
+type OpenPane = { id: string; name: string; icon: ReactNode; current: boolean }
+
+function Top({ id, folder, title, active, filled, empty, cut, toggle, close, open, go }: {
   id: string; folder: string; title: string; active: boolean; filled: boolean; empty: boolean
-  cut: (side: Side) => void; toggle: () => void; close: () => void
+  cut: (side: Side) => void; toggle: () => void; close: () => void; open: OpenPane[]; go: (id: string) => void
 }) {
   const drag = useDraggable({ id })
+  const keys = useBindings()
+  const at = open.findIndex((o) => o.id === id)
+  // A picked pane takes the keyboard, so the menu must not take it back.
+  const chose = useRef(false)
+  const name = title && <span className="truncate font-medium" title={title}>{title}</span>
   return (
-    <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm max-md:pl-12">
+    <header className={cn("flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm max-md:pl-12", title && open.length > 1 && "min-w-40")}>
       <div ref={drag.setNodeRef} {...drag.listeners} onDoubleClick={toggle}
         className={cn("flex h-full min-w-0 flex-1 cursor-grab items-center gap-2 pl-2 select-none", !active && "text-muted-foreground")}>
-        {title && <span className="truncate font-medium" title={title}>{title}</span>}
+        {title && open.length > 1 ? (
+          <DropdownMenu onOpenChange={(o) => { if (o) chose.current = false }}>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className={cn("-ml-2 min-w-0 max-w-full shrink justify-start gap-1.5 overflow-hidden px-2", !active && "text-muted-foreground")}
+              aria-label={`${title}, pane ${at + 1} of ${open.length}. Switch pane`} title={`Switch pane (${format(keys.paneNext)} for the next)`} />}>
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-foreground/70" : "bg-transparent")} />
+              {name}<ChevronDownIcon className="opacity-50" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64" finalFocus={() => !chose.current}>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="flex justify-between font-normal text-muted-foreground">Open panes<DropdownMenuShortcut>{format(keys.paneNext)}</DropdownMenuShortcut></DropdownMenuLabel>
+                {open.map((o) => (
+                  <DropdownMenuItem key={o.id} aria-current={o.current ? "true" : undefined} onClick={() => { chose.current = true; go(o.id) }}>
+                    {o.icon} <span className="min-w-0 flex-1 truncate">{o.name}</span>{o.current && <CheckIcon className="ml-auto" aria-label="Current pane" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : name}
         {folder && <Link to={projectPath(folder)} draggable={false} className="truncate text-muted-foreground hover:text-foreground">{folder.split("/").pop()}</Link>}
       </div>
       <SplitMenu cut={cut} pane={{ empty, filled, toggle, close }} />

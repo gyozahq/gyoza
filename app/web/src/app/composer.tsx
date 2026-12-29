@@ -1,6 +1,6 @@
 import { usePaneFocus } from "@/app/pane-focus"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, PlugIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronDownIcon, GlobeIcon, ListChecksIcon, PaperclipIcon, PencilIcon, PlugIcon, ShieldIcon, ShieldQuestionIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
@@ -13,7 +13,8 @@ import { useLimits, usePlans } from "@/app/data"
 import { useConnectors } from "@/app/knowledge/data"
 import { ToolLogo } from "@/app/marks"
 import { Rows } from "@/app/page"
-import { binding, matches, useEscape, useShortcut } from "@/app/shortcuts"
+import { binding, format, matches, useChord, useEscape, useShortcut } from "@/app/shortcuts"
+import { TOOLS } from "@/app/settings/tools"
 import { SlashList } from "@/app/slash"
 import { useSlash, type Slash } from "@/app/slash-store"
 import { ticketModel } from "@/app/tickets/ticket"
@@ -34,9 +35,9 @@ import { cn } from "@/lib/utils"
 export type { Message }
 
 const ACCESS = {
-  inherit: ["As in Claude Code", "Uses Claude Code’s own permission setting", SlidersHorizontalIcon],
-  plan: ["Plan", "Reads and proposes a plan; changes nothing", EyeIcon],
-  ask: ["Ask first", "Asks you before each command or file change your tool needs permission for", EyeIcon],
+  inherit: ["As in Claude Code", "Uses Claude Code’s own permission setting", ShieldIcon],
+  plan: ["Plan", "Reads and proposes a plan; changes nothing", ListChecksIcon],
+  ask: ["Ask first", "Asks you before each command or file change your tool needs permission for", ShieldQuestionIcon],
   edit: ["Edit files", "Changes files without asking; your tool's own rules decide the rest", PencilIcon],
   full: ["Full access", "Runs anything without asking, inside or outside the folder", UnlockIcon],
 } as const
@@ -171,6 +172,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const listed = (connectors.data ?? []).filter((c) => (tool === "codex" ? c.codex : tool === "claude" ? c.claude : false))
   const access = accessFor(tool, state.settings.access)
   const [accessName, , AccessIcon] = ACCESS[access]
+  const modelKeys = format(useChord("modelMenu"))
+  const accessKeys = format(useChord("accessMenu"))
+  const modelName = plan?.models.find((m) => m.id === model)?.name ?? (model || TOOLS[tool])
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
   const [pickProblem, setPickProblem] = useState("")
@@ -372,8 +376,8 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           </InputGroupButton>
           {!words && <>
           <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
-            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
-              <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
+            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label={`Model: ${modelName}`} title={`Model (${modelKeys})`} />}>
+              <ToolLogo tool={tool} /> {modelName}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
               {!offered.some((p) => p.models.length) && (
@@ -407,7 +411,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu open={accessOpen} onOpenChange={setAccessOpen}>
-            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" />}>
+            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label={`Access: ${accessName}`} title={`What it may do without asking (${accessKeys})`} />}>
               <AccessIcon /> {accessName}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72">
