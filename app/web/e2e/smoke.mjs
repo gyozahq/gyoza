@@ -196,6 +196,30 @@ async function run(browser, route) {
       await page.getByRole("menu").getByText("Browser", { exact: true }).waitFor()
       await blank()
       await close()
+      doing = "provider availability"
+      for (const installed of [true, false]) {
+        const availability = async (request) => {
+          const args = request.request().postDataJSON()?.args
+          if (args?.join(" ") !== "view models") return request.continue()
+          const response = await request.fetch()
+          const plans = await response.json()
+          await request.fulfill({ json: plans.map((p) => ({ ...p, installed, signed_in: false, models: [] })) })
+        }
+        await page.route("**/api", availability)
+        await page.reload()
+        await page.locator('button[aria-label^="Model:"]').first().click()
+        if (installed) {
+          for (const name of ["Claude", "Codex", "Grok Build"]) {
+            await menu.getByText(`Sign in to ${name}`, { exact: true }).waitFor()
+          }
+        } else {
+          await menu.getByText("Not installed", { exact: true }).nth(2).waitFor()
+        }
+        await close()
+        await page.unroute("**/api", availability)
+      }
+      await page.reload()
+      await settle()
     }
     await explore("", [])
     for (const [keys, name] of route === "/" ? [["ControlOrMeta+k", "search"], ["ControlOrMeta+/", "shortcuts"]] : []) {

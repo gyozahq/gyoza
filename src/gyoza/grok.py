@@ -25,14 +25,15 @@ def plans(env: dict) -> list[dict]:
     models = {}
     if ready:
         for line in status.stdout.decode(errors="replace").splitlines():
-            match = re.match(r"\s*(?:Default model:\s*|[*-]\s*)?(grok[\w.:-]+)(?:\s|$)", line)
-            if match:
+            match = re.fullmatch(r"\s*(?:Default model:\s*|[*-]\s+)?([\w.]+-[\w.:-]+)(?:\s+\(default\))?\s*", line)
+            if match and not match[1].endswith(("-main", "-default")):
                 mid = match[1]
                 default = "Default model:" in line or "(default)" in line or line.strip().startswith("*")
                 if mid not in models or default:
                     models[mid] = {"id": mid, "name": model_name(mid, default=default), "efforts": []}
     return [{"tool": "grok", "name": "Grok Build", "installed": True, "signed_in": ready, "plan": "",
-             "models": list(models.values()), "efforts": []}]
+             "models": sorted(models.values(), key=lambda m: (not m["name"].startswith("Default · "), not m["id"].startswith("grok-"))),
+             "efforts": []}]
 
 
 def path(session: str) -> Path | None:

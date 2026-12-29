@@ -26,6 +26,9 @@ from gyoza.model_names import model_name
     ("gpt-6.1-sol", "GPT-6.1 Sol"), ("gpt-6-astra", "GPT-6 Astra"),
     ("gpt-6-sol", "GPT-6 Sol"), ("gpt-6-luna", "GPT-6 Luna"),
     ("gpt-5.6-luna", "GPT-5.6 Luna"), ("grok-4.6", "Grok 4.6"),
+    ("grok-4.7", "Grok 4.7"), ("grok-4.5", "Grok 4.5"),
+    ("glm-5p3-flash", "GLM 5.3 Flash"), ("glm-5.2", "GLM 5.2"),
+    ("aws-bedrock-ergo-1-0", "AWS Bedrock Ergo 1.0"), ("deepseek-v41-flash-1017", "DeepSeek V4.1 Flash"),
 ])
 def test_model_label(mid, label):
     assert model_name(mid) == label
@@ -174,6 +177,10 @@ cat "{example}"
     exe.write_text(ready.replace("echo grok-example;", "echo 'Default model: grok-4.6\nAvailable models:\n * grok-4.6 (default)\n   grok-4.5';"))
     assert [m["id"] for m in chat.models()[-1]["models"]] == ["grok-4.6", "grok-4.5"]
     assert [m["name"] for m in chat.models()[-1]["models"]] == ["Default · Grok 4.6", "Grok 4.5"]
+    exe.write_text(ready.replace("echo grok-example;", "echo 'Default model: grok-4.7\nAvailable models:\n  - default\n  * grok-4.7 (default)\n  - grok-4.6\n  - gpt-6.2-sol\n  - grok-4.5';"))
+    listing = chat.models()[-1]["models"]
+    assert [m["id"] for m in listing] == ["grok-4.7", "grok-4.6", "grok-4.5", "gpt-6.2-sol"]
+    assert listing[0]["name"] == "Default · Grok 4.7" and not any(m["efforts"] for m in listing)
     exe.write_text(ready.replace("echo grok-example;", "echo You are not authenticated.;"))
     assert not chat.models()[-1]["signed_in"]
     exe.write_text(ready)
