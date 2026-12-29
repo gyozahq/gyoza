@@ -7,8 +7,9 @@ import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { HandoffDialog } from "@/app/thread-handoff"
 import { NewAgentDialog } from "@/app/agents/new-agent-dialog"
-import { projectPath, recent, threadPath, useHandover, usePlans, useProjects } from "@/app/data"
+import { projectPath, recent, threadPath, usePlans, useProjects } from "@/app/data"
 import { useLearningToggle } from "@/app/learning-setup-store"
 import { ToolLogo } from "@/app/marks"
 import { filterPalette, paletteCommands, type PaletteCommand } from "@/app/palette"
@@ -61,7 +62,7 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   const templates = useQuery({ queryKey: ["template-catalog"], queryFn: () => gyoza.templates(), enabled: open && mac, staleTime: 30_000 })
   const plans = usePlans(open)
   const learning = useLearningToggle(open && mac)
-  const handoverTo = useHandover()
+  const [handoffTo, setHandoffTo] = useState<Tool | undefined>()
 
   const threadId = currentThreadId(pathname)
   const threadState = useThreadState(threadKey(threadId))
@@ -186,11 +187,8 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     }
     if (c.id.startsWith("handoff:")) {
       if (!saved || !threadId || !folder) return
-      setBusy(true)
-      try {
-        await handoverTo(threadId, folder, c.tool as Tool, access)
-        close()
-      } catch (e) { fail(e) }
+      setHandoffTo(c.tool as Tool)
+      close()
     }
   }
   const thread = (c: Chat, note?: string) => (
@@ -241,6 +239,9 @@ export function Search({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       <AddProject open={adding} onOpenChange={setAdding} />
       <NewAgentDialog open={agent} onOpenChange={setAgent} />
       <PairDialog open={pairing} onOpenChange={setPairing} />
+      {handoffTo && saved && threadId && tool && (
+        <HandoffDialog open onOpenChange={(next) => { if (!next) setHandoffTo(undefined) }} chat={threadId} folder={folder} tool={tool} access={access} initialTool={handoffTo} />
+      )}
     </>
   )
 }
