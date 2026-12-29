@@ -97,7 +97,7 @@ export function ProjectPage() {
   const chats = inOrder(project?.chats ?? []).filter((c) => !isCopy(c.cwd))
 
   return (
-    <>
+    <div className="flex h-full min-h-0 flex-col">
       <PageHeader title={name} />
       <Tabs value={tab} onValueChange={(next) => setParams(next === "chats" ? {} : { tab: String(next) }, { replace: true })} className="items-center">
         <TabsList>{TABS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
@@ -135,6 +135,6 @@ export function ProjectPage() {
             {tab === "automations" && <Automations key={`automations:${path}`} folder={path} />}
           </div>
         </div>
-    </>
+    </div>
   )
 }

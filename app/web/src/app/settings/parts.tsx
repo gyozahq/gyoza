@@ -50,11 +50,11 @@ export function Pick({ label, value, options, onChange, disabled }: {
 }
 
 /** A button that asks before it does something that can't be taken back. */
-export function Confirm({ label, title, about, onYes }: { label: string; title: string; about: string; onYes: () => void }) {
+export function Confirm({ label, ariaLabel, title, about, onYes }: { label: string; ariaLabel?: string; title: string; about: string; onYes: () => void }) {
   const [open, setOpen] = useState(false)
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={<Button variant="ghost" size="sm" />}>{label}</AlertDialogTrigger>
+      <AlertDialogTrigger render={<Button variant="ghost" size="sm" aria-label={ariaLabel ?? label} />}>{label}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

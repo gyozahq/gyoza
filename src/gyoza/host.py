@@ -58,7 +58,8 @@ def _scheduled() -> set[str]:
         return set()
     cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
     lines = [ln for ln in cur.splitlines() if not ln.lstrip().startswith("#")]
-    return {job for job, mark in (("watch", "# gyoza daytime"), ("run", "kf run")) if any(mark in ln for ln in lines)}
+    marks = {"watch": ("# gyoza daytime",), "run": ("kf run", "gyoza run")}
+    return {job for job, found in marks.items() if any(m in ln for ln in lines for m in found)}
 
 
 def learn(now: float | None = None) -> list[str]:

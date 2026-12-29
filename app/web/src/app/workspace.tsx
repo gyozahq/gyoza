@@ -7,7 +7,7 @@ import { AgentPage } from "@/app/agent-page"
 import { projectPath, recent, useAgents, useProjects, useThread } from "@/app/data"
 import { Divisions, Edge, Mount } from "@/app/dock"
 import { PaneContent } from "@/app/pane-content"
-import { PaneFocus } from "@/app/pane-focus"
+import { PageAction, PaneFocus } from "@/app/pane-focus"
 import { chatId, paneName, paneProject } from "@/app/pane-name"
 import { PanePicker } from "@/app/pane-picker"
 import { Pages } from "@/app/pages"
@@ -124,7 +124,7 @@ export function Workspace() {
 
   return (
     <>
-      {target === null && <Pages />}
+      {target === null && <PageAction value={<SplitMenu cut={cut} />}><Pages /></PageAction>}
       {kept.map((s) => {
         const visible = s.name === target?.name
         return (
@@ -376,15 +376,6 @@ function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
   cut: (side: Side) => void; toggle: () => void; close: () => void
 }) {
   const drag = useDraggable({ id })
-  const keys = useBindings()
-  // After a choice the new pane takes the keyboard, so the menu must not take it back.
-  const chose = useRef(false)
-  const items = [
-    { name: "Split right", Icon: PanelRightIcon, chord: keys.paneCutRight, run: () => cut("right"), off: empty },
-    { name: "Split down", Icon: PanelBottomIcon, chord: keys.paneCutDown, run: () => cut("down"), off: empty },
-    { name: filled ? "Restore" : "Fill", Icon: filled ? Minimize2Icon : Maximize2Icon, chord: keys.paneFill, run: toggle },
-    { name: "Close", Icon: XIcon, chord: keys.paneClose, run: close },
-  ]
   return (
     <header className="flex h-12 min-w-0 shrink-0 items-center gap-1 px-2 text-sm max-md:pl-12">
       <div ref={drag.setNodeRef} {...drag.listeners} onDoubleClick={toggle}
@@ -392,11 +383,32 @@ function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
         {title && <span className="truncate font-medium" title={title}>{title}</span>}
         {folder && <Link to={projectPath(folder)} draggable={false} className="truncate text-muted-foreground hover:text-foreground">{folder.split("/").pop()}</Link>}
       </div>
+      <SplitMenu cut={cut} pane={{ empty, filled, toggle, close }} />
+    </header>
+  )
+}
+
+function SplitMenu({ cut, pane }: {
+  cut: (side: Side) => void
+  pane?: { empty: boolean; filled: boolean; toggle: () => void; close: () => void }
+}) {
+  const keys = useBindings()
+  // After a choice the new pane takes the keyboard, so the menu must not take it back.
+  const chose = useRef(false)
+  const items = [
+    { name: "Split right", Icon: PanelRightIcon, chord: keys.paneCutRight, run: () => cut("right"), off: pane?.empty },
+    { name: "Split down", Icon: PanelBottomIcon, chord: keys.paneCutDown, run: () => cut("down"), off: pane?.empty },
+    ...(pane ? [
+      { name: pane.filled ? "Restore" : "Fill", Icon: pane.filled ? Minimize2Icon : Maximize2Icon, chord: keys.paneFill, run: pane.toggle, off: false },
+      { name: "Close", Icon: XIcon, chord: keys.paneClose, run: pane.close, off: false },
+    ] : []),
+  ]
+  return (
       <DropdownMenu onOpenChange={(open) => { if (open) chose.current = false }}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" title="Split screen" aria-label="Split screen" />}>
           <Columns2Icon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48" finalFocus={() => !chose.current}>
+        <DropdownMenuContent align="end" className="w-56" finalFocus={() => !chose.current}>
           {items.map((item) => (
             <DropdownMenuItem key={item.name} disabled={item.off} onClick={() => { chose.current = true; item.run() }}>
               <item.Icon /> {item.name}<DropdownMenuShortcut>{format(item.chord)}</DropdownMenuShortcut>
@@ -404,6 +416,5 @@ function Top({ id, folder, title, active, filled, empty, cut, toggle, close }: {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-    </header>
   )
 }

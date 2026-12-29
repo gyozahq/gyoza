@@ -176,6 +176,28 @@ def turn_off() -> str:
     return "Learning is off."
 
 
+def normalize_synced(agent: list[str] | None = None) -> None:
+    """Earlier versions saved the synced folder list as a list; the factory now expects one entry per folder."""
+    from knowledge_factory.config import HOME
+    from knowledge_factory.traces import pseudonym
+
+    path = HOME / "synced.json"
+    if not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, list):
+        return
+    who = os.environ.get("KF_PERSON", "")
+    if not who:
+        return
+    kind = {"claude": "claude-code"}.get((agent or [""])[0], (agent or [""])[0] or "agents")
+    folders = {str(Path(folder).expanduser().resolve()): [pseudonym(who), kind] for folder in data if isinstance(folder, str) and folder}
+    path.write_text(json.dumps(folders, indent=1))
+
+
 LEVEL_TTL = 60
 EMPTY_TTL = 6 * 3600
 
@@ -494,8 +516,93 @@ def approve(scope: str, test: bool) -> str:
 
     org, store, _, me = _setup()
     said = (people.approve_test if test else people.approve)(org, store, me, scope)
+    if not test and said.startswith("Approved:"):
+        mark_approved(scope)
     _changed(scope)
     return said
+
+
+def mark_approved(scope: str) -> None:
+    """Notes a shared level's live files after an approver's explicit yes; only these leave in the next sync."""
+    if scope != "org" and not scope.startswith("team:"):
+        return
+    from . import space
+
+    _org, store, _, _me = _setup()
+    space.mark_approved(scope, _prod(store, scope).files)
+
+
+def hold_shared_levels() -> None:
+    """With KF_APPROVAL=auto the night run makes a change live itself only in the person's own levels. In the company
+    or a team level a tested change waits at staging for an approver's yes, since that level can hold teammates'
+    waiting changes and auto approval is one person's setting."""
+    from knowledge_factory import hub
+
+    if getattr(hub.Store.kb, "held", False):
+        return
+    opened = hub.Store.kb
+
+    def kb(self, scope: str):
+        found = opened(self, scope)
+        if (scope == "org" or scope.startswith("team:")) and not getattr(found, "held", False):
+            promote = found.promote
+            found.promote = lambda commit, environment=hub.PRODUCTION: promote(
+                commit, hub.STAGING if environment == hub.PRODUCTION else environment)
+            found.held = True
+        return found
+
+    kb.held = True
+    hub.Store.kb = kb
+
+
+def _curator_texts(entries: list[dict]) -> dict[int, tuple[str, str]]:
+    """The earlier and newer text of each learned change whose waiting version still differs from live."""
+    out: dict[int, tuple[str, str]] = {}
+    if not os.environ.get("KF_PERSON") or not entries:
+        return out
+    try:
+        _org, store, _who, _me = _setup()
+        from knowledge_factory.hub import PRODUCTION
+    except Exception:  # noqa: BLE001 - the feed still shows without the hub
+        return out
+    snaps: dict[str, tuple] = {}
+
+    def snap(scope: str):
+        if scope not in snaps:
+            kb = store.kb(scope)
+            try:
+                latest = kb.pull()
+            except Exception:  # noqa: BLE001
+                latest = None
+            try:
+                prod = kb.pull(PRODUCTION)
+            except Exception:  # noqa: BLE001
+                prod = None
+            snaps[scope] = (latest, prod)
+        return snaps[scope]
+
+    for n, d in enumerate(entries):
+        if d.get("before") is not None and d.get("after") is not None:
+            out[n] = (d["before"], d["after"])
+            continue
+        kind, scope, item = d.get("kind"), d.get("scope"), d.get("item")
+        if kind not in ("saved", "deleted") or not scope or not item:
+            continue
+        latest, prod = snap(scope)
+        if latest is None:
+            continue
+        before = (prod.files.get(item) if prod else None) or ""
+        if kind == "deleted":
+            if item in latest.files:
+                continue
+            after = ""
+        else:
+            after = latest.files.get(item)
+            if after is None:
+                continue
+        if before != after:
+            out[n] = (before, after)
+    return out
 
 
 def curator(days: int = 14) -> dict:
@@ -508,7 +615,7 @@ def curator(days: int = 14) -> dict:
     from knowledge_factory.config import HOME
 
     since = time.time() - days * 86400
-    changes = []
+    entries = []
     log = HOME / "learned.jsonl"
     for line in (log.read_text().splitlines() if log.exists() else []):
         try:
@@ -516,9 +623,13 @@ def curator(days: int = 14) -> dict:
         except json.JSONDecodeError:
             continue
         if d.get("at", 0) >= since:
-            # learned.jsonl keeps when, kind, scope, item, reason and evidence. It does not keep the earlier text.
-            changes.append({**d, "before": None, "after": None,
-                            "kept": [k for k in ("at", "kind", "scope", "item", "reason", "evidence") if k in d]})
+            entries.append(d)
+    # learned.jsonl keeps the change and its evidence, not the earlier text. The live and waiting
+    # versions of the file hold both sides while the change is still waiting.
+    texts = _curator_texts(entries)
+    changes = [{**d, "before": texts.get(n, (None, None))[0], "after": texts.get(n, (None, None))[1],
+                "kept": [k for k in ("at", "kind", "scope", "item", "reason", "evidence") if k in d]}
+               for n, d in enumerate(entries)]
     noticed = []
     for p in (HOME / "moments").glob("*.json"):
         if p.stat().st_mtime < since:
@@ -643,7 +754,33 @@ def share(path: str, to: str) -> str:
 
         _set_row("owners", to, space.shared_owners(to) or [who])
         org = load_org()
-    said = kf.share(org, store, me, parts[1].removesuffix(".md"), to)
+    kb = store.kb(to)
+    drafts: dict[str, str] = {}
+    prod: dict[str, str] = {}
+    if me in org.approvers(to):
+        # Making one shared file live promotes the scope's latest commit, so keep waiting changes out of it.
+        prod = _prod(store, to).files
+        latest = kb.pull().files
+        drafts = {p: t for p, t in latest.items() if not p.startswith("proposals/") and prod.get(p) != t}
+        if drafts:
+            kb.push({p: prod.get(p) for p in drafts}, parent=kb.pull().commit)
+    before = kb.pull().files
+    try:
+        said = kf.share(org, store, me, parts[1].removesuffix(".md"), to)
+        if me in org.approvers(to):
+            mark_approved(to)
+        else:
+            from . import space
+
+            after = kb.pull().files
+            space.mark_shared(to, {p: t for p, t in after.items() if before.get(p) != t and not p.startswith("proposals/")})
+    finally:
+        if drafts:
+            live = _prod(store, to).files
+            shared = {p for p in set(live) | set(prod) if live.get(p) != prod.get(p)}
+            keep = {p: t for p, t in drafts.items() if p not in shared}
+            if keep:
+                kb.push(keep, parent=kb.pull().commit)
     _changed(to)
     return said
 
