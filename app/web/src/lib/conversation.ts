@@ -97,23 +97,24 @@ type Side = { agent: string; person?: string; member?: string }
  */
 export function participantsOf(
   first: { from: string; to: string; from_person?: string; to_person?: string; from_member?: string; to_member?: string; remote?: boolean },
-  me: string,
+  me: string | string[],
   nameOf: (member: string) => string,
   homeOf: (member: string) => string | undefined,
   personName: (handle: string) => string | undefined = () => undefined,
 ): [AgentRef, AgentRef] {
-  const mine = (person?: string) => !!person && (person === me || person.toLowerCase() === "you")
+  const names = [me].flat().filter(Boolean)
+  const mine = (person?: string) => !!person && (names.includes(person) || person.toLowerCase() === "you")
   const side = (agent: string, person?: string, member?: string): Side => ({ agent, person, member: member ?? agent.split("/").pop() ?? agent })
   const from = side(first.from, first.from_person, first.from_member)
   const to = side(first.to, first.to_person, first.to_member)
   const sender = !first.from_person ? !first.remote || !first.to_person || !mine(first.to_person) : mine(first.from_person)
   const [near, far] = sender ? [from, to] : [to, from]
-  const ref = (a: Side, viewer: boolean): AgentRef => {
+  const ref = (a: Side): AgentRef => {
     const base = nameOf(a.member!)
     const verifiedMine = mine(a.person) || (!a.person && !first.remote)
-    if (verifiedMine) return { id: a.agent, name: `Your ${base}`, owner: "me", mark: a.member, href: viewer ? undefined : homeOf(a.member!) }
+    if (verifiedMine) return { id: a.agent, name: `Your ${base}`, owner: "me", mark: a.member, href: homeOf(a.member!) }
     if (a.person) return { id: a.agent, name: `${personName(a.person) ?? a.person}'s ${base}`, owner: "teammate", mark: a.agent }
     return { id: a.agent, name: base, owner: "unknown", mark: a.agent }
   }
-  return [ref(near, true), ref(far, false)]
+  return [ref(near), ref(far)]
 }
