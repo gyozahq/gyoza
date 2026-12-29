@@ -490,7 +490,7 @@ Work
 
 Agents and team
   agent new NAME --goal TEXT  make a persistent agent (set, pause, resume, turn, say, model)
-  team                   members; team send NAME TEXT, messages, read, add, link, wake, history, serve, mcp
+  team                   members; team send NAME TEXT, messages, read, add, link, check, remove, wake, history, serve, mcp
   workspace connect REPO  connect a team repo; also sync, leave, rename NAME, me NAME, messages on|off
   share chat ID org|team:NAME|off [TITLE]
   teams PERSON [TEAM...]
@@ -662,36 +662,47 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(team.members()))
         elif sub == ["link"] and len(argv) == 3:
             print(team.link(argv[2]))
+        elif sub == ["check"] and len(argv) == 3:
+            print(json.dumps(team.check(argv[2])))
+        elif sub == ["remove"] and len(argv) == 3:
+            if not team.remove_cloud(argv[2]):
+                print(f"No cloud agent called {argv[2]}.", file=sys.stderr)
+                return 1
+            print(json.dumps(team.members()))
         elif sub == ["history"] and len(argv) == 4:
             team.set_history(argv[2], argv[3])
             print(json.dumps(team.members()))
         elif sub == ["messages"]:
-            limit, thread, offset, rest = None, "", 0, argv[2:]
+            limit, thread, offset, member, rest = None, "", 0, "", argv[2:]
             while rest:
                 if rest[:1] == ["--thread"] and len(rest) >= 2:
                     thread, rest = rest[1], rest[2:]
+                elif rest[:1] == ["--with"] and len(rest) >= 2:
+                    member, rest = rest[1], rest[2:]
                 elif rest[:1] == ["--limit"] and len(rest) >= 2 and rest[1].isdigit():
                     limit, rest = int(rest[1]), rest[2:]
                 elif rest[:1] == ["--offset"] and len(rest) >= 2 and rest[1].isdigit():
                     offset, rest = int(rest[1]), rest[2:]
                 else:
-                    print("usage: gyoza team messages [--thread ID] [--limit N] [--offset N]", file=sys.stderr)
+                    print("usage: gyoza team messages [--thread ID] [--with NAME] [--limit N] [--offset N]", file=sys.stderr)
                     return 2
-            print(json.dumps(team.messages(limit=limit, thread=thread, offset=offset)))
+            print(json.dumps(team.messages(limit=limit, thread=thread, offset=offset, member=member)))
         elif sub == ["read"]:  # the person's or a member's unread messages, marked read
             if len(argv) == 4 and argv[2] == "--member":
                 print(json.dumps(team.inbox(argv[3])))
+            elif len(argv) in (4, 6) and argv[2] == "--from" and (len(argv) == 4 or argv[4] == "--ids"):
+                print(json.dumps(team.inbox("you", sender=argv[3], ids=set(argv[5].split(",")) if len(argv) == 6 else None)))
             elif len(argv) == 2:
                 print(json.dumps(team.inbox("you")))
             else:
-                print("usage: gyoza team read [--member NAME]", file=sys.stderr)
+                print("usage: gyoza team read [--member NAME | --from SENDER [--ids A,B]]", file=sys.stderr)
                 return 2
         elif not sub:
             print(json.dumps(team.members()))
         else:
             print("usage: gyoza team | team send NAME TEXT [--reply-to ID] [--from MEMBER] [--thread ID] |"
-                  " messages [--thread ID] [--limit N] [--offset N] | read [--member NAME] | serve [PORT] | mcp |"
-                  " run NAME | add NAME [ABOUT] | wake NAME < JSON | link NAME | history NAME on|off", file=sys.stderr)
+                  " messages [--thread ID] [--with NAME] [--limit N] [--offset N] | read [--member NAME | --from SENDER [--ids A,B]] | serve [PORT] | mcp |"
+                  " run NAME | add NAME [ABOUT] | wake NAME < JSON | link NAME | check NAME | remove NAME | history NAME on|off", file=sys.stderr)
             return 2
         return 0
     if argv[:2] in (["view", "workspace"], ["view", "shared"]) or argv[:1] in (["workspace"], ["share"]):

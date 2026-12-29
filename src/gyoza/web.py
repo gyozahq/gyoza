@@ -132,7 +132,7 @@ def _team_messages(args: list) -> bool:
         return False
     rest = args[2:]
     while rest:
-        if rest[0] == "--thread" and len(rest) >= 2 and rest[1] and not rest[1].startswith("--"):
+        if rest[0] in ("--thread", "--with") and len(rest) >= 2 and rest[1] and not rest[1].startswith("--"):
             rest = rest[2:]
         elif rest[0] in ("--limit", "--offset") and len(rest) >= 2 and rest[1].isdigit():
             rest = rest[2:]
@@ -161,9 +161,9 @@ def allowed(args: list) -> bool:
             or (args[:2] == ["templates", "unshare"] and len(args) == 3)
             or (args[:2] in (["approve", "test"], ["approve", "live"]) and len(args) == 3)
             or (args[:1] == ["accounts"] and args[1:2] in (["add"], ["use"], ["remove"]))
-            or args[:1] == ["teams"] or args in (["team"], ["team", "read"]) or _team_messages(args)
+            or args[:1] == ["teams"] or args in (["team"], ["team", "read"]) or (args[:3] == ["team", "read", "--from"] and (len(args) == 4 or (len(args) == 6 and args[4] == "--ids"))) or _team_messages(args)
             or (args[:2] == ["team", "send"] and len(args) >= 4) or (args[:2] == ["team", "wake"] and len(args) == 3)
-            or (args[:2] == ["team", "history"] and len(args) == 4)
+            or (args[:2] == ["team", "history"] and len(args) == 4) or (args[:2] in (["team", "check"], ["team", "remove"]) and len(args) == 3)
             or args[:1] == ["workspace"] or (args[:1] == ["thread"] and len(args) >= 3) or (args[:1] == ["share"] and len(args) >= 3)
             or (args[:1] in (["scripts"], ["search"]) and len(args) == 2)
             or (args[:1] == ["tickets"] and args[1:2] in (["list"], ["add"], ["set"], ["delete"], ["begin"], ["end"], ["go"], ["prompts"], ["reply"], ["share"], ["sync"], ["people"]))

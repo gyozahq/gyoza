@@ -3,6 +3,8 @@ import { useState, useSyncExternalStore } from "react"
 import { Link, useNavigate } from "react-router"
 
 import { AddProject } from "@/app/add-project"
+import { CloudRow } from "@/app/settings/cloud"
+import { CLOUD } from "@/app/settings/cloud-list"
 import { useShown } from "@/app/more-data"
 import { isLoose, useNewThread, usePlans, useProjects, useRememberStart, useStartState } from "@/app/data"
 import { Page, Rows, Section } from "@/app/page"
@@ -113,6 +115,11 @@ export function StartPage() {
         </Rows>
         {!done.seen && <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => void remember("seen")}>Got it</Button>}
       </Step>
+
+      <Section title="Personal agents" action={<Badge variant="outline">Optional</Badge>}>
+        <p className="text-sm text-muted-foreground">Bring Grok Bot or Muse into the same place as your coding agents, so they can message each other and you see every answer here. Each joins with its own link, which you can revoke. Gyoza cannot read what they said before they joined.</p>
+        <Rows>{CLOUD.map((c) => <CloudRow key={c.name} {...c} />)}</Rows>
+      </Section>
 
       <Section title="More" action={<Badge variant="outline">Optional</Badge>}>
         <p className="text-sm text-muted-foreground">Turn these on when you want them. Each also opens from More in the sidebar.</p>

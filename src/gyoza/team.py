@@ -44,12 +44,27 @@ def keys() -> dict:
 
 
 def add_cloud(name: str, about: str = "") -> str:
-    """Give a cloud agent its own key. Adding it again replaces the old key."""
+    """Give a cloud agent its own key. Adding it again replaces the old key and keeps its settings.
+    A new one starts with coding history off, until the person turns it on."""
     ks = keys()
-    old = next((ks.pop(k) for k, v in list(ks.items()) if v["name"] == name), {})
+    old = next((ks.pop(k) for k, v in list(ks.items()) if v["name"] == name), {"history": False})
     key = secrets.token_urlsafe(24)
     _save_keys({**ks, key: {**old, "name": name, "about": about or old.get("about") or f"{name} in the cloud"}})
     return key
+
+
+def remove_cloud(name: str) -> bool:
+    """Revokes a cloud agent: its key, and its wake-up address with it. Its link stops working at the next request.
+    What was said stays in the messages."""
+    ks = keys()
+    kept = {k: v for k, v in ks.items() if v["name"] != name}
+    if len(kept) == len(ks):
+        return False
+    _save_keys(kept)
+    last = seen()
+    if last.pop(name, None) is not None:
+        (root() / "seen.json").write_text(json.dumps(last))
+    return True
 
 
 def _save_keys(ks: dict) -> None:
@@ -60,7 +75,8 @@ def _save_keys(ks: dict) -> None:
 
 
 def set_history(name: str, on: str) -> None:
-    """Turns the coding history tools on or off for a cloud agent. On by default, so only off is stored."""
+    """Turns the coding history tools on or off for a cloud agent. Agents linked before history was asked
+    have no value stored and keep it on, so only off is stored."""
     on = on.strip()
     if on not in ("on", "off"):
         raise SystemExit("Say on or off.")
@@ -118,6 +134,36 @@ def _wake(name: str, row: dict) -> str:
     return ""
 
 
+PORT = 8807
+ANSWER = "A team key is needed."  # what the team server says to a request without a key
+
+
+def _answers(url: str) -> bool:
+    """Whether the address is this team server: asked with no key, it refuses with its own words. No key is sent."""
+    req = urllib.request.Request(url, b"{}", {"Content-Type": "application/json", "User-Agent": "gyoza"})
+    try:
+        urllib.request.build_opener(_Stay).open(req, timeout=5).close()
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code == 401 and e.read(200).decode("utf-8", "replace").strip() == ANSWER
+        except OSError:
+            return False
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def check(name: str) -> dict:
+    """Each step a cloud agent needs before it can talk with the team, checked now rather than assumed."""
+    member = next((v for v in keys().values() if v["name"] == name), None)
+    f = root() / "address"
+    public = os.environ.get("GYOZA_TEAM_URL") or (f.read_text().strip() if f.exists() else "")
+    return {"name": name, "server": _answers(f"http://127.0.0.1:{PORT}/mcp"), "address": public,
+            "public": public.startswith("https://") and _answers(public), "linked": bool(member),
+            "seen": seen().get(name, 0) if member else 0, "wakes": bool(member and "wake" in member),
+            "history": bool(member and member.get("history", True))}
+
+
 def address() -> str:
     """The public address of this Mac's team server: GYOZA_TEAM_URL, or the one saved in ~/.gyoza/team/address."""
     f = root() / "address"
@@ -134,8 +180,9 @@ def seen() -> dict:
 
 def link(name: str) -> str:
     """The address a cloud agent connects to, with its key. Shown only to the person, to paste into that agent."""
+    url = address()  # no key is made while there is nowhere for the agent to reach
     key = next((k for k, v in keys().items() if v["name"] == name), "") or add_cloud(name)
-    return f"{address()}?key={key}"
+    return f"{url}?key={key}"
 
 
 def _rows(name: str) -> list[dict]:
@@ -353,6 +400,15 @@ def _read_to(name: str) -> int:
     return int(p.read_text() or 0) if p.exists() else 0
 
 
+def _read_ids(name: str) -> set[str]:
+    """Ids read one sender at a time, on top of the count `_read_to` gives for reading everything."""
+    p = root() / f"{name}.readids"
+    try:
+        return set(json.loads(p.read_text()))
+    except (OSError, ValueError):
+        return set()
+
+
 def _running(name: str) -> bool:
     """Whether a message run for this agent is going on now."""
     with (root() / f"{name}.lock").open("a") as lock:
@@ -369,13 +425,13 @@ def _waiting(name: str) -> list[dict]:
     return [r for r in _rows(name) if r.get("run") and r["id"] not in answered]
 
 
-def messages(limit: int | None = None, thread: str = "", offset: int = 0) -> list[dict]:
+def messages(limit: int | None = None, thread: str = "", offset: int = 0, member: str = "") -> list[dict]:
     """Every message between members, newest last, each with its status: working, unread, replied or none.
-    A thread query keeps that thread's questions and replies together before any limit is applied."""
+    A thread or member query keeps what belongs to it before any limit is applied."""
     rows = []
     for f in root().glob("*.jsonl"):
-        read = _read_to(f.stem)
-        rows += [{**r, "to": r.get("to") or f.stem, "new": i >= read} for i, r in enumerate(_rows(f.stem))]
+        read, ids = _read_to(f.stem), _read_ids(f.stem)
+        rows += [{**r, "to": r.get("to") or f.stem, "new": i >= read and r.get("id") not in ids} for i, r in enumerate(_rows(f.stem))]
     rows += [{**r, "new": False} for r in _sent_rows()]
     rows.sort(key=lambda r: r["at"])
     answered = {r["reply_to"] for r in rows if "reply_to" in r}
@@ -391,9 +447,18 @@ def messages(limit: int | None = None, thread: str = "", offset: int = 0) -> lis
         else:
             r["status"] = ""
         r["remote"] = bool(r.get("remote"))
+    parents = {r["id"]: r.get("reply_to") for r in rows if r.get("id")}
+    for r in rows:
+        top, seen = r.get("id"), set()
+        while parents.get(top) in parents and top not in seen:  # an unknown parent ends the walk at the oldest one known
+            seen.add(top)
+            top = parents[top]
+        r["root"] = top
     if thread:
-        ids = {r["id"] for r in rows if r.get("origin_thread") == thread}
-        rows = [r for r in rows if r.get("origin_thread") == thread or r.get("reply_to") in ids]
+        roots = {r["root"] for r in rows if r.get("origin_thread") == thread}
+        rows = [r for r in rows if r["root"] in roots and r.get("origin_thread", thread) == thread]
+    if member:
+        rows = [r for r in rows if member in (r["from"], r["to"])]
     if limit is None:
         limit = 0 if thread else 50
     end = len(rows) - max(0, offset)
@@ -413,6 +478,11 @@ def members() -> list[dict]:
              f"{m['name']}/codex, or {m['name']} for the person.", "where": "teammate"} for m in _teammates()]
     for m in out:
         m["unread"] = len(inbox(m["name"], peek=True)) if m["where"] in ("person", "this Mac", "cloud") else 0
+    for m in out:
+        if m["name"] == "you":
+            m["unread_from"] = {}
+            for r in inbox("you", peek=True):
+                m["unread_from"][r["from"]] = m["unread_from"].get(r["from"], 0) + 1
     return out
 
 
@@ -513,10 +583,15 @@ def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False,
     if to not in team:
         return f"No one called {to}. On the team: {', '.join(sorted(team))}."
     row = {"id": secrets.token_hex(8), "at": time.time(), "from": sender, "text": text.strip()}
+    if origin := thread or ("" if cloud else origin_thread()):
+        row["origin_thread"] = origin  # local only: names the thread this exchange belongs to, never published
     sent = time.strftime("%d %b %H:%M", time.localtime(row["at"]))
     if reply_to:
-        if not any(r["id"] == reply_to and r["from"] == to for r in _rows(sender)):
+        parent = next((r for r in _rows(sender) if r["id"] == reply_to and r["from"] == to), None)
+        if not parent:
             return f"Not sent: {to} sent you no message with the id {reply_to}."
+        if parent.get("origin_thread"):
+            row["origin_thread"] = parent["origin_thread"]
         _post(to, {**row, "reply_to": reply_to})
         return f"Answered {to}."
     if team[to] == "always-on agent":
@@ -551,8 +626,8 @@ def send(sender: str, to: str, text: str, folder: str = "", cloud: bool = False,
     return f"Sent to {to}: {when}. The reply will be in your inbox."
 
 
-def _run(name: str, row: dict) -> str:
-    """One run for one message. Returns the reply: the agent's last words, or what went wrong."""
+def _attempt(name: str, row: dict) -> tuple[str, bool]:
+    """One run for one message. Returns the reply, the agent's last words or what went wrong, and whether it failed."""
     access = row["run"]["access"]
     who = LOCAL.get(row["from"], "the person" if row["from"] == "you" else row["from"])
     prompt = (f"Message from {who}, sent through the Gyoza team:\n\n{row['text']}\n\n"
@@ -564,14 +639,18 @@ def _run(name: str, row: dict) -> str:
         chat.send(name, row["run"]["folder"], prompt, out=out, access=access, ticket=False, locked=access == "plan",
                   unattended=True)
     except Exception as e:  # the sender still gets a reply, and later messages are still handled
-        return f"The run failed: {e}"
+        return f"The run failed: {e}", True
     events = [json.loads(ln) for ln in out.getvalue().splitlines()]
     said = next((e["text"] for e in reversed(events) if e["t"] == "text"), "")
     done = next((e for e in reversed(events) if e["t"] == "done"), {})
     if done.get("ok"):
-        return said or "The run finished without a written answer."
+        return said or "The run finished without a written answer.", False
     error = done.get("limit") or next((e["text"] for e in reversed(events) if e["t"] in ("error", "limit")), "no reason given")
-    return f"The run failed: {error}" + (f"\n\nLast words before it stopped:\n{said}" if said else "")
+    return f"The run failed: {error}" + (f"\n\nLast words before it stopped:\n{said}" if said else ""), True
+
+
+def _run(name: str, row: dict) -> str:
+    return _attempt(name, row)[0]
 
 
 def work(name: str) -> None:
@@ -585,25 +664,32 @@ def work(name: str) -> None:
             while waiting := _waiting(name):
                 row = waiting[0]
                 if now.exists() and now.read_text() == row["id"]:  # its run ended without a reply, e.g. a restart
-                    reply = "The run stopped before it finished. Send the message again if it is still needed."
+                    reply, failed = "The run stopped before it finished. Send the message again if it is still needed.", True
                 else:
                     now.write_text(row["id"])
-                    reply = _run(name, row)
+                    reply, failed = _attempt(name, row)
                 _post(row["from"], {"id": secrets.token_hex(8), "at": time.time(), "from": name,
-                                    "text": reply, "reply_to": row["id"]})
+                                    "text": reply, "reply_to": row["id"], "failed": failed,
+                                    **({"origin_thread": row["origin_thread"]} if row.get("origin_thread") else {})})
         finally:
             pid.unlink(missing_ok=True)
 
 
-def inbox(name: str, peek: bool = False) -> list[dict]:
-    """Messages not read yet, leaving out those a run delivers. Reading marks them read unless `peek`."""
-    rows, done = _rows(name), _read_to(name)
+def inbox(name: str, peek: bool = False, sender: str = "", ids: set | None = None) -> list[dict]:
+    """Messages not read yet, leaving out those a run delivers. Reading marks them read unless `peek`;
+    with a `sender`, only that sender's messages, among `ids` when given, are returned and marked."""
+    rows, done, seen = _rows(name), _read_to(name), _read_ids(name)
+    out = [r for r in rows[done:] if not r.get("run") and r.get("id") not in seen and (not sender or (r["from"] == sender and (ids is None or r["id"] in ids)))]
     if not peek:
-        (root() / f"{name}.read").write_text(str(len(rows)))
-    return [r for r in rows[done:] if not r.get("run")]
+        if sender:
+            (root() / f"{name}.readids").write_text(json.dumps(sorted(seen | {r["id"] for r in out})))
+        else:
+            (root() / f"{name}.read").write_text(str(len(rows)))
+    return out
 
 
 HUMAN_ONLY = ("approve_knowledge", "approve_test", "pull_knowledge")  # a yes from the person, or a write on this Mac
+CLOUD_NEVER = ("share_knowledge",)  # giving the person's knowledge to other people is theirs to decide
 
 
 def _last_text(c: dict, n: int = 160) -> str:
@@ -624,8 +710,23 @@ def server(me: str, cloud: bool = False, team_only: bool = False):
 
     s = MCPServer("gyoza-team", instructions="Check your inbox when you start work. Use list_team and "
                   "send_message to ask another of the person's agents for help.") if team_only else build()
-    for t in HUMAN_ONLY if cloud and not team_only else ():
+    for t in HUMAN_ONLY + CLOUD_NEVER if cloud and not team_only else ():
         s.remove_tool(t)
+    if cloud and not team_only:
+        from knowledge_factory.mcp_server import REMEMBER
+
+        s.remove_tool("remember")
+
+        @s.tool(name="remember", description=REMEMBER)
+        def remember(text: str) -> str:  # the note names the agent its key belongs to
+            from knowledge_factory.config import load_org
+            from knowledge_factory.hub import Store
+            from knowledge_factory.traces import pseudonym
+
+            org = load_org()
+            who = pseudonym(os.environ.get("KF_PERSON", os.environ.get("USER", "")))
+            nid = Store(org.hub_prefix).mem(f"person:{who}").note(text, by=me)
+            return "Noted. It joins your memory tonight." if nid.startswith("n-") else "Already noted."
 
     @s.tool(name="list_team", description="Everyone on the team: the person's agents on their Mac, "
             "in the cloud and always-on, and opted-in teammates, what each is for, and how many messages wait "
@@ -741,7 +842,7 @@ def http_app():
             key = head.removeprefix("Bearer ").strip() or q.get("key", "")
             who = next((v for k, v in keys().items() if secrets.compare_digest(k.encode(), key.encode())), None) if key else None
             if not who:
-                return await PlainTextResponse("A team key is needed.", status_code=401)(scope, receive, send_)
+                return await PlainTextResponse(ANSWER, status_code=401)(scope, receive, send_)
             last = seen()
             if time.time() - last.get(who["name"], 0) > 60:  # when each cloud agent last reached the team
                 (root() / "seen.json").write_text(json.dumps({**last, who["name"]: time.time()}))
@@ -758,7 +859,7 @@ def http_app():
     return Keyed()
 
 
-def serve_http(port: int = 8807) -> None:
+def serve_http(port: int = PORT) -> None:
     import uvicorn
 
     uvicorn.run(http_app(), host="127.0.0.1", port=port, log_level="warning")

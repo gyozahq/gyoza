@@ -27,7 +27,7 @@ export function useNeeds(): Need[] {
   const prompts = useQuery({ queryKey: ["prompts"], queryFn: gyoza.pendingPrompts, retry: false, refetchInterval: 4_000 })
   const team = useQuery({ queryKey: ["team"], queryFn: gyoza.team, retry: false })
   const needs = useAttentionNeeds()
-  const unread = team.data?.find((m) => m.name === "you")?.unread ?? 0
+  const unread = Object.entries(team.data?.find((m) => m.name === "you")?.unread_from ?? {})
   const approvals = (waiting.data ?? []).filter((w) => w.kind !== "untested")
   // A project's lead reviews its tickets, so only what it leaves to a person is shown here.
   const led = new Set((agents.data ?? []).filter((a) => a.project && !a.paused && !a.closed).map((a) => a.project))
@@ -72,7 +72,7 @@ export function useNeeds(): Need[] {
       `${path.split("/").pop()}: a plan of ${n} ${n === 1 ? "part" : "parts"} waits for your go`,
       `plan:${path}`, `${projectPath(path)}?tab=todo`)),
     ...approvals.map((w, n) => wait(w.kind === "test" ? "A test waits for your yes" : "Changes are ready to go live", `yes${n}`, "/learning")),
-    ...(unread > 0 ? [wait(`${unread} unread from your agents`, "unread", "/agents")] : []),
+    ...unread.map(([from, n]) => wait(`${n} unread from ${from}`, `unread:${from}`, from.includes("/") ? "/team/org" : `/personal/${encodeURIComponent(from)}`)),
     ...review.map((t): Need => ({ kind: "ticket", key: t.id, to: `${projectPath(t.project)}?ticket=${t.id}`, ticket: t })),
     ...failing.map((a): Need => ({ kind: "agent", key: a.name, to: `/agent/${encodeURIComponent(a.name)}`, agent: a })),
   ]

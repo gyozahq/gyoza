@@ -971,17 +971,26 @@ def test_a_cloud_agent_reads_history_and_files_tickets_only_when_allowed(monkeyp
     def member(name: str = "grok") -> dict:
         return next(m for m in team.members() if m["name"] == name and m["where"] == "cloud")
 
-    # A new agent has the history tools, with nothing written in keys.json yet.
-    assert "history" not in next(v for v in team.keys().values() if v["name"] == "grok")
+    # A new agent starts with history off, stored, so it has the team tools but not the history ones.
+    assert next(v for v in team.keys().values() if v["name"] == "grok")["history"] is False
     bare = tools("grok", cloud=True)
-    assert {"list_team", "send_message", "check_inbox", "wait_for_answer", "list_threads"} <= set(bare)
-    assert not {"approve_knowledge", "approve_test", "pull_knowledge"} & set(bare)
+    assert {"list_team", "send_message", "check_inbox", "wait_for_answer"} <= set(bare) and "list_threads" not in bare
+    assert not {"approve_knowledge", "approve_test", "pull_knowledge", "share_knowledge"} & set(bare)
     with pytest.raises(ToolError):
         asyncio.run(team.server("grok", cloud=True).call_tool("approve_knowledge", {"scope": "org", "item": "x"}))
-    assert member()["history"] and "list_threads" in tools()
+    assert not member()["history"]
     monkeypatch.setenv("GYOZA_TEAM_URL", "https://team.example.com/mcp")
     assert team.link("muse").startswith("https://team.example.com/mcp?key=")
+    assert not member("muse")["history"] and "list_threads" not in tools("muse")
+    # One linked before history was asked has nothing stored, and keeps history on; a new key keeps its choice.
+    old_key = next(k for k, v in team.keys().items() if v["name"] == "muse")
+    ks = team.keys()
+    ks[old_key].pop("history")
+    team._save_keys(ks)
     assert member("muse")["history"] and "list_threads" in tools("muse")
+    team.add_cloud("muse")
+    assert member("muse")["history"] and "history" not in next(v for v in team.keys().values() if v["name"] == "muse")
+    assert cli.main(["team", "history", "grok", "on"]) == 0 and member()["history"] and "list_threads" in tools()
     # A teammate's agent is not one of the person's cloud agents, so it gets none of these tools.
     assert "list_threads" not in tools("teammate") and "list_threads" not in tools("grok", cloud=False, team_only=True)
     assert web.allowed(["team", "history", "grok", "on"]) and devices.mac_only(["team", "history", "grok", "on"])
