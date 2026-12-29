@@ -152,7 +152,7 @@ function PullDetailView({ pr, onBack }: { pr: PullRequest; onBack: () => void })
         )}
         {data.thread && <Button size="sm" variant="outline" nativeButton={false} render={<Link to={threadPath({ id: data.thread })} />}>Open thread</Button>}
       </div>
-      {open && <p className="text-xs text-muted-foreground">Review joins this pull request into its base and pushes if it passes. Merge runs on your Mac. {!data.thread && "Watch needs a thread on this pull request."}</p>}
+      {open && <p className="text-xs text-muted-foreground">Review joins this pull request into its base and pushes if it passes. Merge runs where Gyoza is running. {!data.thread && "Watch needs a thread on this pull request."}</p>}
       {problem && <p role="alert" className="text-sm text-destructive">{sentenceError}</p>}
       {review.data && !review.isPending && <p className="text-sm text-good">Review passed and pushed #{data.number}.</p>}
       {merge.data && !merge.isPending && <p className="text-sm text-good">Merged #{data.number}.</p>}

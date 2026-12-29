@@ -86,7 +86,12 @@ export function HomePage() {
           {projects.data?.every((p) => isLoose(p.path)) && (
             <Button variant="outline" size="sm" className="self-center" onClick={() => setAdding(true)}><FolderPlusIcon /> Add a folder to start</Button>
           )}
-          {projects.isError && <p className="text-sm text-destructive">Gyoza could not read your projects.</p>}
+          {projects.isError && (
+            <div className="flex items-center justify-center gap-2 text-sm text-destructive">
+              <span>Gyoza could not read your projects.</span>
+              <Button variant="ghost" size="xs" onClick={() => void projects.refetch()}>Try again</Button>
+            </div>
+          )}
           {doneCount(setup) < 4 && (
             <Button variant="ghost" size="sm" className="self-center text-muted-foreground" render={<Link to="/start" />}>Finish setting up · {doneCount(setup)} of 4</Button>
           )}

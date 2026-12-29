@@ -5,6 +5,7 @@ import { HashRouter } from "react-router"
 
 import App from "@/App"
 import { FirstOpen } from "@/app/first-open"
+import { WebAccess } from "@/app/web-access"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { gyoza } from "@/lib/gyoza"
@@ -37,9 +38,11 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
       <TooltipProvider>
-        <HashRouter>
-          <FirstOpen><App /></FirstOpen>
-        </HashRouter>
+        <WebAccess>
+          <HashRouter>
+            <FirstOpen><App /></FirstOpen>
+          </HashRouter>
+        </WebAccess>
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>

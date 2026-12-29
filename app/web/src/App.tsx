@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useLocation } from "react-router"
 
 import { AppSidebar } from "@/app/app-sidebar"
@@ -19,11 +19,14 @@ export default function App() {
   const home = useLocation().pathname === "/"
   const mobile = useIsMobile()
   const [width, setWidth] = useState(() => Number(localStorage.getItem("sidebar-width")) || 256)
+  const pixels = useRef(width)
+  const shell = useRef<HTMLDivElement>(null)
   const scene = useBackdrop().kind !== "none"
   const [open, setOpen] = useState(() => localStorage.getItem("sidebar") !== "hidden")
   const fold = (next: boolean) => { localStorage.setItem("sidebar", next ? "shown" : "hidden"); setOpen(next) }
   return (
     <SidebarProvider style={{ "--sidebar-width": width + "px" } as React.CSSProperties} open={open} onOpenChange={fold} data-scene={scene || undefined} className="relative isolate h-full min-h-0">
+      <div ref={shell} className="contents">
       <Backdrop home={home} />
       <Connection />
       <SidebarTrigger className="fixed top-2 left-3 z-20 text-muted-foreground in-[.mac]:top-3 in-[.mac]:left-21" />
@@ -31,13 +34,18 @@ export default function App() {
         <ShortcutsHost>
           <Attention />
           <AppSidebar />
-          <ResizablePanelGroup className="min-w-0">
+          <ResizablePanelGroup className="min-w-0" onLayoutChanged={(_, meta) => {
+            if (meta.isUserInteraction && pixels.current > 0) {
+              setWidth(pixels.current)
+              localStorage.setItem("sidebar-width", String(pixels.current))
+            }
+          }}>
             {open && !mobile && <>
               <ResizablePanel id="sidebar" minSize={184} maxSize="45%" defaultSize={width} groupResizeBehavior="preserve-pixel-size"
                 onResize={({ inPixels }) => {
                   if (inPixels > 0) {
-                    setWidth(inPixels)
-                    localStorage.setItem("sidebar-width", String(inPixels))
+                    pixels.current = Math.round(inPixels)
+                    shell.current?.style.setProperty("--sidebar-width", pixels.current + "px")
                   }
                 }} />
               <ResizableHandle aria-label="Resize sidebar" className="z-20 bg-transparent" />
@@ -52,6 +60,7 @@ export default function App() {
           </ResizablePanelGroup>
         </ShortcutsHost>
       </Dock>
+      </div>
     </SidebarProvider>
   )
 }

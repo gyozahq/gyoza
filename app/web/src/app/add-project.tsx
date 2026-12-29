@@ -6,7 +6,7 @@ import { projectPath } from "@/app/data"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { gyoza } from "@/lib/gyoza"
+import { gyoza, type Project } from "@/lib/gyoza"
 
 const sentence = (problem: unknown) => String(problem).replace(/^Error: /, "")
 
@@ -40,6 +40,11 @@ export function AddProject({ open, onOpenChange, onAdded }: { open: boolean; onO
       if (version !== revision.current) return false
       if (!checked.ok) {
         setProblem(checked.error || "Use a full folder path on this computer, or a GitHub link.")
+        return false
+      }
+      const added = queries.getQueryData<Project[]>(["projects"]) ?? []
+      if (checked.path && added.some((project) => project.path === checked.path)) {
+        setProblem("This project is already added.")
         return false
       }
       return true
