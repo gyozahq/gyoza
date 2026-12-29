@@ -10,6 +10,26 @@ from pathlib import Path
 import pytest
 
 from gyoza import chat, git, grok, lead, local, tickets, web
+from gyoza.model_names import model_name
+
+
+@pytest.mark.parametrize("mid, label", [
+    ("claude-opus-5-6", "Claude Opus 5.6"), ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+    ("claude-fable-5-2", "Claude Fable 5.2"), ("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-fable-5-1", "Claude Fable 5.1"), ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
+    ("claude-sonnet-5", "Claude Sonnet 5"), ("claude-opus-5", "Claude Opus 5"),
+    ("claude-fable-5", "Claude Fable 5"), ("claude-opus-4-8", "Claude Opus 4.8"),
+    ("claude-opus-4-7", "Claude Opus 4.7"), ("claude-opus-4-6", "Claude Opus 4.6"),
+    ("gpt-6.3-astra", "GPT-6.3 Astra"), ("gpt-6.2-astra", "GPT-6.2 Astra"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"), ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6.1-sol", "GPT-6.1 Sol"), ("gpt-6-astra", "GPT-6 Astra"),
+    ("gpt-6-sol", "GPT-6 Sol"), ("gpt-6-luna", "GPT-6 Luna"),
+    ("gpt-5.6-luna", "GPT-5.6 Luna"), ("grok-4.6", "Grok 4.6"),
+])
+def test_model_label(mid, label):
+    assert model_name(mid) == label
+    assert model_name(mid, mid, default=True) == "Default · " + label
 
 
 def _ticket(tmp_path, monkeypatch):
@@ -120,16 +140,20 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     (bins / "codex").write_text("""#!/bin/sh
 if [ "$1" = login ]; then echo 'Logged in'; exit 0; fi
 echo '{"models":[{"slug":"gpt-8","visibility":"list"},{"slug":"gpt-7","display_name":"Default","visibility":"list",
-"supported_reasoning_levels":[{"effort":"low"}]},{"slug":"hidden","visibility":"hide"}]}'
+"supported_reasoning_levels":[{"effort":"low"}]},{"slug":"hidden","visibility":"hide"},
+{"slug":"codex-main","visibility":"list"},{"slug":"default","visibility":"list"}]}'
 """)
     (bins / "codex").chmod(0o755)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     (tmp_path / "config.toml").write_text('model = "gpt-7"')
     claude, codex, _ = chat.models()
-    assert [m["name"] for m in claude["models"]] == ["claude-opus-9", "claude-sonnet-9", "claude-haiku-9"]
+    assert [m["id"] for m in claude["models"]] == ["claude-opus-9", "claude-sonnet-9", "claude-haiku-9"]
+    assert [m["name"] for m in claude["models"]] == ["Default · Claude Opus 9", "Claude Sonnet 9", "Claude Haiku 9"]
     assert [m["efforts"] for m in claude["models"]] == [["high"], [], []]
     assert not claude["efforts"] and claude["models"][0]["aliases"] == ["default", "opus"]
-    assert [m["name"] for m in codex["models"][:2]] == ["gpt-7", "gpt-8"]
+    assert [m["id"] for m in codex["models"][:2]] == ["gpt-7", "gpt-8"]
+    assert [m["name"] for m in codex["models"][:2]] == ["Default · GPT-7", "GPT-8"]
+    assert not {"codex-main", "default", "hidden"}.intersection(m["id"] for m in codex["models"])
     for plan, mid in [(claude, "claude-opus-9"), (codex, "gpt-7")]:
         selected = plan["models"][0]
         args = chat.command(plan["tool"], str(tmp_path), "Hi", model=selected["id"], effort=selected["efforts"][0])
@@ -148,7 +172,8 @@ cat "{example}"
     assert chat.models()[-1]["signed_in"] and chat.models()[-1]["tool"] == "grok"
     ready = exe.read_text()
     exe.write_text(ready.replace("echo grok-example;", "echo 'Default model: grok-4.6\nAvailable models:\n * grok-4.6 (default)\n   grok-4.5';"))
-    assert [m["name"] for m in chat.models()[-1]["models"]] == ["grok-4.6", "grok-4.5"]
+    assert [m["id"] for m in chat.models()[-1]["models"]] == ["grok-4.6", "grok-4.5"]
+    assert [m["name"] for m in chat.models()[-1]["models"]] == ["Default · Grok 4.6", "Grok 4.5"]
     exe.write_text(ready.replace("echo grok-example;", "echo You are not authenticated.;"))
     assert not chat.models()[-1]["signed_in"]
     exe.write_text(ready)

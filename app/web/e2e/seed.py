@@ -29,7 +29,7 @@ models = [{"value": "default", "resolvedModel": "claude-opus-5-6"},
           {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "supportedEffortLevels": ["low", "high"]},
           {"value": "claude-haiku-4-5", "overflow": True}]
 answer = json.dumps({"type": "control_response", "response": {"response": {"models": models}}})
-codex = json.dumps({"models": [{"slug": "codex-main", "display_name": "Codex", "visibility": "list",
+codex = json.dumps({"models": [{"slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "visibility": "list",
                                 "supported_reasoning_levels": ["low", "high"]}]})
 pulls = json.dumps([{
     "number": 7, "title": "Add a cart total", "body": "Shows the total under the cart.", "url": "https://github.com/acme/shop/pull/7",

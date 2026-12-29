@@ -54,7 +54,7 @@ const older = (p: Plan) => p.models.filter(isOlder)
 function ModelItem({ plan, model, effort, onPick }: { plan: Plan; model: PlanModel; effort?: string; onPick: (effort?: string) => void }) {
   const levels = model.efforts ?? []
   const picked = effort !== undefined
-  const label = <><ToolLogo tool={plan.tool} /> {model.name}{picked && effort && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}</>
+  const label = <><ToolLogo tool={plan.tool} /><span title={model.id}>{model.name}</span>{picked && effort && <span className="ml-auto text-xs text-muted-foreground">{word(effort)}</span>}</>
   if (!levels.length) return <DropdownMenuItem onClick={() => onPick()}>{label}</DropdownMenuItem>
   return (
     <DropdownMenuSub>
@@ -176,7 +176,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   const [accessName, , AccessIcon] = ACCESS[access]
   const modelKeys = format(useChord("modelMenu"))
   const accessKeys = format(useChord("accessMenu"))
-  const modelName = plan?.models.find((m) => m.id === model)?.name ?? (model || TOOLS[tool])
+  const modelName = chosen?.name ?? TOOLS[tool]
 
   const choose = (patch: Partial<Settings>) => update(key, { settings: { ...state.settings, ...patch } })
   const [pickProblem, setPickProblem] = useState("")
@@ -398,10 +398,10 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
           </InputGroupButton>
           {!words && <>
           <DropdownMenu open={modelOpen} onOpenChange={setModelOpen}>
-            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label={`Model: ${modelName}`} title={`Model (${modelKeys})`} />}>
+            <DropdownMenuTrigger render={<InputGroupButton size="sm" variant="ghost" aria-label={`Model: ${modelName}`} title={`${model || "Model"} (${modelKeys})`} />}>
               <ToolLogo tool={tool} /> {modelName}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuContent align="start" className="w-80">
               {!offered.some((p) => p.models.length) && (
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="font-normal">
@@ -423,7 +423,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                   {older(p).length > 0 && (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger className="text-muted-foreground">More {p.name} models</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="max-h-80 w-52">
+                      <DropdownMenuSubContent className="max-h-80 w-60">
                         {older(p).map((m) => <ModelItem key={m.id} plan={p} model={m} effort={p.tool === tool && m.id === model ? effort : undefined} onPick={(level) => { pickModel(p.tool, m.id, level); setModelOpen(false) }} />)}
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>

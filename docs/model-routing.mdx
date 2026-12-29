@@ -17,7 +17,7 @@ One thing routes automatically: a ticket with no model picked moves to a stronge
 
 `KF_MODEL` also takes `claude-code:sonnet`, or an API provider's model.
 
-The composer lists exact IDs from Claude Code's initialization response, `codex debug models` and `grok models`. It resolves saved Claude aliases, puts the resolved default or configured Codex model first, and passes the selected ID to the CLI. If discovery fails, fallback entries are marked. The reply's token line shows the reported model.
+The composer shows vendor names with exact IDs in tooltips from Claude Code's initialization response, `codex debug models` and `grok models`. It resolves saved Claude aliases, marks the resolved default or configured Codex model, and passes the selected ID to the CLI. If discovery fails, fallback entries are marked. The reply's token line shows the reported model.
 
 Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels.
 
