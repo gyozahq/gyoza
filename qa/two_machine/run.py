@@ -9,8 +9,6 @@ Run: uv run python qa/two_machine/run.py [--workdir DIR]
 Exit code 0 when every contract check passes.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

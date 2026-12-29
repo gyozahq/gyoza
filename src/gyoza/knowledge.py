@@ -2,8 +2,6 @@
 import of those levels as a plain folder, and activity over time for the charts.
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import os

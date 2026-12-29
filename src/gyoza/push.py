@@ -1,7 +1,5 @@
 """Web Push to paired devices: one VAPID key pair, RFC 8291 payloads, and one notice per new need."""
 
-from __future__ import annotations
-
 import base64
 import fcntl
 import json

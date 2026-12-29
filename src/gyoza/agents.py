@@ -2,8 +2,6 @@
 each as a small worker on the person's own plan, inside the agent's workspace.
 """
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json

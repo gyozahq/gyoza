@@ -6,8 +6,6 @@ OPENROUTER_API_KEY, or until the person turns the switch on. A thread is one run
 one, and a copy of the chat made by another tool is the same run.
 """
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json

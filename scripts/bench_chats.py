@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Time `gyoza view projects`, `view live` and `view chat` on a synthetic home of 240 chats."""
 
-from __future__ import annotations
-
 import json
 import os
 import statistics

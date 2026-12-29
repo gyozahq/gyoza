@@ -2,8 +2,6 @@
 Reaching it stops the run and leaves a note for Needs you. Nothing has a budget unless the person sets one,
 so their own threads are never held."""
 
-from __future__ import annotations
-
 import json
 import time
 

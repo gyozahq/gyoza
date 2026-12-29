@@ -4,8 +4,6 @@ A project's own chat is the same agent, limited to that project and able to read
 It runs on the person's own plan with only the tools below. It cannot change files, run commands, push,
 delete files, or approve knowledge."""
 
-from __future__ import annotations
-
 import functools
 import json
 import os

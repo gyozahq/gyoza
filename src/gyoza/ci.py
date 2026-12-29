@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from . import chat, git, local, pulls
@@ -27,7 +27,7 @@ def prepare(folder):
     if not repo:
         raise ValueError("CI needs a github.com origin in this project.")
     default = api(repo)["default_branch"]
-    return {"repo": repo, "branch": default, "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    return {"repo": repo, "branch": default, "since": datetime.now(UTC).isoformat(timespec="seconds")}
 
 
 def label(watch):

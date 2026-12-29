@@ -1,8 +1,6 @@
 """What an unattended run did: commands run, files changed, network and tools used, cost, and what it was refused.
 Built from the run's events after it ends, kept on its ticket or agent log, and shown in its push notice."""
 
-from __future__ import annotations
-
 import re
 import subprocess
 import urllib.parse

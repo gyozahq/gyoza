@@ -1,7 +1,5 @@
 """`gyoza host`: run Gyoza headless on an always-on computer, with the device server and the minute loop in one process."""
 
-from __future__ import annotations
-
 import fcntl
 import json
 import os

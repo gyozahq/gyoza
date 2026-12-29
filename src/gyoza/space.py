@@ -1,8 +1,6 @@
 """A team's shared space: one private git repo that everyone in the workspace can open. It holds membership,
 live shared knowledge, changes waiting for an approver, and chats and templates people chose to share. Everything else stays local."""
 
-from __future__ import annotations
-
 import fcntl
 import hashlib
 import json
