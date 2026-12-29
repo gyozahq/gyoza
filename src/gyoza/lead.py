@@ -101,10 +101,16 @@ def alive(t: dict) -> bool:
         return False
     if pid := t.get("pid"):
         try:
+            pid = int(pid)
             os.kill(pid, 0)
-            return True
-        except ProcessLookupError:
+        except (OSError, TypeError, ValueError):
             return False
+        recorded = t.get("pid_start") or ""
+        if recorded:
+            current = tickets.process_start(pid)
+            if current and current != recorded:
+                return False
+        return True
     return time.time() - t["updated"] < STALE
 
 
@@ -514,10 +520,21 @@ def turn(name: str, lead=_think, reviewer=_reviewer, spawn=_spawn, *, cfg=None) 
                     later.append((a, t))
                 else:
                     run(a, t)
-            elif do == "review" and t and t["status"] == "review" and t["copy"] and not took and len(picked) < REVIEWS:
+            elif do == "review" and t and t["status"] == "review" and t["copy"] and not took:
+                if any(other["id"] == t["id"] for other, _ in picked):
+                    continue
                 files = _changed(t)  # tickets that share files are not reviewed side by side
-                if all(t["id"] != other["id"] and not files & theirs for other, theirs in picked):
+                clash = next((other for other, theirs in picked if files & theirs), None)
+                if len(picked) >= REVIEWS:
+                    why = f"Waiting: {REVIEWS} reviews are already picked this turn."
+                elif clash:
+                    shared = ", ".join(sorted(files & _changed(clash))[:5])
+                    why = f"Waiting: it shares {shared} with {clash['id']}, which is reviewed first."
+                else:
                     picked.append((t, files))
+                    continue
+                log(f"Review {t['id']}", "waiting", why, start)
+                tickets.update(t["id"], note=why[:600])
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed action does not stop the others
             failed(do, a.get("ticket", ""), e, start)
 

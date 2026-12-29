@@ -542,6 +542,8 @@ def _plain(v) -> str:
 
 def markdown(chat_id: str) -> dict:
     """A thread as a Markdown file: each request, the tools that ran, and the reply as it was written."""
+    if not _file(chat_id):
+        raise ValueError(f"no such chat: {chat_id}")
     c = chat(chat_id)
     turns = c.get("turns") or []
     title = (c.get("title") or (turns[0]["request"] if turns else "") or "Thread").splitlines()[0][:80]

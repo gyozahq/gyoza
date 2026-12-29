@@ -59,9 +59,10 @@ def tier(files: list[str], added: int, removed: int) -> dict:
         why.append("tests changed")
     elif files:
         why.append("docs only")
-    if hit or size > LARGE:
+    substantial = bool(code) or tested
+    if hit or (substantial and size > LARGE):
         level = "high"
-    elif size > SMALL or (code and not tested):
+    elif (substantial and size > SMALL) or (code and not tested):
         level = "medium"
     else:
         level = "low"

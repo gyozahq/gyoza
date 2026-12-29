@@ -218,7 +218,10 @@ impl Tickets {
         }
         self.change(|d| {
             // A process id left by an earlier command line run.
-            d.items.iter_mut().filter(|x| x.id == t.id).for_each(|x| drop(x.other.remove("pid")));
+            d.items.iter_mut().filter(|x| x.id == t.id).for_each(|x| {
+                drop(x.other.remove("pid"));
+                drop(x.other.remove("pid_start"));
+            });
             Ok(())
         })?;
         let ticket = self.set(id, fields)?;

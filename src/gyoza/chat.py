@@ -1036,6 +1036,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         return 1
     if owner and access != "plan":
         text += "\n\n" + tickets.RUN_RULES
+    if owner:
+        try:
+            tickets.running(folder, tool)
+        except (OSError, SystemExit):
+            pass
     offset = 0
     if tool == "codex" and resume and (prior := saved(tool, resume)):
         try:
@@ -1088,7 +1093,12 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, bufsize=1)
     except FileNotFoundError:
-        print(json.dumps({"t": "error", "text": f"{tool} is not installed on this Mac"}), file=out, flush=True)
+        print(json.dumps({"t": "error", "text": f"{tool} is not installed on this computer"}), file=out, flush=True)
+        if owner:
+            try:
+                tickets.released(folder)
+            except (OSError, SystemExit):
+                pass
         return 1
     RUNNING.add(p)
     on_stop()
@@ -1242,6 +1252,11 @@ def send(tool: str, folder: str, text: str, resume: str = "", out=sys.stdout, mo
         try:
             done["checkpoint"] = save_checkpoint(done["chat"])
         except (OSError, ValueError):
+            pass
+    if owner and not session:
+        try:
+            tickets.released(folder)
+        except (OSError, SystemExit):
             pass
     if ticket:
         _note(folder, tool, session, {"at": start, "agent": tool, "resumed": bool(resume) and not fork, "ms": done["ms"],
