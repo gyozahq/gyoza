@@ -19,7 +19,7 @@ One thing routes automatically: a ticket with no model picked moves to a stronge
 
 The composer shows vendor names with exact IDs in tooltips from Claude Code's initialization response, `codex debug models` and `grok models`. It resolves saved Claude aliases, marks the resolved default or configured Codex model, and passes the selected ID to the CLI. If discovery fails, fallback entries are marked. The reply's token line shows the reported model.
 
-Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels.
+Each model in `gyoza view models` lists the thinking levels it supports. The app offers only those levels. Grok Build lists its own models first, then the other models available on that plan. On a new thread the menu links signed-out providers to Settings and marks missing CLIs as **Not installed**.
 
 Custom OpenAI-compatible providers are listed in Settings and as `Codex on <provider>/<model>`. Gyoza stores the provider name, base URL, model ids and the environment variable that holds the key. The key comes from the [vault](/vault) first, then your login shell. A Codex run on that model passes `model_providers`, `model_provider` and `-m` to the CLI. A plain model id, with no provider in front, always runs on your own plan. The endpoint must speak the OpenAI Responses API.
 

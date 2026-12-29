@@ -153,7 +153,9 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
     })
   }
 
-  const offered = plans.data?.filter((p) => (p.signed_in || p.models.some((m) => m.id.includes("/"))) && (!started || p.tool === started)) ?? []
+  const sections = plans.data?.filter((p) => !started || p.tool === started).map((p) =>
+    p.signed_in ? p : { ...p, models: p.models.filter((m) => m.id.includes("/")) }) ?? []
+  const offered = sections.filter((p) => p.signed_in || p.models.length)
   const last = kept("pick:last") as Tool | undefined
   const tool: Tool = started ?? state.settings.tool ?? offered.find((p) => p.tool === last)?.tool ?? offered[0]?.tool ?? "claude"
   const plan = offered.find((p) => p.tool === tool)
@@ -402,7 +404,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               <ToolLogo tool={tool} /> {modelName}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-80">
-              {!offered.some((p) => p.models.length) && (
+              {!sections.length && (
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="font-normal">
                     {plans.isPending ? "Looking for your plans…" : plans.isError ? "Could not load plans." : "No models available for this chat."}
@@ -412,13 +414,18 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
                   </DropdownMenuItem>}
                 </DropdownMenuGroup>
               )}
-              {offered.map((p, n) => (
+              {sections.map((p, n) => (
                 <DropdownMenuGroup key={p.tool}>
                   {n > 0 && <DropdownMenuSeparator />}
                   <DropdownMenuLabel className="flex justify-between gap-4 font-normal">
                     {p.name}
                     {limits.data?.[p.tool] && <span className="text-wait">{limits.data[p.tool]!.text.replace(/^.*reached, /, "")}</span>}
                   </DropdownMenuLabel>
+                  {!p.installed ? <DropdownMenuItem disabled>Not installed</DropdownMenuItem>
+                    : !p.signed_in ? <DropdownMenuItem onClick={() => navigate("/settings/connections")}>
+                      <PlugIcon /> Sign in to {p.name}
+                    </DropdownMenuItem>
+                    : !p.models.length && <DropdownMenuItem disabled>No models available</DropdownMenuItem>}
                   {newest(p).map((m) => <ModelItem key={m.id} plan={p} model={m} effort={p.tool === tool && m.id === model ? effort : undefined} onPick={(level) => { pickModel(p.tool, m.id, level); setModelOpen(false) }} />)}
                   {older(p).length > 0 && (
                     <DropdownMenuSub>
