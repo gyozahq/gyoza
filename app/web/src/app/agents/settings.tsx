@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
 
 import { Failed } from "@/app/agents/details"
 import { agentTool, every } from "@/app/agents/words"
@@ -14,11 +15,13 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { runsWhen } from "@/lib/agents"
 import { gyoza, paired, type Agent, type TriggerAction, type TriggerKind } from "@/lib/gyoza"
 import { outcomeWords, RISK_WORDS, type RiskTier } from "@/lib/risk"
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok Build" }
 const TIER_ORDER = ["high", "medium", "low", "unknown"]
+const INTERVALS = [15, 30, 60, 180, 360, 1440, 10080]
 
 function Row({ title, about, children }: { title: string; about: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -43,6 +46,14 @@ export function Settings({ agent: a }: { agent: Agent }) {
     mutationFn: (apply: () => Promise<unknown>) => apply(),
     onSettled: () => queries.invalidateQueries({ queryKey: ["agents"] }),
   })
+  const [draft, setDraft] = useState<number | null>(null)
+  const saveEvery = useMutation({
+    mutationFn: (minutes: number) => gyoza.agentEvery(a.name, minutes),
+    onSuccess: async () => {
+      await queries.invalidateQueries({ queryKey: ["agents"] })
+      setDraft(null)
+    },
+  })
   const locked = paired || change.isPending
   // An agent stays on its plan; only the model within it can change.
   const models = [
@@ -57,6 +68,11 @@ export function Settings({ agent: a }: { agent: Agent }) {
   const ledger = Object.entries(a.ledger ?? {})
   const triggers = a.triggers ?? {}
   const active = Object.values(triggers).some((t) => t?.on)
+  const onTriggers = !!a.gallery && active
+  const canEditEvery = !onTriggers && !paired
+  const shownEvery = draft ?? a.every
+  const everyChoices = [...new Set([...INTERVALS, shownEvery])].sort((x, y) => x - y).map((value) => ({ value, label: every(value) }))
+  const everyChanged = draft !== null && draft !== a.every
   const action = Object.values(triggers).find((t) => t?.on)?.action ?? "turn"
   const actions = a.project
     ? [{ value: "turn", label: "Start a turn" }, { value: "ticket", label: "File a ticket" }]
@@ -71,8 +87,25 @@ export function Settings({ agent: a }: { agent: Agent }) {
     <Section title="Settings">
       {paired && <p className="text-sm text-muted-foreground">Change settings on your Mac.</p>}
       <Rows>
-        <Row title="How often" about={a.gallery && active ? "Controlled by the triggers below." : "Chosen when the agent was made."}>
-          <span className="text-muted-foreground">{a.gallery && active ? "On a trigger" : every(a.every)}</span>
+        <Row title="How often" about={onTriggers ? "Controlled by the triggers below."
+          : canEditEvery ? "The next turn is one interval after you save." : "Chosen when the agent was made."}>
+          {canEditEvery ? (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Select items={everyChoices} value={shownEvery} disabled={saveEvery.isPending}
+                onValueChange={(v) => { if (v != null) setDraft(Number(v)) }}>
+                <SelectTrigger size="sm" className="min-w-28" aria-label="How often"><SelectValue /></SelectTrigger>
+                <SelectContent>{everyChoices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+              </Select>
+              {everyChanged && <>
+                <Button type="button" variant="outline" size="sm" disabled={saveEvery.isPending} onClick={() => setDraft(null)}>Cancel</Button>
+                <Button type="button" size="sm" disabled={saveEvery.isPending} onClick={() => saveEvery.mutate(draft!)}>
+                  {saveEvery.isPending ? "Saving…" : "Save"}
+                </Button>
+              </>}
+            </div>
+          ) : (
+            <span className="text-muted-foreground">{runsWhen(a)}</span>
+          )}
         </Row>
         <Row title="Model" about="Used from its next turn.">
           <Select items={models} value={a.model} onValueChange={(v) => change.mutate(() => gyoza.agentModel(a.name, v ?? ""))}>
@@ -122,6 +155,7 @@ export function Settings({ agent: a }: { agent: Agent }) {
           </>
         )}
       </Rows>
+      <Failed what="The new schedule was not saved." error={saveEvery.error} />
     </Section>
     {a.project && (
       <Section title="Review outcomes">

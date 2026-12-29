@@ -15,7 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { turnsRun } from "@/lib/agents"
+import { runsWhen, turnsRun } from "@/lib/agents"
 import { gyoza, type Agent } from "@/lib/gyoza"
 import { cn } from "@/lib/utils"
 
@@ -59,7 +59,9 @@ function View({ agent: a }: { agent: Agent }) {
       <div className="-mt-3 flex items-start gap-3">
         <AgentMark name={a.name} busy={busy} off={a.paused || now.tone === "wait"} className="w-12" />
         <div className="flex min-w-0 flex-col gap-1 text-sm">
-          <p className={cn("font-medium", now.tone === "busy" && "text-live", now.tone === "wait" && "text-wait")}>{now.text}</p>
+          <p className={cn("font-medium", now.tone === "busy" && "text-live", now.tone === "wait" && "text-wait")}>
+            {now.text}<span className="font-normal text-muted-foreground"> · {runsWhen(a)}</span>
+          </p>
           <p className="text-muted-foreground">
             {a.good ? `Last turn that worked: ${when(a.good)}. ` : "No turn has worked yet. "}
             {turnsRun(a.closed)}
@@ -70,8 +72,6 @@ function View({ agent: a }: { agent: Agent }) {
           <Failed what={a.paused ? "It could not be resumed." : "It could not be paused."} error={pause.error} />
         </div>
       </div>
-
-      <Settings agent={a} />
 
       <Section title="History">
         {a.log.length === 0 && !unlogged.length ? (
@@ -88,6 +88,8 @@ function View({ agent: a }: { agent: Agent }) {
           </div>
         )}
       </Section>
+
+      <Settings agent={a} />
 
       <div className="sticky bottom-0 -mb-16 flex flex-col gap-2 pt-2 pb-5">
         <Failed what="Your message may not have reached it." error={say.error} />

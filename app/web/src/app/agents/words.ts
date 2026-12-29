@@ -1,12 +1,11 @@
 import { agentState } from "@/app/data"
+import { every } from "@/lib/agents"
 import type { Agent } from "@/lib/gyoza"
+
+export { every }
 
 export const agentTool = (a: Agent) => a.plan === "claude-code" ? "claude" : a.plan
 export const toolName = (a: Agent) => ({ claude: "Claude", codex: "Codex", grok: "Grok Build" })[agentTool(a)]
-
-export const every = (minutes: number) =>
-  minutes === 60 ? "Every hour" : minutes === 1440 ? "Every day" : minutes % 1440 === 0 ? `Every ${minutes / 1440} days`
-    : minutes % 60 === 0 ? `Every ${minutes / 60} hours` : `Every ${minutes} minutes`
 
 /** A time of day, with the date when it is not today. */
 export function when(seconds: number) {
