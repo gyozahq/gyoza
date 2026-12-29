@@ -45,8 +45,8 @@ jobs:
         run: |
           want=$(uname -m)
           mkdir -p "$RUNNER_TEMP/engine"
-          tar -xzf engine/engine.tar.gz -C "$RUNNER_TEMP/engine" ./bin/python3.13
-          for bin in target/release/bundle/macos/Gyoza.app/Contents/MacOS/* "$RUNNER_TEMP/engine/bin/python3.13"; do
+          tar -xzf engine/engine.tar.gz -C "$RUNNER_TEMP/engine" ./bin/python3.14
+          for bin in target/release/bundle/macos/Gyoza.app/Contents/MacOS/* "$RUNNER_TEMP/engine/bin/python3.14"; do
             echo "$bin: $(lipo -archs "$bin")"
             lipo -archs "$bin" | grep -qw "$want"
           done

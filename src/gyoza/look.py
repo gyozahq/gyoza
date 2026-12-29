@@ -1,8 +1,6 @@
 """`gyoza look`: opens a page of an app running on this computer in a hidden browser, runs a script on it and
 saves a picture. It lets the agent that reviews a ticket use the app instead of only reading its code."""
 
-from __future__ import annotations
-
 import base64
 import json
 import os

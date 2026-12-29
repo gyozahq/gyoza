@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path.home() / ".gyoza" / "grok"
@@ -36,7 +36,7 @@ def records(lines, folder, prompt, access, model, source=""):
     error = ""
 
     def message(role, content, **fields):
-        row = {"type": role, "cwd": folder, "timestamp": datetime.now(timezone.utc).isoformat(),
+        row = {"type": role, "cwd": folder, "timestamp": datetime.now(UTC).isoformat(),
                "message": {"role": role, "content": content, **fields}}
         rows.append(row)
         return row

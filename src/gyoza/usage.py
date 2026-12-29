@@ -2,12 +2,10 @@
 The same report as app/src-tauri/src/usage.rs; change both together.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from knowledge_factory import importer
@@ -90,7 +88,7 @@ def _seconds(stamp) -> float:
         at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         if at.tzinfo is None:
             return 0.0
-        delta = at.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        delta = at.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
         return ((delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds) / 1e6
     except ValueError:
         return 0.0

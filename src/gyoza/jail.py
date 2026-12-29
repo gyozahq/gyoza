@@ -2,8 +2,6 @@
 sandbox-exec on macOS, bubblewrap on Linux. The run reads its folder, the tool's install and config,
 and system files; it writes only temp and the tool's own state. Nothing else in home, not even its folder."""
 
-from __future__ import annotations
-
 import os
 import shutil
 import sys

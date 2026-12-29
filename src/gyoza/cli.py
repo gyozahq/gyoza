@@ -2,8 +2,6 @@
 (`gyoza run`, `gyoza watch`, `gyoza sync claude`, ...), so one command covers the whole setup.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

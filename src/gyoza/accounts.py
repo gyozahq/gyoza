@@ -4,8 +4,6 @@ tool's own login command. Chats, settings and instructions in it link to the mai
 person changes which account is in use. Gyoza never reads tokens.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re

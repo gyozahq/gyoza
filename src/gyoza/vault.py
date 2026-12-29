@@ -2,8 +2,6 @@
 On a Mac each value lives in the Keychain and the file keeps only names and scopes. Without the Keychain,
 on a Linux host, the values sit in that file, readable only by the person."""
 
-from __future__ import annotations
-
 import json
 import os
 import re

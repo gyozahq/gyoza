@@ -402,7 +402,7 @@ def test_device_server_serves_tailscale_https_when_certificate_is_ready(tmp_path
     (tmp_path / "Gyoza.app" / "index.html").write_text("<head>the app")
     (tmp_path / ".gyoza" / "screens").symlink_to(tmp_path / "Gyoza.app")
     key = ec.generate_private_key(ec.SECP256R1())
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mac.tail1.ts.net")])
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))

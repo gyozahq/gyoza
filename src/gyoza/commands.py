@@ -1,8 +1,6 @@
 """Commands and skills the message box can offer: Gyoza's own actions, plus those the chosen
 agent can run in this folder. Interactive-only agent commands are left out."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import yaml

@@ -18,6 +18,6 @@ Rules:
 - A change to how the harness behaves updates its page in `docs/` in the same commit. Preview: `npx mint dev` from `docs/` (Node 22.20+, not 25); check links: `npx mint broken-links`.
 - Small, plain code. Comments say what code does in 1 to 3 lines; no history or dates.
 - Tests: `uv run pytest -q tests`, in the main checkout or any copy. They always test the code in the folder you run them from. Extend the existing scenario test instead of adding unit tests.
-- Rust test: `cargo test` in `app/src-tauri` (needs `python3`, and `uv sync` run once in the repo).
+- Rust test: `cargo test` in `app/src-tauri` (needs `uv sync` run once in the repo).
 - Check the screens with `cd app/web && npx tsc -b && node --test *.test.ts`.
 - Never put personal data, keys or machine paths in code or commits.
