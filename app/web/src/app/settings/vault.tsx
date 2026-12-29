@@ -10,6 +10,12 @@ import { Input } from "@/components/ui/input"
 import { gyoza } from "@/lib/gyoza"
 
 const folderName = (path: string) => path.split("/").filter(Boolean).pop() || path
+const problemOf = (err: unknown) => {
+  const said = err instanceof Error ? err.message
+    : typeof err === "string" ? err
+    : err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : ""
+  return said.trim() || "Could not save the secret. Check the Keychain and try again."
+}
 
 /** Secrets the agents in a project get as environment variables. A value is never shown again once added. */
 export function VaultSection() {
@@ -26,12 +32,12 @@ export function VaultSection() {
   const add = useMutation({
     mutationFn: () => gyoza.setVault(name.trim(), value, scope === "all" ? "" : scope),
     onSuccess: () => { close(); return refresh() },
-    onError: (err: unknown) => setProblem(err instanceof Error ? err.message : String(err)),
+    onError: (err: unknown) => setProblem(problemOf(err)),
   })
   const remove = useMutation({
     mutationFn: ({ name, scope }: { name: string; scope: string }) => gyoza.removeVault(name, scope),
     onSuccess: refresh,
-    onError: (err: unknown) => setProblem(err instanceof Error ? err.message : String(err)),
+    onError: (err: unknown) => setProblem(problemOf(err)),
   })
   const scopes = [{ value: "all", label: "All projects" }, ...projects.map((p) => ({ value: p.path, label: p.name || folderName(p.path) }))]
 
@@ -63,13 +69,14 @@ export function VaultSection() {
             <Pick label="Scope" value={scope} options={scopes} onChange={setScope} />
           </div>
           <Input aria-label="Value" type="password" autoComplete="off" placeholder="Value" value={value} onChange={(e) => setValue(e.target.value)} required />
+          {problem && <Failed text={problem} />}
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={add.isPending}>Add</Button>
             <Button type="button" variant="ghost" size="sm" onClick={close}>Cancel</Button>
           </div>
         </form>
       )}
-      {problem && <Failed text={problem} />}
+      {problem && !open && <Failed text={problem} />}
       <p className="text-sm text-muted-foreground">
         {list.data?.keychain === false
           ? "This computer has no Keychain, so values are kept in ~/.gyoza/vault.json, which only you can read."

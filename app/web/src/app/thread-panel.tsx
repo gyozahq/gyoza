@@ -63,20 +63,23 @@ type Props = {
 /** The panel beside a thread: what changed in its folder, and running the project. */
 export function ThreadPanel(props: Props) {
   const running = useRun(props.folder)?.code === null
+  const tab = desktop && props.tab === "run" ? "run" : "changes"
   return (
-    <Tabs value={props.tab ?? "changes"} onValueChange={(tab) => { if (tab === "changes" || tab === "run") props.onTab?.(tab) }} className="h-full min-h-0 gap-0">
+    <Tabs value={tab} onValueChange={(next) => { if (next === "changes" || (desktop && next === "run")) props.onTab?.(next) }} className="h-full min-h-0 gap-0">
       <div className="flex h-12 shrink-0 items-center px-3" data-tauri-drag-region>
         <TabsList>
           <TabsTrigger value="changes">Changes</TabsTrigger>
-          <TabsTrigger value="run">Run{running && <span className="size-1.5 rounded-full bg-live" />}</TabsTrigger>
+          {desktop && <TabsTrigger value="run">Run{running && <span className="size-1.5 rounded-full bg-live" />}</TabsTrigger>}
         </TabsList>
       </div>
       <TabsContent value="changes" className="min-h-0 overflow-y-auto px-3 pb-6 scrollbar-thin">
         <ChangesTab key={props.folder} {...props} />
       </TabsContent>
-      <TabsContent value="run" className="flex min-h-0 flex-col gap-3 px-3 pb-3">
-        <RunTab key={props.folder} {...props} />
-      </TabsContent>
+      {desktop && (
+        <TabsContent value="run" className="flex min-h-0 flex-col gap-3 px-3 pb-3">
+          <RunTab key={props.folder} {...props} />
+        </TabsContent>
+      )}
     </Tabs>
   )
 }

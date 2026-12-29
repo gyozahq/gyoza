@@ -6,7 +6,7 @@ export type Chord = { code: string; key: string; meta: boolean; shift: boolean; 
 export type ActionId =
   | "paneCutRight" | "paneCutDown" |"paneNext" | "paneFill" | "paneClose" | "paneResize" | "paneLeft" | "paneRight" | "paneUp" | "paneDown"
   | "shortcuts" | "escape" | "nextThread" | "prevThread" | "changes" | "run"
-  | "modelMenu" | "accessMenu" | "voice" | "newThread" | "search" | "settings" | "sidebar"
+  | "modelMenu" | "accessMenu" | "voice" | "newThread" | "search" | "find" | "settings" | "sidebar"
   | `screen${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
   | "textBigger" | "textSmaller" | "textReset" | "recall" |"ask" | "back" | "forward" | "send" | "newline"
 
@@ -17,6 +17,8 @@ export type Action = {
   chord: Chord
   /** Typing keys stay as they are; everything else can be rebound. */
   fixed?: boolean
+  /** Only works in the desktop app. */
+  desktopOnly?: boolean
 }
 
 const KEY = "shortcuts"
@@ -32,13 +34,14 @@ export const ACTIONS: Action[] = [
   { id: "nextThread", title: "Next thread", chord: chord("BracketRight", "]", { meta: true, shift: true }) },
   { id: "prevThread", title: "Previous thread", chord: chord("BracketLeft", "[", { meta: true, shift: true }) },
   { id: "changes", title: "Changes panel", chord: chord("KeyC", "c", { meta: true, shift: true }) },
-  { id: "run", title: "Run", chord: chord("KeyJ", "j", { meta: true }) },
+  { id: "run", title: "Run", chord: chord("KeyJ", "j", { meta: true }), desktopOnly: true },
   { id: "modelMenu", title: "Model menu", chord: chord("KeyM", "m", { meta: true, shift: true }) },
   { id: "accessMenu", title: "Access menu", chord: chord("KeyA", "a", { meta: true, shift: true }) },
-  { id: "voice", title: "Voice input", about: "Press to talk, press again to stop.", chord: chord("KeyS", "s", { meta: true, shift: true }) },
+  { id: "voice", title: "Voice input", about: "Press to talk, press again to stop. Desktop app only.", chord: chord("KeyS", "s", { meta: true, shift: true }), desktopOnly: true },
   { id: "newThread", title: "New chat", chord: chord("KeyN", "n", { meta: true }) },
   { id: "ask", title: "Ask Gyoza", about: "Goes to the box on Home.", chord: chord("KeyI", "i", { meta: true }) },
   { id: "search", title: "Search", chord: chord("KeyK", "k", { meta: true }) },
+  { id: "find", title: "Find in thread", about: "Finds text in the open thread.", chord: chord("KeyF", "f", { meta: true }) },
   { id: "settings", title: "Settings", chord: chord("Comma", ",", { meta: true }) },
   { id: "sidebar", title: "Show or hide the sidebar", chord: chord("KeyB", "b", { meta: true }) },
   { id: "textBigger", title: "Larger text", chord: chord("Equal", "=", { meta: true }) },
@@ -62,6 +65,9 @@ export const ACTIONS: Action[] = [
   { id: "send", title: "Send", chord: chord("Enter", "Enter"), fixed: true },
   { id: "newline", title: "New line", chord: chord("Enter", "Enter", { shift: true }), fixed: true },
 ]
+
+/** The actions this window can actually run, in the table's order. */
+export const availableActions = (isDesktop: boolean) => ACTIONS.filter((a) => isDesktop || !a.desktopOnly)
 
 const defaults = Object.fromEntries(ACTIONS.map((a) => [a.id, a.chord])) as Record<ActionId, Chord>
 const listeners = new Set<() => void>()

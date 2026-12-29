@@ -259,6 +259,7 @@ function WorkArea({ target, visible }: { target: Target; visible: boolean }) {
     focus((existing ?? pane).id)
   }
   function tool(kind: "changes" | "run", toggle = false) {
+    if (kind === "run" && !desktop) return
     const found = all.find((p) => p.kind === kind && p.thread === thread && p.folder === folder)
     if (found && toggle) close(found.id)
     else if (found) { fill(false); focus(found.id) }
