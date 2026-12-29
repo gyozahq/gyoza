@@ -63,10 +63,10 @@ function UsageLine({ tokens, usd, running }: { tokens?: TokenUse; usd?: number; 
   const total = u.input + u.cache_write + u.cache_read
   if (running) {
     const seen = total + u.output
-    return seen > 0 ? <div className="mt-3 text-xs text-muted-foreground tabular-nums">{count(seen)} tokens so far</div> : null
+    return seen > 0 ? <div className="mt-3 text-xs text-muted-foreground tabular-nums">{u.model && `${u.model} · `}{count(seen)} tokens so far</div> : null
   }
   const pct = u.window ? Math.min(100, Math.round((100 * u.context) / u.window)) : 0
-  const line = [ctxLabel(u), total > 0 && `${u.hit}% cache`, `${count(u.output)} out`].filter(Boolean).join(" · ")
+  const line = [u.model, ctxLabel(u), total > 0 && `${u.hit}% cache`, `${count(u.output)} out`].filter(Boolean).join(" · ")
   const models = Object.entries(u.by_model)
   return (
     <div className="mt-3 text-xs text-muted-foreground">

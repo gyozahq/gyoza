@@ -110,6 +110,33 @@ def test_tokens_time_and_cost_add_up_across_results(tmp_path, monkeypatch):
     monkeypatch.setattr(grok, "ROOT", tmp_path / "grok")
     monkeypatch.setenv("PATH", str(bins))
     assert [p["tool"] for p in chat.models()] == ["claude", "codex", "grok"]
+    catalog = [{"value": "default", "resolvedModel": "claude-opus-9"},
+               {"value": "opus", "resolvedModel": "claude-opus-9", "supportedEffortLevels": ["high"]},
+               {"value": "sonnet", "resolvedModel": "claude-sonnet-9"},
+               {"value": "haiku", "resolvedModel": "claude-haiku-9", "overflow": True}]
+    response = json.dumps({"type": "control_response", "response": {"response": {"models": catalog}}})
+    (bins / "claude").write_text(f"#!/bin/sh\nread line; echo '{response}'\n")
+    (bins / "claude").chmod(0o755)
+    (bins / "codex").write_text("""#!/bin/sh
+if [ "$1" = login ]; then echo 'Logged in'; exit 0; fi
+echo '{"models":[{"slug":"gpt-8","visibility":"list"},{"slug":"gpt-7","display_name":"Default","visibility":"list",
+"supported_reasoning_levels":[{"effort":"low"}]},{"slug":"hidden","visibility":"hide"}]}'
+""")
+    (bins / "codex").chmod(0o755)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('model = "gpt-7"')
+    claude, codex, _ = chat.models()
+    assert [m["name"] for m in claude["models"]] == ["claude-opus-9", "claude-sonnet-9", "claude-haiku-9"]
+    assert [m["efforts"] for m in claude["models"]] == [["high"], [], []]
+    assert not claude["efforts"] and claude["models"][0]["aliases"] == ["default", "opus"]
+    assert [m["name"] for m in codex["models"][:2]] == ["gpt-7", "gpt-8"]
+    for plan, mid in [(claude, "claude-opus-9"), (codex, "gpt-7")]:
+        selected = plan["models"][0]
+        args = chat.command(plan["tool"], str(tmp_path), "Hi", model=selected["id"], effort=selected["efforts"][0])
+        if plan is claude:
+            assert args[args.index("--model") + 1] == mid and args[args.index("--effort") + 1] == "high"
+        else:
+            assert args[args.index("-m") + 1] == mid and "model_reasoning_effort=low" in args
     example = Path(__file__).parent / "examples/grok.streaming-json.jsonl"
     exe = bins / "grok"
     exe.write_text(f"""#!/bin/sh
@@ -120,6 +147,8 @@ cat "{example}"
     exe.chmod(0o755)
     assert chat.models()[-1]["signed_in"] and chat.models()[-1]["tool"] == "grok"
     ready = exe.read_text()
+    exe.write_text(ready.replace("echo grok-example;", "echo 'Default model: grok-4.6\nAvailable models:\n * grok-4.6 (default)\n   grok-4.5';"))
+    assert [m["name"] for m in chat.models()[-1]["models"]] == ["grok-4.6", "grok-4.5"]
     exe.write_text(ready.replace("echo grok-example;", "echo You are not authenticated.;"))
     assert not chat.models()[-1]["signed_in"]
     exe.write_text(ready)
@@ -342,6 +371,8 @@ def request(n, name, data):
 
 if claude:
     assert "--include-partial-messages" in sys.argv and "--permission-prompt-tool" in sys.argv
+    assert sys.argv[sys.argv.index("--model")+1] == "claude-sonnet-9"
+    assert sys.argv[sys.argv.index("--effort")+1] == "low"
     assert sys.argv[sys.argv.index("--resume-session-at")+1] == "previous"
     assert read()["message"]["content"] == "try again"
     emit(type="system", subtype="init", session_id="fork")
@@ -351,7 +382,8 @@ else:
     start = read()
     assert start["method"] == "thread/fork" and start["params"]["lastTurnId"] == "previous"
     assert start["params"]["approvalsReviewer"] == "user"
-    emit(id=start["id"], result={"thread":{"id":"fork"}})
+    assert start["params"]["model"] == "gpt-7" and "model_reasoning_effort=low" in sys.argv
+    emit(id=start["id"], result={"thread":{"id":"fork"}, "model":"gpt-7-reported"})
     turn = read()
     assert turn["params"]["input"][0]["text"] == "try again"
     emit(id=turn["id"], result={"turn":{"id":"now"}})
@@ -412,7 +444,8 @@ Path("b.txt").write_text("steered")
 from gyoza import chat, live
 live.FOLLOW_UP_SECONDS = .5
 chat._env = lambda: dict(os.environ, PATH=sys.argv[1]+os.pathsep+os.environ["PATH"])
-sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', fork=True, through='previous', ticket=False))
+model = "claude-sonnet-9" if sys.argv[2] == "claude" else "gpt-7"
+sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', fork=True, through='previous', ticket=False, model=model, effort="low"))
 """
         for stop in (True, False):
             p = subprocess.Popen([sys.executable, "-c", driver, str(bins), tool], env=env, cwd=scratch,
@@ -465,6 +498,7 @@ sys.exit(chat.send(sys.argv[2], os.getcwd(), 'try again', 'orig', access='ask', 
                         expected += ["approval", "resolved"]
                     expected += ["question", "resolved", "steered", "delta", "steered", "text", "usage"]
                     assert e["tokens"]["context"] == 100 and e["tokens"]["window"] == 200_000 and e["tokens"]["out"] == 5
+                    assert e["tokens"]["model"] == "gpt-7-reported"
                 assert code == 0 and events == expected + ["done"]
                 assert (scratch / "allowed").read_text() == "ok\nok\nok\n"
                 assert (scratch / "b.txt").read_text() == "steered"

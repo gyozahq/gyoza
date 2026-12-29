@@ -428,6 +428,8 @@ def codex(write, events, text, options, resume, fork, pictures):
             write(id="thread", method="thread/" + action, params=options)
         elif key == "thread":
             session = d["result"]["thread"]["id"]
+            if actual := d["result"].get("model"):
+                options["model"] = actual
             yield {"type": "thread.started", "thread_id": session}
             write(id="turn", method="turn/start", params={"threadId": session, "input": [
                 {"type": "text", "text": text}, *({"type": "localImage", "path": a} for a in pictures)]})

@@ -78,7 +78,7 @@ export type Agent = {
   chat?: string; session?: string; tool?: Tool // the ongoing chat of a project's lead
   budget?: Budget | null
 }
-export type PlanModel = { id: string; name: string; older?: boolean; efforts?: string[] }
+export type PlanModel = { id: string; name: string; aliases?: string[]; older?: boolean; efforts?: string[] }
 export type Provider = { id: string; name: string; base_url: string; env_key: string; models: string[] }
 export type Plan = { tool: Tool; name: string; installed: boolean; signed_in: boolean; plan: string; models: PlanModel[]; efforts: string[] }
 export type Account = { name: string; who: string; state: "ready" | "limited" | "signed out"; resets: number; current: boolean }
