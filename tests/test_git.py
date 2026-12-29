@@ -195,7 +195,7 @@ def test_ticket_thread_copy_rewind_undo_commit_merge(tmp_path, monkeypatch, caps
         (clean / made).write_text("x\n")
     assert cli.main(["git", "remove", str(clean)]) == 0 and not clean.exists()
     capsys.readouterr()
-    assert cli.main(["exec", str(clean), "true"]) == 0 and "no such folder" in capsys.readouterr().out
+    assert cli.main(["exec", str(clean), "true"]) == 1 and "no such folder" in capsys.readouterr().out
     assert cli.main(["chat", "codex", str(clean), "Still there?"]) == 1 and not clean.exists()
     assert not tickets.all_tickets()[0]["copy"]
     for path, loss in ((dirty, "draft.txt"), (ahead, "Only in this copy")):

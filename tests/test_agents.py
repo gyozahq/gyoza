@@ -1217,7 +1217,10 @@ def test_automation_templates_create_project_agents_with_their_trigger_and_actio
     assert not (agents.root() / "broken-ci").exists()
     before = agents.load("weekly-deps")
     with pytest.raises(SystemExit, match="github.com"):
-        cli.main(["agent", "new", "weekly-deps", "--goal=Replaced", "--project", str(project), "--on", "ci"])
+        cli.main(["agent", "set", "weekly-deps", "--on", "ci"])
+    assert agents.load("weekly-deps") == before
+    with pytest.raises(SystemExit, match="already has that name"):
+        cli.main(["agent", "new", "weekly-deps", "--goal=Replaced"])
     assert agents.load("weekly-deps") == before
 
 
