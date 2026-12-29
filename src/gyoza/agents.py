@@ -91,11 +91,19 @@ def new(name: str, goal: str, every: int = 60, plan: str = "claude-code", templa
         raise ValueError("name: lowercase letters, digits and dashes")
     project = os.path.abspath(Path(project).expanduser()) if project else ""  # as tickets name it
     d = root() / name
-    (d / "workspace").mkdir(parents=True, exist_ok=True)
-    kept = templates.keep(template, d) if template else ""
-    (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan, "model": model,
-                                              "template": kept, "triggers": {},
-                                              "project": project, "created": time.time()}, indent=2))
+    if (d / "agent.json").exists():
+        raise ValueError(f"{name}: an agent already has that name.")
+    created = not d.exists()
+    try:
+        (d / "workspace").mkdir(parents=True, exist_ok=True)
+        kept = templates.keep(template, d) if template else ""
+        (d / "agent.json").write_text(json.dumps({"name": name, "goal": goal, "every": every, "plan": plan, "model": model,
+                                                  "template": kept, "triggers": {},
+                                                  "project": project, "created": time.time()}, indent=2))
+    except Exception:
+        if created:
+            shutil.rmtree(d, ignore_errors=True)
+        raise
     return d
 
 
@@ -733,7 +741,7 @@ def _either(name: str, cfg: dict, lead, worker, refresh) -> dict:
     except (Exception, SystemExit) as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
         _write(name, {"kind": "lead", "status": "failed", "note": _why(e), "read": 0})
         _finish(name, cfg, _why(e))
-        return {"note": _why(e), "tasks": []}
+        return {"note": _why(e), "tasks": [], "failed": True}
     finally:
         update(name, doing="")
 
@@ -765,7 +773,7 @@ def _turn(name: str, cfg: dict, lead, worker, refresh) -> dict:
     except Exception as e:  # noqa: BLE001 - a failed turn is logged and scheduled again
         _write(name, {"kind": "lead", "status": "failed", "note": _why(e)})
         _finish(name, cfg, _why(e))
-        return {"note": _why(e), "tasks": []}
+        return {"note": _why(e), "tasks": [], "failed": True}
     tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict) and t.get("prompt")][:WORKERS]
     _write(name, {"kind": "lead", "status": "ok", "note": plan.get("note", ""), "tasks": len(tasks), "read": read})
     limited, filed = "", []

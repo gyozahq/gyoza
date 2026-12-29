@@ -380,17 +380,16 @@ def messages(limit: int | None = None, thread: str = "", offset: int = 0) -> lis
     rows.sort(key=lambda r: r["at"])
     answered = {r["reply_to"] for r in rows if "reply_to" in r}
     working = {f.read_text() for f in root().glob("*.working") if _running(f.stem)}
-    for i, r in enumerate(rows):
+    for r in rows:
         new = r.pop("new")
-        later = any(x["from"] == r["to"] and x["to"] == r["from"] for x in rows[i + 1:])
         if r.get("id") in answered:
             r["status"] = "replied"
         elif r.get("id") in working:
             r["status"] = "working"
         elif r.get("run") or new:
             r["status"] = "unread"
-        else:  # read, and perhaps answered with a message of its own
-            r["status"] = "replied" if later and "reply_to" not in r else ""
+        else:
+            r["status"] = ""
         r["remote"] = bool(r.get("remote"))
     if thread:
         ids = {r["id"] for r in rows if r.get("origin_thread") == thread}
@@ -481,7 +480,10 @@ def _send_remote(sender: str, to: str, text: str, reply_to: str = "", thread: st
            "to_person": person, "from_member": sender, "to_member": member,
            "remote": True, "visibility": "team repo"}
     if reply_to:
-        if not any(r.get("id") == reply_to and r.get("from") == _qualified(person, member) for r in _all_local_rows()):
+        parent = next((r for r in _all_local_rows() if r.get("id") == reply_to), None)
+        from_person = parent.get("from_person") if parent else ""
+        to_person = parent.get("to_person") if parent else ""
+        if not parent or (from_person and from_person != person) or (to_person and to_person != me):
             return f"Not sent: {to} sent you no message with the id {reply_to}."
         row["reply_to"] = reply_to
     (_outbox_dir() / f"{row['id']}.json").write_text(json.dumps(row, indent=1, ensure_ascii=False))

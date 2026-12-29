@@ -124,7 +124,7 @@ export function TeamMessages() {
               )}
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Pick label="Send to" value={chosen} options={pickOptions} disabled={!!replying || send.isPending} onChange={setTo} />
-                {!options.length && <span className="text-sm text-muted-foreground">No teammates in this workspace yet. Invite someone in team settings, then sync.</span>}
+                {!options.length && <span className="text-sm text-muted-foreground">No teammates in this workspace yet. Connect the team repo, then sync.</span>}
               </div>
               <Textarea
                 aria-label={replying ? "Reply to teammate" : "Message to a teammate agent"}

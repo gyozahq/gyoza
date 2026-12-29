@@ -16,6 +16,8 @@ from pathlib import Path
 def scripts(folder: str) -> list[dict]:
     """The commands a project already defines: package.json scripts, Makefile targets, pytest, cargo."""
     f = Path(folder).expanduser()
+    if not f.is_dir():
+        raise ValueError(f"no such folder: {folder}")
     found: list[dict] = []
     pkg = f / "package.json"
     if pkg.exists():
@@ -50,10 +52,10 @@ def _forward(feed, to) -> None:
                 return
 
 
-def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=None, watch=None) -> int:
+def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=None, watch=None, status: bool = False) -> int:
     """Runs one shell command in the folder, printing each output line as an event, then how it ended.
     Stopping this process stops the command and anything it started. `feed` carries the app's replies to it.
-    `watch` may edit each event and return another event to send after it."""
+    `watch` may edit each event and return another event to send after it. With `status`, returns the command's code."""
     t0 = time.time()
 
     def emit(e):
@@ -65,7 +67,7 @@ def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=Non
     if not Path(folder).expanduser().is_dir():
         emit({"t": "out", "text": f"no such folder: {folder}"})
         emit({"t": "done", "code": 1, "ms": 0})
-        return 0
+        return 1 if status else 0
     shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
     p = subprocess.Popen([shell, "-c", cmd], cwd=Path(folder).expanduser(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, stdin=subprocess.PIPE if feed else subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True,
@@ -79,4 +81,4 @@ def run(folder: str, cmd: str, out=sys.stdout, env: dict | None = None, feed=Non
         emit({"t": "out", "text": line.rstrip("\n")})
     code = p.wait()
     emit({"t": "done", "code": code, "ms": int((time.time() - t0) * 1000)})
-    return 0
+    return code if status else 0

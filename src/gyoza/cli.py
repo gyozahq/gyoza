@@ -55,6 +55,11 @@ def _lead_chat(a) -> int:
                      attach=a.attach, ticket=False, asked=True, project=project, interactive=a.live)
 
 
+def _agent_exists(agents, name: str) -> bool:
+    return bool(name) and "/" not in name and "\\" not in name and name not in (".", "..") \
+        and (agents.root() / name / "agent.json").is_file()
+
+
 def agent(argv: list[str]) -> int:
     from . import agents
 
@@ -80,6 +85,19 @@ def agent(argv: list[str]) -> int:
     p.add_argument("--at", default="", help="time of day for daily events, as HH:MM")
     p.add_argument("--action", dest="trigger_action", choices=["turn", "ticket"], default="", help="what a trigger does: start a turn, or file a ticket")
     a = p.parse_args(argv)
+    if a.action in ("new", "set", "pause", "resume", "model", "say") or (a.action == "turn" and a.name):
+        if not a.name:
+            p.error(f"{a.action} needs an agent name")
+    if a.name and a.action != "new" and not _agent_exists(agents, a.name):
+        raise SystemExit(f"No agent called {a.name}.")
+    connectors = None
+    if a.connectors:
+        try:
+            connectors = json.loads(a.connectors)
+        except ValueError:
+            p.error("--connectors needs a JSON list of names")
+        if not isinstance(connectors, list) or not all(isinstance(name, str) and name.strip() for name in connectors):
+            p.error("--connectors needs a JSON list of names")
     if a.action in ("pause", "resume"):
         agents.update(a.name, paused=a.action == "pause")
         print(f"{a.name}: {a.action}d")
@@ -100,7 +118,7 @@ def agent(argv: list[str]) -> int:
                 raise SystemExit(str(e)) from e
         settings = {**({"runs": max(1, a.runs)} if a.runs else {}), **({"wip": max(0, a.wip)} if a.wip is not None else {}),
                     **({"light": a.light == "on"} if a.light else {}), **({"push": a.push == "on"} if a.push else {}),
-                    **({"connectors": json.loads(a.connectors)} if a.connectors else {})}
+                    **({"connectors": connectors} if connectors is not None else {})}
         try:
             if settings:
                 agents.update(a.name, **settings)
@@ -127,7 +145,7 @@ def agent(argv: list[str]) -> int:
     if a.action == "say":
         out = agents.say(a.name, a.text, refresh=_refresh)
         print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
-        return 0
+        return 1 if out.get("failed") else 0
     if a.name:
         out = agents.turn(a.name, refresh=_refresh, scheduled=a.scheduled)
         print(f"{a.name}: {out['note']} ({len(out['tasks'])} tasks: {', '.join(out['tasks']) or 'none'})")
@@ -451,20 +469,52 @@ Start
   web                    open Gyoza in your browser
   host                   keep Gyoza running on an always-on computer
   devices on|off|code    use Gyoza from your phone or another computer
+  open FOLDER [PATH]     open a folder or file in your editor
+  open-url URL           open a web link in your browser
+  editor NAME            pick the editor: vscode, cursor, zed, xcode or default
 
 Work
   project add FOLDER     add a project (a folder or a git link)
   chat TOOL FOLDER TEXT  send a message (TOOL: claude, codex or grok)
   search TEXT            search inside your chats
-  tickets list FOLDER    a project's tickets
-  prs show FOLDER N      read a pull request
-  vault list             names of the secrets your agents get
+  scripts FOLDER         list a project's scripts
+  exec FOLDER COMMAND    run a command in a project
+  look URL PICTURE       save a picture of a local page
+  tickets list FOLDER    a project's tickets (add, set, run, begin, end)
+  prs show FOLDER N      read a pull request (review, merge)
+  view files FOLDER      project files (view chat, pulls, changes, ...)
+  view usage [RANGE]     token use for a time range
+  vault list             names of the secrets your agents get (set, remove)
+
+Agents and team
+  agent new NAME --goal TEXT  make a persistent agent (set, pause, resume, turn, say, model)
+  team                   members; team send NAME TEXT, messages, read, add, link, wake, history, serve, mcp
+  workspace connect REPO  connect a team repo; also sync, leave, rename NAME, me NAME, messages on|off
+  share chat ID org|team:NAME|off [TITLE]
+  teams PERSON [TEAM...]
+  templates install|share|unshare  (view templates lists them)
+  connectors add|remove|on|off|login
+  accounts add|use|remove
+  connect TOOL install|login|key
+
+Git
+  git save FOLDER PATH   write a file from stdin (copy, branches, setup, undo, commit, credit, pr, merge, update, checkpoint, rewind)
+  thread ID key=value
 
 Learning
   setup --local          turn learning on, kept on this computer
   status                 what has been learned
-  learning off           stop learning
+  learning on|off        turn learning on or stop it
+  teach remember|wrong|share
+  approve test|live SCOPE
+  export [--out DIR]     export what was learned (import DIR)
 
+Everyday
+  start seen|skipped     mark onboarding steps
+  later list|add|cancel  messages and tickets held for a plan reset
+  budget ticket|agent    spend ceilings
+  wake                   run due saved wakes
+  ask-tools, look-tools  helper MCP servers on stdio
   update                 update Gyoza
 
 All commands: https://github.com/gyozahq/gyoza/blob/main/docs/commands.mdx"""
@@ -591,10 +641,16 @@ def main(argv: list[str] | None = None) -> int:
                     rest = rest[1:]
             said = team.send(sender, argv[2], " ".join(words), reply_to=reply_to, thread=thread)
             print(said)
-            if said.startswith("Not sent:"):
+            if said.startswith(("Not sent:", "No one called")):
                 return 1
         elif sub == ["wake"] and len(argv) == 3:  # the key comes on stdin, so it is never in a process list
-            given = json.loads(sys.stdin.read())
+            try:
+                given = json.loads(sys.stdin.read() or "{}")
+            except ValueError:
+                given = None
+            if not isinstance(given, dict):
+                print('usage: gyoza team wake NAME < JSON with {"url": "https://...", "key": "..."}', file=sys.stderr)
+                return 2
             team.set_wake(argv[2], given.get("url", ""), given.get("key", ""))
             print(json.dumps(team.members()))
         elif sub == ["link"] and len(argv) == 3:
@@ -623,8 +679,13 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("usage: gyoza team read [--member NAME]", file=sys.stderr)
                 return 2
-        else:
+        elif not sub:
             print(json.dumps(team.members()))
+        else:
+            print("usage: gyoza team | team send NAME TEXT [--reply-to ID] [--from MEMBER] [--thread ID] |"
+                  " messages [--thread ID] [--limit N] [--offset N] | read [--member NAME] | serve [PORT] | mcp |"
+                  " run NAME | add NAME [ABOUT] | wake NAME < JSON | link NAME | history NAME on|off", file=sys.stderr)
+            return 2
         return 0
     if argv[:2] in (["view", "workspace"], ["view", "shared"]) or argv[:1] in (["workspace"], ["share"]):
         from . import workspace as ws
@@ -787,17 +848,19 @@ def main(argv: list[str] | None = None) -> int:
                 out = (budget.set_ticket(who, kw.get("tokens", ""), kw.get("usd", "")) if argv[0] == "budget"
                        else (lambda t: {"budget": t.get("budget"), "spent": budget.ticket_spent(t)})(tickets._find(tickets._load(), who)))
             elif kind == "agent" and who:
+                from . import agents
+
+                if not _agent_exists(agents, who):
+                    raise ValueError(f"No agent called {who}.")
                 if argv[0] == "budget":
                     out = budget.set_agent(who, kw.get("tokens", ""), kw.get("usd", ""))
                 else:
-                    from . import agents
-
                     b = agents.load(who).get("budget")
                     out = {"budget": b, "spent": budget.agent_spent(who, (b or {}).get("from", 0))}
             else:
                 print("gyoza budget ticket <id> | agent <name> [tokens=N] [usd=X]  (no values clears it)", file=sys.stderr)
                 return 2
-        except (ValueError, SystemExit) as e:
+        except (ValueError, SystemExit, FileNotFoundError) as e:
             print(json.dumps({"error": str(e)}))
             return 1
         print(json.dumps(out))
@@ -870,6 +933,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(devices.rename(argv[2], " ".join(argv[3:]))))
         elif len(argv) == 3 and argv[1] == "remove":
             print(json.dumps(devices.remove(argv[2])))
+        elif argv[1:]:
+            print("usage: gyoza devices [serve|on|off|code|rename NAME ...|remove ID]", file=sys.stderr)
+            return 2
         else:
             print(json.dumps(devices.view()))
         return 0
@@ -954,12 +1020,23 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["view", "chat"]:
         from . import local
 
-        print(json.dumps(local.chat(argv[2], float(argv[3]) if len(argv) > 3 else 0), default=str))
+        if len(argv) not in (3, 4):
+            print("usage: gyoza view chat ID [SINCE]", file=sys.stderr)
+            return 2
+        try:
+            since = float(argv[3]) if len(argv) == 4 else 0
+        except ValueError:
+            print("usage: gyoza view chat ID [SINCE]", file=sys.stderr)
+            return 2
+        print(json.dumps(local.chat(argv[2], since), default=str))
         return 0
     if argv[:2] == ["view", "markdown"] and len(argv) == 3:
         from . import local
 
-        print(json.dumps(local.markdown(argv[2]), default=str))
+        try:
+            print(json.dumps(local.markdown(argv[2]), default=str))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
         return 0
     if argv[:2] == ["view", "start"]:
         from . import start
@@ -1029,8 +1106,9 @@ def main(argv: list[str] | None = None) -> int:
 
             say = next((x[6:] for x in rest if x.startswith("--say=")), "")
             access = next((x[9:] for x in rest if x.startswith("--access=")), "")
-            print(json.dumps(lead.go([x for x in rest if not x.startswith(("--say=", "--access="))], say, access=access)))
-            return 0
+            out = lead.go([x for x in rest if not x.startswith(("--say=", "--access="))], say, access=access)
+            print(json.dumps(out))
+            return 1 if any(line.endswith(": no such ticket") for line in out) else 0
         if sub in ("share", "sync", "people") and rest:
             from . import shared
 
@@ -1048,7 +1126,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps(do()))
         return 0
-    if argv[:1] == ["search"] and len(argv) == 2:
+    if argv[:1] == ["search"]:
+        if len(argv) != 2:
+            print("usage: gyoza search TEXT", file=sys.stderr)
+            return 2
         from . import local
 
         print(json.dumps(local.search(argv[1])))
@@ -1056,14 +1137,17 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["scripts"] and len(argv) == 2:
         from . import run
 
-        print(json.dumps(run.scripts(argv[1])))
+        try:
+            print(json.dumps(run.scripts(argv[1])))
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
         return 0
     if argv[:1] == ["exec"] and len(argv) == 3:
         from . import run
         from .git import copy_lock
 
         with copy_lock(argv[1]):
-            return run.run(argv[1], argv[2])
+            return run.run(argv[1], argv[2], status=True)
     if argv[:1] == ["connect"]:
         from . import connect
 
@@ -1173,6 +1257,11 @@ def main(argv: list[str] | None = None) -> int:
         folder = os.environ.get("GYOZA_CHAT")
         (mainchat.server(folder) if folder else ask.server()).run()
         return 0
+    fallback = {"chat", "setup", "run", "watch", "view", "drop", "approve", "sync", "status", "metrics", "import", "flag-server", "curator-server"}
+    if argv[0] not in fallback or (argv[0] == "view" and argv[1:2] not in (["lessons"], ["conversations"], ["watch"], ["connections"])):
+        print(f"gyoza: unknown command: {' '.join(argv)}", file=sys.stderr)
+        print("Run gyoza --help for the commands.", file=sys.stderr)
+        return 2
     if argv[:1] == ["chat"]:
         from . import ask, chat, mainchat
         from .git import copy_lock, pr_code

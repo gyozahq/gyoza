@@ -79,7 +79,18 @@ def add(project: str, title: str, body: str = "", pr: int = 0, fork: bool = Fals
         if pr:
             t.update(pr=pr, fork=fork)
         d["items"].append(t)
-    return t
+    return vault.redact(t)
+
+
+def process_start(pid: int) -> str:
+    """A process start id, so a reused process number is not taken for the same run."""
+    try:
+        if sys.platform == "linux":
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        done = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, timeout=2)
+        return done.stdout.strip() if done.returncode == 0 else ""
+    except (OSError, IndexError, subprocess.SubprocessError):
+        return ""
 
 
 def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
@@ -93,7 +104,7 @@ def update(tid: str, *, reviewed_checks: str = "", **fields) -> dict:
         if reviewed_checks and reviewed_checks == t.get("unrun"):
             del t["unrun"]
         t.update({k: v for k, v in fields.items() if k in ("title", "body", "status", "agent", "copy", "branch", "chat", "session", "note", "model", "review", "who", "picture", "pictures", "risk")}, updated=time.time())
-    return t
+    return vault.redact(t)
 
 
 def pictures(t: dict) -> list[str]:
@@ -177,6 +188,23 @@ def model_for(t: dict, tool: str) -> str:
     return (_review(t) and STRONGER_MODEL.get(tool)) or DEFAULT_MODEL.get(tool, "")
 
 
+def running(copy: str, tool: str) -> None:
+    """Records the process running this ticket's chat before the agent names its session."""
+    with _change() as d:
+        for t in d["items"]:
+            if t.get("copy") == copy and t["status"] != "done":
+                t.update(agent=tool, pid=os.getpid(), pid_start=process_start(os.getpid()), updated=time.time())
+
+
+def released(copy: str) -> None:
+    """Clears this process from its ticket when a chat ends without a session."""
+    mine = os.getpid()
+    with _change() as d:
+        for t in d["items"]:
+            if t.get("copy") == copy and t.get("pid") == mine:
+                t.update(pid=0, pid_start="", updated=time.time())
+
+
 def begin(tid: str) -> dict:
     """Gives the ticket its own copy of the repo (once) and marks it doing."""
     from . import git, pulls
@@ -196,7 +224,9 @@ def begin(tid: str) -> dict:
             c = git.isolate(t["project"], f"{t['id']} {t['title']}"[:40])
         t = update(tid, copy=c["path"], branch=c["branch"])
     with _change() as d:
-        _find(d, tid).pop("pid", None)  # left by an earlier run; `run` sets its own
+        earlier = _find(d, tid)
+        earlier.pop("pid", None)  # left by an earlier run; `run` sets its own
+        earlier.pop("pid_start", None)
     return {**update(tid, status="doing", note=""), "prompt": prompt(t)}
 
 
@@ -339,7 +369,7 @@ def end(tid: str, ok: str | bool = "", agent: str = "", chat: str = "", session:
         else:
             note = limit or note or f"{agent.title()}: did not finish"
         t.update(threads.get(agent, {"session": "", "chat": ""}), agent=agent, threads=threads, history=t["history"],
-                 updated=time.time(), pid=0, status="review" if ok else "todo",
+                 updated=time.time(), pid=0, pid_start="", status="review" if ok else "todo",
                  note=note, **({"risk": tier} if tier else {}))
     return t
 
@@ -356,7 +386,9 @@ def note(copy: str, tool: str, session: str, run: dict | None = None) -> None:
         if t := mine(d):
             threads = _remember(t, tool, session, chat.saved(tool, session))
             # pid is this run's process while it goes, so a long run is not taken for a stopped one.
-            t.update(threads[tool], agent=tool, threads=threads, history=t["history"], pid=0 if run else os.getpid(), updated=time.time())
+            pid = 0 if run else os.getpid()
+            t.update(threads[tool], agent=tool, threads=threads, history=t["history"], pid=pid,
+                     pid_start="" if run else process_start(pid), updated=time.time())
             if run:
                 t.setdefault("runs", []).append(run)
 
@@ -461,7 +493,8 @@ def run(tid: str, tool: str, access: str = "edit", model: str = "", out=sys.stdo
     first = _handover(t, tool) if takes_over or (worked and not resume) else _review(t) if resume else t["prompt"]
     with _change() as d:
         found = _find(d, tid)
-        found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(), **({"model": model} if model else {}))
+        found.update(mine, agent=tool, threads=_threads(found), history=history(found), pid=os.getpid(),
+                     pid_start=process_start(os.getpid()), **({"model": model} if model else {}))
 
     class Tee(io.TextIOBase):
         last: dict = {}

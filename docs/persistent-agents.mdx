@@ -119,8 +119,8 @@ The lead also sees [open GitHub pull requests](/tickets#take-in-pull-requests) a
 
 Each finished ticket and each pull request gets a risk tier from its size, the paths it touches and whether it changes tests:
 
-- **High**: touches auth, secrets, payments, CI or migrations, judged by non-documentation, non-test folder and file names, or changes over 600 lines. Generic token files are not treated as secrets; secret, credential, vault, keychain and environment-file paths are.
-- **Medium**: changes over 80 lines, or changes code with no test.
+- **High**: touches auth, secrets, payments, CI or migrations, judged by non-documentation, non-test folder and file names, or changes code or tests over 600 lines. Generic token files are not treated as secrets; secret, credential, vault, keychain and environment-file paths are.
+- **Medium**: changes code or tests over 80 lines, or changes code with no test.
 - **Low**: the rest, such as a small change with tests, or docs only.
 
 The tier and reasons show on the [Pull requests](/app#pull-requests) page, in **Needs you**, which lists the highest risk first, and in the ticket dialog. With `--light on` (**Light review for low risk**), the reviewer of a low-risk ticket reads the diff and runs the tests, without the real flow or a screen check. Everything else gets the full review.

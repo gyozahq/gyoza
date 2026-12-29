@@ -22,10 +22,17 @@ gyoza open FOLDER [PATH] [LINE]       # open a folder or file in the editor from
 gyoza view editor                     # the editor picked in Settings
 gyoza editor vscode|cursor|zed|xcode|default
 gyoza scripts FOLDER                  # a project's commands
-gyoza exec FOLDER COMMAND
+gyoza exec FOLDER COMMAND            # exits with the command's exit code
+gyoza open-url URL                    # open a web link in the browser
+gyoza look URL PICTURE                # save a local page as a PNG: --script JS --size desktop|phone
 gyoza attach-image                    # base64 PNG on stdin
 gyoza view commands FOLDER claude|codex  # `/` list: Gyoza actions, then that agent's skills and commands
 gyoza view setup FOLDER                  # instruction files, skills, subagents and hooks Claude and Codex load
+gyoza view files FOLDER                  # project files and folders
+gyoza view usage [SINCE] [UNTIL] [FOLDER] [TOOL]  # token use for a time range
+gyoza wake                            # run due saved wakes
+gyoza ask-tools                       # helper MCP server on stdio
+gyoza look-tools                      # browser helper MCP server on stdio
 gyoza web                             # --port N --no-open
 ```
 
@@ -66,6 +73,7 @@ gyoza git remove FOLDER [--confirm CODE]  # CODE ends the warning the first try 
 gyoza git checkpoint FOLDER
 gyoza git rewind FOLDER ID
 gyoza git undo FOLDER PATH
+gyoza git save FOLDER PATH           # write a file from stdin
 gyoza git commit FOLDER MESSAGE
 gyoza git credit FOLDER [on|off]  # name Gyoza as co-author, in every project
 gyoza git update FOLDER          # bring in the latest
@@ -99,7 +107,7 @@ gyoza tickets run ID claude|codex    # --access --model --say --without
 ## Agents and messages
 
 ```bash
-gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR
+gyoza agent new NAME --goal TEXT     # --every MIN --plan claude-code|codex --model M --template DIR; refuses an existing name
 gyoza agent new NAME --project DIR   # attach to a project: one is its lead, others are automations; --runs N --wip N --light on|off --push on|off
 gyoza agent set NAME                 # --runs N --wip N --light on|off --push on|off --on ci|webhook|daily --at HH:MM --action turn|ticket --off ci|webhook|daily|all
 gyoza agent pause|resume NAME
@@ -116,22 +124,32 @@ gyoza team mcp
 gyoza team serve [PORT]
 gyoza team add NAME [ABOUT]          # new key
 gyoza team link NAME
+gyoza team wake NAME                 # JSON {"url": "https://...", "key": "..."} on stdin
 gyoza team history NAME on|off       # turn a cloud agent's coding history on or off
+gyoza view templates [--community]   # built-in and team templates
+gyoza templates install ID JSON      # install a template
+gyoza templates share ID JSON        # share a template with the team repo
+gyoza templates unshare ID
+gyoza budget ticket ID [tokens=N] [usd=X]  # spend ceiling; no values clears it
+gyoza budget agent NAME [tokens=N] [usd=X]
+gyoza later list                     # messages and tickets held for a plan reset
+gyoza later add chat|ticket ...      # see usage; add with tool=, folder=, text= or ticket=
+gyoza later cancel ID
+gyoza start seen|skipped             # mark onboarding steps
 ```
 
 ## Workspace
 
 ```bash
-gyoza workspace invite
 gyoza workspace connect REPO|sync|leave
 gyoza workspace messages on|off      # allow messages to and from a teammate's agent
 gyoza workspace rename|me NAME
-gyoza workspace revoke CODE
-gyoza workspace remove MEMBER
-gyoza workspace sharing chats|skills|knowledge VALUE
-gyoza share chat ID on|off [TITLE]
+gyoza share chat ID org|team:NAME|off [TITLE]
+gyoza share read ID
 gyoza teams PERSON [TEAM...]
 ```
+
+A team shares one private repo. People join by connecting to it and leave by disconnecting or losing access to it. To remove someone, take away their access to the repo.
 
 ## Learning
 
@@ -182,7 +200,7 @@ gyoza vault remove NAME [--project FOLDER]
 
 `ENV_VAR` is the name of the variable that holds the key, such as `PARTICLE_API_KEY`. The key itself is never saved.
 
-`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `editor`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `prompts`, `activity`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`. `view prompts` lists unanswered permission prompts and questions from running chats.
+`gyoza view` plus: `projects`, `live`, `chat ID [SINCE]`, `changes FOLDER [COMMIT]`, `file FOLDER PATH [REV]`, `files FOLDER`, `image PATH`, `editor`, `agents`, `knowledge`, `people`, `curator`, `waiting`, `prompts`, `activity`, `usage`, `connectors`, `loads`, `commands FOLDER`, `setup FOLDER`, `models`, `providers`, `limits`, `workspace`, `shared`, `lessons`, `conversations` (`--hours N`), `watch`, `connections`. `view prompts` lists unanswered permission prompts and questions from running chats.
 `view setup` lists the instruction files, skills, subagents and hooks Claude Code and Codex load for that folder. It prints names, event and matcher names, and paths of files that exist. Settings values, environment variables and keys are left out.
 
 `gyoza connectors add NAME TARGET claude|codex|both`, `remove|on|off NAME claude|codex|both`, `login claude|codex NAME`. TARGET is a web address or a command. These run the tool's own `mcp` commands and print no keys.
