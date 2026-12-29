@@ -12,7 +12,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             arch: arm
             platform: darwin-aarch64
           - runner: macos-15-intel
