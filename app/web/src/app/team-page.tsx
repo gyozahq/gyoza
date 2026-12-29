@@ -8,6 +8,7 @@ import { filesIn, teamName, useLevels } from "@/app/knowledge/data"
 import { NewTeam } from "@/app/knowledge/levels"
 import { usePlaces } from "@/app/knowledge/levels-data"
 import { Page, Rows, Section } from "@/app/page"
+import { Confirm } from "@/app/settings/parts"
 import { TeamMessages } from "@/app/team-messages"
 import { Tickets } from "@/app/tickets/tickets"
 import { Button } from "@/components/ui/button"
@@ -17,13 +18,32 @@ import { gyoza } from "@/lib/gyoza"
 
 const Line = ({ children }: { children: React.ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>
 
-function Row({ Icon, name, note, to }: { Icon: typeof UserIcon; name: string; note?: string; to?: string }) {
+function Row({ Icon, name, note, to, action }: { Icon: typeof UserIcon; name: string; note?: string; to?: string; action?: React.ReactNode }) {
   return (
     <Item size="sm" className="rounded-none" render={to ? <Link to={to} /> : undefined}>
       <ItemMedia variant="icon"><Icon /></ItemMedia>
       <ItemContent className="min-w-0"><ItemTitle className="line-clamp-1 font-normal">{name}</ItemTitle></ItemContent>
-      {note && <ItemActions className="text-xs text-muted-foreground">{note}</ItemActions>}
+      {(note || action) && <ItemActions className="gap-2 text-xs text-muted-foreground">{note}{action}</ItemActions>}
     </Item>
+  )
+}
+
+function RemovePerson({ team, person }: { team: string; person: string }) {
+  const queries = useQueryClient()
+  const remove = useMutation({
+    mutationFn: () => gyoza.removeFromTeam(person, team),
+    onSettled: async () => {
+      await Promise.all(["team-people", "places", "knowledge", "shared"].map((key) => queries.invalidateQueries({ queryKey: [key] })))
+    },
+  })
+  if (remove.isPending) return <span role="status">Removing…</span>
+  const label = `Remove ${person} from ${teamName(team)}`
+  return (
+    <>
+      {remove.isError && <span role="alert" className="text-destructive">Not removed.</span>}
+      <Confirm label="Remove" ariaLabel={label} title={`${label}?`}
+        about="This changes only this team's membership. It does not revoke repo access or delete anything already shared." onYes={() => remove.mutate()} />
+    </>
   )
 }
 
@@ -38,7 +58,10 @@ function AddPerson({ team, people, members }: { team: string; people: { name: st
       const known = people.find((p) => p.name.toLowerCase() === who.toLowerCase())
       return gyoza.setTeams(known?.name ?? who, [...new Set([...known?.teams ?? [], team])])
     },
-    onSuccess: async () => { setName(""); await queries.invalidateQueries({ queryKey: ["team-people"] }) },
+    onSuccess: async () => {
+      setName("")
+      await Promise.all(["team-people", "places"].map((key) => queries.invalidateQueries({ queryKey: [key] })))
+    },
   })
   return (
     <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) add.mutate() }}>
@@ -60,8 +83,8 @@ export function TeamPage() {
   const levels = useLevels()
   const [naming, setNaming] = useState(false)
   const files = filesIn(levels.data ?? []).filter((f) => f.scope === scope)
-  const members = org ? workspace?.members.map((m) => ({ name: m.name, you: m.you })) ?? []
-    : people.filter((p) => p.teams.includes(id)).map((p) => p.name === places?.person ? { name: workspace?.me.name ?? p.name, you: true } : { name: p.name, you: false })
+  const members = org ? workspace?.members ?? []
+    : people.filter((p) => p.teams.includes(id)).map((p) => ({ name: p.name, you: p.name === places?.person }))
 
   return (
     <Page wide={org} title={org ? workspace?.name ?? "Organization" : teamName(id)}
@@ -73,7 +96,9 @@ export function TeamPage() {
         </Section>
       )}
       <Section title="People" action={org && <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/settings/team" />}>Manage</Button>}>
-        {!!members.length && <Rows>{members.map((m) => <Row key={m.name} Icon={UserIcon} name={m.name} note={m.you ? "You" : undefined} />)}</Rows>}
+        {!!members.length && <Rows>{members.map((m) => <Row key={m.name} Icon={UserIcon}
+          name={m.you ? workspace?.me.name ?? m.name : m.name} note={m.you ? "You" : undefined}
+          action={!org && places?.teams.includes(id) && <RemovePerson team={id} person={m.name} />} />)}</Rows>}
         {!org && <AddPerson team={id} people={people} members={workspace?.members ?? []} />}
       </Section>
       <Section title="Knowledge">

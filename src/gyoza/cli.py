@@ -525,7 +525,12 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         print(HELP)
         return 0
+    if os.environ.pop("GYOZA_LEARNING_OFF", None):  # a parent call kept learning local; decide again from kf.toml
+        os.environ.pop("KF_STORE", None)
     _apply_env()  # the person's settings from kf.toml, as for every kf command
+    if not os.environ.get("KF_PERSON") and argv[:1] not in (["setup"], ["learning"]):
+        # Learning is off: knowledge, memory and metrics are read only from this computer, never from LangSmith.
+        os.environ.update(KF_STORE="local", GYOZA_LEARNING_OFF="1")
     from . import accounts
 
     accounts.apply()  # agents this command starts sign in as the account in use
@@ -887,9 +892,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(knowledge.people()))
         return 0
     if argv[:1] == ["teams"] and len(argv) >= 2:
-        from . import knowledge, space
+        from . import space
 
-        print(knowledge.set_teams(argv[1], [t for t in argv[2:] if t]))
+        print(space.edit_teams(argv[1], [t for t in argv[2:] if t]))
         space.due(now=True)
         return 0
     if argv[:2] == ["view", "places"]:
@@ -911,7 +916,14 @@ def main(argv: list[str] | None = None) -> int:
         if argv[0] == "view":
             print(json.dumps({"on": bool(os.environ.get("KF_PERSON")), "local": os.environ.get("KF_STORE") == "local"}))
         elif argv[1] == "on":  # the key comes on stdin, so it is never in a process list
-            print(json.dumps({"failed": knowledge.turn_on(**json.loads(sys.stdin.read()))}))
+            raw = sys.stdin.read().strip()
+            try:
+                options = json.loads(raw) if raw else {}
+            except json.JSONDecodeError as e:
+                raise SystemExit("learning on expects a JSON object on stdin (or nothing for the defaults).") from e
+            if not isinstance(options, dict):
+                raise SystemExit("learning on expects a JSON object on stdin (or nothing for the defaults).")
+            print(json.dumps({"failed": knowledge.turn_on(**options)}))
         else:
             print(knowledge.turn_off())
         return 0
@@ -1320,6 +1332,12 @@ def main(argv: list[str] | None = None) -> int:
                              main=a.main and a.tool != "grok", handover=a.handover, untrusted=untrusted, title=a.title)
     if argv[:1] == ["setup"]:
         dry = "--dry-run" in argv
+        if dry and "--local" not in argv and not os.environ.get("LANGSMITH_API_KEY") and not sys.stdin.isatty():
+            if any(flag in argv for flag in ("--email", "--company", "--endpoint")):
+                raise SystemExit("A dry run with LangSmith options needs LANGSMITH_API_KEY, and no terminal is available "
+                                 "to ask for the key. Set LANGSMITH_API_KEY, or run `gyoza setup --local --dry-run` to "
+                                 "preview keeping learning on this computer.")
+            argv = [*argv, "--local"]
         if not dry:
             setup_link()
         from knowledge_factory import cli as kf
@@ -1328,13 +1346,83 @@ def main(argv: list[str] | None = None) -> int:
 
         if cron_missing() and not dry:  # the nightly step would crash; `gyoza host` runs it instead
             argv = [a for a in argv if a != "--nightly"]
+        nightly_through_gyoza()
         code = kf.main(argv)
         if code == 0:
             print(daytime(dry))
         return code
+    if not os.environ.get("KF_PERSON") and argv in (["status"], ["view", "lessons"]):
+        if argv == ["status"]:
+            print("Learning is off. Turn it on with `gyoza setup --local`, or from the app.")
+        else:
+            print(json.dumps([]))
+        return 0
+    if argv[:1] == ["sync"]:
+        from . import knowledge
+
+        knowledge.normalize_synced(argv[1:2])
     from knowledge_factory import cli as kf
 
+    if argv[:1] == ["approve"]:  # the factory's own approve makes any commit live; only an approver may
+        from knowledge_factory.config import label_scope, load_org
+        from knowledge_factory.traces import pseudonym
+
+        scope = label_scope(kf.parser().parse_args(argv).scope)
+        if pseudonym(os.environ.get("KF_PERSON", "")) not in load_org().approvers(scope):
+            print(f"You do not approve {scope}.", file=sys.stderr)
+            return 1
+        code = kf.main(argv)
+        if code == 0:
+            from . import knowledge
+
+            knowledge.mark_approved(scope)
+        return code
+    if argv[:1] == ["run"]:
+        from . import knowledge
+
+        knowledge.hold_shared_levels()
+
     return kf.main(argv)
+
+
+def nightly_through_gyoza() -> None:
+    """The nightly job the factory's setup writes runs `gyoza run`, so the night run keeps Gyoza's rule that
+    a change in a shared level goes live only with an approver's yes."""
+    import subprocess
+    from xml.sax.saxutils import escape
+
+    from knowledge_factory import setup as kfs
+
+    if getattr(kfs.nightly, "gyoza", False):
+        return
+    write = kfs.nightly
+
+    def nightly(dry: bool, log: list[str], *args, **kw) -> None:
+        kf, exe = str(Path(sys.executable).with_name("kf")), str(Path(sys.executable).with_name("gyoza"))
+        start = len(log)
+        write(dry, log, *args, **kw)
+        log[start:] = [ln.replace(f"{kf} run", f"{exe} run").replace("(kf run nightly", "(gyoza run nightly") for ln in log[start:]]
+        if dry:
+            return
+        if sys.platform == "darwin":
+            plist = Path.home() / "Library" / "LaunchAgents" / f"{kfs.LABEL}.plist"
+            if plist.exists():
+                plist.write_text(plist.read_text().replace(f"<string>{escape(kf)}</string>", f"<string>{escape(exe)}</string>"))
+                subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, check=False)
+                subprocess.run(["launchctl", "load", str(plist)], capture_output=True, check=False)
+            return
+        try:
+            cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False).stdout
+        except OSError:
+            return
+        lines = [ln.replace(f"{kf} run", f"{exe} run") for ln in cur.splitlines()]
+        last = max((i for i, ln in enumerate(lines) if f"{exe} run" in ln), default=-1)
+        lines = [ln for i, ln in enumerate(lines) if f"{exe} run" not in ln or i == last]
+        if lines != cur.splitlines():
+            subprocess.run(["crontab", "-"], input="".join(ln + "\n" for ln in lines), text=True, check=False)
+
+    nightly.gyoza = True
+    kfs.nightly = nightly
 
 
 if __name__ == "__main__":

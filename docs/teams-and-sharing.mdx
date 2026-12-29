@@ -14,7 +14,7 @@ Gyoza uses the git sign-in you already have, and refuses a repo that anyone can 
 | In the repo | Not in the repo |
 | --- | --- |
 | Your name, the email or login learning uses, and who is in which team | Your own knowledge and memory |
-| Knowledge that is live for the organization and your teams | Chats you did not share |
+| Knowledge that is live for the organization and your teams, and files you shared there that wait for an approver | Chats you did not share, and what the curator drafted from your chats until you share it |
 | The words of chats you share | Your plans, sign-ins and connectors |
 | Agent templates you explicitly share | Installed agents, their local project, model, webhook tokens and run history |
 
@@ -23,6 +23,8 @@ If two people change the same file between syncs, the one already in the repo st
 The button at the top of a chat says who can see it. The same from a terminal: `gyoza share chat ID org|team:NAME|off`, `gyoza workspace connect REPO`, `gyoza workspace sync`. Gyoza lists a team's chats only for people in that team.
 
 To add someone to a team, open the team and type their name as it appears in the organization's **People** list, or the email they use for learning. With learning on, they get the team's knowledge the next time their Gyoza syncs.
+
+In a team you belong to, press **Remove** next to a person and confirm, or run `gyoza teams PERSON --remove TEAM`. This only changes that team's membership. It does not revoke repo access, change approvers or delete earlier copies.
 
 ## Share an agent template
 
@@ -42,7 +44,7 @@ Knowledge and memory live at five levels. An agent reads every level that applie
 | You | All your agents, in every project |
 | One agent | Only Claude Code, or only Codex |
 
-**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or the organization. Sharing needs learning on: while it is off, the file says **Turn on learning first** and offers the button. If you are not in a team yet, join or create one in **Settings › Team and copies** first. A shared file goes live once someone who approves for that level says yes. If nobody approves there yet, you become the first. **New team** is in the same menu.
+**Knowledge** and **Memory** show how much each level holds. Open one of your skills or domains and press **Share** to copy it to a team or the organization. Sharing needs learning on: while it is off, the file says **Turn on learning first** and offers the button. If you are not in a team yet, join or create one in **Settings › Team and copies** first. A shared file goes live once someone who approves for that level says yes: it reaches their **Learning** page on the next sync, even on another computer, and teammates' agents get it only after that yes. Only that approver can make it live or turn it down, and only you can take it back. The night run never makes an organization or team level live by itself, even with `KF_APPROVAL=auto`: a tested change waits there for an approver's yes. A live change in those levels that did not come from an approver's yes, such as one made by a night run outside Gyoza or on a computer that does not approve the level, is put back at the next sync and not shared. If nobody approves there yet, you become the first. **New team** is in the same menu.
 
 The organization and team levels reach teammates through the repo above. If you keep knowledge in LangSmith, a shared LangSmith workspace works too. People, teams and approvers are in `kf.toml` (`gyoza teams NAME TEAM`). Organization and team approvers sync through the repo too, so sharing a file in Gyoza keeps the existing approvers. Give write access to the repo only to teammates you trust to manage shared knowledge.
 

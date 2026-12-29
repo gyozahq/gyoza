@@ -1,5 +1,5 @@
 """A team's shared space: one private git repo that everyone in the workspace can open. It holds membership,
-live shared knowledge, and chats and templates people chose to share. Everything else stays local."""
+live shared knowledge, changes waiting for an approver, and chats and templates people chose to share. Everything else stays local."""
 
 from __future__ import annotations
 
@@ -22,12 +22,24 @@ EVERY = 120  # seconds between syncs while the app is open
 QUIET = {"GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10"}
 
 
+def _reason(stderr: str) -> str:
+    """Git may include credentials in the address and untrusted text from the remote."""
+    error = stderr.lower()
+    if "does not appear to be a git repository" in error:
+        return "That address is not a Git repository. Check the repo address and try again."
+    if "permission denied" in error or "authentication failed" in error:
+        return "Git could not sign in. Check your credentials and access to the private repo."
+    if "could not resolve" in error or "failed to connect" in error:
+        return "Check the host name and your network connection."
+    return "Check the repo address and make sure you have access to the private repo."
+
+
 def _git(*args: str, check: bool = True, **env: str) -> str:
     done = subprocess.run(["git", "-C", str(ROOT), "-c", "user.name=Gyoza", "-c", "user.email=space@gyoza.invalid",
                            "-c", "core.symlinks=false", *args],
                           capture_output=True, text=True, timeout=120, env={**os.environ, **QUIET, **env})
     if check and done.returncode:
-        raise SystemExit(f"Could not reach the team's repo: {(done.stderr.strip().splitlines() or ['git failed'])[-1]}")
+        raise SystemExit(f"Could not reach the team's repo. {_reason(done.stderr)}")
     return done.stdout.strip() if not done.returncode else ""
 
 
@@ -106,6 +118,46 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def _shares_file() -> Path:
+    return ROOT.with_suffix(".shares.json")
+
+
+def _shares() -> dict:
+    """The waiting changes this person chose to share, by level, file and hash. Only these leave the computer."""
+    try:
+        shares = json.loads(_shares_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return shares if isinstance(shares, dict) else {}
+
+
+def mark_shared(scope: str, files: dict[str, str]) -> None:
+    """Records files the person explicitly shared into a level, so the next sync offers them to its approvers."""
+    shares = _shares()
+    shares.setdefault(scope, {}).update({p: _hash(t) for p, t in files.items()})
+    _shares_file().parent.mkdir(parents=True, exist_ok=True)
+    _shares_file().write_text(json.dumps(shares, indent=1))
+
+
+def _approved() -> dict:
+    """The live files of each shared level as an approver last made them live here, by an explicit yes."""
+    try:
+        approved = json.loads(ROOT.with_suffix(".approved.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return approved if isinstance(approved, dict) else {}
+
+
+def mark_approved(scope: str, live: dict[str, str]) -> None:
+    """Records what an approver made live by saying yes, so the next sync may publish exactly that."""
+    from knowledge_factory.hub import FILE
+
+    approved = _approved()
+    approved[scope] = {p: _hash(t) for p, t in live.items() if FILE.match(p) and not p.startswith("proposals/")}
+    ROOT.parent.mkdir(parents=True, exist_ok=True)
+    ROOT.with_suffix(".approved.json").write_text(json.dumps(approved, indent=1))
+
+
 def _people(ws: dict) -> None:
     """Adds this person to the team's list, and reads everyone else's name from it."""
     folder, me = ROOT / "people", ws["me"]
@@ -169,6 +221,23 @@ def _templates(ws: dict) -> None:
             f.unlink()
     for name, path in mine.items():
         shutil.copyfile(path, folder / name)
+
+
+def edit_teams(person: str, teams: list[str]) -> str:
+    """Change membership against the latest local list, outside any running sync."""
+    from . import knowledge
+
+    ROOT.parent.mkdir(parents=True, exist_ok=True)
+    with ROOT.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if teams[:1] == ["--remove"]:
+            if len(teams) != 2 or teams[1] not in knowledge.places()["teams"]:
+                raise SystemExit("Choose a team you belong to.")
+            current = next((p["teams"] for p in knowledge.people() if p["name"] == person), [])
+            if teams[1] not in current:
+                raise SystemExit("That person is no longer in this team.")
+            teams = [t for t in current if t != teams[1]]
+        return knowledge.set_teams(person, teams)
 
 
 def _teams(ws: dict) -> tuple[bool, list]:
@@ -235,14 +304,16 @@ def _owners(ws: dict) -> list:
     return [list(p) for p in sorted(now)]
 
 
-def _promote_received(kb, take: dict[str, str], live: dict[str, str]) -> None:
-    """Makes the team's live files production here without promoting this computer's untested files."""
+def _promote_received(kb, take: dict[str, str], live: dict[str, str], keep: set[str] = frozenset()) -> None:
+    """Makes the team's live files production here without promoting this computer's untested files.
+    Files in `keep` go back to their waiting text afterwards."""
     from knowledge_factory.hub import FILE
 
     latest = kb.pull()
     draft = {p: latest.files.get(p) for p in latest.files.keys() | live.keys()
              if p not in take and FILE.match(p) and latest.files.get(p) != live.get(p)}
-    kb.push({**take, **{p: live.get(p) for p in draft}}, parent=latest.commit)
+    draft |= {p: latest.files.get(p) for p in keep if latest.files.get(p) != take.get(p)}
+    kb.push({**take, **{p: live.get(p) for p in draft if p not in take}}, parent=latest.commit)
     commit = kb.pull().commit
     try:
         kb.promote(commit)
@@ -264,37 +335,113 @@ def _knowledge(ws: dict) -> dict:
     owners = _owners(ws)
     org, store, _, me = _setup()
     base = dict(ws["space"].get("base", {}))
+    pending_base = dict(ws["space"].get("pending_base", {}))
+    shares = _shares()
+    approved = _approved()
+
+    def read_folder(folder: Path) -> dict[str, str]:
+        files = {str(f.relative_to(folder)): f.read_text() for f in folder.rglob("*") if f.is_file() and not f.is_symlink()}
+        return {p: t for p, t in files.items() if FILE.match(p) and not p.startswith("proposals/")}
+
+    def write_folder(folder: Path, changes: dict[str, str | None]) -> None:
+        for p, text in changes.items():
+            target = folder / p
+            if text is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+
     for scope in ["org", *(f"team:{t}" for t in org.teams(me))]:
-        folder, kb = ROOT / "knowledge" / scope.replace(":", "-"), store.kb(scope)
+        key = scope.replace(":", "-")
+        folder, pending_folder, kb = ROOT / "knowledge" / key, ROOT / "pending" / key, store.kb(scope)
         try:
             live = kb.pull(PRODUCTION).files
         except Exception:  # noqa: BLE001 - nothing is live here yet
             live = {}
         here = {p: t for p, t in live.items() if FILE.match(p) and not p.startswith("proposals/")}
-        there = {str(f.relative_to(folder)): f.read_text() for f in folder.rglob("*") if f.is_file() and not f.is_symlink()}
-        there = {p: t for p, t in there.items() if FILE.match(p) and not p.startswith("proposals/")}
+        there = read_folder(folder)
         old, take = base.get(scope, {}), {}
+        approver = me in org.approvers(scope)
+        undo = set()  # made live here without an approver's yes (by a non-approver, or by night auto-approval): put back, not published
+        said_yes = approved.get(scope, {})
         for p in here.keys() | there.keys():
             mine, other = here.get(p), there.get(p)
             if mine == other:
                 continue
             if (other and _hash(other)) != old.get(p):  # a teammate changed it
                 take[p] = other
+            elif not approver or said_yes.get(p) != (mine and _hash(mine)):
+                take[p] = other
+                undo.add(p)
             elif mine is None:
                 (folder / p).unlink()
             else:
                 (folder / p).parent.mkdir(parents=True, exist_ok=True)
                 (folder / p).write_text(mine)
         if take:
-            _promote_received(kb, take, live)
+            _promote_received(kb, take, live, undo)
             _changed(scope)
             received = True
         base[scope] = {p: _hash(t) for p, t in ({**here, **take}).items() if t is not None}
+
+        # A shared change waiting for an approver crosses the team repo under pending/, so an approver
+        # on another computer can see it and make it live. Only what the person chose to share goes;
+        # the curator's own drafts stay here. Approved copies leave once they are live in the repo.
+        live_now = {p: t for p, t in kb.pull(PRODUCTION).files.items()
+                    if FILE.match(p) and not p.startswith("proposals/")}
+        team_live = read_folder(folder)
+        latest = kb.pull()
+        explicit, p_old = shares.get(scope, {}), pending_base.get(scope, {})
+        waiting_here = {p: t for p, t in latest.files.items()
+                        if FILE.match(p) and not p.startswith("proposals/") and live_now.get(p) != t}
+        local_pending = {p: t for p, t in waiting_here.items() if _hash(t) in (explicit.get(p), p_old.get(p))}
+        repo_pending = read_folder(pending_folder)
+        final = dict(repo_pending)
+        receive_pending: dict[str, str] = {}
+        clear_local: list[str] = []
+        for p in sorted(set(local_pending) | set(repo_pending)):
+            mine, other = local_pending.get(p), repo_pending.get(p)
+            if other is not None and team_live.get(p) == other:
+                final.pop(p, None)
+                if mine is not None:
+                    clear_local.append(p)
+                continue
+            if mine == other:
+                continue
+            if mine is not None and _hash(mine) != p_old.get(p):
+                if other is not None and _hash(other) != p_old.get(p):
+                    receive_pending[p] = other
+                else:
+                    final[p] = mine
+                continue
+            if other is not None:
+                if _hash(other) != p_old.get(p):
+                    receive_pending[p] = other
+                elif mine is None and p not in waiting_here and (approver or p in explicit):
+                    final.pop(p, None)  # withdrawn by the person who shared it, or turned down by an approver
+                continue
+            if mine is not None and _hash(mine) == p_old.get(p):
+                clear_local.append(p)
+        if not approver:  # a teammate's waiting change is for an approver; it never enters this level here
+            receive_pending = {}
+            clear_local = [p for p in clear_local if p in explicit]
+        reverts = {p: live_now.get(p) for p in clear_local}
+        if receive_pending or reverts:
+            kb.push({**reverts, **receive_pending}, parent=latest.commit)
+            _changed(scope)
+        repo_changes = {p: final.get(p) for p in set(final) | set(repo_pending) if final.get(p) != repo_pending.get(p)}
+        if repo_changes:
+            write_folder(pending_folder, repo_changes)
+        pending_base[scope] = {p: _hash(t) for p, t in final.items()}
+        shares[scope] = {p: h for p, h in explicit.items() if p in final}
     if received:
         from knowledge_factory import people
 
         people.refresh_all(org, store)
-    return {"base": base, "teams": teams, "owners": owners}
+    _shares_file().parent.mkdir(parents=True, exist_ok=True)
+    _shares_file().write_text(json.dumps({k: v for k, v in shares.items() if v}, indent=1))
+    return {"base": base, "pending_base": pending_base, "teams": teams, "owners": owners}
 
 
 def sync() -> dict:
@@ -327,7 +474,7 @@ def sync() -> dict:
             if not done.returncode:
                 break
             if not any(x in done.stderr for x in ("rejected", "cannot lock ref", "stale info")):
-                raise SystemExit(f"Could not send to the team's repo: {done.stderr.strip().splitlines()[-1]}")
+                raise SystemExit(f"Could not send to the team's repo. {_reason(done.stderr)}")
         else:
             raise SystemExit("The team's repo kept changing. Gyoza tries again shortly.")
         from . import team

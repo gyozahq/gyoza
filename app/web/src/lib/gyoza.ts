@@ -379,6 +379,7 @@ export const gyoza = {
   places: () => run<Places>("view", "places"),
   shareKnowledge: (path: string, to: string) => run<{ text: string }>("teach", "share", path, to),
   setTeams: (person: string, teams: string[]) => text("teams", person, ...teams),
+  removeFromTeam: (person: string, team: string) => text("teams", person, "--remove", team),
   waiting: () => run<Waiting[]>("view", "waiting"),
   approve: (w: Waiting) => text("approve", w.kind === "test" ? "test" : "live", w.scope),
   drop: (scope: string, path: string) => text("drop", "--scope", scope, "--path", path),

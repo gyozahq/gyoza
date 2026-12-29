@@ -2,7 +2,7 @@ import { usePaneFocus } from "@/app/pane-focus"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, ChevronDownIcon, EyeIcon, GlobeIcon, PaperclipIcon, PencilIcon, PlugIcon, SlidersHorizontalIcon, SquareIcon, UnlockIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useLocation } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 
 import { Attachments } from "@/app/attachments"
 import { CheckpointBar } from "@/app/checkpoint"
@@ -85,6 +85,7 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
   children?: React.ReactNode
 }) {
   const active = usePaneFocus()
+  const navigate = useNavigate()
   const address = useLocation().pathname
   const key = thread ?? address
   const state = useThreadState(key)
@@ -387,6 +388,16 @@ export function Composer({ placeholder, thread, tool: started, folder = "", chat
               <ToolLogo tool={tool} /> {plan?.models.find((m) => m.id === model)?.name ?? (model || "Model")}{effort ? ` · ${word(effort)}` : ""} <ChevronDownIcon className="opacity-50" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
+              {!offered.some((p) => p.models.length) && (
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="font-normal">
+                    {plans.isPending ? "Looking for your plans…" : plans.isError ? "Could not load plans." : "No models available for this chat."}
+                  </DropdownMenuLabel>
+                  {!plans.isPending && <DropdownMenuItem onClick={() => navigate("/settings/connections")}>
+                    <PlugIcon /> Connect a plan
+                  </DropdownMenuItem>}
+                </DropdownMenuGroup>
+              )}
               {offered.map((p, n) => (
                 <DropdownMenuGroup key={p.tool}>
                   {n > 0 && <DropdownMenuSeparator />}
