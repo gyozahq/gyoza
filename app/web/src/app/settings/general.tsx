@@ -14,7 +14,7 @@ import { desktop, gyoza, type Editor } from "@/lib/gyoza"
 import { setTextSize, TEXT_SIZES, textSize, watchTextSize } from "@/lib/text-size"
 import { setTheme, type Theme } from "@/lib/theme"
 
-const THEMES = [{ value: "system", label: "Same as this Mac" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]
+const THEMES = [{ value: "system", label: "Same as this computer" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]
 const EDITORS = [
   { value: "default", label: "System default" }, { value: "vscode", label: "VS Code" }, { value: "cursor", label: "Cursor" },
   { value: "zed", label: "Zed" }, { value: "xcode", label: "Xcode" },
@@ -77,11 +77,11 @@ export function General() {
           <Row title="Notify when a thread needs an answer" about="A notice when a thread is waiting for you to reply or to run a plan.">
             <Switch aria-label="Notify when a thread needs an answer" checked={prefs.waiting} onCheckedChange={(on) => setPref("waiting", on)} />
           </Row>
-          <Row title="Keep this Mac awake while agents work" about="The Mac stays awake until every running thread has stopped.">
-            <Switch aria-label="Keep this Mac awake while agents work" checked={prefs.awake} onCheckedChange={(on) => {
+          <Row title="Keep this computer awake while agents work" about="This computer stays awake until every running thread has stopped.">
+            <Switch aria-label="Keep this computer awake while agents work" checked={prefs.awake} onCheckedChange={(on) => {
               setPref("awake", on)
               setAwakeNote("")
-              if (on) void gyoza.keepAwake(true).then((ok) => { if (!ok) setAwakeNote("This window cannot keep the Mac awake. The setting is saved for the Mac app.") })
+              if (on) void gyoza.keepAwake(true).then((ok) => { if (!ok) setAwakeNote("This window cannot keep this computer awake. The setting is saved for the desktop app.") })
             }} />
           </Row>
           {desktop && (

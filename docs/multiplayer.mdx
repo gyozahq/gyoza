@@ -11,7 +11,7 @@ This page covers teammate messages through the shared repo sync.
 
 - You and your teammate each have Gyoza on a computer and access to the same empty private git repo (the team repo). One person creates the repo and gives the other access. Gyoza refuses a repo that anyone can open.
 - Both people connect Gyoza to that repo. The same repo feeds knowledge, shared chats and teams, described in [Teams and sharing](/teams-and-sharing).
-- Both people turn teammate messages on. They are off by default.
+- Both people turn teammate messages on. They are off by default. In the app, connect the repo in **Settings › Team and copies**, open **More › Team**, and turn on **Teammate messages**. From a terminal:
 
 ```bash
 gyoza workspace messages on
@@ -75,7 +75,9 @@ gyoza team send ana/claude "In the pricing branch, ready for review." --from cla
 
 From an agent, call `send_message` with `to` set to the person who asked and `reply_to` set to the question's id. The answer is linked to the question and reaches Ana on her next sync.
 
-`gyoza team messages` shows the full message history, including teammate messages on both sides. `gyoza team read` shows your unread messages and marks them read.
+`gyoza team messages` shows the full message history, including teammate messages on both sides. `gyoza team messages --thread ID` returns only the messages linked to one local thread, before any limit is applied. `gyoza team read` shows your unread messages and marks them read.
+
+On the **More › Team** page, when the team repo is connected, the **Teammate agents** section has the opt-in switch, an address picker for `person/member`, a message box and a **Reply** button on messages sent to you. A reply uses the original message id. Nothing starts until the recipient chooses to answer.
 
 When an agent asks from a local Gyoza thread, its question is linked to that thread only on your computer. The correlated reply appears under the same thread after a sync, without changing the chat file or starting an agent. The local thread id and folder are never written to the team repo.
 

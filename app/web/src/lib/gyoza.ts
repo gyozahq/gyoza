@@ -138,8 +138,8 @@ export type Connector = {
 }
 export type Workspace = {
   name: string; me: { name: string }
-  space: string; synced: number // the team's repo, empty while on this computer only
-  members: { name: string; role: string; joined: number; you: boolean; person?: string }[]
+  space: string; synced: number; messages: boolean // the team's repo and message opt-in, empty while on this computer only
+  members: { name: string; role: string; joined: number; you: boolean; person?: string; messages?: boolean }[]
 }
 export type Sum = { total: number; input: number; read: number; write: number; output: number; thinking: number; cost: number; saved: number; calls: number }
 export type PlanLimit = { tool: Tool; minutes: number; used: number | null; resets: number | null; seen: number }
@@ -387,10 +387,16 @@ export const gyoza = {
   exportKnowledge: () => run<{ path: string }>("export"),
   reveal: (path: string) => text("export", "--reveal", path),
   team: () => run<Member[]>("team"),
-  teamMessages: () => run<TeamMessage[]>("team", "messages"),
+  teamMessages: (opts?: { thread?: string; limit?: number; offset?: number }) => run<TeamMessage[]>("team", "messages",
+    ...(opts?.thread ? ["--thread", opts.thread] : []),
+    ...(opts?.limit === undefined ? [] : ["--limit", String(opts.limit)]),
+    ...(opts?.offset === undefined ? [] : ["--offset", String(opts.offset)])),
   teamRead: () => run<unknown>("team", "read"),
   /** Sends a message, and returns what became of it in words. */
-  teamSend: (to: string, message: string) => text("team", "send", to, message),
+  teamSend: (to: string, message: string, opts?: { from?: string; replyTo?: string; thread?: string }) => text("team", "send", to, message,
+    ...(opts?.from ? ["--from", opts.from] : []),
+    ...(opts?.replyTo ? ["--reply-to", opts.replyTo] : []),
+    ...(opts?.thread ? ["--thread", opts.thread] : [])),
   /** How a message starts a cloud agent: the address and key of its webhook. Empty takes them away. */
   teamWake: (name: string, url: string, key: string) => bridge().invoke("gyoza", { args: ["team", "wake", name], input: JSON.stringify({ url, key }) }),
   teamHistory: (name: string, on: boolean) => run<Member[]>("team", "history", name, on ? "on" : "off"),

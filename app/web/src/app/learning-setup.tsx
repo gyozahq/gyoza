@@ -23,7 +23,7 @@ function TurnOn() {
     <div className="flex max-w-lg flex-col items-start gap-3">
       <p className="text-sm text-muted-foreground">
         Correct an agent once, and your next chats know it. Gyoza reads your chats with your own plan, also at night, which uses some of
-        its limit. What it learns is kept on this Mac.
+        its limit. What it learns is kept on this computer.
       </p>
       <Button size="sm" disabled={turnOn.isPending} onClick={() => turnOn.mutate(false)}>{turnOn.isPending && <Spinner />} Turn on learning</Button>
       <Collapsible className="w-full">
@@ -56,7 +56,7 @@ export function LearningSettings() {
     <Section title="Learning">
       {state.data.on ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-muted-foreground">Learning is on. What Gyoza learns is kept {state.data.local ? "on this Mac" : "in your LangSmith account"}.</p>
+          <p className="text-sm text-muted-foreground">Learning is on. What Gyoza learns is kept {state.data.local ? "on this computer" : "in your LangSmith account"}.</p>
           <Button size="sm" variant="outline" disabled={turn.isPending} onClick={() => turn.mutate(false)}>{turn.isPending && <Spinner />} Turn off learning</Button>
           {turn.isError && <p role="alert" className="text-sm text-destructive">{String(turn.error).replace(/^Error: /, "")}</p>}
         </div>

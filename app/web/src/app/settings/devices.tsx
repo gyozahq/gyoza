@@ -69,7 +69,7 @@ function DeviceNotifications() {
         setOn(false)
         return
       }
-      if (!info?.key) throw new Error("Could not get the notification key from your Mac.")
+      if (!info?.key) throw new Error("Could not get the notification key from the computer running Gyoza.")
       const key = fromBase64Url(info.key)
       const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
       await gyoza.savePush(subscriptionBody(sub))
@@ -82,10 +82,10 @@ function DeviceNotifications() {
   }
 
   const about = secure
-    ? "A notification says when a thread waits for an answer or fails, an agent waits or fails, or a ticket needs your check. Your Mac must be awake to send it."
+    ? "A notification says when a thread waits for an answer or fails, an agent waits or fails, or a ticket needs your check. The computer running Gyoza must be awake to send it."
     : info?.https
-      ? "This device needs HTTPS: pair it again with a new code from your Mac to open Gyoza over HTTPS."
-      : "This device needs HTTPS: turn on Tailscale on this Mac and this device, then pair again with a new code from your Mac."
+      ? "This device needs HTTPS: pair it again with a new code from the computer running Gyoza to open Gyoza over HTTPS."
+      : "This device needs HTTPS: turn on Tailscale on this device and the computer running Gyoza, then pair again with a new code from it."
 
   return (
     <Section title="Notifications">
@@ -125,10 +125,10 @@ function PairBody() {
     <>
       <DialogHeader>
         <DialogTitle>Pair a device</DialogTitle>
-        <DialogDescription>A phone or another computer can use this Gyoza while your Mac is awake.</DialogDescription>
+        <DialogDescription>A phone or another computer can use this Gyoza while this computer is awake.</DialogDescription>
       </DialogHeader>
       {state.isPending && <Loading rows={1} />}
-      {state.isError && <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>}
+      {state.isError && <p className="text-sm text-muted-foreground">Devices are managed on this computer.</p>}
       {state.data && !on && (
         <div className="flex flex-col items-start gap-3">
           <p className="text-sm text-muted-foreground">Allow other devices to connect a phone or another computer on this network.</p>
@@ -168,8 +168,8 @@ function DeviceName({ device, onSave }: { device: { name: string }; onSave: (nam
   )
 }
 
-/** Phones and other computers that may use this Gyoza. Only the Mac itself can change this list. */
-function MacDevices() {
+/** Phones and other computers that may use this Gyoza. Only the host computer can change this list. */
+function HostDevices() {
   const queries = useQueryClient()
   const state = useQuery({ queryKey: ["devices"], queryFn: gyoza.devices, refetchInterval: 5_000, retry: false })
   const [had, setHad] = useState(0) // devices there were when the code was made, to tell when it was used
@@ -179,7 +179,7 @@ function MacDevices() {
     onSettled: () => { code.reset(); return queries.invalidateQueries({ queryKey: ["devices"] }) },
   })
   if (state.isPending) return <Loading rows={2} />
-  if (!state.data) return <p className="text-sm text-muted-foreground">Devices are managed on your Mac.</p>
+  if (!state.data) return <p className="text-sm text-muted-foreground">Devices are managed on this computer.</p>
   const { on, devices, address, away, https } = state.data as typeof state.data & { away?: boolean }
   const waiting = code.data && devices.length <= had
 
@@ -191,10 +191,10 @@ function MacDevices() {
             <Switch aria-label="Allow other devices" checked={on} disabled={change.isPending} onCheckedChange={(next) => change.mutate(() => gyoza.allowDevices(next))} />
           </Row>
           {on && address && (
-            <Row title={`Code uses ${address}`} about={away ? "This is your Tailscale address, so it works from anywhere with Tailscale on both devices. A browser keeps its connection to one address: a device connected over Wi-Fi before needs a new code to work away from home." : "Install Tailscale on this Mac and the other device to use Gyoza away from home."} />
+            <Row title={`Code uses ${address}`} about={away ? "This is your Tailscale address, so it works from anywhere with Tailscale on both devices. A browser keeps its connection to one address: a device connected over Wi-Fi before needs a new code to work away from home." : "Install Tailscale on this computer and the other device to use Gyoza away from home."} />
           )}
           {on && (
-            <Row title="Connect a device" about={waiting ? "Scan this with the phone's camera, or open the address below on the other computer. It works once, for five minutes." : "It can chat, see your projects and answer agents. Your Mac does the work and must be awake."}>
+            <Row title="Connect a device" about={waiting ? "Scan this with the phone's camera, or open the address below on the other computer. It works once, for five minutes." : "It can chat, see your projects and answer agents. This computer does the work and must be awake."}>
               <Button size="sm" variant="outline" disabled={code.isPending} onClick={() => code.mutate()}>{waiting ? "New code" : "Show code"}</Button>
             </Row>
           )}
@@ -218,5 +218,5 @@ function MacDevices() {
 }
 
 export function Devices() {
-  return localStorage.getItem("gyoza-device") ? <DeviceNotifications /> : <MacDevices />
+  return localStorage.getItem("gyoza-device") ? <DeviceNotifications /> : <HostDevices />
 }

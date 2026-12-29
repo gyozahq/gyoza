@@ -8,8 +8,8 @@ import { filesIn, teamName, useLevels } from "@/app/knowledge/data"
 import { NewTeam } from "@/app/knowledge/levels"
 import { usePlaces } from "@/app/knowledge/levels-data"
 import { Page, Rows, Section } from "@/app/page"
+import { TeamMessages } from "@/app/team-messages"
 import { Tickets } from "@/app/tickets/tickets"
-import { AgentConversation } from "@/components/agent-conversation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -56,7 +56,6 @@ export function TeamPage() {
   const scope = org ? "org" : `team:${id}`
   const places = usePlaces().data
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: gyoza.workspace, staleTime: 60_000 }).data
-  const teamMessages = useQuery({ queryKey: ["team-messages"], queryFn: gyoza.teamMessages, refetchInterval: 10_000 }).data ?? []
   const people = useQuery({ queryKey: ["team-people"], queryFn: gyoza.teamPeople }).data ?? []
   const levels = useLevels()
   const [naming, setNaming] = useState(false)
@@ -82,7 +81,7 @@ export function TeamPage() {
           : <Line>{levels.isPending ? "Loading…" : "Nothing yet. Open one of your skills in Knowledge and press Share."}</Line>}
       </Section>
       <Section title="Chats"><SharedChats to={scope} /></Section>
-      {org && <AgentConversation messages={teamMessages} title="Teammate agents" />}
+      {org && <Section title="Teammate agents"><TeamMessages /></Section>}
       <NewTeam open={naming} onOpenChange={setNaming} />
     </Page>
   )
