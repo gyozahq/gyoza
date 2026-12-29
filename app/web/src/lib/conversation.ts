@@ -1,7 +1,8 @@
 // What an agent-pair conversation is made of, how the engine's message rows map onto it, and where a message's
 // server-resolved references sit in its text.
 
-export type AgentRef = { id: string; name: string; avatar?: string; owner: "me" | "teammate"; href?: string }
+/** `mark` seeds the agent's colour: an own agent keeps one whether it is reached as "claude" or "ana/claude". */
+export type AgentRef = { id: string; name: string; avatar?: string; owner: "me" | "teammate" | "unknown"; href?: string; mark?: string }
 /** A span of a message the server matched and the viewer may open. Offsets are UTF-16, `end` exclusive. */
 export type MessageRef = { kind: "thread" | "file" | "agent" | "ticket"; id: string; label: string; href: string; start: number; end: number }
 export type MessageState = "sent" | "pending" | "working" | "answered" | "failed"
@@ -85,4 +86,34 @@ export function segments(text: string, refs: MessageRef[] = []): Segment[] {
   }
   if (at < text.length || !out.length) out.push({ text: text.slice(at) })
   return out
+}
+
+type Side = { agent: string; person?: string; member?: string }
+
+/**
+ * The viewer's agent and the other one, from a conversation's first message. Ids stay the engine's qualified ones.
+ * An agent is "Your X" only when its row names the viewer ("you" included) or is a local row with no person, and
+ * "Bo's X" only when the row names Bo. A teammate row that names no one is not claimed by either side.
+ */
+export function participantsOf(
+  first: { from: string; to: string; from_person?: string; to_person?: string; from_member?: string; to_member?: string; remote?: boolean },
+  me: string,
+  nameOf: (member: string) => string,
+  homeOf: (member: string) => string | undefined,
+  personName: (handle: string) => string | undefined = () => undefined,
+): [AgentRef, AgentRef] {
+  const mine = (person?: string) => !!person && (person === me || person.toLowerCase() === "you")
+  const side = (agent: string, person?: string, member?: string): Side => ({ agent, person, member: member ?? agent.split("/").pop() ?? agent })
+  const from = side(first.from, first.from_person, first.from_member)
+  const to = side(first.to, first.to_person, first.to_member)
+  const sender = !first.from_person ? !first.remote || !first.to_person || !mine(first.to_person) : mine(first.from_person)
+  const [near, far] = sender ? [from, to] : [to, from]
+  const ref = (a: Side, viewer: boolean): AgentRef => {
+    const base = nameOf(a.member!)
+    const verifiedMine = mine(a.person) || (!a.person && !first.remote)
+    if (verifiedMine) return { id: a.agent, name: `Your ${base}`, owner: "me", mark: a.member, href: viewer ? undefined : homeOf(a.member!) }
+    if (a.person) return { id: a.agent, name: `${personName(a.person) ?? a.person}'s ${base}`, owner: "teammate", mark: a.agent }
+    return { id: a.agent, name: base, owner: "unknown", mark: a.agent }
+  }
+  return [ref(near, true), ref(far, false)]
 }
